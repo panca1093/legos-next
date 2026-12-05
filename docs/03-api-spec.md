@@ -220,7 +220,7 @@ Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>
 | `run.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, run_id, from, to}` |
 | `permission.requested` / `permission.resolved` | `needs`, `session:<id>` | PermissionRequest / `{permission_id, outcome, option_id, by}` |
 | `message.created` / `message.delta` / `message.completed` | `agent:<id>` | Chat message (uses `chat_id`), or `{message_id, part_index, append}` |
-| `memory.saved` / `memory.deleted` | `space:<id>` for space-scoped notes, `node` for user and agent notes | MemoryNote / `{note_id}`. Emitted only for `saved` notes (a pending note emits `memory.saved` when its goal is met) and also on every edit |
+| `memory.saved` / `memory.deleted` | `space:<id>` for space-scoped notes, `node` for user and agent notes | MemoryNote / `{note_id}`. Emitted only for `saved` notes (a pending note emits `memory.saved` when its goal is done) and also on every edit |
 | `worktree.updated` | `space:<id>` | `{worktree_id, state, changed_files}` |
 | `agent.status` | `node` | `{agent_id, status, doing}` |
 | `span.ended` | `goal:<id>` | Span (goal, issue, turn, tool_call, permission_wait, check) |
@@ -241,7 +241,7 @@ memory_search:{"query":"string","k":8}                      // k clamped to 1–
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}   // returns {id,state}; default scope space
 ask_user:     {"question":"string","options":["string"]}
 ```
-`memory_save` inside a goal returns a note in `pending` state; it becomes `saved` when the goal is met and is discarded on cancel. If the goal is already `cancelled` the call fails with `goal_closed`. With `memory_on` false both memory tools return `forbidden`. Retrieval into prompts is pinned notes plus the nearest saved notes in the user, space and agent scopes.
+`memory_save` inside a goal returns a note in `pending` state; it becomes `saved` when the goal is done (merged or accepted, so it cannot be reopened) and is discarded on cancel. A `met` goal can still be reopened, so its notes stay pending; a goal that is already `done` saves directly. If the goal is already `cancelled` the call fails with `goal_closed`. With `memory_on` false both memory tools return `forbidden`. Retrieval into prompts is pinned notes plus the nearest saved notes in the user, space and agent scopes.
 
 **`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat.
 

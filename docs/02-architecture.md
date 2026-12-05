@@ -330,7 +330,7 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `issue_create {title, brief, assignee, kind}` (P1) | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it; depth ≤ 2 |
 | `agent_goal_propose {space_id, session_id, …goal_propose}` | agent in its own 1:1 chat, `can_lead` | Same validation as `goal_propose`, but the proposal lands in the named session's chat; the goal records `origin.agent_chat_message_id` |
 | `memory_search {query, k}` | any (memory on) | Returns notes in scope, k ≤ 8 |
-| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `met`, discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
+| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merged or accepted), discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
 | `ask_user {question, options?}` | any | Question card in the session |
 
 ### 5.4 Engine capabilities and isolation (P0)
