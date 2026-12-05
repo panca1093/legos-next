@@ -425,8 +425,8 @@ erDiagram
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |
-| `skills` (P1) | `slug`, `hash`, `trust` (text/exec), `path`, `source` (folder/git+commit), `created_at` |
-| `agent_skills` (P1) | `agent_id`, `skill_slug`, `skill_hash`, `confirmed_at?` (exec only) |
+| `skill_versions` (P1) | `slug`, `hash`, `name`, `description`, `trust` (text/exec), `source` (folder/git+commit), `created_at`; files at `<data>/skills/<slug>/<hash>/` |
+| `skill_confirmations` (P1) | `agent_id`, `slug`, `hash` (exec only); the selection itself is `agents.skills` (`slug` or `slug@hash`) |
 | `acp_sessions` | `engine_process_id`, `acp_session_id`, `agent_id`, `issue_id?`, `session_id?`, `cwd` |
 | `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `outcome`, `selected_option_id`, `answered_by` |
 | `permission_rules` | `agent_id`, `space_id?`, `pattern` (e.g. `execute:go test*`), `created_from` |

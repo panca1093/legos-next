@@ -17,6 +17,7 @@ import (
 )
 
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}. The Nth prompt runs the Nth turn; the last repeats.
+// LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
 // Steps: {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
 //	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} {"stop":"end_turn"} {"usage":{"totalTokens":N}}
@@ -83,7 +84,8 @@ func runScripted() {
 				continue
 			}
 			var params struct {
-				MCPServers []struct {
+				AdditionalDirectories []string `json:"additionalDirectories"`
+				MCPServers            []struct {
 					URL     string                         `json:"url"`
 					Headers []struct{ Name, Value string } `json:"headers"`
 				} `json:"mcpServers"`
@@ -98,6 +100,23 @@ func runScripted() {
 				}
 			}
 			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture"})})
+			if path := os.Getenv("LEGOS_FAKE_NEW_LOG"); path != "" {
+				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(f, "%s\n", msg.Params)
+					f.Close()
+				}
+			}
+			commands, override := []map[string]any{}, os.Getenv("LEGOS_FAKE_COMMANDS")
+			for _, dir := range params.AdditionalDirectories {
+				commands = append(commands, map[string]any{"name": filepath.Base(filepath.Dir(dir)), "description": "skill"})
+			}
+			if override != "" {
+				commands = []map[string]any{{"name": override, "description": "other"}}
+			}
+			if len(commands) > 0 {
+				write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+					"sessionUpdate": "available_commands_update", "availableCommands": commands}})})
+			}
 		case "session/prompt":
 			if path := os.Getenv("LEGOS_FAKE_PROMPT_LOG"); path != "" {
 				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
