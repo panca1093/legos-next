@@ -145,7 +145,7 @@ func (d *Server) agentCommand(chatID string, agent object, text string) (string,
 		}
 		return strings.Join(skills, ", "), nil, nil
 	case "/memory":
-		return "memory arrives with row 8", nil, nil
+		return d.agentMemoryList(agentID), nil, nil
 	case "/engine":
 		current := stringValue(agent["engine_id"])
 		if len(fields) == 1 {

@@ -110,7 +110,8 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		return fail(err)
 	}
 	skills, _ := parseList(agent["skills"])
-	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, sources, nil)
+	notes := d.retrieveNotes(stringValue(g["space_id"]), agentID, stringValue(issue["title"])+"\n"+stringValue(issue["brief"]))
+	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, notes, sources, nil)
 	prompt += "\nIssue: " + stringValue(issue["title"]) + "\n" + stringValue(issue["brief"]) + "\n\nDone when:\n"
 	for _, c := range checks {
 		prompt += fmt.Sprintf("- %v: %s\n", c["kind"], encode(c["spec"]))

@@ -88,6 +88,12 @@ func runScripted() {
 			}
 			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture"})})
 		case "session/prompt":
+			if path := os.Getenv("LEGOS_FAKE_PROMPT_LOG"); path != "" {
+				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(f, "%s\n", msg.Params)
+					f.Close()
+				}
+			}
 			if prompts == 0 {
 				var p struct{ Prompt []struct{ Text string } }
 				_ = json.Unmarshal(msg.Params, &p)

@@ -68,12 +68,15 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}()
 	skills, _ := parseList(agent["skills"])
 	prompt := chat.Latest(history)
+	notes := d.retrieveNotes(stringValue(session["space_id"]), agentID, prompt)
 	if !reused {
 		sources, err := d.db.List("sources", stringValue(session["space_id"]))
 		if err != nil {
 			return err
 		}
-		prompt = chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, sources, history)
+		prompt = chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, notes, sources, history)
+	} else {
+		prompt = chat.Memory(notes) + prompt
 	}
 
 	reply := newMessage(id, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
