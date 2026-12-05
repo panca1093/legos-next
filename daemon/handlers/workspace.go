@@ -141,6 +141,12 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 			if err != nil || root != real {
 				return bad("source must be the root of a Git checkout")
 			}
+			if base == "HEAD" {
+				base, err = git.Run(r.Context(), real, "symbolic-ref", "--quiet", "--short", "HEAD")
+				if err != nil {
+					return bad("Check out a local branch before adding this repository")
+				}
+			}
 			if _, err := git.Run(r.Context(), real, "rev-parse", "--verify", "refs/heads/"+base+"^{commit}"); err != nil {
 				return bad("base_branch must be a local branch")
 			}

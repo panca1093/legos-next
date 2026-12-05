@@ -20,3 +20,7 @@ Chat with a team of agents you shape. Each agent has a role, skills and memory, 
 **Stack:** Go + [Laravel Go](https://github.com/laravel/go) daemon · SQLite (WAL) + sqlite-vec · ACP v1 over stdio · factory MCP server · Kotlin Multiplatform + Compose Multiplatform.
 
 **Implementation:** [Repository layout](docs/04-skeleton.md#1-repository-layout) · [M1 headless daemon](daemon/README.md) · [M0 evidence](spikes/README.md).
+
+### Run the macOS client
+
+Start the daemon with `go run . serve` from `daemon`. From `client`, run `gradle run` with JDK 25 or newer and Gradle 9.3. Enter the one-time code printed by the daemon to pair the app. Run `gradle packageUberJarForCurrentOS` to build a runnable JAR in `client/build/compose/jars`.

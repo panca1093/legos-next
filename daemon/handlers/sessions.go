@@ -136,7 +136,7 @@ func (d *Server) messages(w http.ResponseWriter, r *http.Request, _ string) erro
 	if limit < 1 || limit > 200 {
 		return bad("limit must be between 1 and 200")
 	}
-	items, err := d.messageHistory(id, after, limit, false)
+	items, err := d.messageHistory(id, after, limit, r.URL.Query().Get("latest") == "true")
 	if err != nil {
 		return err
 	}

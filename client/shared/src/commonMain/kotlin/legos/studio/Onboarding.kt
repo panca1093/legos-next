@@ -1,0 +1,255 @@
+package legos.studio
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+@Composable
+internal fun CenterCard(content: @Composable ColumnScope.() -> Unit) {
+    val c = StudioTheme.current
+    Box(Modifier.fillMaxSize().background(c.canvas).padding(16.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .background(c.surface, studioFrame).border(1.dp, c.line, studioFrame).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+internal fun PairScreen(
+    transport: DaemonTransport, platform: String, dark: Boolean, toggleTheme: () -> Unit, onPaired: (NodeConnection) -> Unit,
+) {
+    val c = StudioTheme.current
+    var address by remember { mutableStateOf("http://127.0.0.1:7420") }
+    var code by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    CenterCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            StudioLabel("Legos", 23, bold = true, modifier = Modifier.weight(1f))
+            IconButton(if (dark) Glyph.Sun else Glyph.Moon, "Switch theme", action = toggleTheme)
+        }
+        StudioLabel("Pair with your daemon", 17, bold = true)
+        StudioLabel("Enter the daemon address and the one-time code printed by factory serve.", color = c.muted)
+        Input(address, "Daemon address", { address = it }, editable = !pending)
+        Input(code, "Pairing code", { code = it }, editable = !pending)
+        if (problem.isNotBlank()) StudioLabel(problem, color = c.warn)
+        Action(if (pending) "Pairing…" else "Pair device", !pending && code.isNotBlank() && address.isNotBlank(), filled = true) {
+            pending = true
+            problem = ""
+            scope.launch {
+                try {
+                    val host = address.trim().trimEnd('/')
+                    val result = transport.request(host, "", "/pair", fields("code" to code.trim(),
+                        "device_name" to if (platform == "android") "Legos for Android" else "Legos Desktop", "platform" to platform), "")
+                    val token = result.value.text("token")
+                    check(token.isNotBlank()) { "The daemon did not return a device token" }
+                    onPaired(NodeConnection(host, token))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    problem = failure.message ?: "Pairing failed"
+                } finally {
+                    pending = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FirstWorkspace(state: StudioState) {
+    val c = StudioTheme.current
+    val existing = remember { state.agents.firstOrNull { it.flag("can_lead") } }
+    var step by remember { mutableIntStateOf(if (state.spaces.isEmpty()) 1 else if (existing != null) 3 else 2) }
+    var space by remember { mutableStateOf(state.spaces.firstOrNull()?.id().orEmpty()) }
+    var spaceName by remember { mutableStateOf("") }
+    var repoPath by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(existing?.text("name").orEmpty()) }
+    var agent by remember { mutableStateOf(existing) }
+    val available = state.engines.filter { it.flag("installed") }
+    var engine by remember { mutableStateOf(existing?.text("engine_id") ?: available.firstOrNull()?.id().orEmpty()) }
+    CenterCard {
+        StudioLabel("Legos", 23, bold = true)
+        when (step) {
+            1 -> {
+                StudioLabel("Create your first space", 17, bold = true)
+                StudioLabel("Add a repository path or start with a research space.", color = c.muted)
+                Input(spaceName, "Space name", { spaceName = it }, editable = space.isEmpty() && !state.busy)
+                Input(repoPath, "Repository path (optional)", { repoPath = it }, editable = !state.busy)
+                Action("Continue", spaceName.isNotBlank() && !state.busy, filled = true) {
+                    state.action {
+                        if (space.isEmpty()) space = state.createSpace(spaceName.trim()).id()
+                        if (repoPath.isNotBlank()) state.attach(space, repoPath.trim())
+                        step = 2
+                    }
+                }
+            }
+            2 -> {
+                StudioLabel("Name your first agent", 17, bold = true)
+                StudioLabel("Your lead agent can propose goals and coordinate work in this space.", color = c.muted)
+                Input(name, "Agent name", { name = it }, editable = !state.busy)
+                Action("Choose engine", name.isNotBlank() && !state.busy, filled = true) { step = 3 }
+            }
+            else -> {
+                StudioLabel("Test the engine", 17, bold = true)
+                StudioLabel("Legos checks the engine before opening your first conversation.", color = c.muted)
+                state.engines.forEach { candidate ->
+                    Action(candidate.text("name") + if (candidate.flag("installed")) "" else " · not installed",
+                        candidate.flag("installed") && agent == null && !state.busy, filled = candidate.id() == engine) {
+                        engine = candidate.id()
+                    }
+                }
+                if (available.isEmpty()) StudioLabel("Install a supported engine on the daemon, then refresh this list.", color = c.warn)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (agent == null) Action("Back", !state.busy) { step = 2 }
+                    Action("Refresh engines", !state.busy) {
+                        state.action {
+                            state.load()
+                            if (engine.isEmpty()) engine = state.engines.firstOrNull { it.flag("installed") }?.id().orEmpty()
+                        }
+                    }
+                    Action(if (state.busy) "Testing…" else "Test & open chat", engine.isNotEmpty() && !state.busy, filled = true) {
+                        state.action {
+                            val first = agent ?: state.addFirstAgent(name.trim(), engine).also { agent = it }
+                            state.api.post("/engines/$engine/test", fields("agent_id" to first.id(), "space_id" to space))
+                            state.selectSpace(space)
+                            state.open(first.agentTab())
+                            state.load()
+                        }
+                    }
+                }
+            }
+        }
+        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
+    }
+}
+
+@Composable
+private fun StudioModal(title: String, onClose: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    val c = StudioTheme.current
+    Dialog(onDismissRequest = onClose) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 580.dp).verticalScroll(rememberScrollState())
+            .background(c.surface, studioFrame).border(1.dp, c.line, studioFrame).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                StudioLabel(title, 17, bold = true, modifier = Modifier.weight(1f))
+                IconButton(Glyph.Close, "Close", action = onClose)
+            }
+            body()
+        }
+    }
+}
+
+@Composable
+internal fun NewSessionDialog(state: StudioState, onClose: () -> Unit, openTab: (StudioTab) -> Unit) {
+    val c = StudioTheme.current
+    var title by remember { mutableStateOf("") }
+    var source by remember(state.selectedSpace) { mutableStateOf("") }
+    val space = state.selectedSpace
+    val tree = state.trees[space]
+    var lead by remember(space) { mutableStateOf("") }
+    val leads = state.agents.filter { agent ->
+        val spaces = agent.list("space_ids")
+        agent.flag("can_lead") && (spaces.isEmpty() || JsonPrimitive(space) in spaces)
+    }
+    LaunchedEffect(leads) { if (lead.isEmpty()) lead = leads.firstOrNull()?.id().orEmpty() }
+    StudioModal("New session", onClose) {
+        StudioLabel("Space", 12, c.muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            state.spaces.forEach { item ->
+                Action(item.text("name"), filled = item.id() == space) { state.selectSpace(item.id()) }
+            }
+        }
+        StudioLabel("Repository", 12, c.muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Action("No worktree", filled = source.isBlank()) { source = "" }
+            tree?.sources.orEmpty().filter { it.text("kind") == "repo" }.forEach {
+                Action(it.text("name"), filled = source == it.id()) { source = it.id() }
+            }
+        }
+        StudioLabel("Lead agent", 12, c.muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            leads.forEach { agent -> Action(agent.text("name"), filled = lead == agent.id()) { lead = agent.id() } }
+        }
+        if (leads.isEmpty()) StudioLabel("This space has no available lead agent.", 12, c.warn)
+        Input(title, "Session title (optional)", { title = it })
+        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
+        Action("Start session", lead.isNotEmpty() && space.isNotEmpty() && !state.busy, filled = true) {
+            state.action { openTab(state.newSession(space, source, lead, title.trim())) }
+        }
+    }
+}
+
+@Composable
+internal fun AddSpaceDialog(state: StudioState, onClose: () -> Unit) {
+    val c = StudioTheme.current
+    var name by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf("") }
+    var created by remember { mutableStateOf("") }
+    StudioModal("Add space", onClose) {
+        Input(name, "Space name", { name = it }, editable = created.isEmpty() && !state.busy)
+        Input(path, "Repository path (optional)", { path = it }, editable = !state.busy)
+        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
+        Action("Add space", name.isNotBlank() && !state.busy, filled = true) {
+            state.action {
+                if (created.isEmpty()) created = state.createSpace(name.trim()).id()
+                if (path.isNotBlank()) state.attach(created, path.trim())
+                state.load()
+                state.selectSpace(created)
+                onClose()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SearchDialog(state: StudioState, onClose: () -> Unit, openTab: (StudioTab) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    StudioModal("Find a conversation", onClose) {
+        Input(query, "Session or agent", { query = it })
+        val matches = (state.agents.map { it.agentTab() } + state.trees.values.flatMap { tree -> tree.sessions.map { it.sessionTab() } })
+            .filter { it.title.contains(query.trim(), ignoreCase = true) }
+        matches.forEach { tab -> TreeItem(if (tab.kind == TabKind.Agent) Glyph.Agent else Glyph.Chat, tab.title) { openTab(tab) } }
+        if (matches.isEmpty()) StudioLabel("No matching conversations.", color = StudioTheme.current.muted)
+    }
+}
+
+@Composable
+internal fun HandoffDialog(state: StudioState, onClose: () -> Unit, select: (StudioTab) -> Unit) {
+    val c = StudioTheme.current
+    var sessions by remember { mutableStateOf<List<JsonObject>?>(null) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        try {
+            sessions = state.spaces.flatMap { state.api.items("/spaces/${it.id()}/sessions") }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "Unable to find session chats"
+        }
+    }
+    StudioModal("Propose into a session", onClose) {
+        StudioLabel("Choose where the goal proposal should appear.", 12, c.muted)
+        sessions.orEmpty().forEach { session ->
+            val space = state.spaces.find { it.id() == session.text("space_id") }
+            TreeItem(Glyph.Chat, session.text("title"), space?.text("name").orEmpty()) { select(session.sessionTab()) }
+        }
+        when {
+            error.isNotEmpty() -> StudioLabel(error, color = c.warn)
+            sessions == null -> StudioLabel("Loading session chats…", color = c.muted)
+            sessions.orEmpty().isEmpty() -> StudioLabel("Create a session chat first.", color = c.muted)
+        }
+    }
+}

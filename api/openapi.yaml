@@ -508,7 +508,7 @@ paths:
       parameters: [{name: path, in: query, schema: {type: string, default: ""}}]
       responses:
         "200":
-          description: One directory level
+          description: One directory level of tracked and unignored worktree paths
           content:
             application/json:
               schema:
@@ -532,7 +532,7 @@ paths:
       parameters: [{name: path, in: query, required: true, schema: {type: string}}]
       responses:
         "200":
-          description: Content (max 1 MiB) with git gutter ranges
+          description: UTF-8 text content (max 1 MiB) with optional git gutter ranges
           content:
             application/json:
               schema:
@@ -555,7 +555,7 @@ paths:
       operationId: getDiff
       responses:
         "200":
-          description: Unified diff vs base
+          description: Unified diff of tracked worktree changes from base (max 1 MiB)
           content:
             application/json:
               schema:
@@ -615,7 +615,7 @@ paths:
     get:
       tags: [sessions]
       operationId: listMessages
-      parameters: [{name: after_seq, in: query, schema: {type: integer}}, {$ref: "#/components/parameters/Limit"}]
+      parameters: [{name: after_seq, in: query, schema: {type: integer}}, {name: latest, in: query, schema: {type: boolean, default: false}}, {$ref: "#/components/parameters/Limit"}]
       responses:
         "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}, next_cursor: {type: [string, "null"]}}}}}}
     post:

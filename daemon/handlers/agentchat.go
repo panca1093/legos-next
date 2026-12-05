@@ -120,7 +120,7 @@ func (d *Server) agentChatMessages(w http.ResponseWriter, r *http.Request, _ str
 	if limit < 1 || limit > 200 {
 		return bad("limit must be between 1 and 200")
 	}
-	items, err := d.chatHistory(stringValue(ch["id"]), after, limit, false)
+	items, err := d.chatHistory(stringValue(ch["id"]), after, limit, r.URL.Query().Get("latest") == "true")
 	if err != nil {
 		return err
 	}
