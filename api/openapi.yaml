@@ -954,6 +954,12 @@ components:
                 read_only_mode: {type: boolean, description: "Can host read-only sessions and review issues"}
                 load_session: {type: boolean}
 
+    Budget:
+      type: object
+      description: "Daily caps summed over the node's local day (midnight in the daemon's timezone). Unset or 0 = no cap. Reaching a cap refuses new issue turns: the issue goes blocked ('daily token budget reached for the space'), one `budget` card per scope and day. Raise or clear the cap, or wait for the next day, then POST /issues/{id}/retry. Engines that report no cost count tokens only."
+      properties:
+        daily_tokens: {type: integer, minimum: 0, maximum: 1000000000000}
+        daily_cost: {type: number, minimum: 0, maximum: 1000000}
     Access: {type: string, enum: [edits, commands, none], description: "Ask me before edits / commands / nothing"}
     AgentInput:
       type: object
@@ -969,6 +975,7 @@ components:
         can_lead: {type: boolean, default: false}
         space_ids: {type: array, items: {type: string}}
         color: {type: string, examples: ["#0fa3a8"]}
+        budget: {oneOf: [{$ref: "#/components/schemas/Budget"}, {type: "null"}], description: "null clears"}
     Agent:
       allOf:
         - {$ref: "#/components/schemas/AgentInput"}
@@ -987,6 +994,7 @@ components:
         name: {type: string}
         icon: {type: string}
         agent_ids: {type: array, items: {type: string}}
+        budget: {oneOf: [{$ref: "#/components/schemas/Budget"}, {type: "null"}], description: "null clears"}
     Space:
       allOf:
         - {$ref: "#/components/schemas/SpaceInput"}
@@ -1085,7 +1093,7 @@ components:
         status: {type: string, enum: [pending, in_progress, completed, failed]}
         extra: {type: string, examples: ["+22"]}
         output: {type: string}
-        card: {type: string, enum: [goal_proposal, permission, review, goal_met, cost, agent_form, question, sources]}
+        card: {type: string, enum: [goal_proposal, permission, review, goal_met, cost, agent_form, question, sources, budget]}
         ref: {type: string}
     Message:
       type: object

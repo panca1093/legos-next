@@ -44,7 +44,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 ### 2.3 Agents
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids) |
+| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, budget) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
 | GET | `/agents/{agent_id}/chat/messages` | History, oldest first: `?after_seq` (default 0), `?limit` (1–200, default 50) → `{items, next_cursor: null}` |
@@ -71,7 +71,7 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 ### 2.4 Spaces, sources, worktrees, files
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/spaces` | List with tree summary / create |
+| GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget) |
 | GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive |
 | GET | `/spaces/{space_id}/tree` | Sidebar tree: sources → worktrees → sessions, with badges |
 | GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`) |

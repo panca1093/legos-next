@@ -141,7 +141,7 @@ For external writes, the approved goal or a later explicit approval must cover t
 | Rule | Decision |
 |---|---|
 | Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread. |
-| Admission | Refuse a turn when the goal is over its minutes or tokens limit, the agent is paused, or the engine failed its last test; the issue goes `blocked` with the reason |
+| Admission | Refuse a turn when the goal is over its minutes or tokens limit, the agent is paused, or the engine failed its last test, or the space or agent `budget` (`daily_tokens`, `daily_cost`, summed from that local day's `runs` and `turn_runs`; the day starts at midnight in the node's timezone) is reached; the issue goes `blocked` with the reason. A budget refusal posts one `budget` card per scope and day; retry works once the cap is raised or the day rolls over. Free-form session and agent-chat turns do not pass this gate |
 | Concurrency | One executing issue per agent in P0. The node admits up to eight provider processes and can evict idle sessions to make room. |
 | Session | One ACP session per (agent, issue), reused across wakes of that issue; closed when the issue ends |
 | Prompt | Composer (architecture §5.2) adds a **wake block**: reason, issue, new comments since the agent's last turn, unblocked dependencies |

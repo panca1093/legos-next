@@ -705,6 +705,12 @@ func (x *executor) schedule(g object, issues []object) bool {
 				if _, moveErr := d.moveIssue(stringValue(j["id"]), goal.IssueQueued, goal.IssueBlocked, func(v object) { v["reason"] = refused.Error() }); moveErr == nil {
 					x.d.closeIssueEngine(j)
 					changed = true
+					var budget budgetRefused
+					if errors.As(err, &budget) {
+						if _, seen := d.budgetCards.LoadOrStore(budget.key, true); !seen {
+							d.postCard(stringValue(g["id"]), "budget", budget.scopeID)
+						}
+					}
 				}
 			}
 			continue

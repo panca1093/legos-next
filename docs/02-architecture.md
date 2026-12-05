@@ -411,10 +411,10 @@ erDiagram
 
 | Table | Key columns |
 |---|---|
-| `spaces` | `name`, `icon`, `archived_at` |
+| `spaces` | `name`, `icon`, `archived_at`, `budget` |
 | `sources` | `space_id`, `kind` (repo/folder/doc/link), `name`, `path_or_url`, `base_branch` |
 | `worktrees` | `source_id`, `goal_id?`, `session_id?`, `kind` (candidate/session/check/review), `branch`, `path`, `state` (active/merged/cancelled/removed), `base_sha`, `candidate_sha?`, `lease_issue_id?` |
-| `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color` |
+| `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color`, `budget` |
 | `agent_spaces` | which agents may work in which space |
 | `engines` | `key`, `driver`, `command`, `args`, `env` (secret refs), `max_processes` |
 | `sessions` | `kind` (space/agent), `space_id?`, `agent_id?` (agent chats), `title`, `worktree_id?`, `lead_agent_id`, `mode` (branch/read_only/none) |
