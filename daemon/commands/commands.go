@@ -14,7 +14,7 @@ import (
 
 func Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: factory migrate | serve | engine:test <claude|codex|antigravity>")
+		return errors.New("usage: factory migrate | serve | pair | engine:test <claude|codex|antigravity>")
 	}
 	if args[0] == "engine:test" {
 		if len(args) < 2 {
@@ -44,7 +44,7 @@ func Run(ctx context.Context, args []string) error {
 		}
 		return errors.New("unknown engine")
 	}
-	if args[0] != "migrate" && args[0] != "serve" {
+	if args[0] != "migrate" && args[0] != "serve" && args[0] != "pair" {
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -65,6 +65,14 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
+	if args[0] == "pair" {
+		code, _, err := db.NewPairingCode("cli")
+		if err != nil {
+			return err
+		}
+		fmt.Println("Pairing code (10 minutes):", code)
+		return nil
+	}
 	if args[0] == "migrate" {
 		var vecVersion string
 		if err := db.QueryRow("SELECT vec_version()").Scan(&vecVersion); err != nil {

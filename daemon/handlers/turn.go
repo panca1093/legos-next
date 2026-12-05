@@ -32,8 +32,6 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	if err != nil {
 		return err
 	}
-	skills, _ := parseList(agent["skills"])
-	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, history)
 	start := time.Now()
 	defer d.span(id, agentID, "turn", start)
 	notifyTyping := func(active bool) error {
@@ -49,34 +47,27 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			d.log.Error("record turn status", "error", err)
 		}
 	}()
-	p, err := acp.Spawn(ctx, e, cwd, func(direction string, msg acp.Message, size int) { d.frame(id, direction, msg, size) })
-	if err != nil {
-		return err
+	key := id + "/" + agentID
+	live := d.takeLive(key)
+	reused := live != nil
+	if live == nil {
+		if live, reused, err = d.startEngine(ctx, e, cwd, id, agentID); err != nil {
+			return err
+		}
 	}
-	defer p.Close()
-	init := time.Now()
-	if _, err := p.Initialize(ctx); err != nil {
-		return err
-	}
-	d.span(id, agentID, "initialize", init)
-	createCtx, cancelCreate := context.WithTimeout(ctx, 25*time.Second)
-	params := object{"cwd": cwd, "mcpServers": []object{}}
-	if e.Key == "claude" {
-		params["_meta"] = object{"claudeCode": object{"options": object{
-			"allowDangerouslySkipPermissions": false,
-			"settings":                        object{"permissions": object{"ask": []string{"Bash", "PowerShell"}}},
-		}}}
-	}
-	result, err := p.Call(createCtx, "session/new", params, p.Reject)
-	cancelCreate()
-	if err != nil {
-		return err
-	}
-	var native struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(result, &native); err != nil || native.SessionID == "" {
-		return errors.New("engine did not return a session ID")
+	p, native := live.peer, live.native
+	keep := false
+	defer func() {
+		if keep {
+			d.keepLive(key, live)
+		} else {
+			p.Close()
+		}
+	}()
+	skills, _ := parseList(agent["skills"])
+	prompt := chat.Latest(history)
+	if !reused {
+		prompt = chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, history)
 	}
 
 	reply := newMessage(id, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
@@ -96,7 +87,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			if err := json.Unmarshal(msg.Params, &update); err != nil {
 				return err
 			}
-			if update.SessionID != native.SessionID {
+			if update.SessionID != native {
 				return nil
 			}
 			switch update.Update["sessionUpdate"] {
@@ -151,7 +142,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := d.requestPermission(permissionCtx, id, agentID, native.SessionID, msg.Params)
+				result := d.requestPermission(permissionCtx, id, agentID, native, msg.Params)
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -161,7 +152,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 		return nil
 	}
-	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native.SessionID, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
 	if err == nil {
 		var outcome struct {
 			Reason string `json:"stopReason"`
@@ -177,11 +168,12 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 	}
 	cancelPermissions()
+	keep = err == nil && ctx.Err() == nil
 	if ctx.Err() != nil {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_ = p.Write(acp.Message{Method: "session/cancel", Params: acp.Raw(object{"sessionId": native.SessionID})})
+			_ = p.Write(acp.Message{Method: "session/cancel", Params: acp.Raw(object{"sessionId": native})})
 		}()
 		select {
 		case <-done:
@@ -199,4 +191,107 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 	}
 	return err
+}
+
+type liveEngine struct {
+	peer   *acp.Peer
+	native string
+	idle   *time.Timer
+}
+
+const engineIdle = 10 * time.Minute
+
+func (d *Server) takeLive(key string) *liveEngine {
+	d.mu.Lock()
+	l := d.live[key]
+	delete(d.live, key)
+	d.mu.Unlock()
+	if l == nil {
+		return nil
+	}
+	l.idle.Stop()
+	if !l.peer.Alive() {
+		l.peer.Close()
+		return nil
+	}
+	return l
+}
+
+func (d *Server) keepLive(key string, l *liveEngine) {
+	d.mu.Lock()
+	keep := d.ctx.Err() == nil
+	if keep {
+		l.idle = time.AfterFunc(engineIdle, func() {
+			d.mu.Lock()
+			current := d.live[key] == l
+			if current {
+				delete(d.live, key)
+			}
+			d.mu.Unlock()
+			if current {
+				l.peer.Close()
+			}
+		})
+		d.live[key] = l
+	}
+	d.mu.Unlock()
+	if !keep {
+		l.peer.Close()
+	}
+}
+
+func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string) (live *liveEngine, resumed bool, err error) {
+	spawn := time.Now()
+	p, err := acp.Spawn(ctx, e, cwd, func(direction string, msg acp.Message, size int) { d.frame(id, direction, msg, size) })
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() {
+		if err != nil {
+			p.Close()
+		}
+	}()
+	d.span(id, agentID, "spawn", spawn)
+	init := time.Now()
+	caps, err := p.Initialize(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	d.span(id, agentID, "initialize", init)
+	params := object{"cwd": cwd, "mcpServers": []object{}}
+	if e.Key == "claude" {
+		params["_meta"] = object{"claudeCode": object{"options": object{
+			"allowDangerouslySkipPermissions": false,
+			"settings":                        object{"permissions": object{"ask": []string{"Bash", "PowerShell"}}},
+		}}}
+	}
+	createCtx, cancelCreate := context.WithTimeout(ctx, 25*time.Second)
+	defer cancelCreate()
+	var stored string
+	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
+	if agentCaps["loadSession"] == true {
+		_ = d.db.QueryRow("SELECT native_id FROM engine_sessions WHERE session_id=? AND agent_id=?", id, agentID).Scan(&stored)
+	}
+	if stored != "" {
+		params["sessionId"] = stored
+		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
+			return &liveEngine{peer: p, native: stored}, true, nil
+		}
+		delete(params, "sessionId")
+	}
+	result, err := p.Call(createCtx, "session/new", params, p.Reject)
+	if err != nil {
+		return nil, false, err
+	}
+	var created struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(result, &created); err != nil || created.SessionID == "" {
+		return nil, false, errors.New("engine did not return a session ID")
+	}
+	if _, err := d.db.Exec("INSERT INTO engine_sessions(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
+		id, agentID, created.SessionID); err != nil {
+		return nil, false, err
+	}
+	return &liveEngine{peer: p, native: created.SessionID}, false, nil
 }

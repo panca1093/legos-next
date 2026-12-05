@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 
 	"factory/internal/acp"
@@ -54,5 +55,14 @@ func Run() {
 	}
 	update("Approved.")
 	write(acp.Message{ID: prompt.ID, Result: acp.Raw(map[string]any{"stopReason": "end_turn"})})
+	for turn := 2; scan.Scan(); turn++ {
+		var next acp.Message
+		if json.Unmarshal(scan.Bytes(), &next) != nil || next.Method != "session/prompt" {
+			turn--
+			continue
+		}
+		update(fmt.Sprintf("Turn %d.", turn))
+		write(acp.Message{ID: next.ID, Result: acp.Raw(map[string]any{"stopReason": "end_turn"})})
+	}
 	os.Exit(0)
 }

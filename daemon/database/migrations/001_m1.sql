@@ -10,3 +10,6 @@ CREATE TABLE IF NOT EXISTS permissions(id TEXT PRIMARY KEY, session_id TEXT NOT 
 CREATE TABLE IF NOT EXISTS idempotency(session_id TEXT NOT NULL REFERENCES sessions(id), device_id TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, response TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(session_id,device_id,key));
 CREATE TABLE IF NOT EXISTS frames(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, dir TEXT NOT NULL, method TEXT, bytes INTEGER NOT NULL, elapsed_ns INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS spans(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, agent_id TEXT NOT NULL, name TEXT NOT NULL, duration_ms INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS pairing_codes(digest BLOB PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER, created_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS engine_sessions(session_id TEXT NOT NULL REFERENCES sessions(id), agent_id TEXT NOT NULL, native_id TEXT NOT NULL, PRIMARY KEY(session_id,agent_id));

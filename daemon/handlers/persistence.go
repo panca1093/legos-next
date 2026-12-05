@@ -59,15 +59,17 @@ func (d *Server) frame(session, direction string, frame acp.Message, size int) {
 	if session == "" {
 		return
 	}
-	if _, err := d.db.Exec("INSERT INTO frames(session_id,dir,method,bytes,elapsed_ns) VALUES(?,?,?,?,?)",
-		session, direction, frame.Method, size, time.Since(d.started).Nanoseconds()); err != nil {
-		d.log.Error("record frame", "error", err)
-	}
+	elapsed, method := time.Since(d.started).Nanoseconds(), frame.Method
+	d.writer.Try(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO frames(session_id,dir,method,bytes,elapsed_ns) VALUES(?,?,?,?,?)", session, direction, method, size, elapsed)
+		return err
+	})
 }
 
 func (d *Server) span(session, agent, name string, start time.Time) {
-	if _, err := d.db.Exec("INSERT INTO spans(id,session_id,agent_id,name,duration_ms) VALUES(?,?,?,?,?)",
-		newID("spn"), session, agent, name, time.Since(start).Milliseconds()); err != nil {
-		d.log.Error("record span", "error", err)
-	}
+	id, ms := newID("spn"), time.Since(start).Milliseconds()
+	d.writer.Try(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO spans(id,session_id,agent_id,name,duration_ms) VALUES(?,?,?,?,?)", id, session, agent, name, ms)
+		return err
+	})
 }

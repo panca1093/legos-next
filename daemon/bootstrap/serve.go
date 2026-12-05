@@ -30,7 +30,11 @@ func Serve(ctx context.Context, db *store.Store, root string, port int) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Legos listening at http://%s\nPairing code (10 minutes): %s\n", listener.Addr(), d.PairingCode())
+	code, _, err := d.NewPairingCode("daemon")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Legos listening at http://%s\nPairing code (10 minutes): %s\n", listener.Addr(), code)
 	exited := make(chan error, 1)
 	go func() { exited <- server.Serve(listener) }()
 	select {

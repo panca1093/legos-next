@@ -18,6 +18,20 @@ func Mention(text string) string {
 	return ""
 }
 
+func Latest(history []store.Object) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		if author, _ := history[i]["author"].(map[string]any); author["kind"] == "user" {
+			for _, part := range history[i]["parts"].([]any) {
+				if item, _ := part.(map[string]any); item["type"] == "text" {
+					text, _ := item["text"].(string)
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func Compose(agentID, name, role, soul string, skills []string, history []store.Object) string {
 	var prompt strings.Builder
 	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")

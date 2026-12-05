@@ -81,8 +81,6 @@ func (d *Server) createAgent(w http.ResponseWriter, r *http.Request, _ string) e
 }
 
 func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	space := r.PathValue("space_id")
 	spaceRecord, err := d.db.Get("spaces", space)
 	if err != nil {

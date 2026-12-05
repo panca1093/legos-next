@@ -40,7 +40,7 @@ func (d *Server) failure(w http.ResponseWriter, err error) {
 		p = problem{404, "not_found", "Resource not found"}
 	default:
 		d.log.Error("API request failed", "error", err)
-		p = problem{500, "engine_error", "Internal daemon error"}
+		p = problem{500, "internal_error", "Internal daemon error"}
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.status)
@@ -84,6 +84,7 @@ func (d *Server) Register(router *routing.Router) {
 		return nil
 	})
 	handle("POST /pair", false, d.pair)
+	handle("POST /pairing-codes", true, d.pairingCode)
 	handle("GET /devices", true, d.devices)
 	handle("DELETE /devices/{device_id}", true, d.revoke)
 	handle("GET /node", true, d.node)

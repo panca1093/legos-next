@@ -31,8 +31,6 @@ func agentAllowed(space, agent object) bool {
 }
 
 func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	spaceID := r.PathValue("space_id")
 	space, err := d.db.Get("spaces", spaceID)
 	if err != nil {

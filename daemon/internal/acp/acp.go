@@ -155,6 +155,15 @@ func (p *Peer) Reject(msg Message) error {
 	return p.Write(Message{ID: msg.ID, Error: &RPCError{-32601, "Request unsupported by this client"}})
 }
 
+func (p *Peer) Alive() bool {
+	select {
+	case <-p.readDone:
+		return false
+	default:
+		return true
+	}
+}
+
 func (p *Peer) Stop() { p.stop() }
 
 func (p *Peer) Close() {

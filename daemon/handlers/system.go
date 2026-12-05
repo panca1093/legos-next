@@ -2,10 +2,10 @@ package handlers
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
@@ -39,18 +39,39 @@ func (d *Server) pair(w http.ResponseWriter, r *http.Request, _ string) error {
 	if strings.TrimSpace(name) == "" || len(name) > 64 || !slices.Contains([]string{"cli", "macos", "windows", "android", "ios"}, platform) {
 		return bad("device_name and platform are required")
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.code == "" || time.Now().After(d.expires) || subtle.ConstantTimeCompare([]byte(code), []byte(d.code)) != 1 {
-		return bad("Invalid or expired pairing code")
-	}
 	id, token := newID("dev"), secret(32)
-	digest := sha256.Sum256([]byte(token))
-	if _, err := d.db.Exec("INSERT INTO devices(id,digest,name,platform) VALUES(?,?,?,?)", id, digest[:], name, platform); err != nil {
+	digest, codeDigest := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(code))
+	if err := d.transaction(func(tx *sql.Tx) error {
+		used, err := tx.Exec("UPDATE pairing_codes SET used_at=? WHERE digest=? AND used_at IS NULL AND expires_at>?",
+			time.Now().Unix(), codeDigest[:], time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, err := used.RowsAffected(); err != nil || n != 1 {
+			if err != nil {
+				return err
+			}
+			return bad("Invalid or expired pairing code")
+		}
+		_, err = tx.Exec("INSERT INTO devices(id,digest,name,platform) VALUES(?,?,?,?)", id, digest[:], name, platform)
+		return err
+	}); err != nil {
 		return err
 	}
-	d.code = ""
 	reply(w, 201, object{"device": object{"id": id, "name": name, "platform": platform}, "token": token})
+	return nil
+}
+
+func (d *Server) NewPairingCode(createdBy string) (string, time.Time, error) {
+	return d.db.NewPairingCode(createdBy)
+}
+
+func (d *Server) pairingCode(w http.ResponseWriter, r *http.Request, device string) error {
+	code, expires, err := d.NewPairingCode(device)
+	if err != nil {
+		return err
+	}
+	reply(w, 201, object{"code": code, "expires_at": expires.UTC().Format(time.RFC3339), "qr_payload": "legos://pair?node=" + url.QueryEscape(r.Host) + "&code=" + code})
 	return nil
 }
 

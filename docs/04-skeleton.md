@@ -530,7 +530,7 @@ Initial presets are Claude (`claude-agent-acp`), Codex (`codex-acp`) and Antigra
 
 ### M1 follow-ups before M2
 
-Found in the M1 review; each is a gate for starting M2.
+Found in the M1 review; each is a gate for starting M2. All five are implemented and covered by `daemon/handlers` tests (2026-12-05).
 
 | Follow-up | Rule | Done when |
 |---|---|---|

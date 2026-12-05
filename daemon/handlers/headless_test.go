@@ -108,7 +108,11 @@ func TestHeadlessApproval(t *testing.T) {
 	runGit(repo, "commit", "-m", "Fixture")
 
 	request("GET", "/engines", nil, "", 401)
-	paired := request("POST", "/pair", object{"code": d.code, "device_name": "fixture", "platform": "cli"}, "", 201)
+	code, _, err := d.NewPairingCode("daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired := request("POST", "/pair", object{"code": code, "device_name": "fixture", "platform": "cli"}, "", 201)
 	token = stringValue(paired["token"])
 	registered := request("GET", "/engines/eng_fake", nil, "", 200)
 	if registered["id"] != "eng_fake" {
@@ -216,17 +220,35 @@ func TestHeadlessApproval(t *testing.T) {
 		}
 	}
 	replay.CloseNow()
+	eventually(t, func() bool { return request("GET", sessionURL, nil, "", 200)["busy"] == false })
+	request("POST", sessionURL+"/messages", object{"text": "again"}, "turn-2", 202)
+	eventually(t, func() bool {
+		return strings.Contains(encode(request("GET", sessionURL+"/messages", nil, "", 200)), "Turn 2.")
+	})
+	eventually(t, func() bool {
+		var spawns, turns int
+		return db.QueryRow("SELECT count(*) FROM spans WHERE name='spawn'").Scan(&spawns) == nil && spawns == 1 &&
+			db.QueryRow("SELECT count(*) FROM spans WHERE name='turn'").Scan(&turns) == nil && turns == 2
+	})
 	history := request("GET", sessionURL+"/messages", nil, "", 200)
 	if !strings.Contains(encode(history), "Ready. Approved.") {
 		t.Fatal("streamed response was not durable")
 	}
-	var frames, spans int
-	if err := db.QueryRow("SELECT count(*) FROM frames").Scan(&frames); err != nil || frames == 0 {
-		t.Fatalf("missing ACP frame metadata: %d %v", frames, err)
+	eventually(t, func() bool {
+		var frames, spans int
+		return db.QueryRow("SELECT count(*) FROM frames").Scan(&frames) == nil && frames > 0 &&
+			db.QueryRow("SELECT count(*) FROM spans WHERE name='permission_wait'").Scan(&spans) == nil && spans == 1
+	})
+}
+
+func eventually(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
 	}
-	if err := db.QueryRow("SELECT count(*) FROM spans WHERE name='permission_wait'").Scan(&spans); err != nil || spans != 1 {
-		t.Fatalf("expected one approval span: %d %v", spans, err)
-	}
+	t.Fatal("condition not met in time")
 }
 
 func TestFakeACP(t *testing.T) {

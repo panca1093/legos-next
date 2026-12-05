@@ -14,7 +14,7 @@ go run . engine:test antigravity
 go run . serve
 ```
 
-The default data directory is `.factory` and the server binds to `127.0.0.1:7420`. Pass `-data /absolute/path` to `migrate` or `serve` for a different directory. Use one daemon process per data directory. Copy the one-time pairing code from the server terminal within ten minutes.
+The default data directory is `.factory` and the server binds to `127.0.0.1:7420`. Pass `-data /absolute/path` to `migrate` or `serve` for a different directory. Use one daemon process per data directory. Copy the one-time pairing code from the server terminal within ten minutes. Run `go run . pair` against the same data directory (or `POST /pairing-codes` from a paired device) to pair more devices without a restart.
 
 In a second terminal, set `M1_CODE` and `M1_REPO` to the pairing code and absolute path of a disposable Git repository with a `main` branch. This example uses Claude. The engine registry also lists `eng_codex` and `eng_antigravity`.
 

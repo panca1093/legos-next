@@ -54,8 +54,6 @@ func (d *Server) createWorktree(w http.ResponseWriter, r *http.Request, _ string
 	if err != nil {
 		return err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	source, err := d.db.Get("sources", r.PathValue("source_id"))
 	if err != nil {
 		return err
@@ -81,8 +79,6 @@ func (d *Server) createWorktree(w http.ResponseWriter, r *http.Request, _ string
 }
 
 func (d *Server) removeWorktree(w http.ResponseWriter, r *http.Request, _ string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	id := r.PathValue("worktree_id")
 	tree, err := d.db.Get("worktrees", id)
 	if err != nil {

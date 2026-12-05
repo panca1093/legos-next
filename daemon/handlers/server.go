@@ -19,8 +19,6 @@ type Server struct {
 	root    string
 	started time.Time
 	engines map[string]acp.Engine
-	code    string
-	expires time.Time
 
 	mu          sync.Mutex
 	turns       map[string]context.CancelFunc
@@ -28,13 +26,14 @@ type Server struct {
 	permissions map[string]*approval
 	workers     sync.WaitGroup
 	hub         *stream.Hub
+	writer      *store.Writer
+	live        map[string]*liveEngine
 }
 
 func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine) *Server {
 	ctx, cancel := context.WithCancel(ctx)
 	d := &Server{db: db, log: slog.Default(), ctx: ctx, stop: cancel, root: root, started: time.Now(),
-		engines: map[string]acp.Engine{}, code: secret(12), expires: time.Now().Add(10 * time.Minute),
-		turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB)}
+		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{}}
 	for _, preset := range engines {
 		d.engines[preset.ID()] = preset
 	}
@@ -44,6 +43,13 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 func (d *Server) Close() {
 	d.stop()
 	d.workers.Wait()
+	d.mu.Lock()
+	live := d.live
+	d.live = map[string]*liveEngine{}
+	d.mu.Unlock()
+	for _, l := range live {
+		l.idle.Stop()
+		l.peer.Close()
+	}
+	d.writer.Close()
 }
-
-func (d *Server) PairingCode() string { return d.code }
