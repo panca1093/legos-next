@@ -51,6 +51,7 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{},
 		engineSlots: make(chan struct{}, 8), engineIdleNotice: make(chan struct{}, 1)}
 	d.mcp, d.exec, d.reporter, d.checker = mcp.New(), goal.Nop{}, goal.Nop{}, goal.Nop{}
+	go d.hub.Retain(ctx)
 	d.initGoals()
 	d.initIssues()
 	d.initChecks()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"factory/internal/acp"
@@ -73,6 +74,11 @@ func (d *Server) Register(router *routing.Router) {
 					d.failure(w, err)
 					return
 				}
+			}
+			if auth && method == "GET" && path != "/stream" {
+				var seq int64
+				d.db.QueryRow("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0)").Scan(&seq)
+				w.Header().Set("X-Event-Seq", strconv.FormatInt(seq, 10))
 			}
 			if err := next(w, r, device); err != nil {
 				d.failure(w, err)
