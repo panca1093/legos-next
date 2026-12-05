@@ -112,7 +112,7 @@ Engine logos or vendor colors are never used for agents.
   60        264                         flexible                             330   (gaps 12)
 ```
 - **Medium width (< 1280):** the right panel becomes a toggle drawer.
-- **Compact (phones):** one pane; bottom bar Sessions · Needs you · Agents · Metrics; the tree is a drawer.
+- **Compact (phones, P0):** one pane; bottom bar **Sessions · Needs you · Goals · Metrics**; the tree is a drawer. Sessions support reading, replying and inline cards; goals can be started and accepted, but **merge and the Agents page are desktop-only in P0**.
 - **Agents and Metrics** replace the three panes with one full page.
 
 ## 4. Components
@@ -146,8 +146,7 @@ Prefix `Lx`. Every component supports both themes and keyboard focus (`br` 2 px 
 | `LxGoalProposalCard` | `sf` card; "Proposed goal" chip; title; Done-when checklist; Jobs list (agent, title, repo); limits | Start (`act`), Change the plan, or reply "go" |
 | `LxPermissionCard` | `was` ground, `wa` border; "Allow Kai to run a command?"; mono command with `# repo, worktree`; auto-reject countdown chip | Allow once (`act`), Always allow X for agent, Reject (ghost). Resolves to a one-line chip ("Allowed once by you · waited 41 s") |
 | `LxReviewCard` | Verdict chip ("Approve, 1 note"), file:line, note text | Ask Kai to fix it (`act`), Accept as is |
-| `LxGoalMetCard` | "All checks pass" chip, checks with evidence, totals | Merge into base (`act`), See the diff (inline diff). Open a PR is P1. |
-| `LxMergedCard` | `hero` card: "Goal met · merged into main" + memory saved | — |
+| `LxGoalMetCard` | Rendered from the goal's current state. `met`: "All checks pass on `a1b2c3d`" chip, checks with evidence, totals. `done` + `merged`: the `hero` banner "Goal met · merged into main" with the commit and saved memory. `done` + `accepted`: "Accepted" | `met` with a candidate: Merge into base (`act`), See the diff, Ask for more changes. `met` without code: Accept (`act`). Open a PR is P1 |
 | `LxCostCard` | 4 KPI tiles + per-agent first-token bars + one-sentence reading | — |
 | `LxAgentFormCard` | Monogram preview, name, role, engine chips (with status note), skill chips | Create (`act`) |
 | `LxSourcesRow` | Chips per source: kind (accent) + name | — |
@@ -169,9 +168,9 @@ Prefix `Lx`. Every component supports both themes and keyboard focus (`br` 2 px 
 
 - **Ask → goal.** The lead agent answers with `LxGoalProposalCard`. The composer suggestions become "Go" and "Change …". Nothing starts without you.
 - **Permission.** Card in the session, `wa` row in "Needs you", dot on the rail, push on mobile (P2). Typing "yes, run them" answers it when it is the only open card. Never auto-focus Allow.
-- **Review loop.** A review note offers fix/accept; fix creates a job and shows `LxTyping` for the fixer.
-- **Done is verified.** `LxGoalMetCard` lists evidence per check. Merge is the only primary action.
-- **Memory.** Notes saved during a goal show as `new` after merge; deleting asks no confirmation but is undoable for 10 s (toast).
+- **Review loop.** Reviews start only after the command/HTTP checks pass, and show the commit they reviewed. A review note offers fix/accept; fix creates a job in the same worktree and shows `LxTyping` for the fixer; the new commit resets every check (chips go back to pending).
+- **Done is verified.** `LxGoalMetCard` lists evidence per check and the candidate commit. Merge (or Accept for goals without code) is the only primary action. Cards always render from current server state, so every device shows the same result after reload.
+- **Memory.** Notes saved during a goal show as `new` once the goal is done (merged or accepted) and disappear if it is cancelled. Deleting asks no confirmation: the note hides at once and an Undo toast shows for 10 s; the client sends `DELETE` only when the toast expires.
 - **Live state.** Spinners only for work in progress; numbers in tables use tabular figures; streaming text never reflows earlier messages.
 - **Empty states.** Specific and actionable: "No goal yet. Say what you want done; Rhea turns it into a goal with checks you can see here."
 

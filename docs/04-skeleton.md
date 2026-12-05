@@ -49,7 +49,7 @@ See [current spike evidence](../spikes/README.md).
 
 Antigravity via `agy acp` is the Google harness for P0. The earlier Gemini CLI probe remains recorded in the M0 evidence.
 
-**S5 fallback:** if an engine cannot call MCP over HTTP, the agent ends turns with a fenced JSON block (`legos:goal_propose {…}`), which the router parses. Worse, but it keeps the flow.
+**S5 outcome (decided):** no prose fallback. Engines without MCP over HTTP get no factory tools: their agents can chat and run `edit`/`read` jobs (`end_turn` = done) but cannot lead, review or use memory ([03-api-spec.md §5](03-api-spec.md#5-factory-mcp-tools-agent--daemon)).
 
 ## 3. Daemon patterns
 
@@ -159,23 +159,24 @@ acp.NewSession{CWD: wt.Path, MCPServers: []acp.MCPServer{{
 ### 3.3 State machines as tables
 
 ```go
-// internal/goal/state.go
+// internal/goal/state.go — mirrors 02-architecture.md §4.2 exactly
 var goalTransitions = map[GoalState][]GoalState{
-	Proposed: {Active, Declined},
+	Proposed: {Active, Declined, Cancelled},
 	Active:   {Checking, Blocked, Cancelled},
-	Checking: {Active, Met},          // a failed check or a review note sends it back
+	Checking: {Active, Met, Blocked, Cancelled}, // failed check → auto-fix; review note → fix job
 	Blocked:  {Active, Cancelled},
-	Met:      {Merged},
+	Met:      {Done, Active},                    // merge/accept, or you ask for more changes
 }
 
 var jobTransitions = map[JobState][]JobState{
 	Pending:            {Queued, Cancelled},
 	Queued:             {Starting, Cancelled},
-	Starting:           {Running, Failed, Cancelled},
-	Running:            {AwaitingPermission, Done, Failed, Cancelling},
-	AwaitingPermission: {Running, Cancelling},
+	Starting:           {Running, Failed, Cancelling},
+	Running:            {AwaitingPermission, Done, Blocked, Failed, Cancelling},
+	AwaitingPermission: {Running, Cancelling}, // a timeout answers "reject" and returns to Running
 	Cancelling:         {Cancelled},
 	Failed:             {Queued}, // retry
+	Blocked:            {Queued}, // retry with your answer
 }
 
 func (g *Goal) To(next GoalState, at time.Time) (Event, error) {
@@ -260,11 +261,16 @@ func (r *Runner) Run(ctx context.Context, c Check, wt Worktree) Result {
 	case "command":
 		ctx, cancel := context.WithTimeout(ctx, c.Timeout(5*time.Minute))
 		defer cancel()
+		co, err := r.git.DetachedCheckout(ctx, wt.SourceID, c.CandidateSHA) // disposable, never the editing worktree
+		if err != nil {
+			return Result{Err: fmt.Errorf("checkout %s: %w", c.CandidateSHA, err)}
+		}
+		defer r.git.Remove(context.WithoutCancel(ctx), co)
 		cmd := exec.CommandContext(ctx, "sh", "-c", c.Spec.Run)
-		cmd.Dir = wt.Path         // Sets the working directory only
-		cmd.Env = sandboxEnv()    // Separately enforce filesystem and network confinement
+		cmd.Dir = co.Path
+		cmd.Env = scrubbedEnv() // no daemon/engine secrets; P0 does not block network (02-architecture.md §5.4)
 		out, err := cmd.CombinedOutput()
-		return Result{Passed: err == nil, Evidence: tail(out, 4<<10)}
+		return Result{Passed: err == nil, SHA: c.CandidateSHA, Evidence: tail(out, 4<<10)}
 	case "http":
 		return r.httpCheck(ctx, c.Spec) // method, url, expect_status; url must be loopback or allowed
 	case "review":
@@ -279,15 +285,19 @@ func (r *Runner) Run(ctx context.Context, c Check, wt Worktree) Result {
 ```go
 // internal/git/worktree.go
 func (m *Manager) Add(ctx context.Context, src Source, branch string) (Worktree, error) {
-	path := filepath.Join(src.Path, ".factory", "wt", sanitize(branch))
+	path := filepath.Join(m.dataDir, "worktrees", newID("wt")) // never inside the repo
 	if _, err := m.git(ctx, src.Path, "worktree", "add", "-b", branch, path, src.BaseBranch); err != nil {
 		return Worktree{}, fmt.Errorf("worktree add %s: %w", branch, err)
 	}
 	return Worktree{SourceID: src.ID, Branch: branch, Path: path, State: "active"}, nil
 }
 
-func (m *Manager) SquashMerge(ctx context.Context, wt Worktree, msg string) (string, error) {
-	// in the base checkout: git merge --squash <branch> && git commit -m msg; refuse if base is dirty
+// Commit snapshots the candidate before checks; any later edit yields a new sha and resets every check.
+func (m *Manager) Commit(ctx context.Context, wt Worktree, msg string) (sha string, err error)
+
+// SquashMerge merges exactly sha (not the branch tip) after the caller verified every check passed on it.
+func (m *Manager) SquashMerge(ctx context.Context, src Source, sha, msg string) (string, error) {
+	// in the base checkout: refuse if dirty; git merge --squash <sha> && git commit -m msg
 }
 ```
 Every git call is `exec.CommandContext` with explicit args (no shell). Merge refuses a dirty base checkout and never pushes in P0.
@@ -316,19 +326,22 @@ func (s *Server) GoalPropose(ctx context.Context, sess MCPSession, in GoalPlan) 
 ### 3.10 Memory retrieval
 
 ```sql
--- pinned first, then nearest by embedding, within the allowed scopes
-SELECT n.* FROM memory_notes n
- WHERE n.state = 'saved' AND n.pinned = 1
-   AND ((n.scope='space' AND n.scope_id=:space) OR (n.scope='user') OR (n.scope='agent' AND n.scope_id=:agent))
-UNION ALL
-SELECT n.* FROM memory_vec v JOIN memory_notes n ON n.id = v.note_id
- WHERE v.embedding MATCH :query_vec AND k = 16
-   AND n.state = 'saved' AND n.pinned = 0
-   AND ((n.scope='space' AND n.scope_id=:space) OR (n.scope='user') OR (n.scope='agent' AND n.scope_id=:agent))
- ORDER BY v.distance
- LIMIT 8;
+CREATE VIRTUAL TABLE memory_vec USING vec0(
+  note_id   INTEGER PRIMARY KEY,
+  scope_key TEXT,               -- 'space:<id>' | 'user' | 'agent:<id>'; filtered inside the KNN (S6 benchmark)
+  embedding float[384]          -- all-minilm:22m (S6)
+);
+
+-- 1) pinned notes in scope (always included)
+SELECT id FROM memory_notes
+ WHERE state = 'saved' AND pinned = 1 AND scope_key IN (:space_key, 'user', :agent_key);
+
+-- 2) nearest notes, one KNN per scope so the scope filter runs inside the search
+SELECT note_id, distance FROM memory_vec
+ WHERE embedding MATCH :query_vec AND scope_key = :scope_key AND k = 8
+ ORDER BY distance;
 ```
-`memory_save` during a goal stores a **pending** note; `merge` flips it to `saved` and emits `memory.saved` (the "new" badge). Every retrieval increments `uses`.
+In Go: run query 2 for each of the three scope keys, merge by `distance`, drop pinned and non-`saved` notes, keep the best 8 after the pinned ones. Skip retrieval entirely when the agent has memory off. Pending notes (saved during a goal) are visible in that goal's panel but never retrieved; `done` flips them to `saved` and emits `memory.saved` (the "new" badge); `cancelled` deletes them. Every retrieval increments `uses`. Tests: pinned always in, top-k stays in scope, memory off returns nothing, pending never returned.
 
 ### 3.11 Batched writer: the single writer for hot tables
 
@@ -455,12 +468,12 @@ class StreamClient(private val http: HttpClient, private val node: NodeConfig) {
 
     suspend fun run() = backoffForever(min = 500.milliseconds, max = 15.seconds) {
         http.webSocket(node.streamUrl, { bearer(node.token) }) {
-            send(Op.Hello(platform, version, t0 = nowMs()))
-            if (lastSeq > 0) send(Op.Resume(after = lastSeq))
-            send(Op.Subscribe(topics.value))
+            send(Op.Hello(platform, version))
+            send(Op.Subscribe(topics.value))          // 1. topics first (03-api-spec.md §4)
+            send(Op.Resume(after = lastSeq))          // 2. then replay everything after our cursor
             for (frame in incoming) when (val m = decode(frame)) {
                 is ServerOp.Event -> { lastSeq = m.seq; bus.emit(StreamEvent.Event(m)) }
-                is ServerOp.ResyncRequired -> { lastSeq = m.oldestSeq - 1; bus.emit(StreamEvent.Resync) }
+                is ServerOp.ResyncRequired -> bus.emit(StreamEvent.Resync) // ViewModels reload over REST and call adopt(X-Event-Seq)
                 else -> Unit
             }
         }
@@ -468,7 +481,7 @@ class StreamClient(private val http: HttpClient, private val node: NodeConfig) {
 }
 ```
 
-Subscription changes while connected are sent as `subscribe`/`unsubscribe` ops; that part is omitted above.
+Subscription changes while connected are sent as `subscribe`/`unsubscribe` ops. `topics` is reference-counted (a map of topic → subscriber count): `unsubscribe` is sent only when the count reaches zero. A newly opened session is loaded over REST first; its `X-Event-Seq` becomes the floor for that topic, and events at or below it are dropped. `lastSeq` is persisted per node.
 
 ### 4.3 Shell and panes
 ```kotlin
@@ -515,11 +528,24 @@ Initial presets are Claude (`claude-agent-acp`), Codex (`codex-acp`) and Antigra
 - For each M1 preset, trigger a permission request with a harmless test command, answer it through the daemon API and verify the harness receives the decision and the session continues.
 - Track the authenticated Factory MCP `ping` separately under S5. The Antigravity spike has verified initialization and session creation. The [M1 smoke test](../daemon/README.md#verification-on-macos) verifies the approval round trip. The [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
 
+### M1 follow-ups before M2
+
+Found in the M1 review; each is a gate for starting M2.
+
+| Follow-up | Rule | Done when |
+|---|---|---|
+| Multi-device pairing | Pairing codes live in `pairing_codes` (hashed, 10 min, one use). The daemon prints one at start; `factory pair` and `POST /pairing-codes` add more | A desktop and a phone pair against one running daemon without a restart |
+| Batched frame writer | The engine stdout reader only enqueues frames; one writer goroutine commits frames and spans in batches (§3.11). `ingest` is measured before the queue | A test stalls the DB for 1 s while an engine streams; stdout reading does not stall, and ingest p99 stays < 1 ms |
+| Long-lived engine sessions | One engine process + ACP session per (agent, chat session) across turns; 10 min idle close; `session/load` after restart when supported | Second message in a session skips spawn/initialize/`session/new` (no new `spawn` span) and the engine remembers the first turn |
+| No slow I/O under the global lock | `git`, engine spawns and network calls never run while holding `d.mu`; take the lock only to read and update in-memory state | A permission answer completes in < 50 ms while a worktree is being created |
+| Error codes | Unexpected errors are `500 internal_error`, not `engine_error` (reserved for engine failures, 502) | OpenAPI and handler agree |
+
 ## 6. Conventions
 
 | Area | Rule |
 |---|---|
 | Go errors | Wrap with `%w` and context (`fmt.Errorf("start task %s: %w", id, err)`); sentinel domain errors in `goal` (`ErrNotFound`, `ErrInvalidTransition`) mapped once in `problem()` |
+| Locks | Never hold the daemon-wide mutex across `git`, process spawns, network calls or long queries |
 | Logging | `log/slog`, JSON in production; always include `space_id`, `session_id`, `goal_id`, `job_id`, `agent_id` when known; never log prompt/payload bodies at INFO |
 | IDs | `ulid` with type prefix (03-api-spec §1), generated in Go, never by SQLite |
 | Time | Store `INTEGER` unix-ms for wall clock, `INTEGER` ns for monotonic deltas; format to RFC 3339 only at the API edge |

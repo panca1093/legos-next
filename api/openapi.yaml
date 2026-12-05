@@ -59,6 +59,16 @@ paths:
           content: {application/json: {schema: {type: object, required: [device, token], properties: {device: {$ref: "#/components/schemas/Device"}, token: {type: string}}}}}
         "400": {$ref: "#/components/responses/Problem"}
         "429": {$ref: "#/components/responses/Problem"}
+  /pairing-codes:
+    post:
+      tags: [system]
+      operationId: createPairingCode
+      description: From a paired device, create a one-time code (10 min) to pair another device. `factory pair` on the node does the same.
+      responses:
+        "201":
+          description: Code created; shown once
+          content: {application/json: {schema: {type: object, required: [code, expires_at], properties: {code: {type: string}, expires_at: {type: string, format: date-time}, qr_payload: {type: string, description: "legos://pair?node=…&code=…"}}}}}
+        "429": {$ref: "#/components/responses/Problem"}
   /devices:
     get:
       tags: [system]
@@ -92,7 +102,7 @@ paths:
       tags: [engines]
       operationId: getEngine
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
         "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [engines]
@@ -149,7 +159,7 @@ paths:
       tags: [agents]
       operationId: getAgent
       responses:
-        "200": {description: OK, headers: {ETag: {schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
         "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [agents]
@@ -205,7 +215,7 @@ paths:
       tags: [spaces]
       operationId: getSpace
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Space"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Space"}}}}
         "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [spaces]
@@ -225,7 +235,7 @@ paths:
       tags: [spaces]
       operationId: getSpaceTree
       responses:
-        "200": {description: Sidebar tree, content: {application/json: {schema: {$ref: "#/components/schemas/SpaceTree"}}}}
+        "200": {description: Sidebar tree, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {$ref: "#/components/schemas/SpaceTree"}}}}
   /spaces/{space_id}/sources:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
     get:
@@ -260,7 +270,7 @@ paths:
       operationId: createWorktree
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [branch], properties: {branch: {type: string, examples: [job/kai-healthz]}, from: {type: string, description: Base ref, default is the source base branch}}}}}
+        content: {application/json: {schema: {type: object, required: [branch], properties: {branch: {type: string, examples: [session/healthz-spike]}, from: {type: string, description: Base ref, default is the source base branch}}}}}
       responses:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Worktree"}}}}
         "422": {$ref: "#/components/responses/Problem"}
@@ -352,7 +362,7 @@ paths:
       operationId: listSessions
       parameters: [{name: worktree_id, in: query, schema: {type: string}}, {$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
+        "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
     post:
       tags: [sessions]
       operationId: createSession
@@ -378,7 +388,7 @@ paths:
       tags: [sessions]
       operationId: getSession
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+        "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
     patch:
       tags: [sessions]
       operationId: updateSession
@@ -394,7 +404,7 @@ paths:
       operationId: listMessages
       parameters: [{name: after_seq, in: query, schema: {type: integer}}, {$ref: "#/components/parameters/Limit"}]
       responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}, next_cursor: {type: [string, "null"]}}}}}}
+        "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}, next_cursor: {type: [string, "null"]}}}}}}
     post:
       tags: [sessions]
       operationId: sendMessage
@@ -448,7 +458,7 @@ paths:
       tags: [goals]
       operationId: getGoal
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}, X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
     patch:
       tags: [goals]
       operationId: editProposal
@@ -497,11 +507,34 @@ paths:
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [strategy], properties: {strategy: {type: string, enum: [squash, merge, pr]}, message: {type: string}}}}}
+        content: {application/json: {schema: {type: object, required: [strategy, candidate_sha], properties: {strategy: {type: string, enum: [squash, merge, pr]}, candidate_sha: {type: string, description: "Must equal the sha every check passed on; 409 otherwise"}, message: {type: string}}}}}
       responses:
         "200":
           description: Merged (or PR opened)
           content: {application/json: {schema: {type: object, properties: {goal: {$ref: "#/components/schemas/Goal"}, commit: {type: [string, "null"]}, pr_url: {type: [string, "null"]}, memory_saved: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/accept:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: acceptGoal
+      description: Close a met goal that has no candidate (no code changes). 409 if the goal has a candidate.
+      responses:
+        "200":
+          description: Accepted
+          content: {application/json: {schema: {type: object, properties: {goal: {$ref: "#/components/schemas/Goal"}, memory_saved: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/reopen:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: reopenGoal
+      description: From met back to active with your follow-up as a new job brief; all checks reset.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}, agent_id: {type: string}}}}}
+      responses:
+        "200": {description: Reopened, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
   /goals/{goal_id}/cost:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
@@ -532,7 +565,15 @@ paths:
     post: {tags: [goals], operationId: cancelJob, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
   /jobs/{job_id}/retry:
     parameters: [{$ref: "#/components/parameters/JobId"}]
-    post: {tags: [goals], operationId: retryJob, responses: {"202": {description: Queued}, "409": {$ref: "#/components/responses/Problem"}}}
+    post:
+      tags: [goals]
+      operationId: retryJob
+      requestBody:
+        required: false
+        content: {application/json: {schema: {type: object, properties: {answer: {type: string, description: "For blocked jobs: appended to the brief"}}}}}
+      responses:
+        "202": {description: Queued}
+        "409": {$ref: "#/components/responses/Problem"}
   /jobs/{job_id}/frames:
     parameters: [{$ref: "#/components/parameters/JobId"}]
     get:
@@ -549,7 +590,7 @@ paths:
       operationId: listPermissions
       parameters: [{name: state, in: query, schema: {type: string, enum: [pending, resolved], default: pending}}]
       responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/PermissionRequest"}}}}}}}
+        "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/PermissionRequest"}}}}}}}
   /permissions/{permission_id}/answer:
     parameters: [{name: permission_id, in: path, required: true, schema: {type: string, pattern: "^prm_"}}]
     post:
@@ -594,7 +635,7 @@ paths:
       tags: [memory]
       operationId: getMemory
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
     patch:
       tags: [memory]
       operationId: editMemory
@@ -704,6 +745,10 @@ components:
     GoalId: {name: goal_id, in: path, required: true, schema: {type: string, pattern: "^gol_"}}
     JobId: {name: job_id, in: path, required: true, schema: {type: string, pattern: "^job_"}}
 
+  headers:
+    ETag: {description: Version tag; send as If-Match on PATCH, schema: {type: string}}
+    EventSeq: {description: Newest stream seq reflected in this body; resume the WebSocket from it, schema: {type: integer}}
+
   responses:
     Problem:
       description: Error (RFC 9457)
@@ -717,7 +762,7 @@ components:
         type: {type: string}
         title: {type: string}
         status: {type: integer}
-        code: {type: string, enum: [validation_failed, unauthenticated, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, rate_limited, engine_error, shutting_down]}
+        code: {type: string, enum: [validation_failed, unauthenticated, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, rate_limited, internal_error, engine_error, shutting_down]}
         detail: {type: string}
         errors: {type: array, items: {type: object, properties: {field: {type: string}, code: {type: string}, message: {type: string}}}}
 
@@ -760,8 +805,14 @@ components:
           properties:
             id: {type: string}
             status: {type: string, enum: [ready, degraded, missing, unsupported]}
-            status_note: {type: string, examples: ["No permission prompts yet"]}
+            status_note: {type: string, examples: ["Needs an API key in its profile"]}
             installed: {type: boolean}
+            capabilities:
+              type: object
+              properties:
+                mcp_http: {type: boolean, description: "Can receive the factory MCP server; false → no lead, review or memory tools"}
+                read_only_mode: {type: boolean, description: "Can host read-only sessions and review jobs"}
+                load_session: {type: boolean}
 
     Access: {type: string, enum: [edits, commands, none], description: "Ask me before edits / commands / nothing"}
     AgentInput:
@@ -824,11 +875,17 @@ components:
       properties:
         id: {type: string}
         source_id: {type: string}
-        branch: {type: string}
-        path: {type: string}
-        state: {type: string, enum: [active, merged, removed]}
+        kind: {type: string, enum: [candidate, session, check, review]}
+        goal_id: {type: [string, "null"]}
+        session_id: {type: [string, "null"]}
+        branch: {type: [string, "null"], description: "null for detached check/review checkouts"}
+        path: {type: string, description: "Under the daemon data directory"}
+        state: {type: string, enum: [active, merged, cancelled, removed]}
+        base_sha: {type: string}
+        candidate_sha: {type: [string, "null"]}
+        lease_job_id: {type: [string, "null"], description: "Editing job currently holding the candidate"}
         changed_files: {type: integer}
-        badge: {type: [string, "null"], enum: [needs_you, active, merged, null]}
+        badge: {type: [string, "null"], enum: [needs_you, active, merged, cancelled, null]}
     SpaceTree:
       type: object
       properties:
@@ -906,7 +963,7 @@ components:
         parts: {type: array, items: {$ref: "#/components/schemas/MessagePart"}}
         created_at: {type: string, format: date-time}
 
-    GoalState: {type: string, enum: [proposed, declined, active, checking, blocked, met, merged, cancelled]}
+    GoalState: {type: string, enum: [proposed, declined, active, checking, blocked, met, done, cancelled]}
     Limits:
       type: object
       properties:
@@ -929,7 +986,8 @@ components:
       properties:
         key: {type: string}
         agent_id: {type: string}
-        source_id: {type: [string, "null"], description: "Repo to work in; null = read-only/no repo"}
+        kind: {type: string, enum: [edit, review, read], default: edit, description: "edit holds the candidate lease; review reads the candidate sha; read has no repo"}
+        source_id: {type: [string, "null"], description: "Repo for edit/review jobs. P0: all edit jobs of a goal share one repo"}
         title: {type: string}
         brief: {type: string}
         needs: {type: array, items: {type: string}}
@@ -947,9 +1005,10 @@ components:
         - type: object
           properties:
             id: {type: string}
-            state: {type: string, enum: [pending, running, passed, failed]}
+            state: {type: string, enum: [pending, running, passed, failed, cancelled]}
+            candidate_sha: {type: [string, "null"], description: "The commit this result applies to; reset to pending when the candidate changes"}
             evidence: {type: string, examples: ["Kai · 3.2 s"]}
-    JobState: {type: string, enum: [pending, queued, starting, running, awaiting_permission, cancelling, done, failed, cancelled]}
+    JobState: {type: string, enum: [pending, queued, starting, running, awaiting_permission, cancelling, done, blocked, failed, cancelled]}
     Job:
       type: object
       properties:
@@ -957,11 +1016,14 @@ components:
         goal_id: {type: string}
         key: {type: string}
         agent_id: {type: string}
+        kind: {type: string, enum: [edit, review, read]}
         title: {type: string}
         brief: {type: string}
         needs: {type: array, items: {type: string}}
-        worktree_id: {type: [string, "null"]}
+        source_id: {type: [string, "null"]}
+        worktree_id: {type: [string, "null"], description: "Candidate (edit) or review checkout"}
         state: {$ref: "#/components/schemas/JobState"}
+        reason: {type: [string, "null"], description: "Why blocked or failed"}
         attempt: {type: integer}
         report: {type: [object, "null"], additionalProperties: true}
         review_notes:
@@ -981,14 +1043,28 @@ components:
         limits: {$ref: "#/components/schemas/Limits"}
         used: {type: object, properties: {minutes: {type: number}, tokens: {type: integer}}}
         progress: {type: number, minimum: 0, maximum: 1}
+        outcome: {type: [string, "null"], enum: [merged, accepted, null], description: "Set when state is done"}
+        candidate:
+          type: [object, "null"]
+          description: "null for goals without code"
+          properties:
+            source_id: {type: string}
+            worktree_id: {type: string}
+            sha: {type: [string, "null"], description: "Latest committed candidate"}
+            merged_commit: {type: [string, "null"]}
+        fix_rounds: {type: integer, description: "Automatic fix rounds used (max 2)"}
         started_at: {type: [string, "null"], format: date-time}
-        merged_at: {type: [string, "null"], format: date-time}
+        closed_at: {type: [string, "null"], format: date-time}
     GoalCost:
       type: object
       properties:
         wall_ms: {type: number}
-        split: {type: object, properties: {agents_ms: {type: number}, waiting_on_you_ms: {type: number}, tools_ms: {type: number}}}
-        tokens: {type: integer}
+        split:
+          type: object
+          description: "Each instant counted once, priority waiting > tools > agents > idle; the four sum to wall_ms"
+          properties: {waiting_on_you_ms: {type: number}, tools_ms: {type: number}, agents_ms: {type: number}, idle_ms: {type: number}}
+        agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel jobs"}
+        tokens: {type: [integer, "null"], description: "Only from engine usage_update; null when no engine reported"}
         jobs: {type: integer}
         by_agent:
           type: array
@@ -1006,7 +1082,7 @@ components:
         state: {type: string, enum: [pending, resolved]}
         outcome: {type: [string, "null"], enum: [selected, cancelled, timed_out, null]}
         answered_by: {type: [string, "null"]}
-        selected_option_id: {type: string, description: ACP option ID when the outcome is selected}
+        selected_option_id: {type: [string, "null"], description: "ACP option sent to the engine: your choice, or the reject option on timeout"}
         requested_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
     PermissionRule:

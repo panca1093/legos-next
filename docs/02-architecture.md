@@ -8,13 +8,13 @@
 | Decision | Choice | Why | Trade-off accepted |
 |---|---|---|---|
 | Daemon | **Go + Laravel Go** (`go.laravel.com`) | Single binary; routing, validation, console, queues built in | Pre-1.0; SQLite support unverified (spike S1) |
-| Storage | **SQLite (WAL) + sqlite-vec** | Zero-ops; vectors for memory retrieval in the same file | Single writer → batched writer for hot tables |
+| Storage | **One CGO SQLite pool (`mattn/go-sqlite3` + sqlite-vec), WAL**; Laravel Go is used for routing only, not its ORM or DB driver | Zero-ops; vectors in the same file; one SQLite library per process (S1) | Single writer → batched writer for hot tables; CGO for cross-compiles |
 | Engine protocol | **ACP v1** (JSON-RPC 2.0, NDJSON over stdio) | One client for Claude, Codex, Antigravity, pi | Claude, Codex and Pi use adapters |
 | Agent ↔ factory tools | **MCP server inside the daemon**, passed to each ACP session in `session/new.mcpServers` | Agents can propose goals, save/search memory and report results with structured calls instead of parsed prose | Each engine's MCP-over-HTTP support must be verified (spike S5) |
 | Agent identity | **Agent = persona + engine**; persona, skills and memory live in the daemon | Engine swaps keep everything the user shaped | The daemon composes every prompt |
-| Isolation | **One git worktree per code-editing job** | Parallel agents never share a checkout; merge is explicit | Disk use; prune on merge/cancel |
+| Isolation | **One worktree per goal and repo (the candidate)**, leased to one editing job at a time; checks and reviews pin an exact candidate commit | What is checked is exactly what is merged; fixes build on the same branch | Editing jobs in one repo run one after another |
 | Orchestration | **Lead agent proposes a plan; daemon validates and executes** a small DAG of jobs | Chat-first UX with deterministic execution | Plan quality depends on the lead agent (shown before start) |
-| Done | **Checks verified by the daemon** (command / http / review) | "Done" is not the agent's opinion | Check runner must be sandboxed to the worktree |
+| Done | **Checks verified by the daemon** against a pinned candidate commit (command / http / review) | "Done" is not the agent's opinion | P0 checks run in a disposable checkout, not an OS sandbox (§5.4) |
 | Client ↔ daemon | **REST + one WebSocket** with `seq` resume | Debuggable, low-latency fan-out | Own WS endpoint instead of Laravel Go broadcasting |
 | Clients | **Kotlin Multiplatform + Compose Multiplatform** | One UI and one design system for 4 platforms | Desktop on the JVM |
 | Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline dashboards, standard shape | Own small query layer |
@@ -106,12 +106,12 @@ flowchart TB
 Node
 └── Space ("Payments platform")
     ├── Sources: repo payments-api (base main) · repo web-checkout · doc runbook.md · link Grafana
-    ├── Worktrees: payments-api@job/kai-healthz · payments-api@job/kai-login-flake
-    ├── Sessions: "Add /healthz" (bound to job/kai-healthz) · "Why is checkout slow?" (main, read-only)
+    ├── Worktrees: payments-api@goal/healthz (candidate) · payments-api@session/… (session)
+    ├── Sessions: "Add /healthz" (grew into the goal below) · "Why is checkout slow?" (main, read-only)
     │    └── Messages + cards
     ├── Goals: "Ship /healthz with tests"
     │    ├── Checks: go test passes · GET /healthz 200 · Iris approves
-    │    └── Jobs: Kai implement (worktree) · Iris review (read-only) · Kai fix-note
+    │    └── Jobs: Kai implement (edits the candidate) · Iris review (read-only at candidate sha) · Kai fix-note (same candidate)
     └── Memory notes (space scope)
 Agents (node-wide): Rhea, Kai, Iris, Pip, Vale  — each with an engine
 Engines (node-wide): claude, codex, antigravity, pi
@@ -125,39 +125,67 @@ stateDiagram-v2
   [*] --> proposed
   proposed --> declined: you decline
   proposed --> active: you start ("go")
-  active --> checking: all jobs done
-  checking --> active: a check fails / review note → fix job
-  checking --> met: all checks pass
-  active --> blocked: limit reached / job failed
-  blocked --> active: you extend limits / retry
-  met --> merged: you merge locally
+  active --> checking: no job left to run
+  checking --> active: check failed → auto-fix job / review note → fix job
+  checking --> met: every check passed on the current candidate
+  active --> blocked: limit reached / job failed or blocked / auto-fix rounds used up
+  checking --> blocked: limit reached
+  blocked --> active: you retry, extend limits or answer
+  met --> active: you ask for more changes
+  met --> done: you merge (code) or accept (no code)
+  proposed --> cancelled
   active --> cancelled
+  checking --> cancelled
   blocked --> cancelled
-  merged --> [*]
+  done --> [*]
   declined --> [*]
   cancelled --> [*]
 ```
+
+| Goal from → to | Trigger | Side effects |
+|---|---|---|
+| proposed → active | `POST /goals/{id}/start` or "go" | Create candidate worktree(s), queue jobs with no `needs` |
+| active → checking | No job is pending, queued, starting, running or awaiting permission | Commit the candidate (§4.4); run `command`/`http` checks |
+| checking → active | A `command`/`http` check fails (auto-fix) or you resolve a review note with *fix* | New fix job for the last editor of that repo; every check resets to `pending` |
+| checking → met | All checks `passed` with `candidate_sha` = current candidate | Goal-met card |
+| any running state → blocked | Limit reached, a job ends `failed`/`blocked`, or 2 auto-fix rounds used | Question card with Retry / Extend / Cancel |
+| met → done | `POST /merge` (goal has a candidate) or `POST /accept` (goal has none) | Merge exact candidate or record acceptance; pending memory → saved; worktrees removed |
+| any non-terminal → cancelled | `POST /cancel` | Cancel jobs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> pending
-  pending --> queued: deps done
-  queued --> starting: slot free
-  starting --> running: worktree ready + session/new ok
+  pending --> queued: needs done
+  queued --> starting: slot free + candidate lease free
+  starting --> running: session/new ok
+  starting --> failed: spawn / initialize / session/new error
   running --> awaiting_permission: request_permission (ask)
-  awaiting_permission --> running: answered
-  running --> done: job_report(done) + stopReason end_turn
-  running --> failed: error / process exit / refusal
-  running --> cancelling: cancel
-  awaiting_permission --> cancelling: cancel / timeout reject
-  cancelling --> cancelled
+  awaiting_permission --> running: answered, rejected or timed out
+  running --> done: turn ended (end_turn) + job_report(done) or no MCP
+  running --> blocked: job_report(blocked) / ask_user unanswered at turn end
+  running --> failed: error / process exit / refusal / max_tokens
+  pending --> cancelled
+  queued --> cancelled
+  starting --> cancelling
+  running --> cancelling
+  awaiting_permission --> cancelling
+  cancelling --> cancelled: stopReason cancelled or 10 s grace then kill
   failed --> queued: retry
+  blocked --> queued: retry with your answer
   done --> [*]
   cancelled --> [*]
 ```
 
-All transitions go through one table in code ([04-skeleton.md §3.3](04-skeleton.md#33-state-machines-as-tables)). An unlisted transition is an error.
+| Rule | Decision |
+|---|---|
+| Permission timeout | Answered to the engine as *reject* (`outcome: selected` with the first `reject_*` option, else `cancelled`). The job keeps running; the agent decides what to do next. |
+| `job_report(blocked)` | Job → `blocked`, goal → `blocked` with the agent's reason as a question card. Retry re-queues the job with your answer appended to its brief. |
+| Engines without MCP over HTTP | No `job_report`: `end_turn` means done. They cannot lead, review, or use memory tools (§5.4). |
+| Review jobs | A review job starts only after every `command`/`http` check has passed on the candidate, so reviewers never read a failing build. A review job's verdict is its `review` check. |
+| Cancel while checking | Running check processes are killed; checks end `cancelled`. |
+
+All transitions go through these two tables in code ([04-skeleton.md §3.3](04-skeleton.md#33-state-machines-as-tables)). An unlisted transition is an error.
 
 ### 4.3 From chat to merged
 
@@ -181,7 +209,7 @@ sequenceDiagram
   G-->>U: card: proposed goal
   U->>R: "go"
   R->>G: start goal
-  G->>W: worktree add payments-api job/kai-healthz
+  G->>W: candidate worktree payments-api goal/healthz
   G->>K: session/new {cwd: worktree, mcpServers:[factory]} + prompt (job brief)
   K-->>U: streamed edits (tool rows)
   K->>R: session/request_permission (go test ./...)
@@ -189,18 +217,36 @@ sequenceDiagram
   U->>R: Allow once
   R->>K: outcome selected
   K->>M: job_report {status: done, summary}
-  G->>C: run checks (command, http)
-  G->>I: session/new {cwd: worktree, read-only} + review brief
+  G->>W: commit candidate → sha A
+  G->>C: run checks (command, http) on sha A
+  G->>I: session/new {cwd: read-only checkout of sha A} + review brief
   I->>M: job_report {verdict: approve, notes:[…]}
   G-->>U: card: review note
   U->>R: "@Kai fix it"
-  G->>K: new job "fix note" (same worktree)
-  G->>C: re-run checks → all pass
+  G->>K: new job "fix note" (same candidate worktree)
+  G->>W: commit candidate → sha B (all checks reset)
+  G->>C: re-run checks on sha B → pass; Iris re-reviews sha B → approve
   G-->>U: card: goal met
   U->>G: merge
-  G->>W: squash merge into main, remove worktrees
+  G->>W: squash merge exactly sha B into main, remove worktrees
   G->>M: commit pending memory notes
 ```
+
+### 4.4 Candidates, worktrees and merge
+
+| Decision | Rule |
+|---|---|
+| Unit | One **candidate worktree per goal per repo**, branch `goal/<goal-id>-<slug>`, created from the repo's base branch at start. A goal started from a session that is bound to a worktree of that repo adopts that worktree instead. |
+| Editing | Editing jobs in the same repo take an exclusive **lease** on its candidate; they run one after another. Jobs in different repos, and read-only jobs, run in parallel up to `max_parallel`. |
+| Fixes | Fix jobs (auto-fix after a failed check, or a review note) reuse the same candidate worktree, so they build on the previous commit. |
+| Commit | When a goal enters `checking`, the daemon commits all changes in each candidate (`legos: <job titles>`) and records `candidate_sha`. Any later edit produces a new sha and resets every check to `pending`. |
+| Checks | `command` checks run in a **disposable detached worktree** at `candidate_sha` (deleted afterwards), never in the editing worktree. `http` checks run against the URL given in the check (the agent's job is to start what the check needs; P0 does not start servers for you). |
+| Review | Review jobs get a **read-only detached checkout at `candidate_sha`** plus the diff `base...candidate_sha`. |
+| Merge | `POST /goals/{id}/merge` squash-merges **exactly** `candidate_sha` into the base branch after confirming every check passed on that sha and the base checkout is clean. The response returns the new commit. |
+| Repos per goal | **P0: a goal edits at most one repo.** A plan whose editing jobs target two repos is rejected with `plan_invalid` ("split into two goals"). Read-only access to other sources is fine. Multi-repo candidates are P1. |
+| Location | Worktrees live in the daemon data directory (`<data>/worktrees/<id>`), not inside the repo, so repos are never polluted. |
+| No code | A goal with no editing job has no candidate; it ends with `POST /goals/{id}/accept`. |
+| Cleanup | Removed after `done`. Kept 7 days after `cancelled` (listed in the tree as *cancelled*), then pruned. |
 
 ## 5. Engines, ACP and the factory MCP
 
@@ -218,7 +264,7 @@ The daemon is the ACP **client**:
  "clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":false},
  "clientInfo":{"name":"legos","version":"0.2.0"}}
 ```
-- One ACP session per (agent, job) and per (agent, chat session). Processes are pooled per engine (`max_processes`).
+- One **long-lived** ACP session per (agent, chat session) and per (agent, job): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. Processes are capped per engine (`max_processes`).
 - `session/new` gets `cwd` = the worktree (or a read-only checkout of the base branch) and `mcpServers` = the factory MCP endpoint with a per-session bearer token.
 - `fs/*` requests are confined to `cwd`; read-only sessions reject writes with `-32602`.
 
@@ -240,8 +286,24 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `goal_propose {title, checks[], jobs[], limits}` | lead agent | Validated → proposal card |
 | `job_report {status, summary, verdict?, notes?}` | any job agent | Ends the job's work phase; review verdicts feed checks |
 | `memory_search {query, k}` | any | Returns notes in scope |
-| `memory_save {title, body, scope}` | any | Pending until a successful local merge (saved immediately outside goals) |
+| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merge or accept), discarded on cancel. Outside a goal: saved immediately |
 | `ask_user {question, options?}` | any | Question card in the session |
+
+### 5.4 Engine capabilities and isolation (P0)
+
+| Engine | MCP over HTTP | Read-only mode | Can lead / review / use memory tools | Notes |
+|---|---|---|---|---|
+| Claude (`claude-agent-acp`) | yes | yes: session `permissions` settings deny edits and shell | yes | |
+| Codex (`codex-acp`) | yes | yes: `INITIAL_AGENT_MODE=read-only` | yes | |
+| Antigravity (`agy acp --process-per-session`) | yes | to verify | yes | One process per session for session-scoped MCP |
+| Gemini (`gemini --acp`) | yes | to verify | yes once configured | Needs an API key in its profile before `session/new` works; not a default preset |
+| pi (`pi-acp@0.0.35`) | **no** | to verify | **no**: chat and editing jobs only | `@openma/pi-acp` advertises HTTP MCP; switch once verified |
+
+Isolation, stated honestly for P0:
+- **Engine tools** (their own shell, file edits, network) are enforced by the engine's permission system. The daemon starts the engine in the right `cwd`, sets its permission mode, and relays `session/request_permission`. It does **not** sandbox the process. P0 is therefore for **trusted repos on a single-user node**.
+- **Read-only sessions and review jobs** require an engine with a read-only mode (table above); otherwise `422 engine_unsupported`. The daemon also rejects `fs/write_text_file` and auto-rejects permission requests of kind `edit`, `delete`, `move` and `execute` in those sessions.
+- **Daemon-run checks** run in a disposable checkout with a scrubbed environment (no daemon or engine secrets) and a timeout. Network is not blocked in P0.
+- **P1:** OS sandbox for engines and checks (Linux bubblewrap/landlock on VPS nodes, macOS `sandbox-exec`), required before a node is exposed to anyone but its owner.
 
 ## 6. Observability
 
@@ -260,7 +322,13 @@ goal "Ship /healthz with tests"
 ├── job fix-note [Kai · codex]
 └── merge
 ```
-The "time split" (agents thinking / waiting on you / tools) is computed from these spans and shown in the status bar, the goal panel and the cost card.
+Time split and cost, defined so they always add up:
+- **Wall time** = goal `started_at` → `done`/`cancelled` (or now).
+- Each instant of wall time goes to exactly one bucket, by priority: **waiting on you** (any open permission or question) > **tools** (any running tool call or check) > **agents** (any running turn) > **idle**. So `waiting + tools + agents + idle = wall`, even with parallel jobs.
+- **Per-agent time** is the sum of that agent's turn spans; with parallel jobs the sum of all agents can exceed wall time, and the UI labels it "agent time".
+- **Tokens** come only from engine `usage_update` notifications. Engines that do not send them show "not reported"; the daemon never estimates.
+
+Retention (P0): frame metadata 14 days; frame payloads off by default (debug capture keeps 3 days); events 7 days (the replay window); messages, goals, spans and memory are kept until their space is deleted; metric rollups 90 days.
 
 ## 7. Data model (SQLite)
 
@@ -290,27 +358,30 @@ erDiagram
 |---|---|
 | `spaces` | `name`, `icon`, `archived_at` |
 | `sources` | `space_id`, `kind` (repo/folder/doc/link), `name`, `path_or_url`, `base_branch` |
-| `worktrees` | `source_id`, `branch`, `path`, `state` (active/merged/removed), `base_sha` |
+| `worktrees` | `source_id`, `goal_id?`, `session_id?`, `kind` (candidate/session/check/review), `branch`, `path`, `state` (active/merged/cancelled/removed), `base_sha`, `candidate_sha?`, `lease_job_id?` |
 | `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color` |
 | `agent_spaces` | which agents may work in which space |
 | `engines` | `key`, `driver`, `command`, `args`, `env` (secret refs), `max_processes` |
 | `sessions` | `space_id`, `title`, `worktree_id?`, `lead_agent_id`, `mode` (branch/read_only/none) |
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
-| `goals` | `space_id`, `session_id`, `title`, `state`, `limits` JSON, `started_at`, `merged_at` |
-| `checks` | `goal_id`, `kind`, `spec` JSON, `state`, `evidence` |
-| `jobs` | `goal_id`, `agent_id`, `title`, `brief`, `needs` JSON, `worktree_id?`, `state`, `attempt` |
+| `goals` | `space_id`, `session_id`, `title`, `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
+| `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
+| `jobs` | `goal_id`, `agent_id`, `kind` (edit/review/read), `title`, `brief`, `needs` JSON, `source_id?`, `state`, `attempt`, `reason?` |
 | `acp_sessions` | `engine_process_id`, `acp_session_id`, `agent_id`, `job_id?`, `session_id?`, `cwd` |
-| `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `answered_by` |
+| `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `outcome`, `selected_option_id`, `answered_by` |
 | `permission_rules` | `agent_id`, `space_id?`, `pattern` (e.g. `execute:go test*`), `created_from` |
-| `memory_notes` | `scope` (space/user/agent), `scope_id`, `title`, `body`, `by_agent_id?`, `goal_id?`, `pinned`, `state` (pending/saved), `uses` |
-| `memory_vec` | `vec0` virtual table, embedding per note |
-| `frames`, `spans`, `metric_rollups`, `events`, `devices` | As in v0.1 |
+| `memory_notes` | `scope` (space/user/agent), `scope_id`, `scope_key` (`space:<id>` / `user` / `agent:<id>`), `title`, `body`, `by_agent_id?`, `goal_id?`, `pinned`, `state` (pending/saved), `uses` |
+| `memory_vec` | `vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384])`; `scope_key` is `space:<id>`, `user` or `agent:<id>` and is filtered inside the KNN query (S6) |
+| `pairing_codes` | `digest`, `expires_at`, `used_at`, `created_by` (`daemon`, `cli`, or a device id) |
+| `frames`, `spans`, `metric_rollups`, `events`, `devices` | Telemetry and stream tables; retention in §6 |
 
-Frames and spans use the batched telemetry writer. State transitions commit with their event rows. Messages and replayable events must be durable before publication. The concrete replay and retention contract is tracked in the [alignment audit](06-alignment-audit.md#decisions-before-implementation).
+Frames and spans go through the batched telemetry writer (never written from the engine's stdout reader). State transitions commit with their event rows. Messages and replayable events are durable before publication. The replay contract is in [03-api-spec.md §4](03-api-spec.md#4-websocket-stream).
 
 ## 8. Deployment & connectivity
 
-Unchanged: loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel; pairing with a one-time 6-word code or QR; device tokens hashed at rest. Worktrees live under each repo at `.factory/wt/<branch>` (configurable). The check runner has no network access unless a check asks for it.
+- Loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel (trusted single-user nodes only in P0, §5.4).
+- **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest.
+- Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.
 
 ## 9. Client architecture (KMP)
 
@@ -336,8 +407,10 @@ shared/
 
 - [ ] Device token on every request and WS upgrade; revocation closes streams
 - [ ] Factory MCP tokens are per ACP session, expire with it, and only allow that session's agent/space
-- [ ] `fs/*`, checks and file reads confined to the worktree; symlinks resolved first
-- [ ] Read-only sessions cannot write (fs and permission requests for `edit` are rejected)
+- [ ] `fs/*` and file reads confined to the session or job `cwd`; symlinks resolved first
+- [ ] Checks run in a disposable checkout with a scrubbed environment and timeout
+- [ ] Read-only sessions only on engines with a read-only mode; `fs` writes and edit/execute permission requests rejected
+- [ ] Engine processes are not OS-sandboxed in P0; remote exposure limited to the owner (§5.4)
 - [ ] Engine env secrets are references, never returned by the API
 - [ ] Memory notes are scoped; an agent cannot read another space's notes
 - [ ] Merges are always a human action in P0
