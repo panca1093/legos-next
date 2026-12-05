@@ -18,7 +18,6 @@ import (
 func Serve(ctx context.Context, db *store.Store, root string, port int) error {
 	d := handlers.New(ctx, db, root, acp.Presets)
 	defer d.Close()
-	d.RecoverJobs()
 	if err := d.RecoverPermissions(); err != nil {
 		return err
 	}
@@ -31,11 +30,13 @@ func Serve(ctx context.Context, db *store.Store, root string, port int) error {
 	if err != nil {
 		return err
 	}
+	defer listener.Close()
 	d.MCPURL = "http://" + listener.Addr().String() + "/mcp"
 	code, _, err := d.NewPairingCode("daemon")
 	if err != nil {
 		return err
 	}
+	d.RecoverJobs()
 	fmt.Fprintf(os.Stderr, "Legos listening at http://%s\nPairing code (10 minutes): %s\n", listener.Addr(), code)
 	exited := make(chan error, 1)
 	go func() { exited <- server.Serve(listener) }()

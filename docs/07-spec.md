@@ -84,11 +84,11 @@ How the documents split: the PRD says **what and why**, the architecture says **
 
 **Paperclip:** an issue has a title, description, priority, one assignee, parent, project, comments, documents, blockers and a status of `backlog → todo → in_progress → in_review → done`, plus `blocked` and `cancelled`. `in_progress` needs an atomic checkout. Every issue traces up to a goal. Done is decided by review or approval stages.
 
-**Fit for Legos:** issues give the board view and the delegation surface. Legos keeps the stronger part it already has: a goal is met only when the daemon verifies its checks on the exact candidate commit. Renaming without the split would mix two lifetimes, so the old job state machine is cut in two.
+Each Legos goal defines an outcome and the evidence that shows it was achieved. For code changes, checks stay tied to the exact candidate commit. Issues give the board view and the delegation surface. Issue status tracks the work and run state tracks one agent turn.
 
 | Object | Owns | States |
 |---|---|---|
-| **Goal** | Outcome, checks, limits, candidate, merge/accept | Unchanged (architecture §4.2) |
+| **Goal** | Outcome, checks, limits, evidence, optional candidate, merge/accept | Unchanged (architecture §4.2) |
 | **Issue** | One unit of agent work: title, brief, `kind` (edit / review / read), assignee, `parent_id`, `blocked_by` (was `needs`), comments, report | `todo → in_progress → in_review → done`, plus `blocked`, `cancelled` |
 | **Run** | One agent turn on an issue | `queued → starting → running ⇄ awaiting_permission → ended` (`end_turn`, `cancelled`, `failed`); `cancelling` |
 
@@ -98,12 +98,28 @@ How the documents split: the PRD says **what and why**, the architecture says **
 | `in_review` | An edit issue whose report says done waits in `in_review` while its goal's checks run; a review issue's verdict moves it to `done` or sends a new fix issue to the last editor |
 | Checkout | An issue moves to `in_progress` only by taking the candidate lease (edit) or a run slot (read/review). Two agents never hold one issue |
 | Comments | Each issue has a thread. You, the assignee, the reviewer and the lead can comment. A comment from anyone but the assignee wakes the assignee (§3.4) |
-| Sub-issues | Same goal, same candidate, inherit the goal's limits; depth ≤ 2 (goal → issue → sub-issue) in P1 |
+| Sub-issues | Same goal, same candidate if present, and the same goal limits. Depth ≤ 2 (goal → issue → sub-issue) in P1 |
 | Board | A per-space board groups issues by status across goals (task-manager view); the session chat keeps the cards |
-| Checks | Unchanged: `command`, `http`, `review` on `candidate_sha`; 2 auto-fix rounds; checks are not issues |
+| Checks | Code goals keep `command`, `http`, and `review` checks recorded against `candidate_sha`, with up to two auto-fix rounds. Other goals use the evidence and checks defined below. |
 | Migration | Tables `jobs` → `issues`, `job_report` MCP tool → `issue_report`, events `job.*` → `issue.*` + `run.*`. One migration before any client ships (no compatibility layer) |
 
 **Accept:** the e2e lifecycle test passes with issue names; a failing check creates a fix issue in `todo`; the board shows the same status as the cards on every device; the run state of a cancelled turn never leaks into the issue status.
+
+#### Goal outcomes and evidence
+
+The proposal states the intended result and the required evidence. Goals reach `met` when the evidence confirms the intended result and any configured checks pass. A goal uses a candidate worktree when its work includes repository edits.
+
+| Intended result | Evidence when the goal is `met` | Close | Priority |
+|---|---|---|---|
+| Code change | Candidate diff and passing checks recorded for its `candidate_sha` | **Merge** the checked candidate | P0 |
+| Research | Findings address the question, link to sources, and identify unresolved points. Record a review verdict when required by the proposal. | **Accept** the findings | P0 |
+| Draft a review comment or Slack reply | The session shows the draft and its intended destination. A draft-only goal leaves the text in Legos. | **Accept** the draft | P0 |
+| Execute an API operation | Record the target, operation, and confirmed result. For an asynchronous operation, wait for its terminal result when the goal requires the operation to finish. | **Accept** the result | P1 |
+| Post a review comment or reply in Slack | Record the destination and the returned comment or message ID or permalink. | **Accept** the result | P1 |
+
+For external writes, the approved goal or a later explicit approval must cover the action and destination. Accepting a draft closes the drafting goal. An external action reports its result through the configured integration. When the result is uncertain, check whether the action took effect or use the integration's idempotency support before retrying. Keep the goal blocked if the result cannot be confirmed safely.
+
+**Accept.** A research goal and a draft goal both reach `met` and can be accepted from a space with no repository. A draft produces no outbound action. An API operation, a posted review comment, and a posted Slack reply each show a confirmed result in the session. Retrying a timed-out write produces at most one external result.
 
 ### 3.4 Agent turn and wakes (D4) — PRD GO-3, PM-2, R4
 

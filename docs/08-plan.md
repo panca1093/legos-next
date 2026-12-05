@@ -22,15 +22,15 @@ Each row ends with a check that passes or fails. "Parallel" lists slices with di
 
 | # | Work | Verify |
 |---|---|---|
-| 2.1 | Open review gaps: Recover restarts loops for goals with only queued jobs; startup spans under their own key; read jobs off the shared candidate checkout | Restart test: a goal with two queued jobs resumes; span tree has no job id on `startEngine` |
+| 2.1 | Verified locally. Resume active goals on restart, attribute startup spans to the agent, and run repo-backed read jobs in a temporary checkout of the configured base branch. | A goal with two queued jobs resumes. Startup spans carry the agent ID. A read job cannot see changes in the candidate, and neither the candidate nor the main checkout contains files it wrote. Daemon race suite passes. |
 | 2.2 | Real-engine smoke: Flow 2 with Claude + Codex | One goal reaches `met` on real engines; tokens recorded per turn |
-| 2.3 | Keep `main` green after 2.1–2.2 | `go test -race ./...` passes on `main` |
+| 2.3 | The M2.1 checkpoint passes the race suite on the close-out branch. Live engine verification remains under 2.2. | `go test -race ./... -count=1` passed at `41411c3`. Rerun after 2.2 and before merging into `main`. |
 
 ### M2.5 Work model v0.3 (D3, D4 P0 part)
 
 | # | Work | Verify |
 |---|---|---|
-| 2.5.1 | Migration `jobs` → `issues`; issue status vs run state split (spec §3.3); `job_report` → `issue_report`; events `issue.*` + `run.*`; OpenAPI + docs 02/03 updated | `TestGoalLifecycleEndToEnd` passes renamed; no `job` left in API or events (grep gate) |
+| 2.5.1 | Migration `jobs` → `issues`; issue status vs run state split (spec §3.3); `job_report` → `issue_report`; events `issue.*` + `run.*`; OpenAPI + docs 02/03 updated | The renamed `TestGoalLifecycleEndToEnd` passes. No `job` remains in API or events (grep gate). A goal with no candidate still reaches `met` and can be accepted. |
 | 2.5.2 | Issue comments + `comment` wake; wake block in the composer; per-agent wake queue with merge and admission (spec §3.4 P0 rows) | Two comments 100 ms apart → one turn that sees both; over-limit goal admits no turn |
 | 2.5.3 | Session per (agent, issue) | A second wake on one issue skips `session/new` |
 
@@ -60,7 +60,7 @@ Parallel: 8, 9 and 10 touch different packages (`memory`, `stream`, telemetry ha
 
 | # | Work | Verify |
 |---|---|---|
-| 11 | Shell, tree, tabs, session chat + cards, panel, read-only editor; **onboarding wizard**; **agent chat** | Flows 1–6 on macOS + Android; fresh install to welcome in < 5 min |
+| 11 | Shell, tree, tabs, session chat + cards, panel, read-only editor; **onboarding wizard**; **agent chat**; [results for goals without a repo](07-spec.md#goal-outcomes-and-evidence) | Flows 1–7 on macOS + Android. From a space without a repo, accept sourced findings and a draft in their session. Verify the draft stays in Legos. Fresh install to welcome in < 5 min. |
 | 12 | Agents + Metrics pages; **issue board**; **Activity** and **Runs** views; light/dark | Board status equals cards on two devices; contrast check |
 
 ### M4 Platforms (unchanged)
@@ -78,8 +78,11 @@ Parallel: 8, 9 and 10 touch different packages (`memory`, `stream`, telemetry ha
 | 5.3 | Routines: `schedule` wake creates an issue on a cron | A nightly routine creates one issue per night; missed runs are not replayed |
 | 5.4 | Skill library: import, versions, trust, `additionalDirectories` delivery, `engine:test` skill check | Engine swap keeps skills; run row names skill versions; `exec` skill waits for confirmation |
 | 5.5 | Budgets: per-space and per-agent daily token/cost caps on the admission gate | Cap reached → no new turn, one card |
+| 5.6 | Goals that execute an API operation, post a review comment, or reply in Slack through configured integrations. Apply the [authorization and evidence rules](07-spec.md#goal-outcomes-and-evidence). | Run each action against a test destination and see its confirmed result in the session. An unapproved write sends nothing. A timed-out write retries safely or stays blocked without producing a duplicate. |
 
 Parallel: 5.3 with 5.4 with 5.5; 5.2 after 5.1.
+
+5.6 builds on the session result flow in row 11 and requires a configured integration for each action it supports.
 
 ### M6 Studio and reach (P2)
 

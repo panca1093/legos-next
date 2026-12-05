@@ -304,10 +304,15 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	}()
 	createCtx, cancelCreate := context.WithTimeout(ctx, 25*time.Second)
 	defer cancelCreate()
+	sessionKey := agentID
+	if mcpSession != nil && mcpSession.JobID != "" {
+		// A job must not replace the agent's native chat session.
+		sessionKey = mcpSession.JobID
+	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
 	if agentCaps["loadSession"] == true {
-		_ = d.db.QueryRow("SELECT native_id FROM engine_sessions WHERE session_id=? AND agent_id=?", id, agentID).Scan(&stored)
+		_ = d.db.QueryRow("SELECT native_id FROM engine_sessions WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
 	}
 	if stored != "" {
 		params["sessionId"] = stored
@@ -327,7 +332,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 		return nil, false, errors.New("engine did not return a session ID")
 	}
 	if _, err := d.db.Exec("INSERT INTO engine_sessions(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
-		id, agentID, created.SessionID); err != nil {
+		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
 	return &liveEngine{peer: p, native: created.SessionID, revoke: revoke}, false, nil
