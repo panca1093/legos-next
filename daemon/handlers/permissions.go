@@ -71,6 +71,7 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 		d.log.Error("record permission", "error", err)
 		return cancelled
 	}
+	d.permissionActivity(value, "agent:"+agent, "permission.requested", nil)
 	timer := time.NewTimer(time.Until(start.Add(5 * time.Minute)))
 	defer timer.Stop()
 	outcome := "cancelled"
@@ -91,6 +92,8 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 		return resolvePermission(tx, value, outcome, "", "")
 	}); err != nil {
 		d.log.Error("resolve expired permission", "error", err)
+	} else {
+		d.permissionActivity(value, "daemon", "permission.resolved", object{"outcome": outcome})
 	}
 	return cancelled
 }
@@ -150,6 +153,7 @@ func (d *Server) answerLocked(id, option, device string) (object, error) {
 	}); err != nil {
 		return nil, err
 	}
+	d.permissionActivity(value, "you", "permission.resolved", object{"outcome": "selected", "option_id": option})
 	pending.done <- object{"outcome": object{"outcome": "selected", "optionId": option}}
 	delete(d.permissions, id)
 	return value, nil
@@ -249,6 +253,7 @@ func (d *Server) RecoverPermissions() error {
 			if err := resolvePermission(tx, permission, "cancelled", "", ""); err != nil {
 				return err
 			}
+			d.permissionActivity(permission, "daemon", "permission.resolved", object{"outcome": "cancelled"})
 		}
 		return nil
 	})

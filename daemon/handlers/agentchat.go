@@ -375,6 +375,7 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 	if !reused || len(intro) > 0 {
 		prompt = agentChatPrompt(agent, e, history, e.ReadOnly) + strings.Join(intro, "\n")
 	}
+	stats := newTurnStats()
 	message := chatMessage(chatID, agentID, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
 	var text strings.Builder
 	created := false
@@ -387,6 +388,9 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 			}
 			if err := json.Unmarshal(msg.Params, &update); err != nil {
 				return err
+			}
+			if update.SessionID == native {
+				stats.observe(update.Update)
 			}
 			if update.SessionID != native || update.Update["sessionUpdate"] != "agent_message_chunk" {
 				return nil
@@ -432,6 +436,7 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 		}
 	}
 	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	d.recordTurn(stats, live, "", chatID, agentID, "chat", promptResult, err)
 	if err == nil {
 		var outcome struct {
 			Reason string `json:"stopReason"`

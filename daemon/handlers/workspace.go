@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"factory/internal/git"
@@ -165,6 +166,7 @@ func (d *Server) createRecord(w http.ResponseWriter, table, prefix string, value
 	if _, err := d.db.Insert(table, "", value); err != nil {
 		return err
 	}
+	d.recordActivity(spaceScope(table, value), "you", strings.TrimSuffix(table, "s")+".created", strings.TrimSuffix(table, "s"), stringValue(value["id"]), object{"name": value["name"]})
 	w.Header().Set("ETag", etag(value))
 	if table == "agents" {
 		d.annotateAgents([]object{value})
@@ -268,6 +270,7 @@ func (d *Server) patchRecord(w http.ResponseWriter, r *http.Request, table, id s
 	if _, err := d.db.Exec("UPDATE "+table+" SET data=? WHERE id=?", encode(fields), id); err != nil {
 		return err
 	}
+	d.recordActivity(spaceScope(table, fields), "you", strings.TrimSuffix(table, "s")+".updated", strings.TrimSuffix(table, "s"), id, object{"fields": slices.Sorted(maps.Keys(patch))})
 	w.Header().Set("ETag", etag(fields))
 	if table == "agents" {
 		d.annotateAgents([]object{fields})
@@ -279,7 +282,12 @@ func (d *Server) patchRecord(w http.ResponseWriter, r *http.Request, table, id s
 func (d *Server) archiveSpace(w http.ResponseWriter, r *http.Request, _ string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.changeRecords(w, "UPDATE spaces SET data=json_set(data,'$.archived_at',?) WHERE id=?", timestamp(), r.PathValue("space_id"))
+	id := r.PathValue("space_id")
+	err := d.changeRecords(w, "UPDATE spaces SET data=json_set(data,'$.archived_at',?) WHERE id=?", timestamp(), id)
+	if err == nil {
+		d.recordActivity(id, "you", "space.archived", "space", id, nil)
+	}
+	return err
 }
 
 func (d *Server) deleteAgent(w http.ResponseWriter, r *http.Request, _ string) error {
@@ -293,7 +301,11 @@ func (d *Server) deleteAgent(w http.ResponseWriter, r *http.Request, _ string) e
 	if used != 0 {
 		return conflict("The agent belongs to an existing session")
 	}
-	return d.changeRecords(w, "DELETE FROM agents WHERE id=?", id)
+	err := d.changeRecords(w, "DELETE FROM agents WHERE id=?", id)
+	if err == nil {
+		d.recordActivity("", "you", "agent.deleted", "agent", id, nil)
+	}
+	return err
 }
 
 func (d *Server) detachSource(w http.ResponseWriter, r *http.Request, _ string) error {
