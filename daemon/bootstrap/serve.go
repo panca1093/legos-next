@@ -30,6 +30,7 @@ func Serve(ctx context.Context, db *store.Store, root string, port int) error {
 	if err != nil {
 		return err
 	}
+	d.MCPURL = "http://" + listener.Addr().String() + "/mcp"
 	code, _, err := d.NewPairingCode("daemon")
 	if err != nil {
 		return err

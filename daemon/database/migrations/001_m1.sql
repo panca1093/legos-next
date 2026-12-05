@@ -13,3 +13,8 @@ CREATE TABLE IF NOT EXISTS spans(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, 
 
 CREATE TABLE IF NOT EXISTS pairing_codes(digest BLOB PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER, created_by TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS engine_sessions(session_id TEXT NOT NULL REFERENCES sessions(id), agent_id TEXT NOT NULL, native_id TEXT NOT NULL, PRIMARY KEY(session_id,agent_id));
+
+-- M2: data holds the OpenAPI object; state duplicates data.state so transitions can UPDATE … WHERE id=? AND state=?.
+CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES spaces(id), state TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES goals(id), state TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES goals(id), state TEXT NOT NULL, data TEXT NOT NULL);

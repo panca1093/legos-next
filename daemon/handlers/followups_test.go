@@ -40,6 +40,7 @@ func newAPI(t *testing.T) (*Server, func(method, path string, input any, want in
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	d.MCPURL = server.URL + "/mcp"
 	token := ""
 	call := func(method, path string, input any, want int) object {
 		t.Helper()

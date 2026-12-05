@@ -207,9 +207,14 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 			return err
 		})
 	}
-	if card, answered, err := d.textAnswer(id, text, device); err != nil {
+	card, answered, err := d.textAnswer(id, text, device)
+	for i := 0; err == nil && !answered && i < len(d.cardAnswerers); i++ {
+		card, answered, err = d.cardAnswerers[i](id, text, device)
+	}
+	if err != nil {
 		return err
-	} else if answered {
+	}
+	if answered {
 		message := newMessage(id, object{"kind": "user", "device_id": device}, object{"type": "text", "text": text})
 		response := object{"message": message, "routed_to": []string{}, "answered_card": card}
 		if err := record(message, response); err != nil {

@@ -11,6 +11,10 @@ import (
 )
 
 func Run() {
+	if os.Getenv("LEGOS_FAKE_SCRIPT") != "" {
+		runScripted()
+		return
+	}
 	scan := bufio.NewScanner(os.Stdin)
 	read := func() acp.Message {
 		if !scan.Scan() {

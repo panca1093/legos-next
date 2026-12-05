@@ -117,4 +117,8 @@ func (d *Server) Register(router *routing.Router) {
 	handle("GET /permissions", true, d.listPermissions)
 	handle("POST /permissions/{permission_id}/answer", true, d.answerPermission)
 	handle("GET /stream", true, d.stream)
+	router.Handle("POST /mcp", d.mcp)
+	d.registerGoals(handle)
+	d.registerJobs(handle)
+	d.registerChecks(handle)
 }
