@@ -486,12 +486,19 @@ func (x *executor) step(ctx context.Context, id string) bool {
 		}
 		return false
 	}
-	// TODO: tokens are not counted, only wall minutes
 	limits, _ := g["limits"].(map[string]any)
 	if started, err := time.Parse(time.RFC3339Nano, stringValue(g["started_at"])); err == nil && limits["minutes"] != nil {
 		if minutes, _ := limits["minutes"].(float64); minutes > 0 && time.Since(started).Minutes() > minutes {
 			x.cancelRunning(id)
 			return block("limit")
+		}
+	}
+	if used, _ := g["used"].(map[string]any); used != nil {
+		if max, _ := limits["tokens"].(float64); max > 0 {
+			if tokens, _ := used["tokens"].(float64); tokens >= max {
+				x.cancelRunning(id)
+				return block("limit")
+			}
 		}
 	}
 	var jobs []object

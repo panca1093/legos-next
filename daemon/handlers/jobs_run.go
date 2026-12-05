@@ -58,7 +58,7 @@ func (x *executor) run(g, job object) {
 func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, to goal.JobState, reason string) {
 	d := x.d
 	from = goal.JobStarting
-	jobID, sessionID := stringValue(job["id"]), stringValue(g["session_id"])
+	jobID, sessionID, goalID := stringValue(job["id"]), stringValue(g["session_id"]), stringValue(g["id"])
 	fail := func(err error) (goal.JobState, goal.JobState, string) { return from, goal.JobFailed, err.Error() }
 	agent, err := d.db.Get("agents", stringValue(job["agent_id"]))
 	if err != nil {
@@ -206,9 +206,22 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 		return fail(err)
 	}
 	var outcome struct {
-		Reason string `json:"stopReason"`
+		Reason string         `json:"stopReason"`
+		Usage  map[string]any `json:"usage"`
 	}
-	if json.Unmarshal(result, &outcome) != nil || outcome.Reason != "end_turn" {
+	decoded := json.Unmarshal(result, &outcome) == nil
+	if tokens := usageTokens(outcome.Usage); decoded && tokens > 0 {
+		if uerr := d.transaction(func(tx *sql.Tx) error {
+			if _, err := tx.Exec("UPDATE jobs SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), jobID); err != nil {
+				return err
+			}
+			_, err := tx.Exec("UPDATE goals SET data=json_set(data,'$.used.tokens',coalesce(json_extract(data,'$.used.tokens'),0)+?) WHERE id=?", tokens, goalID)
+			return err
+		}); uerr != nil {
+			d.log.Error("record job usage", "job", jobID, "error", uerr)
+		}
+	}
+	if !decoded || outcome.Reason != "end_turn" {
 		return fail(fmt.Errorf("stop_%s", outcome.Reason))
 	}
 	if live.revoke == nil {
@@ -366,4 +379,13 @@ func (x *executor) permission(ctx context.Context, jobID, session, agent, native
 		d.log.Error("resolve expired permission", "error", err)
 	}
 	return cancelled
+}
+
+func usageTokens(usage map[string]any) int64 {
+	if total, _ := usage["totalTokens"].(float64); total > 0 {
+		return int64(total)
+	}
+	in, _ := usage["inputTokens"].(float64)
+	out, _ := usage["outputTokens"].(float64)
+	return int64(in + out)
 }

@@ -19,7 +19,7 @@ import (
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}. The Nth prompt runs the Nth turn; the last repeats.
 // Steps: {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
-//	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} {"stop":"end_turn"}
+//	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} {"stop":"end_turn"} {"usage":{"totalTokens":N}}
 type step struct {
 	Text       string                          `json:"text"`
 	Write      *struct{ Path, Content string } `json:"write"`
@@ -29,6 +29,7 @@ type step struct {
 	Args       any                             `json:"args"`
 	Stop       string                          `json:"stop"`
 	Absent     string                          `json:"absent"`
+	Usage      map[string]any                  `json:"usage"`
 }
 
 var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
@@ -102,6 +103,7 @@ func runScripted() {
 			}
 			prompts++
 			reason := "end_turn"
+			var usage map[string]any
 		run:
 			for _, s := range steps {
 				switch {
@@ -144,9 +146,15 @@ func runScripted() {
 					}
 				case s.Stop != "":
 					reason = s.Stop
+				case s.Usage != nil:
+					usage = s.Usage
 				}
 			}
-			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"stopReason": reason})})
+			result := map[string]any{"stopReason": reason}
+			if usage != nil {
+				result["usage"] = usage
+			}
+			write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 		default:
 			if len(msg.ID) > 0 {
 				write(acp.Message{ID: msg.ID, Error: &acp.RPCError{Code: -32601, Message: "unsupported"}})

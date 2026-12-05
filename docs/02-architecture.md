@@ -326,7 +326,8 @@ Time split and cost, defined so they always add up:
 - **Wall time** = goal `started_at` → `done`/`cancelled` (or now).
 - Each instant of wall time goes to exactly one bucket, by priority: **waiting on you** (any open permission or question) > **tools** (any running tool call or check) > **agents** (any running turn) > **idle**. So `waiting + tools + agents + idle = wall`, even with parallel jobs.
 - **Per-agent time** is the sum of that agent's turn spans; with parallel jobs the sum of all agents can exceed wall time, and the UI labels it "agent time".
-- **Tokens** come only from engine `usage_update` notifications. Engines that do not send them show "not reported"; the daemon never estimates.
+- **Tokens** come from the turn result's `usage` (an unstable, optional ACP field), summed per job and goal. `usage_update` is context fill and cumulative cost, never summed as tokens. Engines that report nothing show "not reported"; the daemon never estimates.
+- **Cost** per turn is the change in `usage_update.cost` across the turn; if it goes down the engine process restarted, so the new value alone is that turn's cost.
 
 Retention (P0): frame metadata 14 days; frame payloads off by default (debug capture keeps 3 days); events 7 days (the replay window); messages, goals, spans and memory are kept until their space is deleted; metric rollups 90 days.
 

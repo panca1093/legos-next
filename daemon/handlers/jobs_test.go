@@ -77,7 +77,7 @@ func (f *jobFixture) goal(state string) string {
 	f.t.Helper()
 	id := newID("gol")
 	value := object{"id": id, "space_id": f.space, "session_id": f.session, "title": "Add healthz", "state": state,
-		"limits": object{"minutes": 30}, "started_at": timestamp(), "candidate": nil}
+		"limits": object{"minutes": 30}, "used": object{"minutes": 0, "tokens": 0}, "started_at": timestamp(), "candidate": nil}
 	f.insert("goals", id, f.space, state, value)
 	check := object{"id": newID("chk"), "goal_id": id, "kind": "command", "state": "pending", "spec": object{"cmd": "go test ./..."}}
 	f.insert("checks", stringValue(check["id"]), id, "pending", check)
@@ -313,5 +313,44 @@ func TestJobReportToolRejectsChatSessions(t *testing.T) {
 	data, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(data), "forbidden") {
 		t.Fatalf("got %s", data)
+	}
+}
+
+func TestJobUsageCountsTowardGoalTokens(t *testing.T) {
+	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"usage": object{"inputTokens": 100, "outputTokens": 20, "totalTokens": 130}}, report(object{"status": "done"})[0]}}}, "Kai")
+	goalID := f.goal("active")
+	jobID := f.job(goalID, "implement", "Kai", "read")
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("jobs", jobID) == "done" })
+	usage, _ := f.data("jobs", jobID)["usage"].(map[string]any)
+	used, _ := f.data("goals", goalID)["used"].(map[string]any)
+	if usage["totalTokens"] != float64(130) || used["tokens"] != float64(130) {
+		t.Fatalf("usage %v used %v", usage, used)
+	}
+}
+
+func TestJobWithoutUsageLeavesTokensUntouched(t *testing.T) {
+	f := newJobFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+	goalID := f.goal("active")
+	jobID := f.job(goalID, "implement", "Kai", "read")
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("jobs", jobID) == "done" })
+	used, _ := f.data("goals", goalID)["used"].(map[string]any)
+	if _, has := f.data("jobs", jobID)["usage"]; has || used["tokens"] != float64(0) {
+		t.Fatalf("job %v used %v", f.data("jobs", jobID), used)
+	}
+}
+
+func TestGoalBlocksWhenTokenLimitReached(t *testing.T) {
+	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"sleep_ms": 5000}, report(object{"status": "done"})[0]}}}, "Kai")
+	goalID := f.goal("active")
+	f.job(goalID, "implement", "Kai", "read")
+	if _, err := f.d.db.Exec("UPDATE goals SET data=json_set(data,'$.limits.tokens',100,'$.used.tokens',100) WHERE id=?", goalID); err != nil {
+		t.Fatal(err)
+	}
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("goals", goalID) == "blocked" })
+	if f.data("goals", goalID)["reason"] != "limit" {
+		t.Fatalf("goal %v", f.data("goals", goalID))
 	}
 }
