@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,6 +22,15 @@ func (c checker) JobEnded(ctx context.Context, goalID, jobID string) {
 
 // Serializes merges so two requests never squash into the base checkout at once.
 var mergeMu sync.Mutex
+
+// goalLocks make merge, accept, reopen and note fixes mutually exclusive per goal; one mutex per goal id is kept for the daemon's lifetime.
+var goalLocks sync.Map
+
+func lockGoal(id string) func() {
+	m, _ := goalLocks.LoadOrStore(id, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	return m.(*sync.Mutex).Unlock
+}
 
 func (d *Server) initChecks() {
 	d.checker = checker{d}
@@ -76,16 +86,77 @@ func (d *Server) postCard(goalID, card, ref string) {
 	}
 }
 
+type checkRun struct{ cancel context.CancelFunc }
+
+// checkRuns holds each goal's in-flight check run so cancelling the goal can stop it.
+var checkRuns sync.Map
+
+// cancelChecks stops a goal's running checks and records every unfinished check as cancelled.
+func (d *Server) cancelChecks(goalID string) {
+	if r, ok := checkRuns.Load(goalID); ok {
+		r.(*checkRun).cancel()
+	}
+	checks, _ := d.db.List("checks", goalID)
+	for _, c := range checks {
+		if c["state"] == "pending" || c["state"] == "running" {
+			d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "cancelled" })
+		}
+	}
+}
+
+// recoverChecking fails the in-flight checks of goals whose checker died with the daemon and blocks those goals.
+func (d *Server) recoverChecking() error {
+	rows, err := d.db.Query("SELECT id FROM goals WHERE state='checking'")
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		checks, _ := d.db.List("checks", id)
+		for _, c := range checks {
+			if c["state"] == "running" {
+				d.setCheck(stringValue(c["id"]), func(v object) { v["state"], v["evidence"] = "failed", "interrupted by a daemon restart" })
+			}
+		}
+		if _, err := d.moveGoal(id, goal.Checking, goal.Blocked, func(v object) { v["reason"] = "interrupted" }); err != nil && !errors.As(err, &problem{}) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 	g, err := d.db.Get("goals", goalID)
 	if err != nil || g["state"] != "checking" {
 		return
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	run := &checkRun{cancel}
+	checkRuns.Store(goalID, run)
+	defer checkRuns.CompareAndDelete(goalID, run)
+	defer cancel()
 	cand := sub(g, "candidate")
 	sha := stringValue(cand["sha"])
-	source, err := d.db.Get("sources", stringValue(cand["source_id"]))
-	checks, lerr := d.db.List("checks", goalID)
-	if sha == "" || err != nil || lerr != nil {
+	var source object
+	if cand != nil {
+		if source, err = d.db.Get("sources", stringValue(cand["source_id"])); err != nil || sha == "" {
+			return
+		}
+	}
+	checks, err := d.db.List("checks", goalID)
+	if err != nil {
 		return
 	}
 	for _, c := range checks {
@@ -102,10 +173,17 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		}
 		d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "running" })
 		spec, ok, evidence := sub(c, "spec"), false, ""
-		if c["kind"] == "http" {
+		switch {
+		case cand == nil:
+			evidence = "a goal without a candidate cannot run " + stringValue(c["kind"]) + " checks"
+		case c["kind"] == "http":
 			ok, evidence = runHTTP(ctx, spec)
-		} else {
+		default:
 			ok, evidence = d.runCommand(ctx, stringValue(source["path"]), sha, spec)
+		}
+		if ctx.Err() != nil {
+			d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "cancelled" })
+			return
 		}
 		d.setCheck(stringValue(c["id"]), func(v object) {
 			v["state"], v["evidence"] = map[bool]string{true: "passed", false: "failed"}[ok], evidence
@@ -213,7 +291,11 @@ func (d *Server) settle(ctx context.Context, goalID string) {
 			continue
 		}
 		id := stringValue(c["id"])
-		brief := "Review candidate commit " + sha + " of the goal \"" + stringValue(g["title"]) + "\". Inspect the changes, then call job_report with verdict approve or changes and your notes."
+		what := "candidate commit " + sha
+		if sha == "" {
+			what = "the findings"
+		}
+		brief := "Review " + what + " of the goal \"" + stringValue(g["title"]) + "\". Inspect the work, then call job_report with verdict approve or changes and your notes."
 		jobID := d.addJob(ctx, goalID, goal.JobSpec{Key: "review-" + id, Agent: stringValue(sub(c, "spec")["agent"]), Kind: "review", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Review", Brief: brief})
 		d.setCheck(id, func(v object) {
 			if jobID == "" {
@@ -275,6 +357,7 @@ func (d *Server) mergeReady(g object, sha string) error {
 }
 
 func (d *Server) mergeGoal(ctx context.Context, id, sha, message string) (object, string, error) {
+	defer lockGoal(id)()
 	mergeMu.Lock()
 	defer mergeMu.Unlock()
 	g, err := d.db.Get("goals", id)
@@ -337,6 +420,7 @@ func (d *Server) removeCandidate(ctx context.Context, repo string, cand map[stri
 }
 
 func (d *Server) acceptGoal(id string) (object, error) {
+	defer lockGoal(id)()
 	g, err := d.db.Get("goals", id)
 	if err != nil {
 		return nil, err
@@ -385,6 +469,7 @@ func (d *Server) reopen(w http.ResponseWriter, r *http.Request, _ string) error 
 		return bad("brief is required")
 	}
 	id := r.PathValue("goal_id")
+	defer lockGoal(id)()
 	agent := d.lastEditor(id)
 	if agent == "" {
 		return conflict("the goal has no editing agent to reopen with")
@@ -432,6 +517,7 @@ func (d *Server) rerun(w http.ResponseWriter, r *http.Request, _ string) error {
 		return err
 	}
 	goalID := stringValue(c["goal_id"])
+	defer lockGoal(goalID)()
 	g, err := d.db.Get("goals", goalID)
 	if err != nil {
 		return err
@@ -466,6 +552,7 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 	if action != "fix" && action != "accept" {
 		return bad("action must be fix or accept")
 	}
+	defer lockGoal(goalID)()
 	g, err := d.db.Get("goals", goalID)
 	if err != nil {
 		return err

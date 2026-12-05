@@ -53,6 +53,7 @@ type cfix struct {
 	ex                        *fakeExec
 	repo, space, session, src string
 	agent                     string
+	real                      goal.Executor
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -73,7 +74,7 @@ func newCfix(t *testing.T) *cfix {
 		t.Fatal(err)
 	}
 	f := &cfix{t: t, d: d, call: call, ex: &fakeExec{d: d}, repo: fixtureRepo(t, git)}
-	d.exec = f.ex
+	f.real, d.exec = d.exec, f.ex
 	space := call("POST", "/spaces", object{"name": "s"}, 201)
 	agent := call("POST", "/agents", object{"name": "Kai", "role": "Builder", "engine_id": "eng_fake", "can_lead": true}, 201)
 	source := call("POST", "/spaces/"+stringValue(space["id"])+"/sources", object{"kind": "repo", "name": "r", "path": f.repo}, 201)

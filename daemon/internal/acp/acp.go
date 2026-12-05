@@ -52,6 +52,7 @@ func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message
 			cmd.Env = append(cmd.Env, pair)
 		}
 	}
+	cmd.Env = append(cmd.Env, e.Env...)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		stop()

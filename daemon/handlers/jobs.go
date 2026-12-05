@@ -290,6 +290,7 @@ func (x *executor) Report(ctx context.Context, jobID string, r goal.JobReport) e
 }
 
 func (x *executor) Cancel(ctx context.Context, goalID string) error {
+	x.d.cancelChecks(goalID)
 	x.mu.Lock()
 	r := x.runs[goalID]
 	delete(x.runs, goalID)
@@ -417,7 +418,7 @@ func (x *executor) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return d.recoverChecking()
 }
 
 func (x *executor) wake(goalID string) {

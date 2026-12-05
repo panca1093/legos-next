@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"factory/internal/acp"
 	"factory/internal/chat"
+	"factory/internal/git"
 	"factory/internal/goal"
 	"factory/internal/mcp"
 )
@@ -67,10 +69,15 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	if !ok {
 		return fail(errors.New("engine is not available"))
 	}
-	cwd, err := d.jobDir(g, job, sessionID)
+	readOnly := job["kind"] != "edit"
+	if readOnly && !e.ReadOnly {
+		return fail(errors.New("engine_unsupported: " + e.Name + " has no read-only mode for review and read jobs"))
+	}
+	cwd, release, err := d.jobDir(g, job, sessionID)
 	if err != nil {
 		return fail(err)
 	}
+	defer release()
 	sources, err := d.db.List("sources", stringValue(g["space_id"]))
 	if err != nil {
 		return fail(err)
@@ -88,7 +95,7 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	start := time.Now()
 	defer d.span(sessionID, agentID, "job", start)
 	// startEngine keys engine_sessions by agent id; the job id keeps a job from replacing the chat's native session.
-	live, _, err := d.startEngine(ctx, e, cwd, sessionID, jobID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, JobID: jobID})
+	live, _, err := d.startEngine(ctx, e, cwd, sessionID, jobID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, JobID: jobID}, readOnly)
 	if err != nil {
 		return fail(err)
 	}
@@ -171,6 +178,9 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 			if len(msg.ID) == 0 {
 				return nil
 			}
+			if result, ok := readOnlyReject(readOnly, msg.Params); ok {
+				return p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
+			}
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
@@ -218,23 +228,67 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	return from, goal.JobDone, ""
 }
 
-func (d *Server) jobDir(g, job object, sessionID string) (string, error) {
+// jobDir returns the job's working directory and a release func. Review jobs get a detached checkout of the candidate sha
+// that checks approved, so the reviewer can neither see later edits nor change what gets merged.
+func (d *Server) jobDir(g, job object, sessionID string) (string, func(), error) {
+	none := func() {}
 	if c, _ := g["candidate"].(map[string]any); c != nil {
-		// TODO: read-only enforcement for review/read jobs (docs/02-architecture.md §5.4); they currently share the candidate checkout
+		source, err := d.db.Get("sources", stringValue(c["source_id"]))
+		if err != nil {
+			return "", none, err
+		}
+		if sha := stringValue(c["sha"]); job["kind"] == "review" && sha != "" {
+			repo, dir := stringValue(source["path"]), filepath.Join(d.root, "worktrees", "rev_"+stringValue(job["id"]))
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if _, err := git.Run(ctx, repo, "worktree", "add", "--detach", dir, sha); err != nil {
+				return "", none, err
+			}
+			return dir, func() {
+				clean, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if _, err := git.Run(clean, repo, "worktree", "remove", "--force", dir); err != nil {
+					os.RemoveAll(dir)
+				}
+			}, nil
+		}
+		// TODO: read jobs still share the candidate checkout; pin them like reviews once they need a stable snapshot
 		tree, err := d.db.Get("worktrees", stringValue(c["worktree_id"]))
-		return stringValue(tree["path"]), err
+		return stringValue(tree["path"]), none, err
 	}
 	if id := stringValue(job["source_id"]); id != "" {
 		source, err := d.db.Get("sources", id)
 		if err != nil {
-			return "", err
+			return "", none, err
 		}
 		if path := stringValue(source["path"]); path != "" {
-			return path, nil
+			return path, none, nil
 		}
 	}
 	dir := filepath.Join(d.root, "sessions", sessionID)
-	return dir, os.MkdirAll(dir, 0o700)
+	return dir, none, os.MkdirAll(dir, 0o700)
+}
+
+// readOnlyReject answers an edit, delete, move or execute permission request with the engine's reject option.
+func readOnlyReject(readOnly bool, params json.RawMessage) (object, bool) {
+	var request struct {
+		ToolCall struct {
+			Kind string `json:"kind"`
+		} `json:"toolCall"`
+		Options []struct {
+			ID   string `json:"optionId"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	if !readOnly || json.Unmarshal(params, &request) != nil || !slices.Contains([]string{"edit", "delete", "move", "execute"}, request.ToolCall.Kind) {
+		return nil, false
+	}
+	for _, o := range request.Options {
+		if strings.HasPrefix(o.Kind, "reject") {
+			return object{"outcome": object{"outcome": "selected", "optionId": o.ID}}, true
+		}
+	}
+	return object{"outcome": object{"outcome": "cancelled"}}, true
 }
 
 // permission is requestPermission with the job id on the stored request and the job moved to awaiting_permission meanwhile.

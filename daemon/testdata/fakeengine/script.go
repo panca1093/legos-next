@@ -28,6 +28,7 @@ type step struct {
 	MCP        string                          `json:"mcp"`
 	Args       any                             `json:"args"`
 	Stop       string                          `json:"stop"`
+	Absent     string                          `json:"absent"`
 }
 
 var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
@@ -137,6 +138,10 @@ func runScripted() {
 					}
 				case s.MCP != "":
 					update(callMCP(mcpURL, mcpAuth, s.MCP, s.Args))
+				case s.Absent != "":
+					if _, err := os.Stat(filepath.Join(cwd, s.Absent)); err == nil {
+						os.Exit(2)
+					}
 				case s.Stop != "":
 					reason = s.Stop
 				}

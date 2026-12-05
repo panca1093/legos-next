@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +53,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	live := d.takeLive(key)
 	reused := live != nil
 	if live == nil {
-		if live, reused, err = d.startEngine(ctx, e, cwd, id, agentID, &mcp.Session{SessionID: id, SpaceID: stringValue(session["space_id"]), AgentID: agentID, CanLead: agent["can_lead"] == true}); err != nil {
+		if live, reused, err = d.startEngine(ctx, e, cwd, id, agentID, &mcp.Session{SessionID: id, SpaceID: stringValue(session["space_id"]), AgentID: agentID, CanLead: agent["can_lead"] == true}, false); err != nil {
 			return err
 		}
 	}
@@ -253,9 +254,12 @@ func (d *Server) keepLive(key string, l *liveEngine) {
 	}
 }
 
-// startEngine spawns an engine session; a non-nil mcpSession gets the factory MCP when the engine supports it.
-func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session) (live *liveEngine, resumed bool, err error) {
+// startEngine spawns an engine session; a non-nil mcpSession gets the factory MCP when the engine supports it. readOnly asks the engine to refuse edits and shell.
+func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session, readOnly bool) (live *liveEngine, resumed bool, err error) {
 	spawn := time.Now()
+	if readOnly && e.Key == "codex" {
+		e.Env = append(slices.Clone(e.Env), "INITIAL_AGENT_MODE=read-only")
+	}
 	p, err := acp.Spawn(ctx, e, cwd, func(direction string, msg acp.Message, size int) { d.frame(id, direction, msg, size) })
 	if err != nil {
 		return nil, false, err
@@ -274,9 +278,14 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	d.span(id, agentID, "initialize", init)
 	params := object{"cwd": cwd, "mcpServers": []object{}}
 	if e.Key == "claude" {
+		rules := object{"ask": []string{"Bash", "PowerShell"}}
+		if readOnly {
+			// TODO: uncertain — these deny rule names are unverified against claude-agent-acp, verify before prod
+			rules = object{"deny": []string{"Edit", "Write", "NotebookEdit", "Bash", "PowerShell"}}
+		}
 		params["_meta"] = object{"claudeCode": object{"options": object{
 			"allowDangerouslySkipPermissions": false,
-			"settings":                        object{"permissions": object{"ask": []string{"Bash", "PowerShell"}}},
+			"settings":                        object{"permissions": rules},
 		}}}
 	}
 	var revoke func()

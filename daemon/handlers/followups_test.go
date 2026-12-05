@@ -32,7 +32,7 @@ func newAPI(t *testing.T) (*Server, func(method, path string, input any, want in
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	d := New(t.Context(), db, filepath.Join(root, "node"), []acp.Engine{{Key: "fake", Name: "Fake", Command: executable, Args: []string{"-test.run=^TestFakeACP$"}}})
+	d := New(t.Context(), db, filepath.Join(root, "node"), []acp.Engine{{Key: "fake", Name: "Fake", Command: executable, Args: []string{"-test.run=^TestFakeACP$"}, ReadOnly: true}})
 	t.Cleanup(d.Close)
 	handler, err := routes.New(d.Register)
 	if err != nil {
