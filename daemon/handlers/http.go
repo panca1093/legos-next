@@ -1,0 +1,119 @@
+package handlers
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"factory/internal/acp"
+	"go.laravel.com/routing"
+)
+
+type problem struct {
+	status int
+	code   string
+	detail string
+}
+
+func (p problem) Error() string { return p.detail }
+
+func bad(detail string) error      { return problem{400, "validation_failed", detail} }
+func conflict(detail string) error { return problem{409, "invalid_transition", detail} }
+
+func reply(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if value != nil {
+		fmt.Fprintln(w, encode(value))
+	}
+}
+
+func (d *Server) failure(w http.ResponseWriter, err error) {
+	var p problem
+	switch {
+	case errors.As(err, &p):
+	case errors.Is(err, sql.ErrNoRows):
+		p = problem{404, "not_found", "Resource not found"}
+	default:
+		d.log.Error("API request failed", "error", err)
+		p = problem{500, "engine_error", "Internal daemon error"}
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.status)
+	fmt.Fprintln(w, encode(object{"type": "about:blank", "status": p.status, "title": http.StatusText(p.status), "code": p.code, "detail": p.detail}))
+}
+
+func body(w http.ResponseWriter, r *http.Request) (object, error) {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	var input object
+	if err := decoder.Decode(&input); err != nil || input == nil {
+		return nil, bad("Expected a JSON object")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, bad("Expected one JSON object")
+	}
+	return input, nil
+}
+
+type endpoint func(http.ResponseWriter, *http.Request, string) error
+
+func (d *Server) Register(router *routing.Router) {
+	handle := func(pattern string, auth bool, next endpoint) {
+		method, path, _ := strings.Cut(pattern, " ")
+		router.Handle(method+" /api/v1"+path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			device := ""
+			if auth {
+				var err error
+				device, err = d.authenticate(r)
+				if err != nil {
+					d.failure(w, err)
+					return
+				}
+			}
+			if err := next(w, r, device); err != nil {
+				d.failure(w, err)
+			}
+		}))
+	}
+	handle("GET /health", false, func(w http.ResponseWriter, _ *http.Request, _ string) error {
+		reply(w, 200, object{"status": "ok", "version": acp.Version})
+		return nil
+	})
+	handle("POST /pair", false, d.pair)
+	handle("GET /devices", true, d.devices)
+	handle("DELETE /devices/{device_id}", true, d.revoke)
+	handle("GET /node", true, d.node)
+	handle("GET /engines", true, d.listEngines)
+	handle("GET /engines/{engine_id}", true, d.getEngine)
+	handle("POST /engines/{engine_id}/test", true, d.testEngine)
+	handle("GET /spaces", true, d.listRecords("spaces", ""))
+	handle("GET /spaces/{space_id}", true, d.getRecord("spaces", "space_id"))
+	handle("POST /spaces", true, d.createSpace)
+	handle("PATCH /spaces/{space_id}", true, d.patchSpace)
+	handle("DELETE /spaces/{space_id}", true, d.archiveSpace)
+	handle("GET /agents", true, d.listRecords("agents", ""))
+	handle("GET /agents/{agent_id}", true, d.getRecord("agents", "agent_id"))
+	handle("POST /agents", true, d.createAgent)
+	handle("PATCH /agents/{agent_id}", true, d.patchAgent)
+	handle("DELETE /agents/{agent_id}", true, d.deleteAgent)
+	handle("GET /spaces/{space_id}/sources", true, d.listRecords("sources", "space_id"))
+	handle("POST /spaces/{space_id}/sources", true, d.attachSource)
+	handle("DELETE /sources/{source_id}", true, d.detachSource)
+	handle("GET /sources/{source_id}/worktrees", true, d.listRecords("worktrees", "source_id"))
+	handle("POST /sources/{source_id}/worktrees", true, d.createWorktree)
+	handle("DELETE /worktrees/{worktree_id}", true, d.removeWorktree)
+	handle("GET /worktrees/{worktree_id}", true, d.getRecord("worktrees", "worktree_id"))
+	handle("GET /spaces/{space_id}/sessions", true, d.listRecords("sessions", "space_id"))
+	handle("GET /sessions/{session_id}", true, d.getRecord("sessions", "session_id"))
+	handle("POST /spaces/{space_id}/sessions", true, d.createSession)
+	handle("GET /sessions/{session_id}/messages", true, d.messages)
+	handle("POST /sessions/{session_id}/messages", true, d.sendMessage)
+	handle("POST /sessions/{session_id}/stop", true, d.stopSession)
+	handle("GET /permissions", true, d.listPermissions)
+	handle("POST /permissions/{permission_id}/answer", true, d.answerPermission)
+	handle("GET /stream", true, d.stream)
+}

@@ -1,0 +1,77 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"path/filepath"
+
+	"factory/bootstrap"
+	"factory/internal/acp"
+	"factory/internal/store"
+)
+
+func Run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: factory migrate | serve | engine:test <claude|codex|antigravity>")
+	}
+	if args[0] == "engine:test" {
+		if len(args) < 2 {
+			return errors.New("usage: factory engine:test <claude|codex|antigravity|pi> [-executable path]")
+		}
+		flags := flag.NewFlagSet("engine:test", flag.ContinueOnError)
+		override := flags.String("executable", "", "adapter executable for this probe")
+		if err := flags.Parse(args[2:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected engine:test arguments")
+		}
+		probePresets := append(append([]acp.Engine(nil), acp.Presets...), acp.Engine{Key: "pi", Name: "Pi", Command: "pi-acp"})
+		for _, preset := range probePresets {
+			if preset.Key == args[1] {
+				if *override != "" {
+					preset.Command = *override
+				}
+				result, err := acp.Probe(ctx, preset)
+				if err != nil {
+					return err
+				}
+				fmt.Println(string(acp.Raw(result)))
+				return nil
+			}
+		}
+		return errors.New("unknown engine")
+	}
+	if args[0] != "migrate" && args[0] != "serve" {
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	data := flags.String("data", ".factory", "daemon data directory")
+	port := flags.Int("port", 7420, "loopback HTTP port")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected command arguments")
+	}
+	root, err := filepath.Abs(*data)
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(filepath.Join(root, "legos.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if args[0] == "migrate" {
+		var vecVersion string
+		if err := db.QueryRow("SELECT vec_version()").Scan(&vecVersion); err != nil {
+			return err
+		}
+		fmt.Println("M1 schema ready, sqlite-vec", vecVersion)
+		return nil
+	}
+	return bootstrap.Serve(ctx, db, root, *port)
+}

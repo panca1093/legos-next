@@ -1,0 +1,207 @@
+package acp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Message struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"ID,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
+}
+
+type RPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type Peer struct {
+	cmd      *exec.Cmd
+	input    io.WriteCloser
+	output   io.ReadCloser
+	stop     context.CancelFunc
+	replies  chan Message
+	readDone chan struct{}
+	readErr  error
+	writeMu  sync.Mutex
+	nextID   int
+	frame    func(string, Message, int)
+}
+
+func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message, int)) (*Peer, error) {
+	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	cmd := exec.CommandContext(runCtx, e.Command, e.Args...)
+	cmd.Dir = cwd
+	cmd.WaitDelay = 2 * time.Second
+	for _, pair := range os.Environ() {
+		if !strings.HasPrefix(pair, "FACTORY_") {
+			cmd.Env = append(cmd.Env, pair)
+		}
+	}
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		input.Close()
+		stop()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		input.Close()
+		stdout.Close()
+		stop()
+		return nil, err
+	}
+	p := &Peer{cmd: cmd, input: input, output: stdout, stop: stop, replies: make(chan Message, 32), readDone: make(chan struct{}), frame: frame}
+	go func() {
+		defer close(p.readDone)
+		defer close(p.replies)
+		reader := bufio.NewScanner(stdout)
+		reader.Buffer(make([]byte, 64<<10), (16<<20)+1)
+		for reader.Scan() {
+			var message Message
+			if err := json.Unmarshal(reader.Bytes(), &message); err != nil || message.JSONRPC != "2.0" {
+				p.readErr = errors.New("invalid ACP frame")
+				return
+			}
+			p.frame("in", message, len(reader.Bytes()))
+			select {
+			case p.replies <- message:
+			case <-runCtx.Done():
+				return
+			}
+		}
+		p.readErr = reader.Err()
+	}()
+	return p, nil
+}
+
+func Raw(value any) json.RawMessage {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func (p *Peer) Write(message Message) error {
+	message.JSONRPC = "2.0"
+	line := string(Raw(message)) + "\n"
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	if f, ok := p.input.(*os.File); ok {
+		_ = f.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	}
+	if _, err := io.WriteString(p.input, line); err != nil {
+		return err
+	}
+	p.frame("out", message, len(line)-1)
+	return nil
+}
+
+func (p *Peer) Call(ctx context.Context, method string, params any, incoming func(Message) error) (json.RawMessage, error) {
+	p.nextID++
+	id := strconv.Itoa(p.nextID)
+	if err := p.Write(Message{ID: json.RawMessage(id), Method: method, Params: Raw(params)}); err != nil {
+		return nil, err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case msg, ok := <-p.replies:
+			if !ok {
+				<-p.readDone
+				if p.readErr != nil {
+					return nil, p.readErr
+				}
+				return nil, io.ErrUnexpectedEOF
+			}
+			if msg.Method != "" {
+				if err := incoming(msg); err != nil {
+					return nil, err
+				}
+			} else if string(msg.ID) == id {
+				if msg.Error != nil {
+					return nil, fmt.Errorf("%s rejected by engine (ACP %d)", method, msg.Error.Code)
+				}
+				return msg.Result, nil
+			}
+		}
+	}
+}
+
+func (p *Peer) Reject(msg Message) error {
+	if len(msg.ID) == 0 {
+		return nil
+	}
+	return p.Write(Message{ID: msg.ID, Error: &RPCError{-32601, "Request unsupported by this client"}})
+}
+
+func (p *Peer) Stop() { p.stop() }
+
+func (p *Peer) Close() {
+	p.stop()
+	p.input.Close()
+	p.output.Close()
+	<-p.readDone
+	_ = p.cmd.Wait()
+}
+
+func (p *Peer) Initialize(ctx context.Context) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	value, err := p.Call(ctx, "initialize", map[string]any{
+		"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "legos", "version": Version},
+	}, p.Reject)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := json.Unmarshal(value, &result); err != nil {
+		return nil, err
+	}
+	if result["protocolVersion"] != float64(1) {
+		return nil, errors.New("engine did not negotiate ACP v1")
+	}
+	return result, nil
+}
+
+func Probe(ctx context.Context, e Engine) (map[string]any, error) {
+	start := time.Now()
+	p, err := Spawn(ctx, e, "", func(string, Message, int) {})
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	spawned := time.Now()
+	caps, err := p.Initialize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mcpHTTP := false
+	if agentCaps, ok := caps["agentCapabilities"].(map[string]any); ok {
+		if mcp, ok := agentCaps["mcpCapabilities"].(map[string]any); ok {
+			mcpHTTP = mcp["http"] == true
+		}
+	}
+	return map[string]any{"ok": true, "protocol_version": 1, "agent_capabilities": caps["agentCapabilities"], "mcp_http": mcpHTTP,
+		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": time.Since(spawned).Milliseconds()}}, nil
+}

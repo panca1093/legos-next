@@ -1,0 +1,38 @@
+package chat
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"factory/internal/store"
+)
+
+var mention = regexp.MustCompile(`^@([a-zA-Z0-9_.-]+)([ ,:]|$)`)
+
+func Mention(text string) string {
+	match := mention.FindStringSubmatch(text)
+	if len(match) > 1 {
+		return match[1]
+	}
+	return ""
+}
+
+func Compose(agentID, name, role, soul string, skills []string, history []store.Object) string {
+	var prompt strings.Builder
+	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")
+	prompt.WriteString("Work only in the active workspace. Ask for permission before running commands.\n")
+	if len(skills) > 0 {
+		prompt.WriteString("Skills: " + strings.Join(skills, ", ") + "\n")
+	}
+	for _, msg := range history {
+		author, _ := msg["author"].(map[string]any)
+		for _, part := range msg["parts"].([]any) {
+			item, _ := part.(map[string]any)
+			if item["type"] == "text" && (author["kind"] == "user" || author["agent_id"] == agentID) {
+				prompt.WriteString(fmt.Sprintf("%s: %s\n", author["kind"], item["text"]))
+			}
+		}
+	}
+	return prompt.String()
+}

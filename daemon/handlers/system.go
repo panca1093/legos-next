@@ -1,0 +1,149 @@
+package handlers
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"net/http"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	"factory/internal/acp"
+)
+
+func (d *Server) authenticate(r *http.Request) (string, error) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if ok && len(token) <= 128 {
+		var device string
+		digest := sha256.Sum256([]byte(token))
+		err := d.db.QueryRow("SELECT id FROM devices WHERE digest=?", digest[:]).Scan(&device)
+		if err == nil {
+			return device, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
+	return "", problem{401, "unauthenticated", "A paired device token is required"}
+}
+
+func (d *Server) pair(w http.ResponseWriter, r *http.Request, _ string) error {
+	input, err := body(w, r)
+	if err != nil {
+		return err
+	}
+	name, platform, code := stringValue(input["device_name"]), stringValue(input["platform"]), stringValue(input["code"])
+	if strings.TrimSpace(name) == "" || len(name) > 64 || !slices.Contains([]string{"cli", "macos", "windows", "android", "ios"}, platform) {
+		return bad("device_name and platform are required")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.code == "" || time.Now().After(d.expires) || subtle.ConstantTimeCompare([]byte(code), []byte(d.code)) != 1 {
+		return bad("Invalid or expired pairing code")
+	}
+	id, token := newID("dev"), secret(32)
+	digest := sha256.Sum256([]byte(token))
+	if _, err := d.db.Exec("INSERT INTO devices(id,digest,name,platform) VALUES(?,?,?,?)", id, digest[:], name, platform); err != nil {
+		return err
+	}
+	d.code = ""
+	reply(w, 201, object{"device": object{"id": id, "name": name, "platform": platform}, "token": token})
+	return nil
+}
+
+func (d *Server) devices(w http.ResponseWriter, _ *http.Request, _ string) error {
+	rows, err := d.db.Query("SELECT id,name,platform FROM devices WHERE digest IS NOT NULL ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	items := []object{}
+	for rows.Next() {
+		var id, name, platform string
+		if err := rows.Scan(&id, &name, &platform); err != nil {
+			return err
+		}
+		items = append(items, object{"id": id, "name": name, "platform": platform})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	reply(w, 200, object{"items": items})
+	return nil
+}
+
+func (d *Server) revoke(w http.ResponseWriter, r *http.Request, _ string) error {
+	if err := d.transaction(func(tx *sql.Tx) error {
+		result, err := tx.Exec("UPDATE devices SET digest=NULL WHERE id=? AND digest IS NOT NULL", r.PathValue("device_id"))
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count == 0 {
+			return sql.ErrNoRows
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	reply(w, 204, nil)
+	return nil
+}
+
+func (d *Server) node(w http.ResponseWriter, _ *http.Request, _ string) error {
+	counts := object{"active_goals": 0}
+	for _, table := range []string{"spaces", "agents", "worktrees"} {
+		var count int
+		if err := d.db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil {
+			return err
+		}
+		counts[table] = count
+	}
+	ready := 0
+	for _, e := range d.engines {
+		if _, err := exec.LookPath(e.Command); err == nil {
+			ready++
+		}
+	}
+	reply(w, 200, object{"name": "Legos", "version": acp.Version, "acp_protocol_version": 1, "engines_ready": ready, "counts": counts})
+	return nil
+}
+
+func (d *Server) listEngines(w http.ResponseWriter, _ *http.Request, _ string) error {
+	var engines []object
+	keys := make([]string, 0, len(d.engines))
+	for key := range d.engines {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		engines = append(engines, d.engines[key].API())
+	}
+	reply(w, 200, object{"items": engines})
+	return nil
+}
+
+func (d *Server) getEngine(w http.ResponseWriter, r *http.Request, _ string) error {
+	e, ok := d.engines[r.PathValue("engine_id")]
+	if !ok {
+		return sql.ErrNoRows
+	}
+	reply(w, 200, e.API())
+	return nil
+}
+
+func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) error {
+	e, ok := d.engines[r.PathValue("engine_id")]
+	if !ok {
+		return sql.ErrNoRows
+	}
+	result, err := acp.Probe(r.Context(), e)
+	if err != nil {
+		return problem{502, "engine_error", err.Error()}
+	}
+	reply(w, 200, result)
+	return nil
+}

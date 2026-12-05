@@ -60,7 +60,7 @@ Run the live smoke test with Python's `websockets` package and the harnesses' ex
 
 ```sh
 go build -o factory .
-python3 -B testdata/live_approval.py ./factory
+python3 -B ../e2e/live_approval.py ./factory
 ```
 
 ## Current implementation boundary

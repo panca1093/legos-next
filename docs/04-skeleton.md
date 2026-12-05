@@ -8,31 +8,31 @@
 
 ```
 legos-factory-next/
-├── api/openapi.yaml                 # REST contract (source of truth)
-├── docs/                            # PRD, architecture, API, this doc, design system
-├── daemon/                          # Go — Laravel Go app, module "factory"
-│   ├── main.go · bootstrap/ · routes/ · commands/ · database/migrations/
-│   ├── handlers/                    # spaces.go, sessions.go, goals.go, agents.go, memory.go, worktrees.go …
+├── api/openapi.yaml                  # REST contract
+├── docs/                             # PRD, architecture, API, implementation plan, design system
+├── daemon/                           # Laravel Go, module factory
+│   ├── main.go                       # Signal handling and command entry point
+│   ├── bootstrap/                    # Daemon startup and shutdown
+│   ├── commands/                     # serve, migrate, engine:test
+│   ├── database/migrations/          # Embedded M1 SQLite schema
+│   ├── routes/                       # Laravel router setup
+│   ├── handlers/                     # Route registration, request handling and M1 orchestration
 │   ├── internal/
-│   │   ├── acp/                     # JSON-RPC conn, engine processes, fs confinement
-│   │   ├── chat/                    # session router, prompt composer, card answering
-│   │   ├── goal/                    # goal + job state machines, executor, checks runner
-│   │   ├── git/                     # worktree manager: add, diff, merge, prune
-│   │   ├── mcp/                     # factory MCP server (goal_propose, job_report, memory_*, ask_user)
-│   │   ├── memory/                  # notes, embeddings, retrieval (sqlite-vec)
-│   │   ├── store/                   # SQLite open (+sqlite-vec), batched writer, queries
-│   │   └── stream/                  # event bus, WS hub, seq replay
-│   └── testdata/fakeengine/         # scriptable ACP engine (also calls factory MCP tools)
-├── client/                          # Kotlin Multiplatform
-│   ├── shared/src/commonMain/kotlin/legos/
-│   │   ├── core/net · core/store
-│   │   ├── designsystem/            # tokens, theme, components (05-design-system.md)
-│   │   └── feature/shell · spaces · session · editor · panel · agents · metrics · needs
-│   └── androidApp/ · iosApp/ · desktopApp/
-└── e2e/                             # scripted flows (curl + websocat + fakeengine)
+│   │   ├── acp/                      # JSON-RPC transport, processes and engine presets
+│   │   ├── chat/                     # Mention parsing and prompt composition
+│   │   ├── git/                      # Git subprocess operations
+│   │   ├── store/                    # SQLite + sqlite-vec and resource persistence
+│   │   └── stream/                   # WebSocket events and replay
+│   └── testdata/fakeengine/          # Scripted ACP subprocess used by Go tests
+├── client/                           # Compose Multiplatform build
+│   ├── shared/src/commonMain/kotlin/ # Shared shell
+│   └── desktopApp/src/main/kotlin/   # macOS/JVM entry point
+├── e2e/                             # Live daemon smoke tests
+├── prototype/                       # Design snapshot
+└── spikes/                          # M0 probes and evidence
 ```
 
-Each `internal/` package is a seam with its own tests. Don't add a package until one grows past ~800 LOC.
+The desktop and shared client sources use a single Gradle build. Android and iOS app targets are still planned. Add `internal/goal`, `internal/mcp` and `internal/memory` when their features land.
 
 ## 2. Spikes before feature work (M0)
 

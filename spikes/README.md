@@ -35,4 +35,4 @@ python3 -B spikes/acp/pi_fixture.py \
 
 For the S6 combined measurement, start a local Ollama instance on port `19434`, load `all-minilm:22m`, and set `LEGOS_BENCH_LOCAL_EMBEDDING=1` when running `BenchmarkLocalEmbeddingAndTopEight` from `spikes/storage`.
 
-Build the Compose spike from `spikes/compose` with JDK 25 and Gradle 9.3.0. Use `gradle desktopJar` to compile it or `gradle run` to open the desktop window. Use `gradle run --args='--snapshot macos.png'` to render the screenshot without opening a window.
+Build the Compose desktop shell from `client` with JDK 25 and Gradle 9.3.0. Use `gradle desktopJar` to compile it or `gradle run` to open the desktop window. Use `gradle run --args='--snapshot ../spikes/compose/macos.png'` to render the screenshot without opening a window.

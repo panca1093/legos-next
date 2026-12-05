@@ -1,15 +1,13 @@
-package main
+package handlers
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	"factory/internal/store"
 )
 
 type approval struct {
@@ -17,7 +15,7 @@ type approval struct {
 	done    chan object
 }
 
-func (d *daemon) requestPermission(ctx context.Context, session, agent, native string, params json.RawMessage) object {
+func (d *Server) requestPermission(ctx context.Context, session, agent, native string, params json.RawMessage) object {
 	cancelled := object{"outcome": object{"outcome": "cancelled"}}
 	var request struct {
 		SessionID string          `json:"sessionId"`
@@ -113,7 +111,7 @@ func resolvePermission(tx *sql.Tx, value object, outcome, option, device string)
 	return emit(tx, "session:"+stringValue(value["session_id"]), "permission.resolved", result)
 }
 
-func (d *daemon) answerPermission(w http.ResponseWriter, r *http.Request, device string) error {
+func (d *Server) answerPermission(w http.ResponseWriter, r *http.Request, device string) error {
 	input, err := body(w, r)
 	if err != nil {
 		return err
@@ -125,7 +123,7 @@ func (d *daemon) answerPermission(w http.ResponseWriter, r *http.Request, device
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	id := r.PathValue("permission_id")
-	value, err := readObject(d.db.QueryRow("SELECT data FROM permissions WHERE id=?", id))
+	value, err := store.ReadObject(d.db.QueryRow("SELECT data FROM permissions WHERE id=?", id))
 	if err != nil {
 		return err
 	}
@@ -147,7 +145,7 @@ func (d *daemon) answerPermission(w http.ResponseWriter, r *http.Request, device
 	return nil
 }
 
-func (d *daemon) listPermissions(w http.ResponseWriter, r *http.Request, _ string) error {
+func (d *Server) listPermissions(w http.ResponseWriter, r *http.Request, _ string) error {
 	state := r.URL.Query().Get("state")
 	if state == "" {
 		state = "pending"
@@ -162,7 +160,7 @@ func (d *daemon) listPermissions(w http.ResponseWriter, r *http.Request, _ strin
 	defer rows.Close()
 	items := []object{}
 	for rows.Next() {
-		item, err := readObject(rows)
+		item, err := store.ReadObject(rows)
 		if err != nil {
 			return err
 		}
@@ -174,150 +172,31 @@ func (d *daemon) listPermissions(w http.ResponseWriter, r *http.Request, _ strin
 	reply(w, 200, object{"items": items})
 	return nil
 }
-
-type streamOp struct {
-	Op     string   `json:"op"`
-	Topics []string `json:"topics"`
-	After  int64    `json:"after"`
-}
-
-type streamEvent struct {
-	Op    string          `json:"op"`
-	Seq   int64           `json:"seq"`
-	Topic string          `json:"topic"`
-	Type  string          `json:"type"`
-	Data  json.RawMessage `json:"data"`
-}
-
-func (d *daemon) stream(w http.ResponseWriter, r *http.Request, _ string) error {
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return nil
-	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(16 << 10)
-	ctx, cancel := context.WithCancel(d.ctx)
-	defer cancel()
-	in := make(chan streamOp)
-	go func() {
-		defer cancel()
-		for {
-			var op streamOp
-			if err := wsjson.Read(ctx, conn, &op); err != nil {
-				return
-			}
-			select {
-			case in <- op:
-			case <-ctx.Done():
-				return
-			}
+func (d *Server) RecoverPermissions() error {
+	return d.transaction(func(tx *sql.Tx) error {
+		rows, err := tx.Query("SELECT data FROM permissions WHERE state='pending'")
+		if err != nil {
+			return err
 		}
-	}()
-	write := func(value any) error {
-		deadline, stop := context.WithTimeout(ctx, 5*time.Second)
-		defer stop()
-		return wsjson.Write(deadline, conn, value)
-	}
-	var cursor int64
-	head := func() (int64, error) {
-		var seq int64
-		err := d.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM events").Scan(&seq)
-		return seq, err
-	}
-	cursor, err = head()
-	if err != nil {
-		return nil
-	}
-	topics := map[string]bool{}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		d.eventMu.Lock()
-		changed := d.changed
-		d.eventMu.Unlock()
-
-		if len(topics) > 0 {
-			if _, err := d.authenticate(r); err != nil {
-				_ = conn.Close(websocket.StatusPolicyViolation, "device revoked")
-				return nil
-			}
-			events, err := d.eventsAfter(ctx, cursor)
+		var pending []object
+		for rows.Next() {
+			permission, err := store.ReadObject(rows)
 			if err != nil {
-				return nil
+				rows.Close()
+				return err
 			}
-			for _, event := range events {
-				cursor = event.Seq
-				if topics[event.Topic] && write(event) != nil {
-					return nil
-				}
-			}
-			if len(events) == 256 {
-				continue
+			pending = append(pending, permission)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, permission := range pending {
+			if err := resolvePermission(tx, permission, "cancelled", "", ""); err != nil {
+				return err
 			}
 		}
-
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-changed:
-		case <-ticker.C:
-			if _, err := d.authenticate(r); err != nil {
-				_ = conn.Close(websocket.StatusPolicyViolation, "device revoked")
-				return nil
-			}
-		case op := <-in:
-			var response object
-			switch op.Op {
-			case "hello":
-				response = object{"op": "welcome", "seq": cursor}
-			case "ping":
-				response = object{"op": "pong"}
-			case "subscribe", "unsubscribe":
-				for _, topic := range op.Topics {
-					if op.Op == "unsubscribe" {
-						delete(topics, topic)
-					} else if len(topics) < 128 && len(topic) <= 64 &&
-						(topic == "node" || topic == "needs" || strings.HasPrefix(topic, "session:") || strings.HasPrefix(topic, "space:")) {
-						topics[topic] = true
-					}
-				}
-			case "resume":
-				latest, err := head()
-				if err != nil {
-					return nil
-				}
-				if op.After < 0 || op.After > latest {
-					response = object{"op": "resync_required", "oldest_seq": 0}
-				} else {
-					cursor = op.After
-				}
-			default:
-				response = object{"op": "error", "code": "validation_failed", "detail": "Unknown stream operation"}
-			}
-			if response != nil && write(response) != nil {
-				return nil
-			}
-		}
-	}
-	return nil
-}
-
-func (d *daemon) eventsAfter(ctx context.Context, cursor int64) ([]streamEvent, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT seq,topic,type,data FROM events WHERE seq>? ORDER BY seq LIMIT 256", cursor)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	events := make([]streamEvent, 0, 16)
-	for rows.Next() {
-		var event streamEvent
-		var data string
-		event.Op = "event"
-		if err := rows.Scan(&event.Seq, &event.Topic, &event.Type, &data); err != nil {
-			return nil, err
-		}
-		event.Data = json.RawMessage(data)
-		events = append(events, event)
-	}
-	return events, rows.Err()
+		return nil
+	})
 }

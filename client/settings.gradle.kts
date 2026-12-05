@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "legos-compose-spike"
+rootProject.name = "legos-client"

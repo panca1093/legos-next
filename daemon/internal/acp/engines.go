@@ -1,0 +1,28 @@
+package acp
+
+import "os/exec"
+
+const Version = "0.2.0"
+
+type Engine struct {
+	Key, Name, Command string
+	Args               []string
+}
+
+func (e Engine) ID() string { return "eng_" + e.Key }
+
+func (e Engine) API() map[string]any {
+	_, err := exec.LookPath(e.Command)
+	status := "ready"
+	if err != nil {
+		status = "missing"
+	}
+	args := append([]string{}, e.Args...)
+	return map[string]any{"id": e.ID(), "key": e.Key, "name": e.Name, "driver": "acp", "command": e.Command, "args": args, "max_processes": 2, "status": status, "installed": err == nil}
+}
+
+var Presets = []Engine{
+	{Key: "claude", Name: "Claude Code", Command: "claude-agent-acp"},
+	{Key: "codex", Name: "Codex", Command: "codex-acp"},
+	{Key: "antigravity", Name: "Antigravity", Command: "agy", Args: []string{"acp", "--process-per-session"}},
+}

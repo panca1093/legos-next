@@ -1,7 +1,6 @@
-package main
+package handlers
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,6 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"factory/internal/acp"
+	"factory/internal/store"
+	"factory/internal/stream"
+	"factory/routes"
+	"factory/testdata/fakeengine"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -26,17 +30,17 @@ func TestHeadlessApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	db, err := openStore(filepath.Join(root, "node", "legos.db"))
+	db, err := store.Open(filepath.Join(root, "node", "legos.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	d := newDaemon(t.Context(), db, filepath.Join(root, "node"), []engine{
-		{key: "fake", name: "Fake", command: executable, args: []string{"-test.run=^TestFakeACP$"}},
-		{key: "second", name: "Second", command: executable, args: []string{"-test.run=^TestFakeACP$"}},
+	d := New(t.Context(), db, filepath.Join(root, "node"), []acp.Engine{
+		{Key: "fake", Name: "Fake", Command: executable, Args: []string{"-test.run=^TestFakeACP$"}},
+		{Key: "second", Name: "Second", Command: executable, Args: []string{"-test.run=^TestFakeACP$"}},
 	})
-	defer func() { d.stop(); d.workers.Wait() }()
-	handler, err := d.routes()
+	defer d.Close()
+	handler, err := routes.New(d.Register)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +110,10 @@ func TestHeadlessApproval(t *testing.T) {
 	request("GET", "/engines", nil, "", 401)
 	paired := request("POST", "/pair", object{"code": d.code, "device_name": "fixture", "platform": "cli"}, "", 201)
 	token = stringValue(paired["token"])
+	registered := request("GET", "/engines/eng_fake", nil, "", 200)
+	if registered["id"] != "eng_fake" {
+		t.Fatalf("missing engine ID: %v", registered)
+	}
 	space := request("POST", "/spaces", object{"name": "fixture"}, "", 201)
 	spaceURL := "/spaces/" + stringValue(space["id"])
 	agent := request("POST", "/agents", object{"name": "Kai", "role": "Builder", "engine_id": "eng_fake", "can_lead": true}, "", 201)
@@ -161,7 +169,7 @@ func TestHeadlessApproval(t *testing.T) {
 	var chunks strings.Builder
 	var lastSeq int64
 	for {
-		var event streamEvent
+		var event stream.Event
 		if err := wsjson.Read(ctx, socket, &event); err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +207,7 @@ func TestHeadlessApproval(t *testing.T) {
 	socket.CloseNow()
 	replay := connect()
 	for {
-		var event streamEvent
+		var event stream.Event
 		if err := wsjson.Read(ctx, replay, &event); err != nil {
 			t.Fatal(err)
 		}
@@ -222,49 +230,7 @@ func TestHeadlessApproval(t *testing.T) {
 }
 
 func TestFakeACP(t *testing.T) {
-	if os.Getenv("LEGOS_TEST_ENGINE") != "1" {
-		return
+	if os.Getenv("LEGOS_TEST_ENGINE") == "1" {
+		fakeengine.Run()
 	}
-	scan := bufio.NewScanner(os.Stdin)
-	read := func() rpcMessage {
-		if !scan.Scan() {
-			os.Exit(2)
-		}
-		var msg rpcMessage
-		if json.Unmarshal(scan.Bytes(), &msg) != nil {
-			os.Exit(2)
-		}
-		return msg
-	}
-	write := func(msg rpcMessage) {
-		msg.JSONRPC = "2.0"
-		if err := json.NewEncoder(os.Stdout).Encode(msg); err != nil {
-			os.Exit(2)
-		}
-	}
-	update := func(text string) {
-		write(rpcMessage{Method: "session/update", Params: raw(object{"sessionId": "fixture", "update": object{
-			"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": text},
-		}})})
-	}
-	init := read()
-	write(rpcMessage{ID: init.ID, Result: raw(object{"protocolVersion": 1, "agentCapabilities": object{}})})
-	session := read()
-	if _, err := os.Stat("probe.txt"); err != nil {
-		os.Exit(2)
-	}
-	write(rpcMessage{ID: session.ID, Result: raw(object{"sessionId": "fixture"})})
-	prompt := read()
-	update("Ready. ")
-	write(rpcMessage{ID: raw("approval"), Method: "session/request_permission", Params: raw(object{
-		"sessionId": "fixture", "toolCall": object{"toolCallId": "tool", "kind": "execute", "title": "printf ready"},
-		"options": []object{{"optionId": "yes", "name": "Allow once", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}},
-	})})
-	answer := read()
-	if string(answer.ID) != `"approval"` || !bytes.Contains(answer.Result, []byte(`"optionId":"yes"`)) {
-		os.Exit(2)
-	}
-	update("Approved.")
-	write(rpcMessage{ID: prompt.ID, Result: raw(object{"stopReason": "end_turn"})})
-	os.Exit(0)
 }
