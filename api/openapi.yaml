@@ -1199,6 +1199,7 @@ components:
         brief: {type: string}
         blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
         parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
+        escalates: {type: [string, "null"], description: "The blocked sub-issue this issue asks the lead to resolve"}
         source_id: {type: [string, "null"]}
         worktree_id: {type: [string, "null"], description: "Candidate (edit) or review checkout"}
         status: {$ref: "#/components/schemas/IssueStatus"}

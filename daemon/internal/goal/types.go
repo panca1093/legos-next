@@ -88,15 +88,16 @@ type CheckSpec struct {
 }
 
 type IssueSpec struct {
-	Wake   string   `json:"-"`
-	Parent string   `json:"-"` // issue ID of the delegating issue (sub-issues)
-	Key    string   `json:"key"`
-	Agent  string   `json:"agent"` // agent name; resolved to an ID when stored
-	Kind   string   `json:"kind"`  // edit | review | read
-	Source string   `json:"source"`
-	Title  string   `json:"title"`
-	Brief  string   `json:"brief"`
-	Needs  []string `json:"blocked_by"`
+	Wake      string   `json:"-"`
+	Parent    string   `json:"-"` // issue ID of the delegating issue (sub-issues)
+	Escalates string   `json:"-"` // issue ID of the blocked sub-issue this issue escalates
+	Key       string   `json:"key"`
+	Agent     string   `json:"agent"` // agent name; resolved to an ID when stored
+	Kind      string   `json:"kind"`  // edit | review | read
+	Source    string   `json:"source"`
+	Title     string   `json:"title"`
+	Brief     string   `json:"brief"`
+	Needs     []string `json:"blocked_by"`
 }
 
 type Limits struct {

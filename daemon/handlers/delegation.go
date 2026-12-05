@@ -136,3 +136,51 @@ func (d *Server) delegationWake(issue object) (chain, subs []object, err error) 
 	}
 	return chain, subs, nil
 }
+
+// escalate handles a sub-issue that reported blocked and reports whether the lead owns it now (the goal must not block yet).
+// The lead gets one escalation issue; if it ends blocked or failed it is the only issue that blocks the goal, so the user sees one question.
+func (x *executor) escalate(g, j object, all []object) bool {
+	d := x.d
+	if j["state"] != "blocked" || j["parent_id"] == nil || sub(j, "report")["status"] != "blocked" {
+		return false
+	}
+	if esc := stringValue(j["escalation"]); esc != "" {
+		i := slices.IndexFunc(all, func(e object) bool { return e["id"] == esc })
+		if i < 0 {
+			return false
+		}
+		switch e := all[i]; e["state"] {
+		case "done":
+			if _, err := d.moveIssue(stringValue(j["id"]), goal.IssueBlocked, goal.IssueQueued, func(v object) {
+				v["attempt"] = v["attempt"].(float64) + 1
+				v["reason"], v["report"], v["wake_reason"], v["escalation"] = nil, nil, "answered", nil
+				v["brief"] = stringValue(v["brief"]) + "\n\nLead: " + stringValue(sub(e, "report")["summary"])
+			}, "agent:"+stringValue(e["agent_id"])); err != nil {
+				return false
+			}
+			x.wake(stringValue(g["id"]))
+			return true
+		case "cancelled":
+			return false
+		}
+		return true
+	}
+	lead := stringValue(g["proposed_by"])
+	space, serr := d.db.Get("spaces", stringValue(g["space_id"]))
+	agent, aerr := d.db.Get("agents", lead)
+	if j["escalated"] == true || lead == "" || lead == j["agent_id"] || serr != nil || aerr != nil || !agentAllowed(space, agent) || agent["can_receive"] == false {
+		return false
+	}
+	id, err := x.AddIssue(d.ctx, stringValue(g["id"]), goal.IssueSpec{Agent: lead, Kind: "read", Wake: "escalated", Escalates: stringValue(j["id"]),
+		Title: "Escalation: " + stringValue(j["title"]),
+		Brief: "Sub-issue \"" + stringValue(j["title"]) + "\" is blocked: " + stringValue(j["reason"]) + "\n\nIf you can resolve it, report done with the answer or instruction in the summary and the sub-issue restarts with it. " +
+			"If only the user can, report blocked with the question to ask."})
+	if err != nil {
+		d.log.Error("escalate", "issue", j["id"], "error", err)
+		return false
+	}
+	if _, err := d.db.Exec("UPDATE issues SET data=json_set(data,'$.escalation',?,'$.escalated',json('true')) WHERE id=?", id, j["id"]); err != nil {
+		d.log.Error("escalate", "issue", j["id"], "error", err)
+	}
+	return true
+}

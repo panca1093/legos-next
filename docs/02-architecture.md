@@ -212,6 +212,7 @@ stateDiagram-v2
 | `unblocked` | Assignee, when its last `blocked_by` issue is done |
 | `check_failed` / `review_returned` | Last editor, on its new fix issue |
 | `answered` | Assignee of a blocked issue you answered |
+| `escalated` | The goal's lead, on the escalation issue for a blocked sub-issue |
 | `schedule` (P1) | Assignee of a routine's issue |
 
 Wakes queued before dispatch coalesce. A comment received during a successful turn is retained for a follow-up. The composer sends the reason, unseen comments, and completed dependencies in the next prompt.
@@ -219,7 +220,7 @@ Wakes queued before dispatch coalesce. A comment received during a successful tu
 | Rule | Decision |
 |---|---|
 | Permission timeout | Answered to the engine as *reject* (`outcome: selected` with the first `reject_*` option, else `cancelled`). The run keeps going; the agent decides what to do next. |
-| `issue_report(blocked)` | Issue → `blocked`, goal → `blocked` with the agent's reason as a question card (P1: the lead is woken first). Your answer moves the issue to `todo` and wakes the assignee with it in the wake block. |
+| `issue_report(blocked)` | Issue → `blocked`, goal → `blocked` with the agent's reason as a question card. A blocked sub-issue goes to the lead first: the daemon adds one `read` escalation issue for the goal's lead (wake `escalated`, once per sub-issue, skipped when the lead is the assignee or cannot receive). Lead reports done → the sub-issue restarts with the summary; lead reports blocked → the goal blocks with the lead's reason, the one question card. Your answer moves the issue to `todo` and wakes the assignee with it in the wake block. |
 | Engines without MCP over HTTP | No `issue_report`: `end_turn` means done. They cannot lead, review, or use memory tools (§5.4). |
 | Review issues | A review issue starts only after every `command`/`http` check has passed on the candidate, so reviewers never read a failing build. Its verdict is its `review` check. |
 | Run failure | A failed run moves its issue to `blocked` with the run's error as the reason. |
@@ -421,7 +422,7 @@ erDiagram
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
 | `goals` | `space_id`, `session_id`, `title`, `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
 | `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
-| `issues` | `goal_id`, `parent_id?` (delegating issue), `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
+| `issues` | `goal_id`, `parent_id?` (delegating issue), `escalates?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |

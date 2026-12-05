@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,5 +142,80 @@ func TestMentionDoesNotWakeAnotherAgent(t *testing.T) {
 	var runs int
 	if err := f.d.db.QueryRow("SELECT count(*) FROM runs WHERE json_extract(data,'$.agent_id')=?", f.agents["Tess"]).Scan(&runs); err != nil || runs != 0 || len(issues) != 1 {
 		t.Fatalf("mention started work: runs=%d issues=%d err=%v", runs, len(issues), err)
+	}
+}
+
+func escalationFixture(t *testing.T, lead []object) (*issueFixture, string, string) {
+	f := newIssueFixture(t, map[string]any{
+		"Kai": [][]object{lead},
+		"Dev": [][]object{
+			{{"mcp": "issue_create", "args": object{"title": "Call the API", "brief": "needs a key", "assignee": "Tess"}}},
+			report(object{"status": "done"}),
+		},
+		"Tess": [][]object{report(object{"status": "blocked", "reason": "need the prod API key"}), report(object{"status": "done", "summary": "called"})},
+	}, "Kai", "Dev", "Tess")
+	if _, err := f.d.db.Exec("UPDATE agents SET data=json_set(data,'$.can_delegate',json('true')) WHERE id=?", f.agents["Dev"]); err != nil {
+		t.Fatal(err)
+	}
+	goalID := f.goal("active")
+	f.lead(goalID, "Kai")
+	parent := f.issue(goalID, "build", "Dev", "read")
+	f.start(goalID)
+	return f, goalID, parent
+}
+
+func (f *issueFixture) blockedTransitions(goalID string) (n int) {
+	f.t.Helper()
+	if err := f.d.db.QueryRow("SELECT count(*) FROM activity WHERE entity='goal' AND entity_id=? AND json_extract(data,'$.to')='blocked'", goalID).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+func (f *issueFixture) subOf(goalID string, agent string) object {
+	f.t.Helper()
+	issues, _ := f.d.db.List("issues", goalID)
+	for _, j := range issues {
+		if j["agent_id"] == f.agents[agent] {
+			return j
+		}
+	}
+	f.t.Fatalf("no issue for %s", agent)
+	return nil
+}
+
+func TestBlockedSubIssueReachesUserOnceViaLead(t *testing.T) {
+	f, goalID, parent := escalationFixture(t, report(object{"status": "blocked", "reason": "only the user has the prod API key"}))
+	eventually(t, func() bool { return f.state("goals", goalID) == "blocked" })
+	time.Sleep(150 * time.Millisecond)
+
+	g, esc, child := f.data("goals", goalID), f.subOf(goalID, "Kai"), f.subOf(goalID, "Tess")
+	if g["reason"] != "only the user has the prod API key" || esc["state"] != "blocked" || esc["escalates"] != child["id"] ||
+		child["state"] != "blocked" || child["escalated"] != true || f.state("issues", parent) != "pending" {
+		t.Fatalf("goal = %v\nescalation = %v\nsub-issue = %v", g, esc, child)
+	}
+	if n := f.blockedTransitions(goalID); n != 1 {
+		t.Fatalf("goal blocked %d times, want one question", n)
+	}
+	runs := f.call("GET", "/issues/"+stringValue(esc["id"])+"/runs", nil, 200)["items"].([]any)
+	if len(runs) != 1 || sub(runs[0].(map[string]any), "wake")["reason"] != "escalated" {
+		t.Fatalf("lead runs = %v", runs)
+	}
+
+	f.call("POST", "/issues/"+stringValue(esc["id"])+"/retry", object{"answer": "the key is in the vault"}, 200)
+	eventually(t, func() bool { return f.state("issues", parent) == "done" })
+	if f.state("issues", stringValue(esc["id"])) != "cancelled" || f.state("issues", stringValue(child["id"])) != "done" || f.state("goals", goalID) == "blocked" {
+		t.Fatalf("escalation = %v, sub-issue = %v, goal = %v", f.state("issues", stringValue(esc["id"])), f.state("issues", stringValue(child["id"])), f.state("goals", goalID))
+	}
+}
+
+func TestLeadResolvesBlockedSubIssueWithoutBlockingGoal(t *testing.T) {
+	f, goalID, parent := escalationFixture(t, report(object{"status": "done", "summary": "use key XYZ"}))
+	eventually(t, func() bool { return f.state("issues", parent) == "done" })
+
+	child := f.subOf(goalID, "Tess")
+	if child["state"] != "done" || child["attempt"] != float64(1) || !strings.Contains(stringValue(child["brief"]), "Lead: use key XYZ") ||
+		f.state("issues", stringValue(f.subOf(goalID, "Kai")["id"])) != "done" || f.blockedTransitions(goalID) != 0 {
+		t.Fatalf("sub-issue = %v, goal blocked %d times", child, f.blockedTransitions(goalID))
 	}
 }
