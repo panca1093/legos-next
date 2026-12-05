@@ -161,26 +161,95 @@ func TestResyncRequiredOutsideReplayWindow(t *testing.T) {
 	}
 }
 
-func TestSlowConsumerClosed4008(t *testing.T) {
-	r := newRig(t)
-	c := r.dial(t, obj{"op": "subscribe", "topics": []string{"node"}})
-	time.Sleep(100 * time.Millisecond)
+func (r *rig) closeCodes() chan websocket.StatusCode {
+	ch := make(chan websocket.StatusCode, 4)
+	r.hub.onClose = func(c websocket.StatusCode) { ch <- c }
+	return ch
+}
+
+func (r *rig) bulk(t *testing.T, n int) {
+	t.Helper()
 	payload := `{"v":"` + strings.Repeat("x", 8000) + `"}`
-	for i := 0; i < 5000; i++ {
+	for i := 0; i < n; i++ {
 		if _, err := r.db.Exec("INSERT INTO events(topic,type,data) VALUES('node','t',?)", payload); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.hub.Notify()
-	time.Sleep(3 * time.Second)
+}
+
+func TestSlowConsumerNeverReadsClosed4008(t *testing.T) {
+	r := newRig(t)
+	codes := r.closeCodes()
+	r.dial(t, obj{"op": "subscribe", "topics": []string{"node"}})
+	time.Sleep(400 * time.Millisecond)
+	r.bulk(t, 5000)
+	select {
+	case c := <-codes:
+		if c != 4008 {
+			t.Fatalf("close code %d", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no 4008 close")
+	}
+}
+
+func TestRevokedCloseNotBehindBacklog(t *testing.T) {
+	r := newRig(t)
+	codes := r.closeCodes()
+	c := r.dial(t, obj{"op": "subscribe", "topics": []string{"node"}})
+	time.Sleep(400 * time.Millisecond)
+	r.bulk(t, 800)
+	time.Sleep(300 * time.Millisecond)
+	r.revoked.Store(true)
+	select {
+	case code := <-codes:
+		if code != 4003 {
+			t.Fatalf("close code %d", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no 4003 close")
+	}
+	n := 0
 	for {
 		var m map[string]any
 		if err := wsjson.Read(r.ctx, c, &m); err != nil {
-			if websocket.CloseStatus(err) != 4008 {
-				t.Fatalf("close status %d: %v", websocket.CloseStatus(err), err)
-			}
-			return
+			break
 		}
+		n++
+	}
+	if n >= 800 {
+		t.Fatalf("received full backlog (%d) before close", n)
+	}
+}
+
+func TestResumeAfterSubscribeNeverRewindsBelowDelivered(t *testing.T) {
+	r := newRig(t)
+	for i := 1; i <= 5; i++ {
+		r.emit(t, "node", "x")
+	}
+	c := r.dial(t, obj{"op": "hello"}, obj{"op": "subscribe", "topics": []string{"node"}})
+	if w := r.read(t, c); w["op"] != "welcome" {
+		t.Fatalf("welcome: %v", w)
+	}
+	r.emit(t, "node", "x")
+	wsjson.Write(r.ctx, c, obj{"op": "resume", "after": 2})
+	for want := int64(3); want <= 6; want++ {
+		if m := r.read(t, c); m["seq"] != float64(want) {
+			t.Fatalf("want seq %d, got %v", want, m)
+		}
+	}
+
+	late := r.dial(t, obj{"op": "hello"}, obj{"op": "subscribe", "topics": []string{"node"}})
+	r.read(t, late)
+	time.Sleep(2 * resumeGrace)
+	r.emit(t, "node", "x")
+	if m := r.read(t, late); m["seq"] != float64(7) {
+		t.Fatalf("live after grace: %v", m)
+	}
+	wsjson.Write(r.ctx, late, obj{"op": "resume", "after": 2})
+	if m := r.read(t, late); m["op"] != "resync_required" {
+		t.Fatalf("late resume: %v", m)
 	}
 }
 

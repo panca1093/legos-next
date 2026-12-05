@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -18,6 +19,7 @@ type Hub struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	changed chan struct{}
+	onClose func(websocket.StatusCode)
 }
 
 func New(db *sql.DB) *Hub {
@@ -48,7 +50,7 @@ type Event struct {
 const (
 	replayWindow = 7 * 24 * time.Hour
 	queueSize    = 1024
-	maxLive      = 10000
+	resumeGrace  = 250 * time.Millisecond
 	codeRevoked  = websocket.StatusCode(4003)
 	codeSlow     = websocket.StatusCode(4008)
 )
@@ -134,9 +136,23 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	var closeOnce sync.Once
 	var code websocket.StatusCode
 	var reason string
+	var urgent atomic.Bool
+	urgentDone := make(chan struct{})
 	closeWith := func(c websocket.StatusCode, why string) {
 		closeOnce.Do(func() {
 			code, reason = c, why
+			if c == codeRevoked || c == codeSlow {
+				urgent.Store(true)
+				go func() {
+					defer close(urgentDone)
+					if h.onClose != nil {
+						h.onClose(c)
+					}
+					t := time.AfterFunc(2*time.Second, func() { conn.CloseNow() })
+					defer t.Stop()
+					_ = conn.Close(c, why)
+				}()
+			}
 			close(out)
 		})
 	}
@@ -144,6 +160,9 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	go func() {
 		defer close(writerDone)
 		for value := range out {
+			if urgent.Load() {
+				continue
+			}
 			deadline, stop := context.WithTimeout(ctx, 30*time.Second)
 			err := wsjson.Write(deadline, conn, value)
 			stop()
@@ -154,11 +173,16 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 				return
 			}
 		}
-		_ = conn.Close(code, reason)
+		if !urgent.Load() {
+			_ = conn.Close(code, reason)
+		}
 	}()
 	defer func() {
 		closeWith(websocket.StatusNormalClosure, "")
 		<-writerDone
+		if urgent.Load() {
+			<-urgentDone
+		}
 	}()
 	enqueue := func(value any) bool {
 		select {
@@ -183,9 +207,9 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return nil
 	}
-	cursor, resumed := head, false
-	live := map[int64]bool{}
-	var liveUntil int64
+	cursor, started := head, false
+	var sent int64
+	var grace <-chan time.Time
 	topics := map[string]bool{}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -199,22 +223,19 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 				closeWith(codeRevoked, "device revoked")
 				return nil
 			}
+		}
+		if started && len(topics) > 0 {
 			events, err := h.eventsAfter(ctx, cursor)
 			if err != nil {
 				return nil
 			}
 			for _, event := range events {
 				cursor = event.Seq
-				if topics[event.Topic] && !(event.Seq <= liveUntil && live[event.Seq]) {
+				if topics[event.Topic] {
 					if !enqueue(event) {
 						return nil
 					}
-					if !resumed && len(live) < maxLive {
-						live[event.Seq] = true
-					}
-				}
-				if resumed && cursor > liveUntil {
-					live = nil
+					sent = event.Seq
 				}
 			}
 			if len(events) == 256 {
@@ -226,6 +247,8 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 		case <-ctx.Done():
 			return nil
 		case <-changed:
+		case <-grace:
+			grace, started = nil, true
 		case <-ticker.C:
 			if !authorized() {
 				closeWith(codeRevoked, "device revoked")
@@ -252,6 +275,9 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 						delete(topics, topic)
 					} else if validTopic(topic) && (topics[topic] || len(topics) < 128) {
 						topics[topic] = true
+						if grace == nil && !started {
+							grace = time.After(resumeGrace)
+						}
 					} else {
 						rejected = true
 					}
@@ -264,15 +290,10 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 				if err != nil {
 					return nil
 				}
-				if op.After < 0 || op.After > head || op.After < oldest-1 {
+				if op.After < 0 || op.After > head || op.After < oldest-1 || op.After < sent {
 					response = map[string]any{"op": "resync_required", "oldest_seq": oldest}
 				} else {
-					if !resumed {
-						resumed, liveUntil = true, cursor
-						cursor = op.After
-					} else if op.After > cursor {
-						cursor = op.After
-					}
+					cursor, started, grace = op.After, true, nil
 				}
 			default:
 				response = map[string]any{"op": "error", "code": "validation_failed", "detail": "Unknown stream operation"}
