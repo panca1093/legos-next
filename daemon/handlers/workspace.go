@@ -162,9 +162,11 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 	return err
 }
 func etag(value object) string {
-	if _, ok := value["ready"]; ok {
+	if _, ok := value["engine_id"]; ok {
 		value = maps.Clone(value)
 		delete(value, "ready")
+		delete(value, "status")
+		delete(value, "doing")
 	}
 	return fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(encode(value))))
 }
@@ -234,7 +236,7 @@ func (d *Server) agentInput(input object) (object, error) {
 	if name == "" || role == "" || len(name) > 32 || len(role) > 48 || len(soul) > 4000 {
 		return nil, bad("name and role are required and all agent fields must fit their size limits")
 	}
-	if _, ok := d.engines[id]; !ok {
+	if _, ok := d.engine(id); !ok {
 		return nil, bad("engine_id must identify a registered M1 engine")
 	}
 	access := stringValue(input["access"])

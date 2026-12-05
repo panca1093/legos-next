@@ -21,13 +21,14 @@ import kotlin.coroutines.resumeWithException
 internal class DesktopTransport : DaemonTransport {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
 
-    override suspend fun request(node: String, token: String, path: String, body: kotlinx.serialization.json.JsonObject?, key: String): DaemonReply {
+    override suspend fun request(node: String, token: String, path: String, body: kotlinx.serialization.json.JsonObject?, key: String, method: String): DaemonReply {
         val request = HttpRequest.newBuilder(endpoint(node, path))
             .timeout(Duration.ofSeconds(30))
             .header("Accept", "application/json")
         if (token.isNotBlank()) request.header("Authorization", "Bearer $token")
-        if (key.isNotBlank()) request.header("Idempotency-Key", key)
-        if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+        if (key.isNotBlank()) request.header(if (method == "PATCH") "If-Match" else "Idempotency-Key", key)
+        if (body != null) request.header("Content-Type", "application/json")
+        request.method(method, if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofString(body.toString()))
         val result = suspendCancellableCoroutine { waiting ->
             val call = http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString())
             waiting.invokeOnCancellation { call.cancel(true) }

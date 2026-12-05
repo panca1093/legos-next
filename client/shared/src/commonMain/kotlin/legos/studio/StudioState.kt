@@ -1,6 +1,7 @@
 package legos.studio
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,10 @@ internal class StudioState(
     var engines by mutableStateOf(emptyList<JsonObject>())
         private set
     var needs by mutableStateOf(emptyList<JsonObject>())
+        private set
+    var questions by mutableStateOf(emptyList<JsonObject>())
+        private set
+    var liveRevision by mutableLongStateOf(0)
         private set
     var permissions by mutableStateOf(emptyMap<String, JsonObject>())
         private set
@@ -93,23 +98,47 @@ internal class StudioState(
         val agentList = async { api.items("/agents") }
         val engineList = async { api.items("/engines") }
         val pending = async { api.items("/permissions") }
+        val openQuestions = async { api.items("/questions") }
         spaces = spaceList.await()
         agents = agentList.await()
         engines = engineList.await()
         needs = pending.await()
+        questions = openQuestions.await()
         if (selectedSpace.isEmpty()) selectedSpace = spaces.firstOrNull()?.id().orEmpty()
         loaded = true
     }
 
-    suspend fun loadTree(space: String) = coroutineScope {
-        if (space.isEmpty()) return@coroutineScope
-        val sessionList = async { api.items("/spaces/$space/sessions") }
-        val sources = api.items("/spaces/$space/sources")
-        val worktrees = sources.filter { it.text("kind") == "repo" }.map { source ->
-            async { api.items("/sources/${source.id()}/worktrees") }
-        }.flatMap { it.await() }
-        trees += space to SpaceTree(sources, worktrees, sessionList.await())
+    suspend fun loadTree(space: String) {
+        if (space.isEmpty()) return
+        val tree = api.get("/spaces/$space/tree").value
+        val repos = tree.rows("repos")
+        val worktrees = repos.flatMap { it.rows("worktrees") }
+        val sessions = worktrees.flatMap { it.rows("sessions") } + tree.rows("loose_sessions")
+        val current = sessions.associate { it.id() to it.sessionTab() }
+        trees += space to SpaceTree(repos.map { it.value("source") } + tree.rows("other_sources"), worktrees, sessions)
+        tabs = tabs.map { current[it.id] ?: it }
+        for (index in history.indices) current[history[index].id]?.let { history[index] = it }
+        active?.let { current[it.id]?.let { refreshed -> active = refreshed } }
     }
+
+    suspend fun searchHistory(query: String = "", space: String = ""): List<StudioTab> =
+        api.items("/history?space_id=${api.path(space)}&q=${api.path(query)}").map { it.sessionTab() }
+
+    suspend fun updateSession(tab: StudioTab, title: String, lead: String) {
+        val changed = api.patch("/sessions/${tab.id}", fields("title" to title, "lead_agent_id" to lead)).value.sessionTab()
+        tabs = tabs.map { if (it.id == changed.id) changed else it }
+        for (index in history.indices) if (history[index].id == changed.id) history[index] = changed
+        if (active?.id == tab.id) active = changed
+        loadTree(tab.space)
+    }
+
+    suspend fun answerQuestion(tab: StudioTab, issue: String, answer: String) {
+        if (issue.isNotBlank()) api.post("/issues/$issue/retry", fields("answer" to answer))
+        else api.post(tab.endpoint, fields("text" to answer), api.requestId())
+        refresh(tab)
+    }
+
+    fun invalidatePages() { liveRevision++ }
 
     fun selectSpace(space: String) {
         selectedSpace = space
@@ -176,10 +205,12 @@ internal class StudioState(
     suspend fun refresh(tab: StudioTab?): Long = snapshots.withLock { readSnapshot(tab) }
 
     private suspend fun readSnapshot(tab: StudioTab?): Long = coroutineScope {
+        val openQuestions = async { api.items("/questions") }
         val chat = tab?.takeIf { it.kind.isChat }
         if (chat == null) {
             val pending = api.get("/permissions")
             needs = pending.value.rows("items")
+            questions = openQuestions.await()
             return@coroutineScope pending.eventSeq
         }
         val messages = async { api.get(chat.endpoint + "?limit=200&latest=true") }
@@ -198,14 +229,17 @@ internal class StudioState(
         val waiting = pending.await()
         permissions = (resolved.await() + waiting).associateBy { it.id() }
         needs = waiting
-        if (active == tab) thread = ThreadUi(chat.id, records, goals)
+        questions = openQuestions.await()
+        if (active?.id == tab.id) thread = ThreadUi(chat.id, records, goals)
         reply.eventSeq
     }
 
-    suspend fun follow(tab: StudioTab?, space: String) {
+    suspend fun follow(tab: StudioTab?, space: String, goalIds: List<String>) {
         var wait = 500L
         val topics = buildList {
             add("needs")
+            add("node")
+            goalIds.forEach { add("goal:$it") }
             if (tab?.kind?.isChat == true) add(tab.topic)
             if (space.isNotEmpty()) add("space:$space")
         }
@@ -218,8 +252,13 @@ internal class StudioState(
                         wait = 500L
                     }
                     if (event.text("op") == "event") {
-                        refresh(tab)
-                        if (event.text("type") == "worktree.updated" && space.isNotEmpty()) loadTree(space)
+                        val kind = event.text("type")
+                        if (kind in listOf("agent.status", "metrics.tick")) {
+                            agents = api.items("/agents")
+                        }
+                        if (event.text("topic") != "node") refresh(tab)
+                        if (kind in listOf("worktree.updated", "session.created", "session.updated") && space.isNotEmpty()) loadTree(space)
+                        if (kind.startsWith("issue.") || kind in listOf("agent.status", "metrics.tick", "span.ended")) liveRevision++
                     }
                 }
             } catch (cancelled: CancellationException) {

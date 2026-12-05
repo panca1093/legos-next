@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -125,8 +124,12 @@ func (d *Server) node(w http.ResponseWriter, _ *http.Request, _ string) error {
 		counts[table] = count
 	}
 	ready := 0
-	for _, e := range d.engines {
-		if _, err := exec.LookPath(e.Command); err == nil {
+	engines, err := d.engineList()
+	if err != nil {
+		return err
+	}
+	for _, engine := range engines {
+		if engine["installed"] == true {
 			ready++
 		}
 	}
@@ -135,21 +138,16 @@ func (d *Server) node(w http.ResponseWriter, _ *http.Request, _ string) error {
 }
 
 func (d *Server) listEngines(w http.ResponseWriter, _ *http.Request, _ string) error {
-	var engines []object
-	keys := make([]string, 0, len(d.engines))
-	for key := range d.engines {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		engines = append(engines, d.engines[key].API())
+	engines, err := d.engineList()
+	if err != nil {
+		return err
 	}
 	reply(w, 200, object{"items": engines})
 	return nil
 }
 
 func (d *Server) getEngine(w http.ResponseWriter, r *http.Request, _ string) error {
-	e, ok := d.engines[r.PathValue("engine_id")]
+	e, ok := d.engine(r.PathValue("engine_id"))
 	if !ok {
 		return sql.ErrNoRows
 	}
@@ -158,7 +156,7 @@ func (d *Server) getEngine(w http.ResponseWriter, r *http.Request, _ string) err
 }
 
 func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) error {
-	e, ok := d.engines[r.PathValue("engine_id")]
+	e, ok := d.engine(r.PathValue("engine_id"))
 	if !ok {
 		return sql.ErrNoRows
 	}
@@ -190,8 +188,15 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 	}
 	result, err := acp.TestSession(r.Context(), e, d.skillDirs(delivered))
 	if r.Context().Err() == nil {
-		if _, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed",
-			r.PathValue("engine_id"), err == nil); writeErr != nil {
+		d.mu.Lock()
+		current, exists := d.engine(e.ID())
+		if !exists || e.Revision != current.Revision {
+			d.mu.Unlock()
+			return conflict("The engine changed during its test")
+		}
+		_, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed", e.ID(), err == nil)
+		d.mu.Unlock()
+		if writeErr != nil {
 			return writeErr
 		}
 	}

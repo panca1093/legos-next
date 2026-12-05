@@ -284,7 +284,7 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 	}
 	issue := object{"id": id, "goal_id": goalID, "space_id": g["space_id"], "key": spec.Key, "agent_id": agents[i]["id"], "kind": spec.Kind,
 		"title": spec.Title, "brief": spec.Brief, "blocked_by": needs, "source_id": sourceID, "worktree_id": nil, "state": "pending",
-		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
+		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}, "created_at": timestamp()}
 	if spec.Wake != "" {
 		issue["wake_reason"] = spec.Wake
 	}
@@ -417,13 +417,13 @@ func (x *executor) retry(id, answer string) (object, error) {
 	if g["state"] != "blocked" && g["state"] != "active" {
 		return nil, conflict("The goal is " + stringValue(g["state"]))
 	}
-	issue, err = d.moveIssue(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
+	issue, err = d.moveIssueWithAnswer(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
 		v["attempt"] = v["attempt"].(float64) + 1
 		v["reason"], v["report"], v["wake_reason"], v["escalation"] = nil, nil, "answered", nil
 		if answer != "" {
 			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
 		}
-	}, "you")
+	}, answer, "you")
 	if err != nil {
 		return nil, err
 	}

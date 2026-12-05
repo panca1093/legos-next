@@ -36,6 +36,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}
 	start := time.Now()
 	defer d.span(id, agentID, "turn", start)
+	defer d.trackAgent(agentID, id, "working", "Responding in session")()
 	notifyTyping := func(active bool) error {
 		return d.transaction(func(tx *sql.Tx) error {
 			return emit(tx, "session:"+id, "session.typing", object{"agent_id": agentID, "verb": "responding", "on": active})
@@ -51,6 +52,10 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}()
 	key := id + "/" + agentID
 	live := d.takeLive(key)
+	if live != nil && !live.matches(e) {
+		live.close()
+		live = nil
+	}
 	reused := live != nil
 	if live == nil {
 		if live, reused, err = d.startEngine(ctx, e, cwd, id, agentID, &mcp.Session{SessionID: id, SpaceID: stringValue(session["space_id"]), AgentID: agentID, CanLead: agent["can_lead"] == true}, false); err != nil {
@@ -153,7 +158,9 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := stats.timed(func() object { return d.requestPermission(permissionCtx, id, agentID, native, msg.Params) })
+				result := stats.timed(func() object {
+					return d.requestPermission(permissionCtx, "", id, agentID, live.engineID, live.revision, native, msg.Params)
+				})
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -210,12 +217,17 @@ type liveEngine struct {
 	peer        *acp.Peer
 	native      string
 	engineID    string
+	revision    string
 	idle        *time.Timer
 	revoke      func()
 	release     func()
 	releaseSlot func()
 	cost        float64
 	skills      []object
+}
+
+func (l *liveEngine) matches(e acp.Engine) bool {
+	return l.engineID == e.ID() && l.revision == e.Revision
 }
 
 func (l *liveEngine) close() {
@@ -391,6 +403,9 @@ func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, age
 		// A issue must not replace the agent's native chat session.
 		sessionKey = issueEngineKey(mcpSession.IssueID, agentID) + "/" + e.ID()
 	}
+	if e.Revision != "" {
+		sessionKey += "/" + e.Revision
+	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
 	sessionsTable := "engine_sessions"
@@ -403,7 +418,7 @@ func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, age
 	if stored != "" {
 		params["sessionId"] = stored
 		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
-			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, true, nil
+			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revision: e.Revision, revoke: revoke, releaseSlot: releaseSlot, skills: skills}, true, nil
 		}
 		delete(params, "sessionId")
 	}
@@ -424,5 +439,5 @@ func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, age
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
-	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
+	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revision: e.Revision, revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
 }

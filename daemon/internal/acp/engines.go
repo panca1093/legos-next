@@ -8,6 +8,7 @@ type Engine struct {
 	Key, Name, Command string
 	Args               []string
 	Env                []string
+	Revision           string
 	ReadOnly           bool // the engine can enforce a read-only session (docs/02-architecture.md §5.4)
 }
 
@@ -20,7 +21,7 @@ func (e Engine) API() map[string]any {
 		status = "missing"
 	}
 	args := append([]string{}, e.Args...)
-	return map[string]any{"id": e.ID(), "key": e.Key, "name": e.Name, "driver": "acp", "command": e.Command, "args": args, "max_processes": 2, "status": status, "installed": err == nil}
+	return map[string]any{"id": e.ID(), "key": e.Key, "name": e.Name, "driver": "acp", "command": e.Command, "args": args, "max_processes": 2, "status": status, "installed": err == nil, "custom": e.Revision != "", "capabilities": map[string]any{"read_only_mode": e.ReadOnly}}
 }
 
 var Presets = []Engine{

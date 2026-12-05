@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"factory/internal/git"
 	"factory/internal/goal"
@@ -200,6 +201,7 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		}
 		d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "running" })
 		spec, ok, evidence := sub(c, "spec"), false, ""
+		checkStarted := time.Now()
 		switch {
 		case cand == nil:
 			evidence = "a goal without a candidate cannot run " + stringValue(c["kind"]) + " checks"
@@ -208,6 +210,11 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		default:
 			ok, evidence = d.runCommand(ctx, stringValue(source["path"]), sha, spec)
 		}
+		spanStatus := "error"
+		if ok {
+			spanStatus = "ok"
+		}
+		d.recordSpan(stringValue(g["session_id"]), goalID, "", "", "check", spanStatus, checkStarted)
 		if ctx.Err() != nil {
 			d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "cancelled" })
 			return

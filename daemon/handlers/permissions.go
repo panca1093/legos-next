@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"factory/internal/goal"
 	"factory/internal/store"
 )
 
@@ -15,9 +16,10 @@ type approval struct {
 	options map[string]bool
 	kinds   map[string]string
 	done    chan object
+	ruleKey *permissionRuleKey
 }
 
-func (d *Server) requestPermission(ctx context.Context, session, agent, native string, params json.RawMessage) object {
+func (d *Server) requestPermission(ctx context.Context, issue, session, agent, engine, revision, native string, params json.RawMessage) object {
 	cancelled := object{"outcome": object{"outcome": "cancelled"}}
 	var request struct {
 		SessionID string          `json:"sessionId"`
@@ -42,7 +44,6 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 		return cancelled
 	}
 	start := time.Now()
-	defer d.span(session, agent, "permission_wait", start)
 	id := newID("prm")
 	var toolCall object
 	if err := json.Unmarshal(request.ToolCall, &toolCall); err != nil {
@@ -50,7 +51,31 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 	}
 	value := object{"id": id, "session_id": session, "agent_id": agent, "tool_call": toolCall, "options": request.Options,
 		"state": "pending", "outcome": nil, "answered_by": nil, "requested_at": timestamp(), "expires_at": start.Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)}
+	if issue != "" {
+		value["issue_id"] = issue
+	}
 	d.mu.Lock()
+	pending.ruleKey = d.ruleKey(session, issue, agent, engine, revision, toolCall)
+	option := ""
+	for _, entry := range request.Options {
+		if entry.Kind == "allow_once" {
+			option = entry.ID
+			break
+		}
+	}
+	value["can_remember"] = pending.ruleKey != nil
+	if rule := d.matchingRule(pending.ruleKey); rule != "" && option != "" && ctx.Err() == nil {
+		value["rule_id"], value["state"], value["outcome"], value["selected_option_id"] = rule, "resolved", "selected", option
+		_, err := d.db.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'resolved',?)", id, session, encode(value))
+		d.mu.Unlock()
+		if err != nil {
+			d.log.Error("record automatic permission", "error", err)
+			return cancelled
+		}
+		d.permissionActivity(value, "daemon", "permission.resolved", object{"outcome": "selected", "rule_id": rule})
+		return object{"outcome": object{"outcome": "selected", "optionId": option}}
+	}
+	defer d.recordSpan(session, "", issue, agent, "permission_wait", "unset", start)
 	err := d.transaction(func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'pending',?)", id, session, encode(value)); err != nil {
 			return err
@@ -72,6 +97,13 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 		return cancelled
 	}
 	d.permissionActivity(value, "agent:"+agent, "permission.requested", nil)
+	defer d.trackAgent(agent, id, "waiting", "Waiting for approval")()
+	if issue != "" {
+		_, _ = d.moveIssue(issue, goal.IssueRunning, goal.IssueAwaitingPermission, nil, "agent:"+agent)
+		defer func() {
+			_, _ = d.moveIssue(issue, goal.IssueAwaitingPermission, goal.IssueRunning, nil, "agent:"+agent)
+		}()
+	}
 	timer := time.NewTimer(time.Until(start.Add(5 * time.Minute)))
 	defer timer.Stop()
 	outcome := "cancelled"
@@ -122,12 +154,13 @@ func (d *Server) answerPermission(w http.ResponseWriter, r *http.Request, device
 		return err
 	}
 	option := stringValue(input["option_id"])
-	if option == "" || input["remember"] == true {
-		return bad("Choose an option for this request. Persistent rules are unavailable in this slice")
+	remember, _ := input["remember"].(bool)
+	if option == "" {
+		return bad("Choose an option for this request")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	value, err := d.answerLocked(r.PathValue("permission_id"), option, device)
+	value, err := d.answerLocked(r.PathValue("permission_id"), option, device, remember)
 	if err != nil {
 		return err
 	}
@@ -136,7 +169,7 @@ func (d *Server) answerPermission(w http.ResponseWriter, r *http.Request, device
 }
 
 // answerLocked requires d.mu.
-func (d *Server) answerLocked(id, option, device string) (object, error) {
+func (d *Server) answerLocked(id, option, device string, remember bool) (object, error) {
 	value, err := store.ReadObject(d.db.QueryRow("SELECT data FROM permissions WHERE id=?", id))
 	if err != nil {
 		return nil, err
@@ -148,7 +181,15 @@ func (d *Server) answerLocked(id, option, device string) (object, error) {
 	if !pending.options[option] {
 		return nil, bad("The engine did not offer this option")
 	}
+	if remember && (pending.ruleKey == nil || !strings.HasPrefix(pending.kinds[option], "allow_")) {
+		return nil, bad("A rule requires an allow option and a structured command")
+	}
 	if err := d.transaction(func(tx *sql.Tx) error {
+		if remember {
+			if err := insertPermissionRule(tx, pending.ruleKey); err != nil {
+				return err
+			}
+		}
 		return resolvePermission(tx, value, "selected", option, device)
 	}); err != nil {
 		return nil, err
@@ -198,7 +239,7 @@ func (d *Server) textAnswer(session, text, device string) (card string, answered
 	if option == "" {
 		return "", false, nil
 	}
-	_, err = d.answerLocked(open[0], option, device)
+	_, err = d.answerLocked(open[0], option, device, false)
 	return open[0], err == nil, err
 }
 

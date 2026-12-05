@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -78,7 +79,8 @@ internal fun FirstWorkspace(state: StudioState) {
     var repoPath by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(existing?.text("name").orEmpty()) }
     var agent by remember { mutableStateOf(existing) }
-    val available = state.engines.filter { it.flag("installed") }
+    val available = state.engines.filter { it.flag("installed") && it.value("capabilities").flag("read_only_mode") }
+    var registering by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf(existing?.text("engine_id") ?: available.firstOrNull()?.id().orEmpty()) }
     CenterCard {
         StudioLabel("Legos", 23, bold = true)
@@ -106,21 +108,26 @@ internal fun FirstWorkspace(state: StudioState) {
                 StudioLabel("Test the engine", 17, bold = true)
                 StudioLabel("Legos checks the engine before opening your first conversation.", color = c.muted)
                 state.engines.forEach { candidate ->
-                    Action(candidate.text("name") + if (candidate.flag("installed")) "" else " · not installed",
-                        candidate.flag("installed") && agent == null && !state.busy, filled = candidate.id() == engine) {
+                    val supported = candidate.value("capabilities").flag("read_only_mode")
+                    val suffix = if (!candidate.flag("installed")) " · not installed" else if (!supported) " · no read-only mode" else ""
+                    Action(candidate.text("name") + suffix,
+                        supported && candidate.flag("installed") && agent == null && !state.busy, filled = candidate.id() == engine) {
                         engine = candidate.id()
                     }
                 }
-                if (available.isEmpty()) StudioLabel("Install a supported engine on the daemon, then refresh this list.", color = c.warn)
+                if (available.isEmpty()) StudioLabel("Install an engine that supports read-only agent chat, then refresh this list.", color = c.warn)
+                Action("Register engine", agent == null && !state.busy) { registering = true }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (agent == null) Action("Back", !state.busy) { step = 2 }
                     Action("Refresh engines", !state.busy) {
                         state.action {
                             state.load()
-                            if (engine.isEmpty()) engine = state.engines.firstOrNull { it.flag("installed") }?.id().orEmpty()
+                            if (engine.isEmpty()) engine = state.engines.firstOrNull {
+                                it.flag("installed") && it.value("capabilities").flag("read_only_mode")
+                            }?.id().orEmpty()
                         }
                     }
-                    Action(if (state.busy) "Testing…" else "Test & open chat", engine.isNotEmpty() && !state.busy, filled = true) {
+                    Action(if (state.busy) "Testing…" else "Test & open chat", available.any { it.id() == engine } && !state.busy, filled = true) {
                         state.action {
                             val first = agent ?: state.addFirstAgent(name.trim(), engine).also { agent = it }
                             state.api.post("/engines/$engine/test", fields("agent_id" to first.id(), "space_id" to space))
@@ -134,10 +141,11 @@ internal fun FirstWorkspace(state: StudioState) {
         }
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
     }
+    if (registering) EngineDialog(state, obj(), { registering = false })
 }
 
 @Composable
-private fun StudioModal(title: String, onClose: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+internal fun StudioModal(title: String, onClose: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val c = StudioTheme.current
     Dialog(onDismissRequest = onClose) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 580.dp).verticalScroll(rememberScrollState())
@@ -217,12 +225,39 @@ internal fun AddSpaceDialog(state: StudioState, onClose: () -> Unit) {
 @Composable
 internal fun SearchDialog(state: StudioState, onClose: () -> Unit, openTab: (StudioTab) -> Unit) {
     var query by remember { mutableStateOf("") }
+    val sessions = apiData(query, state.liveRevision) {
+        if (query.isNotBlank()) delay(170)
+        state.searchHistory(query.trim())
+    }
+    val agents = state.agents.map { it.agentTab() }.filter { it.title.contains(query.trim(), ignoreCase = true) }
     StudioModal("Find a conversation", onClose) {
-        Input(query, "Session or agent", { query = it })
-        val matches = (state.agents.map { it.agentTab() } + state.trees.values.flatMap { tree -> tree.sessions.map { it.sessionTab() } })
-            .filter { it.title.contains(query.trim(), ignoreCase = true) }
+        Input(query, "Search sessions or agents", { query = it })
+        val matches = agents + sessions.value.orEmpty()
         matches.forEach { tab -> TreeItem(if (tab.kind == TabKind.Agent) Glyph.Agent else Glyph.Chat, tab.title) { openTab(tab) } }
-        if (matches.isEmpty()) StudioLabel("No matching conversations.", color = StudioTheme.current.muted)
+        if (matches.isEmpty()) DataState(sessions, "No matching conversations.")
+    }
+}
+
+@Composable
+internal fun EditSessionDialog(state: StudioState, tab: StudioTab, close: () -> Unit) {
+    val tree = state.trees[tab.space]
+    val session = tree?.sessions?.firstOrNull { it.id() == tab.id }
+    var title by remember(tab.id) { mutableStateOf(tab.title) }
+    var lead by remember(tab.id, session?.id()) { mutableStateOf(session?.text("lead_agent_id").orEmpty()) }
+    val agents = state.agents.filter {
+        val spaces = it.list("space_ids")
+        spaces.isEmpty() || JsonPrimitive(tab.space) in spaces
+    }
+    StudioModal("Edit session", close) {
+        Input(title, "Session title", { title = it })
+        StudioLabel("Lead agent", 12, StudioTheme.current.muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            agents.forEach { agent -> Action(agent.text("name"), filled = lead == agent.id()) { lead = agent.id() } }
+        }
+        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = StudioTheme.current.warn)
+        Action("Save changes", title.isNotBlank() && lead.isNotEmpty() && !state.busy, filled = true) {
+            state.action { state.updateSession(tab, title.trim(), lead); close() }
+        }
     }
 }
 

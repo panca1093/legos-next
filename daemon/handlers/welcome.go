@@ -14,6 +14,8 @@ func (d *Server) annotateAgents(agents []object) {
 		var ready bool
 		_ = d.db.QueryRow("SELECT EXISTS(SELECT 1 FROM engine_tests WHERE id=? AND passed=1)", agent["engine_id"]).Scan(&ready)
 		agent["ready"] = ready
+		work := d.agentPresence(stringValue(agent["id"]))
+		agent["status"], agent["doing"] = work.status, work.doing
 	}
 }
 
@@ -65,7 +67,7 @@ func (d *Server) welcome(agentID, spaceID, testedEngine string) (bool, error) {
 	if err := d.db.QueryRow("SELECT count(*) FROM agent_chat_messages WHERE chat_id=?", chatID).Scan(&messages); err != nil || messages > 0 {
 		return false, err
 	}
-	e := d.engines[testedEngine]
+	e, _ := d.engine(testedEngine)
 	if !e.ReadOnly {
 		return false, nil
 	}

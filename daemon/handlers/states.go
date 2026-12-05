@@ -68,6 +68,10 @@ func runState(state goal.IssueState) string {
 }
 
 func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(object), actor ...string) (object, error) {
+	return d.moveIssueWithAnswer(id, from, to, mutate, "", actor...)
+}
+
+func (d *Server) moveIssueWithAnswer(id string, from, to goal.IssueState, mutate func(object), answer string, actor ...string) (object, error) {
 	issue, err := d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
 		if mutate != nil {
 			mutate(v)
@@ -78,6 +82,15 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 	}, func(tx *sql.Tx, v object) error {
 		goalTopic, spaceTopic := "goal:"+stringValue(v["goal_id"]), "space:"+stringValue(v["space_id"])
 		issueTopic := "issue:" + id
+		if to == goal.IssueQueued && answer != "" {
+			if err := resolveQuestion(tx, "issue", id, "answered", answer); err != nil {
+				return err
+			}
+		} else if to == goal.IssueCancelled || to == goal.IssueDone || to == goal.IssueFailed {
+			if err := resolveQuestion(tx, "issue", id, "closed", ""); err != nil {
+				return err
+			}
+		}
 		if to == goal.IssueStarting {
 			if err := admitIssue(tx, v); err != nil {
 				return err

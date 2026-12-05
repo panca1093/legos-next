@@ -10,7 +10,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 internal interface DaemonTransport {
-    suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String): DaemonReply
+    suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String, method: String = if (body == null) "GET" else "POST"): DaemonReply
     fun events(connection: NodeConnection, topics: List<String>, after: Long): Flow<JsonObject>
     fun encode(value: String): String
     fun requestId(): String
@@ -24,6 +24,11 @@ internal class Daemon(private val transport: DaemonTransport, val connection: No
     suspend fun get(path: String) = transport.request(connection.address, connection.token, path, null, "")
     suspend fun post(path: String, body: JsonObject = obj(), key: String = "") =
         transport.request(connection.address, connection.token, path, body, key)
+
+    suspend fun patch(path: String, body: JsonObject, etag: String = "") =
+        transport.request(connection.address, connection.token, path, body, etag, "PATCH")
+    suspend fun delete(path: String) =
+        transport.request(connection.address, connection.token, path, null, "", "DELETE")
 
     suspend fun items(path: String) = get(path).value.rows("items")
     fun path(value: String) = transport.encode(value)

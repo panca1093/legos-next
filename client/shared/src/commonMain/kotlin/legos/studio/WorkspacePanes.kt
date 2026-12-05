@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 @Composable
 internal fun WorkspaceHome(state: StudioState, openSpace: (String) -> Unit, newSession: () -> Unit, addSpace: () -> Unit) {
@@ -37,6 +38,12 @@ internal fun WorkspaceHome(state: StudioState, openSpace: (String) -> Unit, newS
             StudioLabel("Needs your approval", 15, c.warn, bold = true)
             state.needs.forEach { approval ->
                 Action(permissionTitle(approval)) { state.action { state.lookupPermission(approval) } }
+            }
+        }
+        if (state.questions.isNotEmpty()) {
+            StudioLabel("Questions", 15, c.warn, bold = true)
+            state.questions.forEach { question ->
+                Action(question.text("question")) { state.action { state.lookupPermission(question) } }
             }
         }
         StudioLabel("Spaces", 15, bold = true)
@@ -200,9 +207,11 @@ internal fun Inspector(state: StudioState, tab: StudioTab?, page: InspectorPage,
                 }
             }
             InspectorPage.History -> {
-                state.tabs.filter { it.kind.isChat }.asReversed().forEach { saved ->
+                val recent = apiData(space, state.liveRevision) { state.searchHistory(space = space) }
+                recent.value.orEmpty().forEach { saved ->
                     TreeItem(Glyph.Chat, saved.title, selected = saved == tab) { openTab(saved) }
                 }
+                if (recent.value.orEmpty().isEmpty()) DataState(recent, "No sessions yet.")
             }
             InspectorPage.Memory -> {
                 if (notes.orEmpty().isEmpty()) StudioLabel(if (notes == null) "Loading memory…" else "No saved space memory yet.", 12, c.muted)
@@ -278,6 +287,7 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier)
     val goals = thread?.goals.orEmpty()
     val list = rememberLazyListState()
     var handoff by remember(tab.id) { mutableStateOf(false) }
+    var costGoal by remember(tab.id) { mutableStateOf<String?>(null) }
     val draft = state.drafts[tab.id]?.text.orEmpty()
     var wasAtEnd by remember(tab.id) { mutableStateOf(true) }
     LaunchedEffect(list, tab.id) {
@@ -315,7 +325,12 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier)
             Input(draft, if (tab.kind == TabKind.Agent) "Ask ${tab.title} directly…" else "Ask anything, @ to mention agents…",
                 { state.edit(tab, it) }, multiline = true)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Action("Send", draft.isNotBlank() && !state.busy, filled = true) { state.send(tab) }
+                Action("Send", draft.isNotBlank() && !state.busy, filled = true) {
+                    if (draft.trim() == "/cost" && goals.isNotEmpty()) {
+                        costGoal = goals.last().id()
+                        state.edit(tab, "")
+                    } else state.send(tab)
+                }
                 if (tab.kind == TabKind.Session) {
                     Action("Stop turn", !state.busy) { state.action { state.api.post("/sessions/${tab.id}/stop"); state.refresh(tab) } }
                 } else {
@@ -323,6 +338,9 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier)
                 }
             }
         }
+    }
+    costGoal?.let { id ->
+        StudioModal("Goal cost", { costGoal = null }) { GoalDiagnostics(state, id) }
     }
     if (handoff) HandoffDialog(state, { handoff = false }) { destination ->
         handoff = false
@@ -365,9 +383,9 @@ private fun ThreadMessage(state: StudioState, tab: StudioTab, message: JsonObjec
                                 val issue = goal.rows("issues").first { it.id() == ref }
                                 ReviewCard(state, tab, goal, issue)
                             }
-                            "cost" -> goals.find { it.id() == ref }?.let { goal ->
-                                Card("Goal usage") { StudioLabel("${goal.value("used").text("tokens")} tokens", 12, c.body) }
-                            }
+                            "cost" -> goals.find { it.id() == ref }?.let { GoalDiagnostics(state, it.id()) }
+                            "question" -> QuestionCard(state, tab, part, goals)
+
                         }
                     }
                 }
@@ -395,9 +413,14 @@ private fun PermissionCard(state: StudioState, tab: StudioTab, permission: JsonO
     val c = StudioTheme.current
     val pending = permission.text("state") == "pending"
     Card(if (pending) "Allow ${agentName(state, permission.text("agent_id"))} to continue?" else permission.text("outcome").human(), pending) {
-        StudioLabel(permissionTitle(permission), 12, c.body, code = true)
+        val remember = permission.flag("can_remember")
+        val tool = permission.value("tool_call")
+        val command = tool.value("rawInput").text("command")
+        StudioLabel(if (remember) command else permissionTitle(permission), 12, c.body, code = true)
         if (pending) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            permission.rows("options").forEach { option ->
+            val options = permission.rows("options")
+            val once = options.firstOrNull { it.text("kind") == "allow_once" }?.text("optionId").orEmpty()
+            options.filter { !remember || it.text("kind") != "allow_always" }.forEach { option ->
                 val id = option.text("optionId").ifBlank { option.text("option_id") }
                 Action(option.text("name").ifBlank { option.text("kind").human() }, id.isNotBlank() && !state.busy,
                     filled = option.text("kind") == "allow_once") {
@@ -405,6 +428,12 @@ private fun PermissionCard(state: StudioState, tab: StudioTab, permission: JsonO
                         state.api.post("/permissions/${permission.id()}/answer", fields("option_id" to id))
                         state.refresh(tab)
                     }
+                }
+            }
+            if (remember && once.isNotBlank()) Action("Always allow this command", !state.busy) {
+                state.action {
+                    state.api.post("/permissions/${permission.id()}/answer", obj("option_id" to JsonPrimitive(once), "remember" to JsonPrimitive(true)))
+                    state.refresh(tab)
                 }
             }
         }
@@ -417,6 +446,7 @@ private fun GoalCard(state: StudioState, tab: StudioTab, goal: JsonObject, card:
     val status = goal.text("state")
     val candidate = goal.value("candidate")
     val origin = goal.value("origin").text("agent_chat_message_id")
+    var diagnostics by remember(goal.id(), card) { mutableStateOf(false) }
     Card(goal.text("title")) {
         StudioLabel(goal.text("outcome").ifBlank { status }.human(), 12, c.accent)
         goal.rows("checks").forEach { check ->
@@ -428,6 +458,9 @@ private fun GoalCard(state: StudioState, tab: StudioTab, goal: JsonObject, card:
             if (report.isNotBlank()) SelectionContainer { StudioLabel(report, 13, c.body) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (status in listOf("active", "checking", "blocked", "met", "done") && card == "goal_proposal") {
+                Action(if (diagnostics) "Hide cost & timeline" else "Cost & timeline") { diagnostics = !diagnostics }
+            }
             if (origin.isNotBlank() && card == "goal_proposal") {
                 val agent = state.agents.find { it.id() == goal.text("proposed_by") }
                 if (agent != null) Action("View agent chat") { state.open(agent.agentTab(), origin) }
@@ -443,6 +476,34 @@ private fun GoalCard(state: StudioState, tab: StudioTab, goal: JsonObject, card:
                 if (sha.isEmpty()) Action("Accept result", !state.busy, filled = true) { state.action { state.goalAction(tab, goal.id(), "accept") } }
                 else Action("Squash merge", !state.busy, filled = true) {
                     state.action { state.goalAction(tab, goal.id(), "merge", fields("candidate_sha" to sha, "strategy" to "squash")) }
+                }
+            }
+        }
+        if (diagnostics) GoalDiagnostics(state, goal.id())
+    }
+}
+
+@Composable
+private fun QuestionCard(state: StudioState, tab: StudioTab, part: JsonObject, goals: List<JsonObject>) {
+    val issue = part.text("issue_id")
+    val isBlocked = goals.any { goal -> goal.rows("issues").any { it.id() == issue && it.text("status") == "blocked" } }
+    var answer by remember(part.text("ref")) { mutableStateOf("") }
+    Card(part.text("question")) {
+        when {
+            part.text("state") == "answered" -> StudioLabel(part.text("answer"), 13)
+            part.text("state") == "closed" -> StudioLabel("Question closed", 12)
+            else -> {
+                val ready = !state.busy && (issue.isBlank() || isBlocked)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    part.list("options").filterIsInstance<JsonPrimitive>().forEach { option ->
+                        Action(option.content, ready) { state.action { state.answerQuestion(tab, issue, option.content) } }
+                    }
+                }
+                if (issue.isNotBlank()) {
+                    Input(answer, "Answer", { answer = it })
+                    Action("Answer and retry", ready && answer.isNotBlank()) { state.action { state.answerQuestion(tab, issue, answer.trim()) } }
+                } else {
+                    StudioLabel("You can also answer in this chat.", 12, StudioTheme.current.muted)
                 }
             }
         }

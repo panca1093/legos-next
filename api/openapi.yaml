@@ -98,22 +98,24 @@ paths:
       responses:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
         "400": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     get:
       tags: [engines]
       operationId: getEngine
       responses:
-        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
         "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [engines]
       operationId: updateEngine
-      parameters: [{$ref: "#/components/parameters/IfMatch"}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EngineInput"}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EnginePatch"}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
-        "412": {$ref: "#/components/responses/Problem"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
     delete:
       tags: [engines]
       operationId: deleteEngine
@@ -367,12 +369,14 @@ paths:
               schema:
                 type: object
                 properties:
+                  window_days: {type: integer, const: 7}
                   issues: {type: integer}
-                  success_rate: {type: number}
-                  ttft_p50_ms: {type: number}
-                  ttft_p95_ms: {type: number}
-                  turn_p95_ms: {type: number}
-                  waited_on_you_p95_ms: {type: number}
+                  success_rate: {type: [number, "null"]}
+                  ttft_p50_ms: {type: [number, "null"]}
+                  ttft_p95_ms: {type: [number, "null"]}
+                  turn_p95_ms: {type: [number, "null"]}
+                  waited_on_you_p95_ms: {type: [number, "null"]}
+                  waited_ms: {type: number}
                   errors: {type: integer}
 
   /spaces:
@@ -523,7 +527,9 @@ paths:
                       properties:
                         name: {type: string}
                         kind: {type: string, enum: [file, dir]}
-                        change: {type: [string, "null"], enum: [A, M, D, R, null]}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /worktrees/{worktree_id}/file:
     parameters: [{$ref: "#/components/parameters/WorktreeId"}]
     get:
@@ -532,7 +538,7 @@ paths:
       parameters: [{name: path, in: query, required: true, schema: {type: string}}]
       responses:
         "200":
-          description: UTF-8 text content (max 1 MiB) with optional git gutter ranges
+          description: Regular UTF-8 text content (max 1 MiB)
           content:
             application/json:
               schema:
@@ -542,12 +548,10 @@ paths:
                   path: {type: string}
                   language: {type: string, examples: [go]}
                   content: {type: string}
-                  change: {type: [string, "null"]}
-                  gutter:
-                    type: array
-                    items: {type: object, properties: {kind: {type: string, enum: [added, modified, deleted]}, from_line: {type: integer}, to_line: {type: integer}}}
-                  last_edited_by: {type: [string, "null"], description: agent_id or "user"}
         "422": {$ref: "#/components/responses/Problem"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /worktrees/{worktree_id}/diff:
     parameters: [{$ref: "#/components/parameters/WorktreeId"}]
     get:
@@ -567,7 +571,9 @@ paths:
                   files:
                     type: array
                     items: {type: object, properties: {path: {type: string}, change: {type: string}, added: {type: integer}, removed: {type: integer}, patch: {type: string}}}
-
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
   /spaces/{space_id}/sessions:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
     get:
@@ -615,7 +621,7 @@ paths:
     get:
       tags: [sessions]
       operationId: listMessages
-      parameters: [{name: after_seq, in: query, schema: {type: integer}}, {name: latest, in: query, schema: {type: boolean, default: false}}, {$ref: "#/components/parameters/Limit"}]
+      parameters: [{name: after_seq, in: query, schema: {type: integer}}, {name: latest, in: query, schema: {type: boolean, default: false}, description: "Select the newest matching messages, returned oldest first"}, {$ref: "#/components/parameters/Limit"}]
       responses:
         "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}, next_cursor: {type: [string, "null"]}}}}}}
     post:
@@ -653,7 +659,6 @@ paths:
         - {name: worktree_id, in: query, schema: {type: string}}
         - {name: q, in: query, schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
-        - {$ref: "#/components/parameters/Cursor"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
 
@@ -841,10 +846,17 @@ paths:
       operationId: answerPermission
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [option_id], properties: {option_id: {type: string}, remember: {type: boolean, default: false, description: Store an always-allow rule for this agent and command pattern}}}}}
+        content: {application/json: {schema: {type: object, required: [option_id], properties: {option_id: {type: string}, remember: {type: boolean, default: false, description: Remember this exact structured command for the same agent, engine revision, space, and repo}}}}}
       responses:
         "200": {description: Resolved, content: {application/json: {schema: {$ref: "#/components/schemas/PermissionRequest"}}}}
         "409": {$ref: "#/components/responses/Problem"}
+  /questions:
+    get:
+      tags: [sessions]
+      operationId: listPendingQuestions
+      parameters: [{name: session_id, in: query, schema: {type: string}}]
+      responses:
+        "200": {description: Pending questions, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Question"}}}}}}}
   /permission-rules:
     get:
       tags: [permissions]
@@ -984,6 +996,7 @@ paths:
       description: Oldest first. Replies stream on topic agent:<agent_id>.
       parameters:
         - {name: after_seq, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: latest, in: query, schema: {type: boolean, default: false}, description: "Select the newest matching messages, returned oldest first"}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
       responses:
         "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/AgentChatMessage"}}, next_cursor: {type: "null"}}}}}}
@@ -1124,23 +1137,33 @@ components:
       type: object
       properties: {items: {type: array, items: {$ref: "#/components/schemas/Device"}}}
 
-    EngineInput:
+    EnginePatch:
       type: object
-      required: [key, name, driver, command]
       properties:
-        key: {type: string, examples: [claude, codex, antigravity, pi]}
         name: {type: string}
-        driver: {type: string, enum: [acp, shim]}
-        command: {type: string, examples: [claude-agent-acp]}
+        driver: {type: string, const: acp}
+        command: {type: string, description: Executable on the daemon host}
         args: {type: array, items: {type: string}}
-        env: {type: object, additionalProperties: {oneOf: [{type: string}, {type: object, required: [ref], properties: {ref: {type: string}}}]}}
-        max_processes: {type: integer, default: 2}
+        read_only: {type: boolean, default: false, description: The adapter supports read-only session mode}
+        env:
+          type: object
+          writeOnly: true
+          additionalProperties: {oneOf: [{type: string}, {type: object, required: [ref], properties: {ref: {type: string, description: Daemon environment variable name}}}]}
+    EngineInput:
+      allOf:
+        - {$ref: "#/components/schemas/EnginePatch"}
+        - type: object
+          required: [name, command]
+          properties: {key: {type: string, description: Stable optional key generated when omitted}}
     Engine:
       allOf:
-        - {$ref: "#/components/schemas/EngineInput"}
+        - {$ref: "#/components/schemas/EnginePatch"}
         - type: object
           properties:
             id: {type: string}
+            key: {type: string}
+            custom: {type: boolean}
+            max_processes: {type: integer}
             status: {type: string, enum: [ready, degraded, missing, unsupported]}
             status_note: {type: string, examples: ["Needs an API key in its profile"]}
             installed: {type: boolean}
@@ -1181,7 +1204,7 @@ components:
         - type: object
           properties:
             id: {type: string}
-            status: {type: string, enum: [idle, working, blocked_by_you, stopped]}
+            status: {type: string, enum: [idle, working, waiting]}
             doing: {type: string, examples: ["Running go test ./..."]}
             ready: {type: boolean, readOnly: true, description: "Computed: the agent's engine has a stored passing POST /engines/{id}/test"}
             created_at: {type: string, format: date-time}
@@ -1279,7 +1302,13 @@ components:
         id: {type: string}
         title: {type: string}
         lead_agent_id: {type: string}
-        excerpt: {type: string, description: "Last agent line, for history cards"}
+        space_id: {type: string}
+        worktree_id: {type: [string, "null"]}
+        session_id: {type: string, description: Session ID also returned as id}
+        snippet: {type: [string, "null"], description: Last text part, up to 240 characters}
+        last_message_at: {type: [string, "null"], format: date-time}
+        needs: {type: integer, description: Pending approvals in this session}
+        goal_state: {type: [string, "null"], description: Latest goal state}
         messages: {type: integer}
         updated_at: {type: string, format: date-time}
         busy: {type: boolean}
@@ -1507,10 +1536,11 @@ components:
           properties: {waiting_on_you_ms: {type: number}, tools_ms: {type: number}, agents_ms: {type: number}, idle_ms: {type: number}}
         agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel issues"}
         tokens: {type: [integer, "null"], description: "Only from the turn result usage (optional in ACP); null when no engine reported"}
+        cost: {type: [number, "null"], description: Sum of reported run cost deltas}
         issues: {type: integer}
         by_agent:
           type: array
-          items: {type: object, properties: {agent_id: {type: string}, engine_id: {type: string}, ttft_ms: {type: number}, ttft_p95_week_ms: {type: number}, tokens: {type: integer}}}
+          items: {type: object, properties: {agent_id: {type: string}, engine_id: {type: string}, ttft_ms: {type: [number, "null"]}, turn_ms: {type: number}, tokens: {type: [integer, "null"]}}}
 
     PermissionRequest:
       type: object
@@ -1520,6 +1550,8 @@ components:
         issue_id: {type: [string, "null"]}
         agent_id: {type: string}
         tool_call: {type: object, additionalProperties: true, description: Verbatim ACP ToolCallUpdate}
+        can_remember: {type: boolean, description: Request includes a structured command}
+        rule_id: {type: string, description: Present when a saved rule granted permission}
         options: {type: array, items: {type: object, properties: {optionId: {type: string}, name: {type: string}, kind: {type: string, enum: [allow_once, allow_always, reject_once, reject_always]}}}}
         state: {type: string, enum: [pending, resolved]}
         outcome: {type: [string, "null"], enum: [selected, cancelled, timed_out, null]}
@@ -1527,13 +1559,28 @@ components:
         selected_option_id: {type: [string, "null"], description: "ACP option sent to the engine: your choice, or the reject option on timeout"}
         requested_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
+    Question:
+      type: object
+      properties:
+        id: {type: string}
+        session_id: {type: string}
+        issue_id: {type: string, description: Empty for a session question}
+        agent_id: {type: string}
+        question: {type: string}
+        options: {type: array, items: {type: string}}
+        state: {type: string, enum: [pending, answered, closed]}
+        answer: {type: string}
+        created_at: {type: string, format: date-time}
     PermissionRule:
       type: object
       properties:
         id: {type: string}
         agent_id: {type: string}
         space_id: {type: [string, "null"]}
-        pattern: {type: string, examples: ["execute:go test*"]}
+        source_id: {type: [string, "null"]}
+        engine_id: {type: string}
+        tool_kind: {type: string, const: execute}
+        pattern: {type: string, examples: ["go test ./..."], description: Exact command for display}
         created_at: {type: string, format: date-time}
 
     MemoryScope: {type: string, enum: [space, user, agent]}
@@ -1584,9 +1631,9 @@ components:
       type: object
       properties:
         id: {type: string}
-        trace_id: {type: string, description: goal id}
+        trace_id: {type: [string, "null"], description: Goal ID when associated with goal work}
         parent_id: {type: [string, "null"]}
-        name: {type: string, enum: [goal, plan, issue, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge]}
+        name: {type: string, enum: [goal, plan, issue, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge, ttft]}
         status: {type: string, enum: [ok, error, unset]}
         start: {type: string, format: date-time}
         end: {type: [string, "null"], format: date-time}

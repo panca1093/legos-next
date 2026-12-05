@@ -47,14 +47,14 @@ class WorkbenchTest {
     }
 
     private object FixtureTransport : DaemonTransport {
-        override suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String): DaemonReply {
+        override suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String, method: String): DaemonReply {
             val value = when (path.substringBefore('?')) {
                 "/spaces" -> rows(fields("id" to "spc_fixture", "name" to "Build studio"))
                 "/agents" -> rows(obj("id" to JsonPrimitive("agt_fixture"), "name" to JsonPrimitive("Rhea"), "ready" to JsonPrimitive(true)))
-                "/spaces/spc_fixture/sessions" -> rows(
+                "/spaces/spc_fixture/tree" -> obj("loose_sessions" to JsonArray(listOf(
                     fields("id" to "ses_research", "space_id" to "spc_fixture", "title" to "Research brief"),
                     fields("id" to "ses_project", "space_id" to "spc_fixture", "title" to "Project session"),
-                )
+                )))
                 else -> rows()
             }
             return DaemonReply(value)
