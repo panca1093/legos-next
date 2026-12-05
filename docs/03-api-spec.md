@@ -10,7 +10,7 @@
 | Base URL | `{scheme}://{host}:{port}/api/v1` (default port `7420`) |
 | Auth | `Authorization: Bearer <device_token>` on everything except `GET /health` and `POST /pair` |
 | Content type | `application/json`; errors are `application/problem+json` (RFC 9457) |
-| IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `job_` job · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span |
+| IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `issue_` issue · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span |
 | Time | RFC 3339 UTC with ms; durations in ms (`duration_ms`) |
 | Pagination | `?limit=50&cursor=…` → `{"items":[…],"next_cursor":…}`; max 200 |
 | Idempotency | `Idempotency-Key` required on `POST /sessions/{id}/messages` and `POST /goals/{id}/merge`; kept 24 h |
@@ -44,7 +44,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 |---|---|---|
 | GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
-| GET | `/agents/{agent_id}/stats` | 7-day jobs, success rate, TTFT p50/p95, waited on you |
+| GET | `/agents/{agent_id}/stats` | 7-day issues, success rate, TTFT p50/p95, waited on you |
 
 ### 2.4 Spaces, sources, worktrees, files
 | Method | Path | Description |
@@ -70,23 +70,26 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 | POST | `/sessions/{session_id}/stop` | Stop all in-flight agent turns in this session |
 | GET | `/history` | Session history: `?space_id`, `?worktree_id`, `?q` (search) |
 
-### 2.6 Goals, checks, jobs
+### 2.6 Goals, checks, issues
 | Method | Path | Description |
 |---|---|---|
 | GET | `/spaces/{space_id}/goals` | List |
-| GET / PATCH | `/goals/{goal_id}` | Detail / edit a proposal (title, checks, jobs, limits) |
+| GET / PATCH | `/goals/{goal_id}` | Detail / edit a proposal (title, checks, issues, limits) |
 | POST | `/goals/{goal_id}/start` · `/decline` · `/cancel` | Transitions |
 | POST | `/goals/{goal_id}/limits` | Extend limits for a blocked goal |
-| POST | `/goals/{goal_id}/reopen` | From `met`: back to `active` with your follow-up as a new job brief |
-| POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates a job |
+| POST | `/goals/{goal_id}/reopen` | From `met`: back to `active` with your follow-up as a new issue brief |
+| POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates a issue |
 | POST | `/goals/{goal_id}/merge` | `{strategy: "squash" \| "merge" \| "pr", candidate_sha}`: merges exactly that sha; 409 if it is not the sha every check passed on (local merge in P0, `pr` reserved for P1) |
 | POST | `/goals/{goal_id}/accept` | Close a met goal that has no candidate (no code). 409 if it has one |
 | GET | `/goals/{goal_id}/cost` | Wall time, time split, tokens, TTFT per agent |
 | GET | `/goals/{goal_id}/timeline` | Span tree |
 | POST | `/checks/{check_id}/rerun` | Re-run one check |
-| GET | `/jobs/{job_id}` | Detail incl. attempts |
-| POST | `/jobs/{job_id}/cancel` · `/retry` | Transitions; `retry` takes `{answer?}` for blocked jobs |
-| GET | `/jobs/{job_id}/frames` | Raw ACP frames (P1) |
+| GET | `/spaces/{space_id}/issues` | Issue status across goals in the space |
+| GET | `/issues/{issue_id}/runs` | Individual turn states, newest last |
+| GET / POST | `/issues/{issue_id}/comments` | Read or append to the issue thread |
+| GET | `/issues/{issue_id}` | Detail incl. attempts |
+| POST | `/issues/{issue_id}/cancel` · `/retry` | Transitions; `retry` takes `{answer?}` for blocked issues |
+| GET | `/issues/{issue_id}/frames` | Raw ACP frames (P1) |
 
 ### 2.7 Permissions
 | Method | Path | Description |
@@ -106,7 +109,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 |---|---|---|
 | GET | `/metrics/summary` | KPIs: goals met, TTFT p95, waited on you p95, fan-out p95 |
 | GET | `/metrics/latency` | Series by metric, agent and engine |
-| GET | `/metrics/agents` | Per-agent table (jobs, success, turn p95, waited, errors, health) |
+| GET | `/metrics/agents` | Per-agent table (issues, success, turn p95, waited, errors, health) |
 | GET | `/spans` | Query spans |
 
 ## 3. Messages and cards
@@ -129,7 +132,7 @@ A message has ordered **parts**. Agent messages stream: `message.created` → `m
 |---|---|---|---|
 | `goal_proposal` | goal | start, decline, PATCH | "go", "start", "change …" |
 | `permission` | permission | answer | "yes / run them", "no / reject" |
-| `review` | job (+ notes) | resolve note fix/accept | "@Kai fix it", "accept as is" |
+| `review` | issue (+ notes) | resolve note fix/accept | "@Kai fix it", "accept as is" |
 | `goal_met` | goal | merge or accept, diff, reopen | "merge it", "accept" (P0), "open a PR" (P1) |
 | `cost` | goal | — | — |
 | `agent_form` | — | `POST /agents` | — |
@@ -141,7 +144,7 @@ The router resolves a text answer only when exactly one open card in the session
 **Cards are references, not snapshots.** A card part stores only `card` and `ref`. Clients render it from the referenced resource's current state, so every device shows the same thing after a reload:
 - `permission` renders from the PermissionRequest: pending → buttons; resolved → "Allowed once by Pixel 8 · 41 s" using `outcome`, `selected_option_id` and `answered_by`.
 - `goal_met` renders from the Goal: `met` → actions; `done` with `outcome: merged` → the merged banner (with commit); `done` with `outcome: accepted` → "Accepted". There is no separate merged card.
-- `review` renders from the Job's `review_notes` and their `state`.
+- `review` renders from the Issue's `review_notes` and their `state`.
 
 ## 4. WebSocket stream
 
@@ -171,20 +174,22 @@ The router resolves a text answer only when exactly one open card in the session
 6. **Fan-out:** one event can be written to several topics (`needs` and `session:<id>`); a client subscribed to both receives each copy, with its own `seq`.
 7. **Slow consumers** (1,024 undelivered events) are closed with code `4008`; revoked devices with `4003`. Clients reconnect and resume.
 
-Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>` (tree badges, goals, memory) · `session:<id>` (messages, typing, cards) · `goal:<id>` (checks, jobs, spans) · `job:<id>` (frames summary).
+Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>` (tree badges, goals, memory) · `session:<id>` (messages, typing, cards) · `goal:<id>` (checks, issues, spans) · `issue:<id>` (frames summary).
 
 | `type` | Topics | `data` |
 |---|---|---|
 | `message.created` / `message.delta` / `message.completed` | `session:<id>` | Message, or `{message_id, part_index, append}` |
 | `session.typing` | `session:<id>` | `{agent_id, verb, on}` ("editing files", "running tests") |
 | `goal.proposed` / `goal.state_changed` | `session:<id>`, `space:<id>`, `goal:<id>` | Goal / `{goal_id, from, to, outcome?, candidate_sha?}` |
+| `issue.comment_added` | `issue:<id>`, `goal:<id>`, `space:<id>` | IssueComment |
 | `check.updated` | `goal:<id>` | `{check_id, state, candidate_sha, evidence}` |
-| `job.state_changed` | `goal:<id>`, `space:<id>` | `{job_id, from, to, attempt}` |
+| `issue.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, from, to, attempt}` |
+| `run.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, run_id, from, to}` |
 | `permission.requested` / `permission.resolved` | `needs`, `session:<id>` | PermissionRequest / `{permission_id, outcome, option_id, by}` |
 | `memory.saved` / `memory.deleted` | `space:<id>` | MemoryNote / `{note_id}` |
 | `worktree.updated` | `space:<id>` | `{worktree_id, state, changed_files}` |
 | `agent.status` | `node` | `{agent_id, status, doing}` |
-| `span.ended` | `goal:<id>` | Span (goal, job, turn, tool_call, permission_wait, check) |
+| `span.ended` | `goal:<id>` | Span (goal, issue, turn, tool_call, permission_wait, check) |
 | `metrics.tick` | `node` | `{active_goals, needs, ttft_p95_ms, fanout_p95_ms, tokens_today}` |
 
 ## 5. Factory MCP tools (agent → daemon)
@@ -193,23 +198,24 @@ Served at `http://127.0.0.1:7420/mcp` and passed to each ACP `session/new` as an
 
 ```jsonc
 goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{}}],
-               "jobs":[{"key":"implement","agent":"Kai","kind":"edit|review|read","source":"payments-api","title":"…","brief":"…","needs":[]}],
+               "issues":[{"key":"implement","agent":"Kai","kind":"edit|review|read","source":"payments-api","title":"…","brief":"…","blocked_by":[]}],
                "limits":{"minutes":30,"tokens":80000}}
-job_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
+issue_comment: {"issue_id":"…","body":"…"}
+issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
 memory_search:{"query":"string","k":8}
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}
 ask_user:     {"question":"string","options":["string"]}
 ```
-Validation errors return MCP tool errors with the same `code`s as REST (`plan_invalid`, `outside_space`). `plan_invalid` covers: unknown agent, agent not allowed in the space, a lead/review/memory role on an engine without MCP, editing jobs in more than one repo, cycles in `needs`, and a review job that does not need every editing job.
+Validation errors return MCP tool errors with the same `code`s as REST (`plan_invalid`, `outside_space`). `plan_invalid` covers: unknown agent, agent not allowed in the space, a lead/review/memory role on an engine without MCP, editing issues in more than one repo, cycles in `blocked_by`, and a review issue that does not need every editing issue.
 
-**Engines without MCP over HTTP** (pi-acp 0.0.35) get no factory tools. There is no prose fallback in P0. Such agents can chat and run `edit`/`read` jobs; `end_turn` counts as `job_report(done)`. They cannot lead, review, or use memory tools (`engine_unsupported`).
+**Engines without MCP over HTTP** (pi-acp 0.0.35) get no factory tools. There is no prose fallback in P0. Such agents can chat and run `edit`/`read` issues; `end_turn` counts as `issue_report(done)`. They cannot lead, review, or use memory tools (`engine_unsupported`).
 
 ## 6. ACP mapping (daemon as ACP client)
 
 | Daemon action | ACP message (→ engine) | Notes |
 |---|---|---|
 | Engine start | `initialize {protocolVersion:1, clientCapabilities:{fs:{readTextFile,writeTextFile}, terminal:false}}` | Reject other protocol versions |
-| Agent joins a session or starts a job | `session/new {cwd, mcpServers:[factory]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
+| Agent joins a session or starts a issue | `session/new {cwd, mcpServers:[factory]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
 | Daemon restart with open sessions | `session/load {sessionId}` if `loadSession`, else `session/new` + composed context | |
 | Turn | `session/prompt {prompt:[{type:"text", text: composed}]}` | Composition in [02-architecture.md §5.2](02-architecture.md) |
 | Stop / cancel | `session/cancel` | Pending permissions get `{outcome:"cancelled"}` |
@@ -221,9 +227,9 @@ Validation errors return MCP tool errors with the same `code`s as REST (`plan_in
 | `fs/read_text_file`, `fs/write_text_file` | Confined to `cwd`; writes rejected in read-only sessions |
 | `terminal/*`, others | `-32601` |
 
-| `stopReason` | Job / turn outcome |
+| `stopReason` | Issue / turn outcome |
 |---|---|
-| `end_turn` | Turn done. A job is done after `job_report(done)`; for engines without MCP, `end_turn` itself completes the job. An `end_turn` with `job_report(blocked)` or an unanswered `ask_user` → job `blocked` |
+| `end_turn` | Turn done. A issue is done after `issue_report(done)`; for engines without MCP, `end_turn` itself completes the issue. An `end_turn` with `issue_report(blocked)` or an unanswered `ask_user` → issue `blocked` |
 | `cancelled` | Cancelled |
 | `max_tokens`, `max_turn_requests`, `refusal` | Failed (`stop_<reason>`) |
 

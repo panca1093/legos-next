@@ -28,15 +28,15 @@ func TestGoalTransitionsEveryPair(t *testing.T) {
 	}
 }
 
-func TestJobTransitionsEveryPair(t *testing.T) {
-	all := []JobState{JobPending, JobQueued, JobStarting, JobRunning, JobAwaitingPermission, JobCancelling, JobDone, JobBlocked, JobFailed, JobCancelled}
+func TestIssueTransitionsEveryPair(t *testing.T) {
+	all := []IssueState{IssuePending, IssueQueued, IssueStarting, IssueRunning, IssueAwaitingPermission, IssueCancelling, IssueDone, IssueBlocked, IssueFailed, IssueCancelled}
 	for _, from := range all {
 		for _, to := range all {
 			listed := false
-			for _, candidate := range jobTransitions[from] {
+			for _, candidate := range issueTransitions[from] {
 				listed = listed || candidate == to
 			}
-			if err := CheckJob(from, to); listed != (err == nil) {
+			if err := CheckIssue(from, to); listed != (err == nil) {
 				t.Fatalf("%s→%s: listed=%v err=%v", from, to, listed, err)
 			}
 		}

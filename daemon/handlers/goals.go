@@ -14,14 +14,14 @@ import (
 	"factory/internal/store"
 )
 
-const proposeSchema = `{"type":"object","required":["title","checks","jobs"],"properties":{"title":{"type":"string"},` +
+const proposeSchema = `{"type":"object","required":["title","checks","issues"],"properties":{"title":{"type":"string"},` +
 	`"checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},"spec":{"type":"object"}}}},` +
-	`"jobs":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},` +
-	`"kind":{"enum":["edit","review","read"]},"source":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},"needs":{"type":"array","items":{"type":"string"}}}}},` +
+	`"issues":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},` +
+	`"kind":{"enum":["edit","review","read"]},"source":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},"blocked_by":{"type":"array","items":{"type":"string"}}}}},` +
 	`"limits":{"type":"object","properties":{"minutes":{"type":"integer"},"tokens":{"type":"integer"}}}}}`
 
 func (d *Server) initGoals() {
-	d.mcp.Handle("goal_propose", "Propose a goal: jobs, checks and limits. The user starts it.", proposeSchema, d.proposeGoal)
+	d.mcp.Handle("goal_propose", "Propose a goal: issues, checks and limits. The user starts it.", proposeSchema, d.proposeGoal)
 	d.registerCardAnswerer(d.startByText)
 }
 
@@ -60,7 +60,7 @@ func (d *Server) planEnv(spaceID string) (goal.Env, error) {
 }
 
 func savePlan(tx *sql.Tx, goalID, spaceID string, p goal.Plan, env goal.Env) error {
-	for _, j := range p.Jobs {
+	for _, j := range p.Issues {
 		var source any
 		if id := env.Repos[j.Source]; id != "" {
 			source = id
@@ -69,11 +69,11 @@ func savePlan(tx *sql.Tx, goalID, spaceID string, p goal.Plan, env goal.Env) err
 		if needs == nil {
 			needs = []string{}
 		}
-		id := newID("job")
+		id := newID("iss")
 		value := object{"id": id, "goal_id": goalID, "space_id": spaceID, "key": j.Key, "agent_id": env.Agents[j.Agent].ID, "kind": j.Kind,
-			"title": j.Title, "brief": j.Brief, "needs": needs, "source_id": source, "worktree_id": nil, "state": goal.JobPending,
+			"title": j.Title, "brief": j.Brief, "blocked_by": needs, "source_id": source, "worktree_id": nil, "state": goal.IssuePending,
 			"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
-		if _, err := tx.Exec("INSERT INTO jobs(id,parent,state,data) VALUES(?,?,?,?)", id, goalID, goal.JobPending, encode(value)); err != nil {
+		if _, err := tx.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,?,?)", id, goalID, goal.IssuePending, encode(value)); err != nil {
 			return err
 		}
 	}
@@ -112,9 +112,14 @@ func (d *Server) goalView(id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if g["jobs"], err = d.children("jobs", id); err != nil {
+	issues, err := d.children("issues", id)
+	if err != nil {
 		return nil, err
 	}
+	for _, issue := range issues {
+		publicIssue(issue)
+	}
+	g["issues"] = issues
 	g["checks"], err = d.children("checks", id)
 	return g, err
 }
@@ -226,9 +231,9 @@ func (d *Server) patchGoal(w http.ResponseWriter, r *http.Request, _ string) err
 	if input["limits"] == nil {
 		input["limits"] = v["limits"]
 	}
-	// REST jobs name agent_id/source_id; plans name agents and repos.
-	jobs, _ := input["jobs"].([]any)
-	for _, raw := range jobs {
+	// REST issues name agent_id/source_id; plans name agents and repos.
+	issues, _ := input["issues"].([]any)
+	for _, raw := range issues {
 		j, _ := raw.(map[string]any)
 		for name, a := range env.Agents {
 			if a.ID == stringValue(j["agent_id"]) {
@@ -253,7 +258,7 @@ func (d *Server) patchGoal(w http.ResponseWriter, r *http.Request, _ string) err
 		return err
 	}
 	err = d.transaction(func(tx *sql.Tx) error {
-		for _, table := range []string{"jobs", "checks"} {
+		for _, table := range []string{"issues", "checks"} {
 			if _, err := tx.Exec("DELETE FROM "+table+" WHERE parent=?", id); err != nil {
 				return err
 			}

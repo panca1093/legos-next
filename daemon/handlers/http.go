@@ -119,6 +119,6 @@ func (d *Server) Register(router *routing.Router) {
 	handle("GET /stream", true, d.stream)
 	router.Handle("POST /mcp", d.mcp)
 	d.registerGoals(handle)
-	d.registerJobs(handle)
+	d.registerIssues(handle)
 	d.registerChecks(handle)
 }

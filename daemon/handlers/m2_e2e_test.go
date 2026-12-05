@@ -6,16 +6,16 @@ import (
 	"testing"
 )
 
-// Build-order row 7: propose → go → job → permission → job_report → command check → review job → met → merge.
+// Build-order row 7: propose → go → issue → permission → issue_report → command check → review issue → met → merge.
 func TestGoalLifecycleEndToEnd(t *testing.T) {
 	plan := object{"title": "Add hello", "limits": object{"minutes": 5, "tokens": 1000},
 		"checks": []object{{"kind": "command", "spec": object{"run": "test -f hello.txt"}}, {"kind": "review", "spec": object{"agent": "Iris"}}},
-		"jobs":   []object{{"key": "implement", "agent": "Kai", "kind": "edit", "source": "repo", "title": "Write hello", "brief": "Create hello.txt", "needs": []string{}}}}
+		"issues": []object{{"key": "implement", "agent": "Kai", "kind": "edit", "source": "repo", "title": "Write hello", "brief": "Create hello.txt", "blocked_by": []string{}}}}
 	fakeScript(t, map[string]any{
 		"Rhea": [][]object{{{"mcp": "goal_propose", "args": plan}}},
 		"Kai": [][]object{{{"write": object{"path": "hello.txt", "content": "hi\n"}}, {"permission": object{"kind": "execute", "title": "printf hi"}},
-			{"mcp": "job_report", "args": object{"status": "done", "summary": "created"}}}},
-		"Iris": [][]object{{{"mcp": "job_report", "args": object{"status": "done", "summary": "looks fine", "verdict": "approve"}}}},
+			{"mcp": "issue_report", "args": object{"status": "done", "summary": "created"}}}},
+		"Iris": [][]object{{{"mcp": "issue_report", "args": object{"status": "done", "summary": "looks fine", "verdict": "approve"}}}},
 	})
 	d, call := newAPI(t)
 	_ = d
@@ -65,6 +65,16 @@ func TestGoalLifecycleEndToEnd(t *testing.T) {
 		return call("GET", goalURL, nil, 200)["state"] == "met"
 	})
 	goalValue := call("GET", goalURL, nil, 200)
+	for _, item := range goalValue["issues"].([]any) {
+		issue := item.(map[string]any)
+		if issue["status"] != "done" || issue["state"] != nil {
+			t.Fatalf("public issue = %v", issue)
+		}
+		items := call("GET", "/issues/"+stringValue(issue["id"])+"/runs", nil, 200)["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["state"] != "ended" {
+			t.Fatalf("issue runs = %v", items)
+		}
+	}
 	sha := stringValue(goalValue["candidate"].(map[string]any)["sha"])
 	if sha == "" {
 		t.Fatalf("met goal has no candidate sha: %v", goalValue)

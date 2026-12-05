@@ -95,7 +95,7 @@ Each Legos goal defines an outcome and the evidence that shows it was achieved. 
 | Rule | Decision |
 |---|---|
 | Status mapping | v0.2 `pending`/`queued` → `todo`; `starting`/`running`/`awaiting_permission` → `in_progress` with a live run; `done`/`blocked`/`cancelled` keep their names; `failed` becomes `blocked` with the run's error as the reason; an `end_turn` without `issue_report` (MCP engines) also blocks, with "no issue_report" |
-| `in_review` | An edit issue whose report says done waits in `in_review` while its goal's checks run; a review issue's verdict moves it to `done` or sends a new fix issue to the last editor |
+| `in_review` | An edit issue becomes `done` when its execution completes, releasing dependent issues. A review issue is `in_review` while its turn is active. The goal stays `checking` until the candidate passes its checks. |
 | Checkout | An issue moves to `in_progress` only by taking the candidate lease (edit) or a run slot (read/review). Two agents never hold one issue |
 | Comments | Each issue has a thread. You, the assignee, the reviewer and the lead can comment. A comment from anyone but the assignee wakes the assignee (§3.4) |
 | Sub-issues | Same goal, same candidate if present, and the same goal limits. Depth ≤ 2 (goal → issue → sub-issue) in P1 |
@@ -140,9 +140,9 @@ For external writes, the approved goal or a later explicit approval must cover t
 
 | Rule | Decision |
 |---|---|
-| Queue | Per agent; wakes for an issue that already has a queued or live run are merged into it |
+| Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread. |
 | Admission | Refuse a turn when the goal is over its minutes or tokens limit, the agent is paused, or the engine failed its last test; the issue goes `blocked` with the reason |
-| Concurrency | Per-agent `max_parallel` (default 1) and node-wide engine cap (NFR: ≥ 8 processes) |
+| Concurrency | One executing issue per agent in P0. The node admits up to eight provider processes and can evict idle sessions to make room. |
 | Session | One ACP session per (agent, issue), reused across wakes of that issue; closed when the issue ends |
 | Prompt | Composer (architecture §5.2) adds a **wake block**: reason, issue, new comments since the agent's last turn, unblocked dependencies |
 | Permissions | Unchanged: ACP `session/request_permission` through the access level (PRD PM-1–PM-4) |

@@ -162,6 +162,12 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 		return sql.ErrNoRows
 	}
 	result, err := acp.Probe(r.Context(), e)
+	if r.Context().Err() == nil {
+		if _, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed",
+			r.PathValue("engine_id"), err == nil); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
 		return problem{502, "engine_error", err.Error()}
 	}

@@ -20,23 +20,39 @@ import (
 	"factory/internal/mcp"
 )
 
-// run owns one job from starting to its final state; the loop only sees the result in the database.
-func (x *executor) run(g, job object) {
+// run owns one issue from starting to its final state; the loop only sees the result in the database.
+func (x *executor) run(g, issue object) {
 	d := x.d
 	defer d.workers.Done()
-	goalID, jobID := stringValue(g["id"]), stringValue(job["id"])
+	goalID, issueID := stringValue(g["id"]), stringValue(issue["id"])
 	ctx, cancel := context.WithCancel(d.ctx)
 	defer cancel()
-	jr := &jobRun{cancel: cancel}
+	jr := &issueRun{cancel: cancel, commentCursor: issueNumber(issue, "comment_cursor")}
 	x.mu.Lock()
-	x.live[jobID] = jr
+	x.live[issueID] = jr
 	x.mu.Unlock()
+	key := issueEngineKey(issueID, stringValue(issue["agent_id"]))
+	keep, terminal := false, false
 	defer func() {
 		x.mu.Lock()
-		delete(x.live, jobID)
+		cancelled := jr.cancelled
+		retain := keep && !cancelled && d.ctx.Err() == nil
+		if retain && jr.engine != nil {
+			d.keepLive(key, jr.engine)
+		}
+		if x.live[issueID] == jr {
+			delete(x.live, issueID)
+		}
 		x.mu.Unlock()
+		if !retain && jr.engine != nil {
+			jr.engine.close()
+		}
+		if terminal || cancelled {
+			d.forgetIssueSession(stringValue(g["session_id"]), key)
+		}
+		x.wakeAgentQueues()
 	}()
-	from, to, reason := x.work(ctx, jr, g, job)
+	from, to, reason := x.work(ctx, jr, g, issue)
 	if d.ctx.Err() != nil {
 		return
 	}
@@ -44,23 +60,35 @@ func (x *executor) run(g, job object) {
 	if reason != "" {
 		reasonValue = reason
 	}
-	if _, err := d.moveJob(jobID, from, to, func(v object) { v["reason"] = reasonValue }); err != nil {
-		if _, err := d.moveJob(jobID, goal.JobCancelling, goal.JobCancelled, nil); err != nil {
-			d.log.Error("end job", "job", jobID, "error", err)
+	if _, err := d.moveIssue(issueID, from, to, func(v object) {
+		v["reason"], v["comment_cursor"] = reasonValue, jr.commentCursor
+	}); errors.Is(err, errPendingComment) {
+		to = goal.IssuePending
+		if _, err := d.moveIssue(issueID, from, to, func(v object) {
+			v["report"], v["comment_cursor"] = nil, jr.commentCursor
+		}); err != nil {
+			to = goal.IssueCancelled
+			_, _ = d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil)
+		}
+	} else if err != nil {
+		to = goal.IssueCancelled
+		if _, err := d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil); err != nil {
+			d.log.Error("end issue", "issue", issueID, "error", err)
 		}
 	}
-	if job["kind"] == "review" && to != goal.JobCancelled {
-		d.checker.JobEnded(d.ctx, goalID, jobID)
+	if issue["kind"] == "review" && to != goal.IssueCancelled && to != goal.IssuePending {
+		d.checker.IssueEnded(d.ctx, goalID, issueID)
 	}
-	x.wake(goalID)
+	keep = to == goal.IssuePending || to == goal.IssueBlocked
+	terminal = to == goal.IssueDone || to == goal.IssueCancelled
 }
 
-func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, to goal.JobState, reason string) {
+func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (from, to goal.IssueState, reason string) {
 	d := x.d
-	from = goal.JobStarting
-	jobID, sessionID, goalID := stringValue(job["id"]), stringValue(g["session_id"]), stringValue(g["id"])
-	fail := func(err error) (goal.JobState, goal.JobState, string) { return from, goal.JobFailed, err.Error() }
-	agent, err := d.db.Get("agents", stringValue(job["agent_id"]))
+	from = goal.IssueStarting
+	issueID, sessionID, goalID := stringValue(issue["id"]), stringValue(g["session_id"]), stringValue(g["id"])
+	fail := func(err error) (goal.IssueState, goal.IssueState, string) { return from, goal.IssueFailed, err.Error() }
+	agent, err := d.db.Get("agents", stringValue(issue["agent_id"]))
 	if err != nil {
 		return fail(err)
 	}
@@ -69,15 +97,10 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	if !ok {
 		return fail(errors.New("engine is not available"))
 	}
-	readOnly := job["kind"] != "edit"
+	readOnly := issue["kind"] != "edit"
 	if readOnly && !e.ReadOnly {
-		return fail(errors.New("engine_unsupported: " + e.Name + " has no read-only mode for review and read jobs"))
+		return fail(errors.New("engine_unsupported: " + e.Name + " has no read-only mode for review and read issues"))
 	}
-	cwd, release, err := d.jobDir(ctx, g, job, sessionID)
-	if err != nil {
-		return fail(err)
-	}
-	defer release()
 	sources, err := d.db.List("sources", stringValue(g["space_id"]))
 	if err != nil {
 		return fail(err)
@@ -88,28 +111,40 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	}
 	skills, _ := parseList(agent["skills"])
 	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, sources, nil)
-	prompt += "\nJob: " + stringValue(job["title"]) + "\n" + stringValue(job["brief"]) + "\n\nDone when:\n"
+	prompt += "\nIssue: " + stringValue(issue["title"]) + "\n" + stringValue(issue["brief"]) + "\n\nDone when:\n"
 	for _, c := range checks {
 		prompt += fmt.Sprintf("- %v: %s\n", c["kind"], encode(c["spec"]))
 	}
 	start := time.Now()
-	defer d.span(sessionID, agentID, "job", start)
-	live, _, err := d.startEngine(ctx, e, cwd, sessionID, agentID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, JobID: jobID}, readOnly)
-	if err != nil {
-		return fail(err)
-	}
-	defer func() {
+	defer d.span(sessionID, agentID, "issue", start)
+	key := issueEngineKey(issueID, agentID)
+	live := d.takeLive(key)
+	if live != nil && live.engineID != e.ID() {
 		live.close()
-		_, _ = d.db.Exec("DELETE FROM engine_sessions WHERE session_id=? AND agent_id=?", sessionID, jobID)
-	}()
+		d.forgetIssueSession(sessionID, key)
+		live = nil
+	}
+	if live == nil {
+		cwd, release, err := d.issueDir(ctx, g, issue, sessionID)
+		if err != nil {
+			return fail(err)
+		}
+		live, _, err = d.startEngine(ctx, e, cwd, sessionID, agentID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, IssueID: issueID}, readOnly)
+		if err != nil {
+			release()
+			return fail(err)
+		}
+		live.release = release
+	}
+	jr.engine = live
 	p, native := live.peer, live.native
 	x.mu.Lock()
 	jr.peer, jr.native = p, native
 	x.mu.Unlock()
-	if _, err := d.moveJob(jobID, goal.JobStarting, goal.JobRunning, nil); err != nil {
-		return goal.JobCancelling, goal.JobCancelled, ""
+	if _, err := d.moveIssue(issueID, goal.IssueStarting, goal.IssueRunning, nil); err != nil {
+		return goal.IssueCancelling, goal.IssueCancelled, ""
 	}
-	from = goal.JobRunning
+	from = goal.IssueRunning
 
 	reply := newMessage(sessionID, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
 	var text strings.Builder
@@ -183,7 +218,7 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := x.permission(permissionCtx, jobID, sessionID, agentID, native, msg.Params)
+				result := x.permission(permissionCtx, issueID, sessionID, agentID, native, msg.Params)
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -193,12 +228,22 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 		}
 		return nil
 	}
+	wake, cursor, err := d.issueWake(issueID)
+	if err != nil {
+		return fail(err)
+	}
+	prompt += "\n\nWake: " + encode(wake)
+	if runID := stringValue(issue["run_id"]); runID != "" {
+		if _, err := d.db.Exec("UPDATE runs SET data=json_set(data,'$.wake',json(?)) WHERE id=?", encode(wake), runID); err != nil {
+			return fail(err)
+		}
+	}
 	result, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
 	cancelPermissions()
 	permissions.Wait()
 	if created {
 		if cerr := d.transaction(func(tx *sql.Tx) error { return updateMessage(tx, "message.completed", reply, reply) }); cerr != nil {
-			d.log.Error("complete job message", "job", jobID, "error", cerr)
+			d.log.Error("complete issue message", "issue", issueID, "error", cerr)
 		}
 	}
 	if err != nil {
@@ -209,57 +254,89 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 		Usage  map[string]any `json:"usage"`
 	}
 	decoded := json.Unmarshal(result, &outcome) == nil
-	if tokens := usageTokens(outcome.Usage); decoded && tokens > 0 {
+	if decoded {
 		if uerr := d.transaction(func(tx *sql.Tx) error {
-			if _, err := tx.Exec("UPDATE jobs SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), jobID); err != nil {
+			if runID := stringValue(issue["run_id"]); runID != "" {
+				if _, err := tx.Exec("UPDATE runs SET data=json_set(data,'$.stop_reason',?,'$.usage',json(?)) WHERE id=?",
+					outcome.Reason, encode(outcome.Usage), runID); err != nil {
+					return err
+				}
+			}
+			if tokens := usageTokens(outcome.Usage); tokens > 0 {
+				if _, err := tx.Exec("UPDATE issues SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), issueID); err != nil {
+					return err
+				}
+				_, err := tx.Exec("UPDATE goals SET data=json_set(data,'$.used.tokens',coalesce(json_extract(data,'$.used.tokens'),0)+?) WHERE id=?", tokens, goalID)
 				return err
 			}
-			_, err := tx.Exec("UPDATE goals SET data=json_set(data,'$.used.tokens',coalesce(json_extract(data,'$.used.tokens'),0)+?) WHERE id=?", tokens, goalID)
-			return err
+			return nil
 		}); uerr != nil {
-			d.log.Error("record job usage", "job", jobID, "error", uerr)
+			return fail(uerr)
 		}
 	}
 	if !decoded || outcome.Reason != "end_turn" {
 		return fail(fmt.Errorf("stop_%s", outcome.Reason))
 	}
+	jr.commentCursor = cursor
 	if live.revoke == nil {
-		return from, goal.JobDone, ""
+		return from, goal.IssueDone, ""
 	}
-	current, err := d.db.Get("jobs", jobID)
+	current, err := d.db.Get("issues", issueID)
 	if err != nil {
 		return fail(err)
 	}
 	report, _ := current["report"].(map[string]any)
 	switch {
 	case report == nil:
-		return from, goal.JobFailed, "no job_report"
+		return from, goal.IssueFailed, "no issue_report"
 	case report["status"] == "blocked":
-		return from, goal.JobBlocked, stringValue(report["reason"])
+		return from, goal.IssueBlocked, stringValue(report["reason"])
 	}
-	return from, goal.JobDone, ""
+	return from, goal.IssueDone, ""
 }
 
-func (d *Server) jobDir(ctx context.Context, g, job object, sessionID string) (string, func(), error) {
+func issueEngineKey(issueID, agentID string) string {
+	return "issue:" + issueID + "/" + agentID
+}
+
+func (d *Server) forgetIssueSession(sessionID, key string) {
+	if _, err := d.db.Exec(`DELETE FROM engine_sessions
+		WHERE session_id=? AND (agent_id=? OR substr(agent_id,1,length(?)+1)=?||'/')`, sessionID, key, key, key); err != nil {
+		d.log.Error("forget issue ACP session", "error", err)
+	}
+}
+
+func (d *Server) closeIssueEngine(issue object) {
+	key := issueEngineKey(stringValue(issue["id"]), stringValue(issue["agent_id"]))
+	if live := d.takeLive(key); live != nil {
+		live.close()
+	}
+	g, err := d.db.Get("goals", stringValue(issue["goal_id"]))
+	if err == nil {
+		d.forgetIssueSession(stringValue(g["session_id"]), key)
+	}
+}
+
+func (d *Server) issueDir(ctx context.Context, g, issue object, sessionID string) (string, func(), error) {
 	none := func() {}
-	if c := sub(g, "candidate"); c != nil && job["kind"] != "read" {
-		if sha := stringValue(c["sha"]); job["kind"] == "review" && sha != "" {
+	if c := sub(g, "candidate"); c != nil && issue["kind"] != "read" {
+		if sha := stringValue(c["sha"]); issue["kind"] == "review" && sha != "" {
 			source, err := d.db.Get("sources", stringValue(c["source_id"]))
 			if err != nil {
 				return "", none, err
 			}
-			return d.detachedJobDir(ctx, stringValue(source["path"]), sha, "rev_")
+			return d.detachedIssueDir(ctx, stringValue(source["path"]), sha, "rev_")
 		}
 		tree, err := d.db.Get("worktrees", stringValue(c["worktree_id"]))
 		return stringValue(tree["path"]), none, err
 	}
-	if id := stringValue(job["source_id"]); id != "" {
+	if id := stringValue(issue["source_id"]); id != "" {
 		source, err := d.db.Get("sources", id)
 		if err != nil {
 			return "", none, err
 		}
-		if job["kind"] == "read" && source["kind"] == "repo" {
-			return d.detachedJobDir(ctx, stringValue(source["path"]), "refs/heads/"+stringValue(source["base_branch"]), "read_")
+		if issue["kind"] == "read" && source["kind"] == "repo" {
+			return d.detachedIssueDir(ctx, stringValue(source["path"]), "refs/heads/"+stringValue(source["base_branch"]), "read_")
 		}
 		if path := stringValue(source["path"]); path != "" {
 			return path, none, nil
@@ -269,7 +346,7 @@ func (d *Server) jobDir(ctx context.Context, g, job object, sessionID string) (s
 	return dir, none, os.MkdirAll(dir, 0o700)
 }
 
-func (d *Server) detachedJobDir(ctx context.Context, repo, ref, prefix string) (string, func(), error) {
+func (d *Server) detachedIssueDir(ctx context.Context, repo, ref, prefix string) (string, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	dir := filepath.Join(d.root, "worktrees", prefix+newID("wt"))
@@ -307,8 +384,8 @@ func readOnlyReject(readOnly bool, params json.RawMessage) (object, bool) {
 	return object{"outcome": object{"outcome": "cancelled"}}, true
 }
 
-// permission is requestPermission with the job id on the stored request and the job moved to awaiting_permission meanwhile.
-func (x *executor) permission(ctx context.Context, jobID, session, agent, native string, params json.RawMessage) object {
+// permission is requestPermission with the issue id on the stored request and the issue moved to awaiting_permission meanwhile.
+func (x *executor) permission(ctx context.Context, issueID, session, agent, native string, params json.RawMessage) object {
 	d := x.d
 	cancelled := object{"outcome": object{"outcome": "cancelled"}}
 	var request struct {
@@ -337,7 +414,7 @@ func (x *executor) permission(ctx context.Context, jobID, session, agent, native
 	start := time.Now()
 	defer d.span(session, agent, "permission_wait", start)
 	id := newID("prm")
-	value := object{"id": id, "session_id": session, "agent_id": agent, "job_id": jobID, "tool_call": toolCall, "options": request.Options,
+	value := object{"id": id, "session_id": session, "agent_id": agent, "issue_id": issueID, "tool_call": toolCall, "options": request.Options,
 		"state": "pending", "outcome": nil, "answered_by": nil, "requested_at": timestamp(), "expires_at": start.Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)}
 	d.mu.Lock()
 	err := d.transaction(func(tx *sql.Tx) error {
@@ -360,8 +437,8 @@ func (x *executor) permission(ctx context.Context, jobID, session, agent, native
 		d.log.Error("record permission", "error", err)
 		return cancelled
 	}
-	_, _ = d.moveJob(jobID, goal.JobRunning, goal.JobAwaitingPermission, nil)
-	defer func() { _, _ = d.moveJob(jobID, goal.JobAwaitingPermission, goal.JobRunning, nil) }()
+	_, _ = d.moveIssue(issueID, goal.IssueRunning, goal.IssueAwaitingPermission, nil)
+	defer func() { _, _ = d.moveIssue(issueID, goal.IssueAwaitingPermission, goal.IssueRunning, nil) }()
 	timer := time.NewTimer(time.Until(start.Add(5 * time.Minute)))
 	defer timer.Stop()
 	outcome := "cancelled"

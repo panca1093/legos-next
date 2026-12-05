@@ -18,7 +18,7 @@ type Session struct {
 	SessionID string // chat session
 	SpaceID   string
 	AgentID   string
-	JobID     string // empty for chat turns
+	IssueID   string // empty for chat turns
 	CanLead   bool
 }
 

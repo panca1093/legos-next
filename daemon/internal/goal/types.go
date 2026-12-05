@@ -1,4 +1,4 @@
-// Package goal holds the goal and job state machines and the interfaces the M2 slices implement.
+// Package goal holds the goal and issue state machines and the interfaces the M2 slices implement.
 package goal
 
 import (
@@ -14,7 +14,7 @@ var (
 )
 
 type GoalState string
-type JobState string
+type IssueState string
 
 const (
 	Proposed  GoalState = "proposed"
@@ -28,16 +28,16 @@ const (
 )
 
 const (
-	JobPending            JobState = "pending"
-	JobQueued             JobState = "queued"
-	JobStarting           JobState = "starting"
-	JobRunning            JobState = "running"
-	JobAwaitingPermission JobState = "awaiting_permission"
-	JobCancelling         JobState = "cancelling"
-	JobDone               JobState = "done"
-	JobBlocked            JobState = "blocked"
-	JobFailed             JobState = "failed"
-	JobCancelled          JobState = "cancelled"
+	IssuePending            IssueState = "pending"
+	IssueQueued             IssueState = "queued"
+	IssueStarting           IssueState = "starting"
+	IssueRunning            IssueState = "running"
+	IssueAwaitingPermission IssueState = "awaiting_permission"
+	IssueCancelling         IssueState = "cancelling"
+	IssueDone               IssueState = "done"
+	IssueBlocked            IssueState = "blocked"
+	IssueFailed             IssueState = "failed"
+	IssueCancelled          IssueState = "cancelled"
 )
 
 // Mirrors docs/02-architecture.md §4.2 exactly; an unlisted pair is an error.
@@ -49,15 +49,15 @@ var goalTransitions = map[GoalState][]GoalState{
 	Met:      {Done, Active},
 }
 
-var jobTransitions = map[JobState][]JobState{
-	JobPending:            {JobQueued, JobCancelled},
-	JobQueued:             {JobStarting, JobCancelled},
-	JobStarting:           {JobRunning, JobFailed, JobCancelling},
-	JobRunning:            {JobAwaitingPermission, JobDone, JobBlocked, JobFailed, JobCancelling},
-	JobAwaitingPermission: {JobRunning, JobCancelling},
-	JobCancelling:         {JobCancelled},
-	JobFailed:             {JobQueued},
-	JobBlocked:            {JobQueued},
+var issueTransitions = map[IssueState][]IssueState{
+	IssuePending:            {IssueQueued, IssueCancelled},
+	IssueQueued:             {IssueStarting, IssueCancelled, IssueBlocked},
+	IssueStarting:           {IssueRunning, IssueFailed, IssueCancelling},
+	IssueRunning:            {IssueAwaitingPermission, IssueDone, IssueBlocked, IssueFailed, IssueCancelling, IssuePending},
+	IssueAwaitingPermission: {IssueRunning, IssueCancelling},
+	IssueCancelling:         {IssueCancelled},
+	IssueFailed:             {IssueQueued, IssueCancelled},
+	IssueBlocked:            {IssueQueued, IssueCancelled},
 }
 
 func CheckGoal(from, to GoalState) error {
@@ -67,9 +67,9 @@ func CheckGoal(from, to GoalState) error {
 	return nil
 }
 
-func CheckJob(from, to JobState) error {
-	if !slices.Contains(jobTransitions[from], to) {
-		return fmt.Errorf("%w: job %s→%s", ErrInvalidTransition, from, to)
+func CheckIssue(from, to IssueState) error {
+	if !slices.Contains(issueTransitions[from], to) {
+		return fmt.Errorf("%w: issue %s→%s", ErrInvalidTransition, from, to)
 	}
 	return nil
 }
@@ -78,7 +78,7 @@ func CheckJob(from, to JobState) error {
 type Plan struct {
 	Title  string      `json:"title"`
 	Checks []CheckSpec `json:"checks"`
-	Jobs   []JobSpec   `json:"jobs"`
+	Issues []IssueSpec `json:"issues"`
 	Limits Limits      `json:"limits"`
 }
 
@@ -87,14 +87,15 @@ type CheckSpec struct {
 	Spec map[string]any `json:"spec"`
 }
 
-type JobSpec struct {
+type IssueSpec struct {
+	Wake   string   `json:"-"`
 	Key    string   `json:"key"`
 	Agent  string   `json:"agent"` // agent name; resolved to an ID when stored
 	Kind   string   `json:"kind"`  // edit | review | read
 	Source string   `json:"source"`
 	Title  string   `json:"title"`
 	Brief  string   `json:"brief"`
-	Needs  []string `json:"needs"`
+	Needs  []string `json:"blocked_by"`
 }
 
 type Limits struct {
@@ -102,12 +103,12 @@ type Limits struct {
 	Tokens  int `json:"tokens"`
 }
 
-// JobReport is the job_report tool input.
-type JobReport struct {
+// IssueReport is the issue_report tool input.
+type IssueReport struct {
 	Status  string       `json:"status"` // done | blocked
 	Summary string       `json:"summary"`
 	Reason  string       `json:"reason"`
-	Verdict string       `json:"verdict"` // review jobs: approve | changes
+	Verdict string       `json:"verdict"` // review issues: approve | changes
 	Notes   []ReviewNote `json:"notes"`
 }
 
@@ -120,39 +121,39 @@ type ReviewNote struct {
 // Executor runs started goals. Implemented by slice 7b; called by the goal handlers (7a) and the checker (7c).
 type Executor interface {
 	// Start is called after the goal row is already active. It is idempotent and also resumes a goal
-	// (blocked → active): it creates the candidate worktree once, starts the loop and schedules jobs.
+	// (blocked → active): it creates the candidate worktree once, starts the loop and schedules issues.
 	Start(ctx context.Context, goalID string) error
-	// Cancel stops jobs and checks; the caller has already validated the transition.
+	// Cancel stops issues and checks; the caller has already validated the transition.
 	Cancel(ctx context.Context, goalID string) error
-	// AddJob queues one more job on a running goal (auto-fix, review, review-note fix). Edit jobs reuse the candidate.
-	AddJob(ctx context.Context, goalID string, spec JobSpec) (jobID string, err error)
-	// Recover marks interrupted jobs failed and their goals blocked after a daemon restart.
+	// AddIssue queues one more issue on a running goal (auto-fix, review, review-note fix). Edit issues reuse the candidate.
+	AddIssue(ctx context.Context, goalID string, spec IssueSpec) (issueID string, err error)
+	// Recover marks interrupted issues failed and their goals blocked after a daemon restart.
 	Recover(ctx context.Context) error
 }
 
-// JobReporter records a job_report tool call. Implemented by 7b; called by the MCP tool.
-type JobReporter interface {
-	Report(ctx context.Context, jobID string, r JobReport) error
+// IssueReporter records a issue_report tool call. Implemented by 7b; called by the MCP tool.
+type IssueReporter interface {
+	Report(ctx context.Context, issueID string, r IssueReport) error
 }
 
 // Checker is implemented by 7c.
 //
 //	RunAll: called by the executor in its own goroutine after the goal entered checking and the candidate
-//	        sha is recorded. It resets/runs command and http checks, adds the review job through
-//	        Executor.AddJob once they pass, and moves the goal checking → met, active (auto-fix) or blocked.
-//	JobEnded: called by the executor when a review job reaches done, failed or blocked.
+//	        sha is recorded. It resets/runs command and http checks, adds the review issue through
+//	        Executor.AddIssue once they pass, and moves the goal checking → met, active (auto-fix) or blocked.
+//	IssueEnded: called by the executor when a review issue reaches done, failed or blocked.
 type Checker interface {
 	RunAll(ctx context.Context, goalID string)
-	JobEnded(ctx context.Context, goalID, jobID string)
+	IssueEnded(ctx context.Context, goalID, issueID string)
 }
 
 // Nop satisfies every interface so the daemon runs before a slice lands; each slice replaces its own.
 type Nop struct{}
 
-func (Nop) Start(context.Context, string) error                     { return nil }
-func (Nop) Cancel(context.Context, string) error                    { return nil }
-func (Nop) AddJob(context.Context, string, JobSpec) (string, error) { return "", nil }
-func (Nop) Recover(context.Context) error                           { return nil }
-func (Nop) Report(context.Context, string, JobReport) error         { return nil }
-func (Nop) RunAll(context.Context, string)                          {}
-func (Nop) JobEnded(context.Context, string, string)                {}
+func (Nop) Start(context.Context, string) error                         { return nil }
+func (Nop) Cancel(context.Context, string) error                        { return nil }
+func (Nop) AddIssue(context.Context, string, IssueSpec) (string, error) { return "", nil }
+func (Nop) Recover(context.Context) error                               { return nil }
+func (Nop) Report(context.Context, string, IssueReport) error           { return nil }
+func (Nop) RunAll(context.Context, string)                              {}
+func (Nop) IssueEnded(context.Context, string, string)                  {}

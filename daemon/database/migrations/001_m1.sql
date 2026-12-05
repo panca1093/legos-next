@@ -16,5 +16,13 @@ CREATE TABLE IF NOT EXISTS engine_sessions(session_id TEXT NOT NULL REFERENCES s
 
 -- M2: data holds the OpenAPI object; state duplicates data.state so transitions can UPDATE … WHERE id=? AND state=?.
 CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES spaces(id), state TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES goals(id), state TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS issues(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES goals(id), state TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES goals(id), state TEXT NOT NULL, data TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE, state TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS runs_issue_idx ON runs(parent);
+
+CREATE TABLE IF NOT EXISTS issue_comments(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS issue_comments_issue_idx ON issue_comments(issue_id,seq);
+CREATE TABLE IF NOT EXISTS engine_tests(id TEXT PRIMARY KEY, passed INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS issues_agent_state_idx ON issues(json_extract(data,'$.agent_id'),state);

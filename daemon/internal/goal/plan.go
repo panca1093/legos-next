@@ -35,8 +35,8 @@ func invalid(format string, args ...any) error {
 
 // ValidatePlan fills default limits in p and returns a *PlanError for the first problem found.
 func ValidatePlan(p *Plan, env Env) error {
-	if p.Title == "" || len(p.Jobs) == 0 {
-		return invalid("a plan needs a title and at least one job")
+	if p.Title == "" || len(p.Issues) == 0 {
+		return invalid("a plan needs a title and at least one issue")
 	}
 	if p.Limits.Minutes == 0 {
 		p.Limits.Minutes = DefaultMinutes
@@ -59,35 +59,35 @@ func ValidatePlan(p *Plan, env Env) error {
 	}
 	needs := map[string][]string{}
 	editSource := ""
-	for i := range p.Jobs {
-		j := &p.Jobs[i]
+	for i := range p.Issues {
+		j := &p.Issues[i]
 		if j.Kind == "" {
 			j.Kind = "edit"
 		}
 		if j.Key == "" || needs[j.Key] != nil {
-			return invalid("job keys must be unique and non-empty (%q)", j.Key)
+			return invalid("issue keys must be unique and non-empty (%q)", j.Key)
 		}
 		needs[j.Key] = append([]string{}, j.Needs...)
 		if !slices.Contains([]string{"edit", "review", "read"}, j.Kind) {
-			return invalid("job %s: unknown kind %q", j.Key, j.Kind)
+			return invalid("issue %s: unknown kind %q", j.Key, j.Kind)
 		}
 		if err := checkAgent(env, j.Agent, j.Kind == "review"); err != nil {
 			return err
 		}
 		if _, ok := env.Repos[j.Source]; j.Source != "" && !ok {
-			return &PlanError{"outside_space", fmt.Sprintf("job %s: %q is not a repo source in this space", j.Key, j.Source)}
+			return &PlanError{"outside_space", fmt.Sprintf("issue %s: %q is not a repo source in this space", j.Key, j.Source)}
 		}
 		if j.Kind == "edit" && j.Source != "" {
 			if editSource != "" && editSource != j.Source {
-				return invalid("edit jobs may change only one repo (%s and %s)", editSource, j.Source)
+				return invalid("edit issues may change only one repo (%s and %s)", editSource, j.Source)
 			}
 			editSource = j.Source
 		}
 	}
-	for _, j := range p.Jobs {
+	for _, j := range p.Issues {
 		for _, n := range j.Needs {
 			if _, ok := needs[n]; !ok {
-				return invalid("job %s needs unknown job %q", j.Key, n)
+				return invalid("issue %s needs unknown issue %q", j.Key, n)
 			}
 		}
 	}
@@ -113,15 +113,15 @@ func ValidatePlan(p *Plan, env Env) error {
 		reach[key] = all
 		return nil
 	}
-	for _, j := range p.Jobs {
+	for _, j := range p.Issues {
 		if err := visit(j.Key, nil); err != nil {
 			return err
 		}
 	}
-	for _, r := range p.Jobs {
-		for _, e := range p.Jobs {
+	for _, r := range p.Issues {
+		for _, e := range p.Issues {
 			if r.Kind == "review" && e.Kind == "edit" && !reach[r.Key][e.Key] {
-				return invalid("review job %s must need editing job %s", r.Key, e.Key)
+				return invalid("review issue %s must need editing issue %s", r.Key, e.Key)
 			}
 		}
 	}

@@ -189,7 +189,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  jobs: {type: integer}
+                  issues: {type: integer}
                   success_rate: {type: number}
                   ttft_p50_ms: {type: number}
                   ttft_p95_ms: {type: number}
@@ -493,11 +493,11 @@ paths:
       operationId: resolveReviewNote
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [fix, accept]}, agent_id: {type: string, description: "Who fixes; default is the job's author"}}}}}
+        content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [fix, accept]}, agent_id: {type: string, description: "Who fixes; default is the issue's author"}}}}}
       responses:
         "200":
           description: Resolved
-          content: {application/json: {schema: {type: object, properties: {job: {oneOf: [{$ref: "#/components/schemas/Job"}, {type: "null"}]}}}}}
+          content: {application/json: {schema: {type: object, properties: {issue: {oneOf: [{$ref: "#/components/schemas/Issue"}, {type: "null"}]}}}}}
   /goals/{goal_id}/merge:
     parameters: [{$ref: "#/components/parameters/GoalId"}]
     post:
@@ -529,7 +529,7 @@ paths:
     post:
       tags: [goals]
       operationId: reopenGoal
-      description: From met back to active with your follow-up as a new job brief; all checks reset.
+      description: From met back to active with your follow-up as a new issue brief; all checks reset.
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}, agent_id: {type: string}}}}}
@@ -553,32 +553,62 @@ paths:
   /checks/{check_id}/rerun:
     parameters: [{name: check_id, in: path, required: true, schema: {type: string, pattern: "^chk_"}}]
     post: {tags: [goals], operationId: rerunCheck, responses: {"202": {description: Running}}}
-  /jobs/{job_id}:
-    parameters: [{$ref: "#/components/parameters/JobId"}]
+  /issues/{issue_id}:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
     get:
       tags: [goals]
-      operationId: getJob
+      operationId: getIssue
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}}
-  /jobs/{job_id}/cancel:
-    parameters: [{$ref: "#/components/parameters/JobId"}]
-    post: {tags: [goals], operationId: cancelJob, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
-  /jobs/{job_id}/retry:
-    parameters: [{$ref: "#/components/parameters/JobId"}]
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Issue"}}}}
+  /issues/{issue_id}/comments:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    get:
+      tags: [goals]
+      operationId: listIssueComments
+      responses:
+        "200": {description: Issue thread, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/IssueComment"}}}}}}}
     post:
       tags: [goals]
-      operationId: retryJob
+      operationId: addIssueComment
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string}}}}}
+      responses:
+        "201": {description: Comment added, content: {application/json: {schema: {$ref: "#/components/schemas/IssueComment"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /issues/{issue_id}/runs:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    get:
+      tags: [goals]
+      operationId: listIssueRuns
+      responses:
+        "200": {description: Turn history, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Run"}}}}}}}
+  /spaces/{space_id}/issues:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [goals]
+      operationId: listSpaceIssues
+      responses:
+        "200": {description: Issue board data, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Issue"}}}}}}}
+  /issues/{issue_id}/cancel:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    post: {tags: [goals], operationId: cancelIssue, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
+  /issues/{issue_id}/retry:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    post:
+      tags: [goals]
+      operationId: retryIssue
       requestBody:
         required: false
-        content: {application/json: {schema: {type: object, properties: {answer: {type: string, description: "For blocked jobs: appended to the brief"}}}}}
+        content: {application/json: {schema: {type: object, properties: {answer: {type: string, description: "For blocked issues: appended to the brief"}}}}}
       responses:
         "202": {description: Queued}
         "409": {$ref: "#/components/responses/Problem"}
-  /jobs/{job_id}/frames:
-    parameters: [{$ref: "#/components/parameters/JobId"}]
+  /issues/{issue_id}/frames:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
     get:
       tags: [observability]
-      operationId: listJobFrames
+      operationId: listIssueFrames
       description: P1 raw ACP frame access. P0 collects frame metadata for metrics.
       parameters: [{name: include_payload, in: query, schema: {type: boolean, default: false}}, {$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
       responses:
@@ -663,7 +693,7 @@ paths:
                 type: object
                 properties:
                   goals_met: {type: integer}
-                  jobs: {type: integer}
+                  issues: {type: integer}
                   ttft_p95_ms: {type: number}
                   waited_on_you_p95_ms: {type: number}
                   fanout_p95_ms: {type: number}
@@ -704,7 +734,7 @@ paths:
                       properties:
                         agent_id: {type: string}
                         engine_id: {type: string}
-                        jobs: {type: integer}
+                        issues: {type: integer}
                         success_rate: {type: number}
                         ttft_p50_ms: {type: number}
                         ttft_p95_ms: {type: number}
@@ -743,7 +773,7 @@ components:
     WorktreeId: {name: worktree_id, in: path, required: true, schema: {type: string, pattern: "^wt_"}}
     SessionId: {name: session_id, in: path, required: true, schema: {type: string, pattern: "^ses_"}}
     GoalId: {name: goal_id, in: path, required: true, schema: {type: string, pattern: "^gol_"}}
-    JobId: {name: job_id, in: path, required: true, schema: {type: string, pattern: "^job_"}}
+    IssueId: {name: issue_id, in: path, required: true, schema: {type: string}}
 
   headers:
     ETag: {description: Version tag; send as If-Match on PATCH, schema: {type: string}}
@@ -811,7 +841,7 @@ components:
               type: object
               properties:
                 mcp_http: {type: boolean, description: "Can receive the factory MCP server; false → no lead, review or memory tools"}
-                read_only_mode: {type: boolean, description: "Can host read-only sessions and review jobs"}
+                read_only_mode: {type: boolean, description: "Can host read-only sessions and review issues"}
                 load_session: {type: boolean}
 
     Access: {type: string, enum: [edits, commands, none], description: "Ask me before edits / commands / nothing"}
@@ -835,7 +865,7 @@ components:
         - type: object
           properties:
             id: {type: string}
-            status: {type: string, enum: [idle, working, needs_you, stopped]}
+            status: {type: string, enum: [idle, working, blocked_by_you, stopped]}
             doing: {type: string, examples: ["Running go test ./..."]}
             created_at: {type: string, format: date-time}
 
@@ -883,9 +913,9 @@ components:
         state: {type: string, enum: [active, merged, cancelled, removed]}
         base_sha: {type: string}
         candidate_sha: {type: [string, "null"]}
-        lease_job_id: {type: [string, "null"], description: "Editing job currently holding the candidate"}
+        lease_issue_id: {type: [string, "null"], description: "Editing issue currently holding the candidate"}
         changed_files: {type: integer}
-        badge: {type: [string, "null"], enum: [needs_you, active, merged, cancelled, null]}
+        badge: {type: [string, "null"], enum: [blocked_by_you, active, merged, cancelled, null]}
     SpaceTree:
       type: object
       properties:
@@ -980,24 +1010,24 @@ components:
           description: "command: {run, source}; http: {method, url, expect_status}; review: {agent}"
           additionalProperties: true
         title: {type: string}
-    JobPlan:
+    IssuePlan:
       type: object
       required: [key, agent_id, title]
       properties:
         key: {type: string}
         agent_id: {type: string}
         kind: {type: string, enum: [edit, review, read], default: edit, description: "edit holds the candidate lease; review reads the candidate sha; read has no repo"}
-        source_id: {type: [string, "null"], description: "Repo for edit/review jobs. P0: all edit jobs of a goal share one repo"}
+        source_id: {type: [string, "null"], description: "Repo for edit/review issues. P0: all edit issues of a goal share one repo"}
         title: {type: string}
         brief: {type: string}
-        needs: {type: array, items: {type: string}}
+        blocked_by: {type: array, items: {type: string}}
     GoalPlan:
       type: object
-      required: [title, checks, jobs]
+      required: [title, checks, issues]
       properties:
         title: {type: string}
         checks: {type: array, items: {$ref: "#/components/schemas/CheckSpec"}}
-        jobs: {type: array, items: {$ref: "#/components/schemas/JobPlan"}}
+        issues: {type: array, items: {$ref: "#/components/schemas/IssuePlan"}}
         limits: {$ref: "#/components/schemas/Limits"}
     Check:
       allOf:
@@ -1008,8 +1038,32 @@ components:
             state: {type: string, enum: [pending, running, passed, failed, cancelled]}
             candidate_sha: {type: [string, "null"], description: "The commit this result applies to; reset to pending when the candidate changes"}
             evidence: {type: string, examples: ["Kai · 3.2 s"]}
-    JobState: {type: string, enum: [pending, queued, starting, running, awaiting_permission, cancelling, done, blocked, failed, cancelled]}
-    Job:
+    IssueStatus: {type: string, enum: [todo, in_progress, in_review, done, blocked, cancelled]}
+    RunState: {type: string, enum: [queued, starting, running, awaiting_permission, cancelling, ended, failed, cancelled, refused]}
+    IssueComment:
+      type: object
+      required: [id, seq, issue_id, author, body, created_at]
+      properties:
+        id: {type: string}
+        seq: {type: integer}
+        issue_id: {type: string}
+        author: {type: string, enum: [user, agent]}
+        agent_id: {type: string}
+        body: {type: string}
+        created_at: {type: string, format: date-time}
+    Run:
+      type: object
+      required: [id, issue_id, agent_id, state]
+      properties:
+        id: {type: string}
+        issue_id: {type: string}
+        agent_id: {type: string}
+        state: {$ref: "#/components/schemas/RunState"}
+        wake: {type: object, additionalProperties: true}
+        stop_reason: {type: string}
+        usage: {type: [object, "null"], additionalProperties: true}
+        created_at: {type: string, format: date-time}
+    Issue:
       type: object
       properties:
         id: {type: string}
@@ -1019,10 +1073,11 @@ components:
         kind: {type: string, enum: [edit, review, read]}
         title: {type: string}
         brief: {type: string}
-        needs: {type: array, items: {type: string}}
+        blocked_by: {type: array, items: {type: string}}
         source_id: {type: [string, "null"]}
         worktree_id: {type: [string, "null"], description: "Candidate (edit) or review checkout"}
-        state: {$ref: "#/components/schemas/JobState"}
+        status: {$ref: "#/components/schemas/IssueStatus"}
+        run_id: {type: [string, "null"]}
         reason: {type: [string, "null"], description: "Why blocked or failed"}
         attempt: {type: integer}
         report: {type: [object, "null"], additionalProperties: true}
@@ -1039,7 +1094,7 @@ components:
         state: {$ref: "#/components/schemas/GoalState"}
         proposed_by: {type: string}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
-        jobs: {type: array, items: {$ref: "#/components/schemas/Job"}}
+        issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}
         used: {type: object, properties: {minutes: {type: number}, tokens: {type: integer}}}
         progress: {type: number, minimum: 0, maximum: 1}
@@ -1063,9 +1118,9 @@ components:
           type: object
           description: "Each instant counted once, priority waiting > tools > agents > idle; the four sum to wall_ms"
           properties: {waiting_on_you_ms: {type: number}, tools_ms: {type: number}, agents_ms: {type: number}, idle_ms: {type: number}}
-        agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel jobs"}
+        agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel issues"}
         tokens: {type: [integer, "null"], description: "Only from the turn result usage (optional in ACP); null when no engine reported"}
-        jobs: {type: integer}
+        issues: {type: integer}
         by_agent:
           type: array
           items: {type: object, properties: {agent_id: {type: string}, engine_id: {type: string}, ttft_ms: {type: number}, ttft_p95_week_ms: {type: number}, tokens: {type: integer}}}
@@ -1075,7 +1130,7 @@ components:
       properties:
         id: {type: string}
         session_id: {type: string}
-        job_id: {type: [string, "null"]}
+        issue_id: {type: [string, "null"]}
         agent_id: {type: string}
         tool_call: {type: object, additionalProperties: true, description: Verbatim ACP ToolCallUpdate}
         options: {type: array, items: {type: object, properties: {optionId: {type: string}, name: {type: string}, kind: {type: string, enum: [allow_once, allow_always, reject_once, reject_always]}}}}
@@ -1135,7 +1190,7 @@ components:
         id: {type: string}
         trace_id: {type: string, description: goal id}
         parent_id: {type: [string, "null"]}
-        name: {type: string, enum: [goal, plan, job, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge]}
+        name: {type: string, enum: [goal, plan, issue, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge]}
         status: {type: string, enum: [ok, error, unset]}
         start: {type: string, format: date-time}
         end: {type: [string, "null"], format: date-time}

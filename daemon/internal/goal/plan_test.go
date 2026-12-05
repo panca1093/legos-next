@@ -11,37 +11,37 @@ func TestValidatePlan(t *testing.T) {
 		Agents: map[string]AgentInfo{"Kai": {ID: "a1", Allowed: true, MCP: true}, "Pip": {ID: "a2", Allowed: true}, "Out": {ID: "a3", MCP: true}},
 		Repos:  map[string]string{"api": "s1", "web": "s2"},
 	}
-	edit := JobSpec{Key: "impl", Agent: "Kai", Kind: "edit", Source: "api", Title: "t"}
-	review := JobSpec{Key: "rev", Agent: "Kai", Kind: "review", Source: "api", Title: "t", Needs: []string{"impl"}}
+	edit := IssueSpec{Key: "impl", Agent: "Kai", Kind: "edit", Source: "api", Title: "t"}
+	review := IssueSpec{Key: "rev", Agent: "Kai", Kind: "review", Source: "api", Title: "t", Needs: []string{"impl"}}
 	cases := []struct {
 		name, code, want string
 		mut              func(*Plan)
 	}{
 		{"valid", "", "", nil},
-		{"unknown agent", "plan_invalid", "unknown agent", func(p *Plan) { p.Jobs[0].Agent = "Nobody" }},
-		{"agent outside space", "plan_invalid", "not allowed", func(p *Plan) { p.Jobs[0].Agent = "Out" }},
-		{"review on no-MCP engine", "plan_invalid", "without MCP", func(p *Plan) { p.Jobs[1].Agent = "Pip" }},
-		{"edit on no-MCP engine is fine", "", "", func(p *Plan) { p.Jobs[0].Agent = "Pip" }},
+		{"unknown agent", "plan_invalid", "unknown agent", func(p *Plan) { p.Issues[0].Agent = "Nobody" }},
+		{"agent outside space", "plan_invalid", "not allowed", func(p *Plan) { p.Issues[0].Agent = "Out" }},
+		{"review on no-MCP engine", "plan_invalid", "without MCP", func(p *Plan) { p.Issues[1].Agent = "Pip" }},
+		{"edit on no-MCP engine is fine", "", "", func(p *Plan) { p.Issues[0].Agent = "Pip" }},
 		{"two edit repos", "plan_invalid", "only one repo", func(p *Plan) {
-			p.Jobs = append(p.Jobs, JobSpec{Key: "web", Agent: "Kai", Kind: "edit", Source: "web"})
+			p.Issues = append(p.Issues, IssueSpec{Key: "web", Agent: "Kai", Kind: "edit", Source: "web"})
 		}},
-		{"source not in space", "outside_space", "not a repo", func(p *Plan) { p.Jobs[0].Source = "other" }},
-		{"unknown need", "plan_invalid", "unknown job", func(p *Plan) { p.Jobs[1].Needs = []string{"zzz"} }},
-		{"cycle", "plan_invalid", "cycle", func(p *Plan) { p.Jobs[0].Needs = []string{"rev"} }},
-		{"review misses edit", "plan_invalid", "must need", func(p *Plan) { p.Jobs[1].Needs = nil }},
+		{"source not in space", "outside_space", "not a repo", func(p *Plan) { p.Issues[0].Source = "other" }},
+		{"unknown need", "plan_invalid", "unknown issue", func(p *Plan) { p.Issues[1].Needs = []string{"zzz"} }},
+		{"cycle", "plan_invalid", "cycle", func(p *Plan) { p.Issues[0].Needs = []string{"rev"} }},
+		{"review misses edit", "plan_invalid", "must need", func(p *Plan) { p.Issues[1].Needs = nil }},
 		{"review needs edit transitively", "", "", func(p *Plan) {
-			p.Jobs = []JobSpec{edit, {Key: "mid", Agent: "Kai", Kind: "read", Needs: []string{"impl"}}, {Key: "rev", Agent: "Kai", Kind: "review", Needs: []string{"mid"}}}
+			p.Issues = []IssueSpec{edit, {Key: "mid", Agent: "Kai", Kind: "read", Needs: []string{"impl"}}, {Key: "rev", Agent: "Kai", Kind: "review", Needs: []string{"mid"}}}
 		}},
 		{"bad check kind", "plan_invalid", "check kind", func(p *Plan) { p.Checks[0].Kind = "magic" }},
-		{"bad job kind", "plan_invalid", "unknown kind", func(p *Plan) { p.Jobs[0].Kind = "x" }},
-		{"duplicate key", "plan_invalid", "unique", func(p *Plan) { p.Jobs[1].Key = "impl" }},
+		{"bad issue kind", "plan_invalid", "unknown kind", func(p *Plan) { p.Issues[0].Kind = "x" }},
+		{"duplicate key", "plan_invalid", "unique", func(p *Plan) { p.Issues[1].Key = "impl" }},
 		{"limits too high", "plan_invalid", "out of range", func(p *Plan) { p.Limits.Minutes = 99999 }},
 		{"negative tokens", "plan_invalid", "out of range", func(p *Plan) { p.Limits.Tokens = -1 }},
 		{"no title", "plan_invalid", "title", func(p *Plan) { p.Title = "" }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := &Plan{Title: "g", Checks: []CheckSpec{{Kind: "command"}}, Jobs: []JobSpec{edit, review}}
+			p := &Plan{Title: "g", Checks: []CheckSpec{{Kind: "command"}}, Issues: []IssueSpec{edit, review}}
 			if c.mut != nil {
 				c.mut(p)
 			}

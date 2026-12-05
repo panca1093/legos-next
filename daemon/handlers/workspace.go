@@ -34,8 +34,11 @@ func (d *Server) listRecords(table, parent string) endpoint {
 		id := r.PathValue(parent)
 		if parent != "" {
 			parents := "spaces"
-			if parent == "source_id" {
+			switch parent {
+			case "source_id":
 				parents = "sources"
+			case "issue_id":
+				parents = "issues"
 			}
 			if _, err := d.db.Get(parents, id); err != nil {
 				return err

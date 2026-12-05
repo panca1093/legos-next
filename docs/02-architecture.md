@@ -159,17 +159,18 @@ stateDiagram-v2
 | met → done | `POST /merge` (goal has a candidate) or `POST /accept` (goal has none) | Merge exact candidate or record acceptance; pending memory → saved; worktrees removed |
 | any non-terminal → cancelled | `POST /cancel` | Cancel issues and their runs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
 
-Issue status (the work) and run state (one agent turn) are separate machines. An issue is `in_progress` exactly while it has a live run.
+Issue status (the work) and run state (one agent turn) are separate machines. An ordinary issue is `in_progress` while its run is active. Active review issues are `in_review`. Completed execution releases dependent issues before goal checks run. The goal still requires the exact candidate to pass its checks.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> todo
   todo --> in_progress: wake admitted (lease or slot taken)
-  in_progress --> in_review: issue_report(done) on an edit issue, goal checks pending
-  in_progress --> done: issue_report(done) on a read issue / review verdict recorded / no MCP and end_turn
-  in_review --> done: checks passed on the candidate
-  in_review --> todo: check failed or review note → fix issue (new issue, same assignee)
+  todo --> in_review: review wake admitted
+  in_progress --> done: issue_report(done) on an edit or read issue / no MCP and end_turn
+  in_review --> done: review verdict recorded
+  in_review --> blocked: review turn failed
+  in_review --> cancelled: review turn cancelled
   in_progress --> blocked: issue_report(blocked) / run failed / ask_user unanswered
   in_progress --> blocked: end_turn without issue_report ("no issue_report")
   blocked --> todo: you answer or retry
@@ -213,7 +214,7 @@ stateDiagram-v2
 | `answered` | Assignee of a blocked issue you answered |
 | `schedule` (P1) | Assignee of a routine's issue |
 
-Wakes for an issue that already has a queued or live run merge into it; the composer adds a **wake block** (reason, new comments, unblocked dependencies) to the next prompt.
+Wakes queued before dispatch coalesce. A comment received during a successful turn is retained for a follow-up. The composer sends the reason, unseen comments, and completed dependencies in the next prompt.
 
 | Rule | Decision |
 |---|---|
@@ -303,7 +304,7 @@ The daemon is the ACP **client**:
  "clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":false},
  "clientInfo":{"name":"legos","version":"0.2.0"}}
 ```
-- One **long-lived** ACP session per (agent, chat) and per (agent, issue): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. Processes are capped per engine (`max_processes`).
+- One **long-lived** ACP session per (agent, chat) and per (agent, issue): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. The node admits up to eight provider processes, including idle sessions. Starting a new session can evict an idle process when all slots are occupied.
 - `session/new` gets `cwd` = the worktree (or a read-only checkout of the base branch) and `mcpServers` = the factory MCP endpoint with a per-session bearer token.
 - `fs/*` requests are confined to `cwd`; read-only sessions reject writes with `-32602`.
 
