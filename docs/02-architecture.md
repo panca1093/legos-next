@@ -212,7 +212,7 @@ stateDiagram-v2
 | `unblocked` | Assignee, when its last `blocked_by` issue is done |
 | `check_failed` / `review_returned` | Last editor, on its new fix issue |
 | `answered` | Assignee of a blocked issue you answered |
-| `schedule` (P1) | Assignee of a routine's issue |
+| `schedule` | Assignee of a routine's issue. A daemon ticker (15 s) matches each enabled routine's cron against the current minute and claims it by writing `last_run_at`, so a minute fires once even across restarts; missed minutes are never replayed. Each fire creates a goal (active, no checks) with one `read` issue |
 
 Wakes queued before dispatch coalesce. A comment received during a successful turn is retained for a follow-up. The composer sends the reason, unseen comments, and completed dependencies in the next prompt.
 
@@ -432,6 +432,7 @@ erDiagram
 | `permission_rules` | `agent_id`, `space_id?`, `pattern` (e.g. `execute:go test*`), `created_from` |
 | `memory_notes` | `scope` (space/user/agent), `scope_id`, `scope_key` (`space:<id>` / `user` / `agent:<id>`), `title`, `body`, `saved_by` (`you` / `agent:<id>`), `goal_id?` (pending only), `pinned`, `state` (pending/saved), `uses`, `created_at` |
 | `memory_vec` | `vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384])`; `scope_key` is `space:<id>`, `user` or `agent:<id>` and is filtered inside the KNN query (S6) |
+| `routines` | `space_id`, `agent_id`, `title`, `brief`, `cron`, `enabled`, `last_run_at`, `session_id` (the routine's own session; its goals and issues hang off it) |
 | `pairing_codes` | `digest`, `expires_at`, `used_at`, `created_by` (`daemon`, `cli`, or a device id) |
 | `frames`, `spans`, `metric_rollups`, `events`, `devices` | Telemetry and stream tables; retention in §6 |
 

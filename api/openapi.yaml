@@ -267,6 +267,41 @@ paths:
       responses:
         "201": {description: Attached, content: {application/json: {schema: {$ref: "#/components/schemas/Source"}}}}
         "400": {$ref: "#/components/responses/Problem"}
+  /spaces/{space_id}/routines:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [spaces]
+      operationId: listRoutines
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Routine"}}}}}}}
+    post:
+      tags: [spaces]
+      operationId: createRoutine
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/RoutineInput"}}}}
+      responses:
+        "201": {description: Created, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Routine"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /routines/{routine_id}:
+    parameters: [{$ref: "#/components/parameters/RoutineId"}]
+    get:
+      tags: [spaces]
+      operationId: getRoutine
+      responses:
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Routine"}}}}
+    patch:
+      tags: [spaces]
+      operationId: updateRoutine
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/RoutineInput"}}}}
+      responses:
+        "200": {description: Updated, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/Routine"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [spaces]
+      operationId: deleteRoutine
+      responses:
+        "204": {description: Deleted}
   /sources/{source_id}:
     parameters: [{$ref: "#/components/parameters/SourceId"}]
     delete:
@@ -878,6 +913,7 @@ components:
     EngineId: {name: engine_id, in: path, required: true, schema: {type: string, pattern: "^eng_"}}
     AgentId: {name: agent_id, in: path, required: true, schema: {type: string, pattern: "^agt_"}}
     SpaceId: {name: space_id, in: path, required: true, schema: {type: string, pattern: "^spc_"}}
+    RoutineId: {name: routine_id, in: path, required: true, schema: {type: string, pattern: "^rtn_"}}
     SourceId: {name: source_id, in: path, required: true, schema: {type: string, pattern: "^src_"}}
     WorktreeId: {name: worktree_id, in: path, required: true, schema: {type: string, pattern: "^wt_"}}
     SessionId: {name: session_id, in: path, required: true, schema: {type: string, pattern: "^ses_"}}
@@ -1012,6 +1048,25 @@ components:
         path: {type: string, description: "repo, folder, doc"}
         url: {type: string, description: "link (or repo clone URL, P1)"}
         base_branch: {type: string, default: main}
+    RoutineInput:
+      type: object
+      required: [agent_id, title, cron]
+      properties:
+        agent_id: {type: string}
+        title: {type: string}
+        brief: {type: string}
+        cron: {type: string, description: "5 fields (minute hour day-of-month month day-of-week) in the daemon's local time", examples: ["0 2 * * *"]}
+        enabled: {type: boolean, default: true}
+    Routine:
+      allOf:
+        - {$ref: "#/components/schemas/RoutineInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            space_id: {type: string}
+            session_id: {type: string}
+            last_run_at: {type: [string, "null"], format: date-time, description: "Last cron minute that fired"}
+            created_at: {type: string, format: date-time}
     Source:
       allOf:
         - {$ref: "#/components/schemas/SourceInput"}
