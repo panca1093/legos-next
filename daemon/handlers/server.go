@@ -34,7 +34,7 @@ type Server struct {
 	mcp      *mcp.Server
 	MCPURL   string // set by bootstrap and tests; engines reach the factory tools here
 	exec     goal.Executor
-	reporter goal.JobReporter
+	reporter goal.IssueReporter
 	checker  goal.Checker
 
 	cardAnswerers []cardAnswerer
@@ -46,7 +46,7 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{}}
 	d.mcp, d.exec, d.reporter, d.checker = mcp.New(), goal.Nop{}, goal.Nop{}, goal.Nop{}
 	d.initGoals()
-	d.initJobs()
+	d.initIssues()
 	d.initChecks()
 	for _, preset := range engines {
 		d.engines[preset.ID()] = preset

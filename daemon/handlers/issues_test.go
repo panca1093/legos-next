@@ -32,9 +32,9 @@ func (c *fakeChecker) RunAll(_ context.Context, id string) {
 	c.mu.Unlock()
 }
 
-func (c *fakeChecker) JobEnded(_ context.Context, _, jobID string) {
+func (c *fakeChecker) IssueEnded(_ context.Context, _, issueID string) {
 	c.mu.Lock()
-	c.ended = append(c.ended, jobID)
+	c.ended = append(c.ended, issueID)
 	c.mu.Unlock()
 }
 
@@ -44,7 +44,7 @@ func (c *fakeChecker) calls() (int, []string) {
 	return len(c.runAll), slices.Clone(c.ended)
 }
 
-type jobFixture struct {
+type issueFixture struct {
 	t       *testing.T
 	d       *Server
 	call    func(method, path string, input any, want int) object
@@ -55,7 +55,7 @@ type jobFixture struct {
 	agents  map[string]string
 }
 
-func newJobFixture(t *testing.T, script any, names ...string) *jobFixture {
+func newIssueFixture(t *testing.T, script any, names ...string) *issueFixture {
 	t.Helper()
 	fakeScript(t, script)
 	git, err := exec.LookPath("git")
@@ -63,7 +63,7 @@ func newJobFixture(t *testing.T, script any, names ...string) *jobFixture {
 		t.Fatal(err)
 	}
 	d, call := newAPI(t)
-	f := &jobFixture{t: t, d: d, call: call, agents: map[string]string{}, checker: &fakeChecker{d: d}}
+	f := &issueFixture{t: t, d: d, call: call, agents: map[string]string{}, checker: &fakeChecker{d: d}}
 	d.checker = f.checker
 	f.space = stringValue(call("POST", "/spaces", object{"name": "s"}, 201)["id"])
 	for _, name := range names {
@@ -74,7 +74,7 @@ func newJobFixture(t *testing.T, script any, names ...string) *jobFixture {
 	return f
 }
 
-func (f *jobFixture) goal(state string) string {
+func (f *issueFixture) goal(state string) string {
 	f.t.Helper()
 	id := newID("gol")
 	value := object{"id": id, "space_id": f.space, "session_id": f.session, "title": "Add healthz", "state": state,
@@ -85,39 +85,39 @@ func (f *jobFixture) goal(state string) string {
 	return id
 }
 
-func (f *jobFixture) job(goalID, key, agent, kind string, needs ...string) string {
+func (f *issueFixture) issue(goalID, key, agent, kind string, needs ...string) string {
 	f.t.Helper()
-	id := newID("job")
+	id := newID("iss")
 	if needs == nil {
 		needs = []string{}
 	}
 	value := object{"id": id, "goal_id": goalID, "space_id": f.space, "key": key, "agent_id": f.agents[agent], "kind": kind, "title": key, "brief": "do " + key,
-		"needs": needs, "source_id": f.source, "worktree_id": nil, "state": "pending", "reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
-	f.insert("jobs", id, goalID, "pending", value)
+		"blocked_by": needs, "source_id": f.source, "worktree_id": nil, "state": "pending", "reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
+	f.insert("issues", id, goalID, "pending", value)
 	return id
 }
 
-func (f *jobFixture) insert(table, id, parent, state string, value object) {
+func (f *issueFixture) insert(table, id, parent, state string, value object) {
 	f.t.Helper()
 	if _, err := f.d.db.Exec("INSERT INTO "+table+"(id,parent,state,data) VALUES(?,?,?,?)", id, parent, state, encode(value)); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
-func (f *jobFixture) state(table, id string) string {
+func (f *issueFixture) state(table, id string) string {
 	var s string
 	_ = f.d.db.QueryRow("SELECT state FROM "+table+" WHERE id=?", id).Scan(&s)
 	return s
 }
 
-func (f *jobFixture) start(goalID string) {
+func (f *issueFixture) start(goalID string) {
 	f.t.Helper()
 	if err := f.d.exec.Start(f.d.ctx, goalID); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
-func (f *jobFixture) data(table, id string) object {
+func (f *issueFixture) data(table, id string) object {
 	v, err := f.d.db.Get(table, id)
 	if err != nil {
 		f.t.Fatal(err)
@@ -125,13 +125,13 @@ func (f *jobFixture) data(table, id string) object {
 	return v
 }
 
-func report(args object) []object { return []object{{"mcp": "job_report", "args": args}} }
+func report(args object) []object { return []object{{"mcp": "issue_report", "args": args}} }
 
-func TestJobRunsCommitsCandidateAndStartsChecks(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{{
+func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{
 		{"write": object{"path": "a.txt", "content": "hi"}}, {"permission": object{"kind": "execute", "title": "go test"}}, report(object{"status": "done", "summary": "ok"})[0]}}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "edit")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
 	f.start(goalID)
 
 	var permission object
@@ -141,13 +141,13 @@ func TestJobRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 			return false
 		}
 		permission, _ = items[0].(map[string]any)
-		return f.state("jobs", jobID) == "awaiting_permission"
+		return f.state("issues", issueID) == "awaiting_permission"
 	})
-	if permission["job_id"] != jobID {
-		t.Fatalf("permission job_id = %v", permission["job_id"])
+	if permission["issue_id"] != issueID {
+		t.Fatalf("permission issue_id = %v", permission["issue_id"])
 	}
 	f.call("POST", "/permissions/"+stringValue(permission["id"])+"/answer", object{"option_id": "yes"}, 200)
-	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("jobs", jobID) == "done" })
+	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("issues", issueID) == "done" })
 	eventually(t, func() bool { n, _ := f.checker.calls(); return n == 1 })
 	eventually(t, func() bool {
 		var total, agentSpans int
@@ -171,30 +171,30 @@ func TestJobRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 	if !strings.HasPrefix(stringValue(tree["branch"]), "goal/"+goalID+"-add-healthz") {
 		t.Fatalf("branch %v", tree["branch"])
 	}
-	if f.data("jobs", jobID)["worktree_id"] != tree["id"] {
-		t.Fatal("edit job must point at the candidate worktree")
+	if f.data("issues", issueID)["worktree_id"] != tree["id"] {
+		t.Fatal("edit issue must point at the candidate worktree")
 	}
 }
 
-func TestJobsRespectNeedsAndCandidateLease(t *testing.T) {
+func TestIssuesRespectNeedsAndCandidateLease(t *testing.T) {
 	step := func(file string) []object {
 		return []object{{"write": object{"path": file, "content": file}}, {"sleep_ms": 150}, report(object{"status": "done"})[0]}
 	}
 	read := append([]object{{"absent": "a.txt"}}, step("c.txt")...)
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{step("a.txt")}, "Mia": [][]object{step("b.txt")}, "Iris": [][]object{read}}, "Kai", "Mia", "Iris")
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{step("a.txt")}, "Mia": [][]object{step("b.txt")}, "Iris": [][]object{read}}, "Kai", "Mia", "Iris")
 	goalID := f.goal("active")
-	a := f.job(goalID, "a", "Kai", "edit")
-	b := f.job(goalID, "b", "Mia", "edit")
-	c := f.job(goalID, "c", "Iris", "read", "a")
+	a := f.issue(goalID, "a", "Kai", "edit")
+	b := f.issue(goalID, "b", "Mia", "edit")
+	c := f.issue(goalID, "c", "Iris", "read", "a")
 	f.start(goalID)
 	eventually(t, func() bool {
 		state := f.state("goals", goalID)
 		return state == "checking" || state == "blocked"
 	})
 	if state := f.state("goals", goalID); state != "checking" {
-		t.Fatalf("goal %s: read job %v", state, f.data("jobs", c))
+		t.Fatalf("goal %s: read issue %v", state, f.data("issues", c))
 	}
-	rows, err := f.d.db.Query("SELECT data FROM events WHERE type='job.state_changed' AND topic=? ORDER BY seq", "goal:"+goalID)
+	rows, err := f.d.db.Query("SELECT data FROM events WHERE type='run.state_changed' AND topic=? ORDER BY seq", "goal:"+goalID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,31 +204,31 @@ func TestJobsRespectNeedsAndCandidateLease(t *testing.T) {
 		var raw string
 		_ = rows.Scan(&raw)
 		var e struct {
-			JobID string `json:"job_id"`
-			To    string `json:"to"`
+			IssueID string `json:"issue_id"`
+			To      string `json:"to"`
 		}
 		_ = json.Unmarshal([]byte(raw), &e)
 		switch {
-		case e.To == "starting" && e.JobID == c && !doneA:
+		case e.To == "starting" && e.IssueID == c && !doneA:
 			t.Fatal("c started before a was done")
-		case e.To == "done" && e.JobID == a:
+		case e.To == "ended" && e.IssueID == a:
 			doneA = true
 		}
-		if e.JobID == a || e.JobID == b {
+		if e.IssueID == a || e.IssueID == b {
 			switch e.To {
 			case "starting":
-				editing[e.JobID] = true
-			case "done":
-				delete(editing, e.JobID)
+				editing[e.IssueID] = true
+			case "ended":
+				delete(editing, e.IssueID)
 			}
 			if len(editing) > 1 {
-				t.Fatal("two edit jobs held the candidate at once")
+				t.Fatal("two edit issues held the candidate at once")
 			}
 		}
 	}
 	for _, id := range []string{a, b, c} {
-		if f.state("jobs", id) != "done" {
-			t.Fatalf("job %s is %s", id, f.state("jobs", id))
+		if f.state("issues", id) != "done" {
+			t.Fatalf("issue %s is %s", id, f.state("issues", id))
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -238,17 +238,17 @@ func TestJobsRespectNeedsAndCandidateLease(t *testing.T) {
 	repo := f.data("sources", f.source)
 	for _, dir := range []string{stringValue(repo["path"]), stringValue(worktree["path"])} {
 		if _, err := os.Stat(filepath.Join(dir, "c.txt")); !os.IsNotExist(err) {
-			t.Fatalf("read job left a file in %s: %v", dir, err)
+			t.Fatalf("read issue left a file in %s: %v", dir, err)
 		}
 	}
 }
 
-func TestRecoverResumesQueuedJobs(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+func TestRecoverResumesQueuedIssues(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
 	goalID := f.goal("active")
-	jobs := []string{f.job(goalID, "first", "Kai", "edit"), f.job(goalID, "second", "Kai", "edit")}
-	for _, jobID := range jobs {
-		if _, err := f.d.moveJob(jobID, goal.JobPending, goal.JobQueued, nil); err != nil {
+	issues := []string{f.issue(goalID, "first", "Kai", "edit"), f.issue(goalID, "second", "Kai", "edit")}
+	for _, issueID := range issues {
+		if _, err := f.d.moveIssue(issueID, goal.IssuePending, goal.IssueQueued, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,19 +259,19 @@ func TestRecoverResumesQueuedJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool { return f.state("goals", goalID) == "checking" })
-	for _, jobID := range jobs {
-		if state := f.state("jobs", jobID); state != "done" {
-			t.Fatalf("recovered job %s is %s", jobID, state)
+	for _, issueID := range issues {
+		if state := f.state("issues", issueID); state != "done" {
+			t.Fatalf("recovered issue %s is %s", issueID, state)
 		}
 	}
 }
 
-func TestJobBlockedThenRetryWithAnswer(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "blocked", "reason": "which database?"})}}, "Kai")
+func TestIssueBlockedThenRetryWithAnswer(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "blocked", "reason": "which database?"})}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "edit")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("jobs", jobID) == "blocked" && f.state("goals", goalID) == "blocked" })
+	eventually(t, func() bool { return f.state("issues", issueID) == "blocked" && f.state("goals", goalID) == "blocked" })
 	if got := f.data("goals", goalID)["reason"]; got != "which database?" {
 		t.Fatalf("goal reason %v", got)
 	}
@@ -280,43 +280,43 @@ func TestJobBlockedThenRetryWithAnswer(t *testing.T) {
 	if err := os.WriteFile(os.Getenv("LEGOS_FAKE_SCRIPT"), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	retried := f.call("POST", "/jobs/"+jobID+"/retry", object{"answer": "postgres"}, 200)
+	retried := f.call("POST", "/issues/"+issueID+"/retry", object{"answer": "postgres"}, 200)
 	if retried["attempt"] != float64(1) || !strings.Contains(stringValue(retried["brief"]), "postgres") {
 		t.Fatalf("retry result %v", retried)
 	}
-	eventually(t, func() bool { return f.state("jobs", jobID) == "done" && f.state("goals", goalID) == "checking" })
-	f.call("GET", "/jobs/"+jobID, nil, 200)
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" && f.state("goals", goalID) == "checking" })
+	f.call("GET", "/issues/"+issueID, nil, 200)
 }
 
-func TestEndTurnWithoutJobReportFailsOnMCPEngine(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"text": "all done"}}}}, "Kai")
+func TestEndTurnWithoutIssueReportFailsOnMCPEngine(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"text": "all done"}}}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "edit")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("jobs", jobID) == "failed" && f.state("goals", goalID) == "blocked" })
-	if got := f.data("jobs", jobID)["reason"]; got != "no job_report" {
+	eventually(t, func() bool { return f.state("issues", issueID) == "failed" && f.state("goals", goalID) == "blocked" })
+	if got := f.data("issues", issueID)["reason"]; got != "no issue_report" {
 		t.Fatalf("reason %v", got)
 	}
 }
 
-func TestCancelStopsRunningJobAndLoop(t *testing.T) {
+func TestCancelStopsRunningIssueAndLoop(t *testing.T) {
 	defer func(old time.Duration) { killGrace = old }(killGrace)
 	killGrace = 200 * time.Millisecond
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"sleep_ms": 5000}, report(object{"status": "done"})[0]}}}, "Kai")
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"sleep_ms": 5000}, report(object{"status": "done"})[0]}}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "edit")
-	queued := f.job(goalID, "later", "Kai", "edit", "implement")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
+	queued := f.issue(goalID, "later", "Kai", "edit", "implement")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("jobs", jobID) == "running" })
+	eventually(t, func() bool { return f.state("issues", issueID) == "running" })
 	if _, err := f.d.moveGoal(goalID, goal.Active, goal.Cancelled, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.d.exec.Cancel(f.d.ctx, goalID); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, func() bool { return f.state("jobs", jobID) == "cancelled" })
-	if f.state("jobs", queued) != "cancelled" {
-		t.Fatalf("pending job is %s", f.state("jobs", queued))
+	eventually(t, func() bool { return f.state("issues", issueID) == "cancelled" })
+	if f.state("issues", queued) != "cancelled" {
+		t.Fatalf("pending issue is %s", f.state("issues", queued))
 	}
 	x := f.d.exec.(*executor)
 	eventually(t, func() bool {
@@ -326,31 +326,34 @@ func TestCancelStopsRunningJobAndLoop(t *testing.T) {
 	})
 }
 
-func TestReviewJobEndCallsChecker(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Iris": [][]object{report(object{"status": "done", "verdict": "approve", "notes": []object{{"file": "a.go", "line": 3, "text": "nit"}}})}}, "Iris")
+func TestReviewIssueEndCallsChecker(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Iris": [][]object{report(object{"status": "done", "verdict": "approve", "notes": []object{{"file": "a.go", "line": 3, "text": "nit"}}})}}, "Iris")
 	goalID := f.goal("checking")
-	jobID, err := f.d.exec.AddJob(f.d.ctx, goalID, goal.JobSpec{Key: "review", Agent: "Iris", Kind: "review", Source: "r", Title: "Review", Brief: "look"})
+	issueID, err := f.d.exec.AddIssue(f.d.ctx, goalID, goal.IssueSpec{Key: "review", Agent: "Iris", Kind: "review", Source: "r", Title: "Review", Brief: "look"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, func() bool { _, ended := f.checker.calls(); return f.state("jobs", jobID) == "done" && len(ended) == 1 })
-	if _, ended := f.checker.calls(); ended[0] != jobID {
+	eventually(t, func() bool {
+		_, ended := f.checker.calls()
+		return f.state("issues", issueID) == "done" && len(ended) == 1
+	})
+	if _, ended := f.checker.calls(); ended[0] != issueID {
 		t.Fatalf("ended %v", ended)
 	}
-	job := f.data("jobs", jobID)
-	notes, _ := job["review_notes"].([]any)
-	if len(notes) != 1 || notes[0].(map[string]any)["state"] != "open" || notes[0].(map[string]any)["id"] == "" || job["report"].(map[string]any)["verdict"] != "approve" {
-		t.Fatalf("review data %v", job)
+	issue := f.data("issues", issueID)
+	notes, _ := issue["review_notes"].([]any)
+	if len(notes) != 1 || notes[0].(map[string]any)["state"] != "open" || notes[0].(map[string]any)["id"] == "" || issue["report"].(map[string]any)["verdict"] != "approve" {
+		t.Fatalf("review data %v", issue)
 	}
 	if f.state("goals", goalID) != "checking" {
-		t.Fatal("the executor must not move a checking goal on a review job end")
+		t.Fatal("the executor must not move a checking goal on a review issue end")
 	}
 }
 
-func TestJobReportToolRejectsChatSessions(t *testing.T) {
+func TestIssueReportToolRejectsChatSessions(t *testing.T) {
 	d, _ := newAPI(t)
 	token := d.mcp.Issue(mcp.Session{SessionID: "ses_x"})
-	req, _ := http.NewRequest("POST", d.MCPURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"job_report","arguments":{"status":"done"}}}`))
+	req, _ := http.NewRequest("POST", d.MCPURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issue_report","arguments":{"status":"done"}}}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -363,35 +366,35 @@ func TestJobReportToolRejectsChatSessions(t *testing.T) {
 	}
 }
 
-func TestJobUsageCountsTowardGoalTokens(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"usage": object{"inputTokens": 100, "outputTokens": 20, "totalTokens": 130}}, report(object{"status": "done"})[0]}}}, "Kai")
+func TestIssueUsageCountsTowardGoalTokens(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"usage": object{"inputTokens": 100, "outputTokens": 20, "totalTokens": 130}}, report(object{"status": "done"})[0]}}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "read")
+	issueID := f.issue(goalID, "implement", "Kai", "read")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("jobs", jobID) == "done" })
-	usage, _ := f.data("jobs", jobID)["usage"].(map[string]any)
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" })
+	usage, _ := f.data("issues", issueID)["usage"].(map[string]any)
 	used, _ := f.data("goals", goalID)["used"].(map[string]any)
 	if usage["totalTokens"] != float64(130) || used["tokens"] != float64(130) {
 		t.Fatalf("usage %v used %v", usage, used)
 	}
 }
 
-func TestJobWithoutUsageLeavesTokensUntouched(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+func TestIssueWithoutUsageLeavesTokensUntouched(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
 	goalID := f.goal("active")
-	jobID := f.job(goalID, "implement", "Kai", "read")
+	issueID := f.issue(goalID, "implement", "Kai", "read")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("jobs", jobID) == "done" })
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" })
 	used, _ := f.data("goals", goalID)["used"].(map[string]any)
-	if _, has := f.data("jobs", jobID)["usage"]; has || used["tokens"] != float64(0) {
-		t.Fatalf("job %v used %v", f.data("jobs", jobID), used)
+	if _, has := f.data("issues", issueID)["usage"]; has || used["tokens"] != float64(0) {
+		t.Fatalf("issue %v used %v", f.data("issues", issueID), used)
 	}
 }
 
 func TestGoalBlocksWhenTokenLimitReached(t *testing.T) {
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{{{"sleep_ms": 5000}, report(object{"status": "done"})[0]}}}, "Kai")
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"sleep_ms": 5000}, report(object{"status": "done"})[0]}}}, "Kai")
 	goalID := f.goal("active")
-	f.job(goalID, "implement", "Kai", "read")
+	f.issue(goalID, "implement", "Kai", "read")
 	if _, err := f.d.db.Exec("UPDATE goals SET data=json_set(data,'$.limits.tokens',100,'$.used.tokens',100) WHERE id=?", goalID); err != nil {
 		t.Fatal(err)
 	}

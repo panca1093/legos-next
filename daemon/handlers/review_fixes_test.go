@@ -45,8 +45,8 @@ func TestReopenWaitsForMergeInProgress(t *testing.T) {
 	if g := f.get("goals", id); g["state"] != "done" || g["outcome"] != "merged" {
 		t.Fatalf("goal not merged: %v", g)
 	}
-	if len(f.ex.jobs()) != 0 {
-		t.Fatal("reopen queued a job for a merged goal")
+	if len(f.ex.issues()) != 0 {
+		t.Fatal("reopen queued a issue for a merged goal")
 	}
 }
 
@@ -99,16 +99,16 @@ func TestRecoverBlocksGoalInterruptedDuringReview(t *testing.T) {
 	review := chk("review", object{"agent": "Kai"})
 	review["state"] = "running"
 	id, _ := f.newGoal("checking", true, review)
-	job := object{"id": "job_rev", "goal_id": id, "space_id": f.space, "kind": "review", "agent_id": f.agent, "state": "running", "attempt": 0}
-	f.exec("INSERT INTO jobs(id,parent,state,data) VALUES('job_rev',?,'running',?)", id, encode(job))
-	review["spec"].(object)["job_id"] = "job_rev"
+	issue := object{"id": "issue_rev", "goal_id": id, "space_id": f.space, "kind": "review", "agent_id": f.agent, "state": "running", "attempt": 0}
+	f.exec("INSERT INTO issues(id,parent,state,data) VALUES('issue_rev',?,'running',?)", id, encode(issue))
+	review["spec"].(object)["issue_id"] = "issue_rev"
 	f.exec("UPDATE checks SET data=? WHERE id=?", encode(review), review["id"])
 	f.d.exec = f.real
 	if err := f.d.exec.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if f.goalState(id) != "blocked" || f.get("jobs", "job_rev")["state"] != "failed" || f.get("checks", stringValue(review["id"]))["state"] != "failed" {
-		t.Fatalf("not reconciled: goal=%s job=%v check=%v", f.goalState(id), f.get("jobs", "job_rev")["state"], f.get("checks", stringValue(review["id"]))["state"])
+	if f.goalState(id) != "blocked" || f.get("issues", "issue_rev")["state"] != "failed" || f.get("checks", stringValue(review["id"]))["state"] != "failed" {
+		t.Fatalf("not reconciled: goal=%s issue=%v check=%v", f.goalState(id), f.get("issues", "issue_rev")["state"], f.get("checks", stringValue(review["id"]))["state"])
 	}
 }
 
@@ -116,7 +116,7 @@ func TestRecoverBlocksGoalInterruptedDuringReview(t *testing.T) {
 func TestReviewRunsAtPinnedShaInThrowawayCheckout(t *testing.T) {
 	fakeScript(t, map[string]any{"Kai": [][]object{{
 		{"absent": "late.txt"}, {"write": object{"path": "scratch.txt", "content": "x"}},
-		{"mcp": "job_report", "args": object{"status": "done", "summary": "ok", "verdict": "approve"}}}}})
+		{"mcp": "issue_report", "args": object{"status": "done", "summary": "ok", "verdict": "approve"}}}}})
 	f := newCfix(t)
 	f.d.exec = f.real
 	id, sha := f.newGoal("checking", true)
@@ -126,15 +126,15 @@ func TestReviewRunsAtPinnedShaInThrowawayCheckout(t *testing.T) {
 	}
 	gitIn(t, wt, "add", "late.txt")
 	gitIn(t, wt, "commit", "-m", "late edit")
-	jobID, err := f.d.exec.AddJob(t.Context(), id, goal.JobSpec{Key: "rev", Agent: "Kai", Kind: "review", Source: f.src, Title: "Review", Brief: "look at " + sha})
+	issueID, err := f.d.exec.AddIssue(t.Context(), id, goal.IssueSpec{Key: "rev", Agent: "Kai", Kind: "review", Source: f.src, Title: "Review", Brief: "look at " + sha})
 	if err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, func() bool {
-		return f.get("jobs", jobID)["state"] == "done" || f.get("jobs", jobID)["state"] == "failed"
+		return f.get("issues", issueID)["state"] == "done" || f.get("issues", issueID)["state"] == "failed"
 	})
-	if got := f.get("jobs", jobID); got["state"] != "done" {
-		t.Fatalf("review job %v: %v", got["state"], got["reason"])
+	if got := f.get("issues", issueID); got["state"] != "done" {
+		t.Fatalf("review issue %v: %v", got["state"], got["reason"])
 	}
 	if _, err := os.Stat(filepath.Join(wt, "scratch.txt")); err == nil {
 		t.Fatal("reviewer wrote into the candidate worktree")
@@ -153,6 +153,6 @@ func TestReadOnlyRejectsMutatingPermissions(t *testing.T) {
 		t.Fatal("read request must pass through")
 	}
 	if _, ok := readOnlyReject(false, params); ok {
-		t.Fatal("edit jobs must not auto-reject")
+		t.Fatal("edit issues must not auto-reject")
 	}
 }

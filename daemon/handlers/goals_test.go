@@ -42,15 +42,15 @@ func (e *recordingExec) count(list *[]string) int {
 
 func goodPlan(title string) object {
 	return object{"title": title, "checks": []object{{"kind": "command", "spec": object{"run": "go test ./..."}}},
-		"jobs": []object{
+		"issues": []object{
 			{"key": "impl", "agent": "Kai", "kind": "edit", "title": "Implement", "brief": "do it"},
-			{"key": "rev", "agent": "Rhea", "kind": "review", "title": "Review", "needs": []string{"impl"}},
+			{"key": "rev", "agent": "Rhea", "kind": "review", "title": "Review", "blocked_by": []string{"impl"}},
 		}}
 }
 
 func TestLeadProposesGoalAndTextStartsIt(t *testing.T) {
 	bad := goodPlan("bad")
-	bad["jobs"].([]object)[0]["agent"] = "Zed"
+	bad["issues"].([]object)[0]["agent"] = "Zed"
 	fakeScript(t, map[string]any{"Rhea": [][]object{
 		{{"mcp": "goal_propose", "args": bad}},
 		{{"mcp": "goal_propose", "args": goodPlan("Ship healthz")}},
@@ -87,7 +87,7 @@ func TestLeadProposesGoalAndTextStartsIt(t *testing.T) {
 		t.Fatalf("want 1 goal, got %v", goals)
 	}
 	g := goals[0].(map[string]any)
-	if g["state"] != "proposed" || g["proposed_by"] != rhea["id"] || len(g["jobs"].([]any)) != 2 || len(g["checks"].([]any)) != 1 || g["limits"].(map[string]any)["minutes"] != float64(30) {
+	if g["state"] != "proposed" || g["proposed_by"] != rhea["id"] || len(g["issues"].([]any)) != 2 || len(g["checks"].([]any)) != 1 || g["limits"].(map[string]any)["minutes"] != float64(30) {
 		t.Fatalf("unexpected goal: %v", g)
 	}
 	if !strings.Contains(encode(call("GET", url+"/messages", nil, 200)), `"card":"goal_proposal","ref":"`+stringValue(g["id"])) {
@@ -185,13 +185,13 @@ func TestGoalRESTLifecycle(t *testing.T) {
 		t.Fatalf("stale ETag: got %d", status)
 	}
 	replacement := goodPlan("c2")
-	replacement["jobs"] = []object{{"key": "only", "agent_id": kai["id"], "title": "Only", "brief": "x"}}
+	replacement["issues"] = []object{{"key": "only", "agent_id": kai["id"], "title": "Only", "brief": "x"}}
 	replacement["limits"] = object{"minutes": 5, "tokens": 1000}
 	status, out := patch("fresh", replacement)
-	if status != 200 || out["title"] != "c2" || len(out["jobs"].([]any)) != 1 || out["limits"].(map[string]any)["minutes"] != float64(5) {
+	if status != 200 || out["title"] != "c2" || len(out["issues"].([]any)) != 1 || out["limits"].(map[string]any)["minutes"] != float64(5) {
 		t.Fatalf("patch failed: %d %v", status, out)
 	}
-	replacement["jobs"] = []object{{"key": "only", "agent_id": "agt_nope", "title": "Only"}}
+	replacement["issues"] = []object{{"key": "only", "agent_id": "agt_nope", "title": "Only"}}
 	if status, _ := patch("fresh", replacement); status != 422 {
 		t.Fatalf("unknown agent: got %d", status)
 	}

@@ -95,7 +95,7 @@ Each Legos goal defines an outcome and the evidence that shows it was achieved. 
 | Rule | Decision |
 |---|---|
 | Status mapping | v0.2 `pending`/`queued` → `todo`; `starting`/`running`/`awaiting_permission` → `in_progress` with a live run; `done`/`blocked`/`cancelled` keep their names; `failed` becomes `blocked` with the run's error as the reason; an `end_turn` without `issue_report` (MCP engines) also blocks, with "no issue_report" |
-| `in_review` | An edit issue whose report says done waits in `in_review` while its goal's checks run; a review issue's verdict moves it to `done` or sends a new fix issue to the last editor |
+| `in_review` | An edit issue becomes `done` when its execution completes, releasing dependent issues. A review issue is `in_review` while its turn is active. The goal stays `checking` until the candidate passes its checks. |
 | Checkout | An issue moves to `in_progress` only by taking the candidate lease (edit) or a run slot (read/review). Two agents never hold one issue |
 | Comments | Each issue has a thread. You, the assignee, the reviewer and the lead can comment. A comment from anyone but the assignee wakes the assignee (§3.4) |
 | Sub-issues | Same goal, same candidate if present, and the same goal limits. Depth ≤ 2 (goal → issue → sub-issue) in P1 |

@@ -305,9 +305,9 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	createCtx, cancelCreate := context.WithTimeout(ctx, 25*time.Second)
 	defer cancelCreate()
 	sessionKey := agentID
-	if mcpSession != nil && mcpSession.JobID != "" {
-		// A job must not replace the agent's native chat session.
-		sessionKey = mcpSession.JobID
+	if mcpSession != nil && mcpSession.IssueID != "" {
+		// A issue must not replace the agent's native chat session.
+		sessionKey = mcpSession.IssueID
 	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)

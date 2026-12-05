@@ -159,17 +159,18 @@ stateDiagram-v2
 | met → done | `POST /merge` (goal has a candidate) or `POST /accept` (goal has none) | Merge exact candidate or record acceptance; pending memory → saved; worktrees removed |
 | any non-terminal → cancelled | `POST /cancel` | Cancel issues and their runs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
 
-Issue status (the work) and run state (one agent turn) are separate machines. An issue is `in_progress` exactly while it has a live run.
+Issue status (the work) and run state (one agent turn) are separate machines. An ordinary issue is `in_progress` while its run is active. Active review issues are `in_review`. Completed execution releases dependent issues before goal checks run. The goal still requires the exact candidate to pass its checks.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> todo
   todo --> in_progress: wake admitted (lease or slot taken)
-  in_progress --> in_review: issue_report(done) on an edit issue, goal checks pending
-  in_progress --> done: issue_report(done) on a read issue / review verdict recorded / no MCP and end_turn
-  in_review --> done: checks passed on the candidate
-  in_review --> todo: check failed or review note → fix issue (new issue, same assignee)
+  todo --> in_review: review wake admitted
+  in_progress --> done: issue_report(done) on an edit or read issue / no MCP and end_turn
+  in_review --> done: review verdict recorded
+  in_review --> blocked: review turn failed
+  in_review --> cancelled: review turn cancelled
   in_progress --> blocked: issue_report(blocked) / run failed / ask_user unanswered
   in_progress --> blocked: end_turn without issue_report ("no issue_report")
   blocked --> todo: you answer or retry

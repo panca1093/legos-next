@@ -16,8 +16,8 @@ import (
 type checker struct{ d *Server }
 
 func (c checker) RunAll(ctx context.Context, goalID string) { c.d.runChecks(ctx, goalID, "") }
-func (c checker) JobEnded(ctx context.Context, goalID, jobID string) {
-	c.d.reviewEnded(ctx, goalID, jobID)
+func (c checker) IssueEnded(ctx context.Context, goalID, issueID string) {
+	c.d.reviewEnded(ctx, goalID, issueID)
 }
 
 // Serializes merges so two requests never squash into the base checkout at once.
@@ -163,7 +163,7 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		if only == "" || only == c["id"] {
 			d.setCheck(stringValue(c["id"]), func(v object) {
 				v["state"], v["candidate_sha"], v["evidence"] = "pending", sha, ""
-				delete(sub(v, "spec"), "job_id")
+				delete(sub(v, "spec"), "issue_id")
 			})
 		}
 	}
@@ -195,11 +195,11 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 	d.settle(ctx, goalID)
 }
 
-// lastEditor returns the agent name of the goal's most recent done edit job.
+// lastEditor returns the agent name of the goal's most recent done edit issue.
 func (d *Server) lastEditor(goalID string) string {
-	jobs, _ := d.db.List("jobs", goalID)
+	issues, _ := d.db.List("issues", goalID)
 	id := ""
-	for _, j := range jobs {
+	for _, j := range issues {
 		if j["kind"] == "edit" && j["state"] == "done" {
 			id = stringValue(j["agent_id"])
 		}
@@ -246,15 +246,15 @@ func (d *Server) autoFix(ctx context.Context, g, failed object) {
 		return
 	}
 	brief := "Check failed: " + checkName(failed) + "\n\n" + stringValue(failed["evidence"])
-	d.addJob(ctx, id, goal.JobSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix: " + checkName(failed), Brief: brief})
+	d.addIssue(ctx, id, goal.IssueSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix: " + checkName(failed), Brief: brief})
 }
 
-func (d *Server) addJob(ctx context.Context, goalID string, spec goal.JobSpec) string {
-	jobID, err := d.exec.AddJob(ctx, goalID, spec)
+func (d *Server) addIssue(ctx context.Context, goalID string, spec goal.IssueSpec) string {
+	issueID, err := d.exec.AddIssue(ctx, goalID, spec)
 	if err != nil {
-		d.log.Error("add job", "goal", goalID, "error", err)
+		d.log.Error("add issue", "goal", goalID, "error", err)
 	}
-	return jobID
+	return issueID
 }
 
 // settle decides what a checking goal does next from the current check rows.
@@ -295,15 +295,15 @@ func (d *Server) settle(ctx context.Context, goalID string) {
 		if sha == "" {
 			what = "the findings"
 		}
-		brief := "Review " + what + " of the goal \"" + stringValue(g["title"]) + "\". Inspect the work, then call job_report with verdict approve or changes and your notes."
-		jobID := d.addJob(ctx, goalID, goal.JobSpec{Key: "review-" + id, Agent: stringValue(sub(c, "spec")["agent"]), Kind: "review", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Review", Brief: brief})
+		brief := "Review " + what + " of the goal \"" + stringValue(g["title"]) + "\". Inspect the work, then call issue_report with verdict approve or changes and your notes."
+		issueID := d.addIssue(ctx, goalID, goal.IssueSpec{Key: "review-" + id, Agent: stringValue(sub(c, "spec")["agent"]), Kind: "review", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Review", Brief: brief})
 		d.setCheck(id, func(v object) {
-			if jobID == "" {
-				v["state"], v["evidence"] = "failed", "could not start the review job"
+			if issueID == "" {
+				v["state"], v["evidence"] = "failed", "could not start the review issue"
 				return
 			}
 			v["state"] = "running"
-			sub(v, "spec")["job_id"] = jobID
+			sub(v, "spec")["issue_id"] = issueID
 		})
 	}
 	if waiting {
@@ -316,26 +316,26 @@ func (d *Server) settle(ctx context.Context, goalID string) {
 	d.postCard(goalID, "goal_met", goalID)
 }
 
-func (d *Server) reviewEnded(ctx context.Context, goalID, jobID string) {
-	job, err := d.db.Get("jobs", jobID)
+func (d *Server) reviewEnded(ctx context.Context, goalID, issueID string) {
+	issue, err := d.db.Get("issues", issueID)
 	checks, lerr := d.db.List("checks", goalID)
 	if err != nil || lerr != nil {
 		return
 	}
-	report := sub(job, "report")
+	report := sub(issue, "report")
 	for _, c := range checks {
-		if c["kind"] != "review" || sub(c, "spec")["job_id"] != jobID {
+		if c["kind"] != "review" || sub(c, "spec")["issue_id"] != issueID {
 			continue
 		}
-		ok, evidence := job["state"] == "done" && report["verdict"] == "approve", stringValue(report["summary"])
-		if job["state"] != "done" {
-			evidence = "review job " + stringValue(job["state"]) + ": " + stringValue(job["reason"])
+		ok, evidence := issue["state"] == "done" && report["verdict"] == "approve", stringValue(report["summary"])
+		if issue["state"] != "done" {
+			evidence = "review issue " + stringValue(issue["state"]) + ": " + stringValue(issue["reason"])
 		}
 		d.setCheck(stringValue(c["id"]), func(v object) {
 			v["state"], v["evidence"] = map[bool]string{true: "passed", false: "failed"}[ok], evidence
 		})
 	}
-	d.postCard(goalID, "review", jobID)
+	d.postCard(goalID, "review", issueID)
 	d.settle(ctx, goalID)
 }
 
@@ -478,7 +478,7 @@ func (d *Server) reopen(w http.ResponseWriter, r *http.Request, _ string) error 
 	if err != nil {
 		return err
 	}
-	d.addJob(d.ctx, id, goal.JobSpec{Key: "followup-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Follow-up", Brief: brief})
+	d.addIssue(d.ctx, id, goal.IssueSpec{Key: "followup-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Follow-up", Brief: brief})
 	reply(w, 200, g)
 	return nil
 }
@@ -557,13 +557,13 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 	if err != nil {
 		return err
 	}
-	jobs, err := d.db.List("jobs", goalID)
+	issues, err := d.db.List("issues", goalID)
 	if err != nil {
 		return err
 	}
 	var review object
 	var note map[string]any
-	for _, j := range jobs {
+	for _, j := range issues {
 		notes, _ := j["review_notes"].([]any)
 		for _, n := range notes {
 			if m, _ := n.(map[string]any); j["kind"] == "review" && m["id"] == noteID {
@@ -582,7 +582,7 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 		return conflict("a fix needs a checking or met goal and an editing agent")
 	}
 	state := map[string]string{"fix": "fix", "accept": "accepted"}[action]
-	if _, err := d.patch("jobs", stringValue(review["id"]), func(v object) {
+	if _, err := d.patch("issues", stringValue(review["id"]), func(v object) {
 		notes, _ := v["review_notes"].([]any)
 		for _, n := range notes {
 			if m, _ := n.(map[string]any); m["id"] == noteID {
@@ -594,29 +594,29 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 	}
 	if action == "accept" {
 		d.acceptedReview(r.Context(), goalID, review)
-		reply(w, 200, object{"job": nil})
+		reply(w, 200, object{"issue": nil})
 		return nil
 	}
 	if _, err := d.moveGoal(goalID, goal.GoalState(stringValue(g["state"])), goal.Active, nil); err != nil {
 		return err
 	}
 	brief := "Fix this review note:\n" + stringValue(note["file"]) + ": " + stringValue(note["text"])
-	jobID := d.addJob(d.ctx, goalID, goal.JobSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix review note", Brief: brief})
-	job, _ := d.db.Get("jobs", jobID)
-	if job == nil {
-		job = object{"id": jobID}
+	issueID := d.addIssue(d.ctx, goalID, goal.IssueSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix review note", Brief: brief})
+	issue, _ := d.db.Get("issues", issueID)
+	if issue == nil {
+		issue = object{"id": issueID}
 	}
-	reply(w, 200, object{"job": job})
+	reply(w, 200, object{"issue": publicIssue(issue)})
 	return nil
 }
 
 // acceptedReview passes a review check that failed only on notes once none is left open or queued for a fix.
 func (d *Server) acceptedReview(ctx context.Context, goalID string, review object) {
-	job, err := d.db.Get("jobs", stringValue(review["id"]))
-	if err != nil || sub(job, "report")["verdict"] != "changes" {
+	issue, err := d.db.Get("issues", stringValue(review["id"]))
+	if err != nil || sub(issue, "report")["verdict"] != "changes" {
 		return
 	}
-	notes, _ := job["review_notes"].([]any)
+	notes, _ := issue["review_notes"].([]any)
 	for _, n := range notes {
 		if m, _ := n.(map[string]any); m["state"] != "accepted" {
 			return
@@ -624,7 +624,7 @@ func (d *Server) acceptedReview(ctx context.Context, goalID string, review objec
 	}
 	checks, _ := d.db.List("checks", goalID)
 	for _, c := range checks {
-		if sub(c, "spec")["job_id"] == review["id"] {
+		if sub(c, "spec")["issue_id"] == review["id"] {
 			d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "passed" })
 		}
 	}

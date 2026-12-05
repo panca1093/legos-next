@@ -27,13 +27,80 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 	})
 }
 
-func (d *Server) moveJob(id string, from, to goal.JobState, mutate func(object)) (object, error) {
-	return d.move("jobs", id, string(from), string(to), goal.CheckJob(from, to), mutate, func(tx *sql.Tx, v object) error {
-		change := object{"job_id": id, "from": from, "to": to, "attempt": v["attempt"]}
-		if err := emit(tx, "goal:"+stringValue(v["goal_id"]), "job.state_changed", change); err != nil {
-			return err
+func issueStatus(state, kind string) string {
+	switch goal.IssueState(state) {
+	case goal.IssuePending, goal.IssueQueued:
+		return "todo"
+	case goal.IssueStarting, goal.IssueRunning, goal.IssueAwaitingPermission, goal.IssueCancelling:
+		if kind == "review" {
+			return "in_review"
 		}
-		return emit(tx, "space:"+stringValue(v["space_id"]), "job.state_changed", change)
+		return "in_progress"
+	case goal.IssueFailed:
+		return "blocked"
+	default:
+		return state
+	}
+}
+
+func publicIssue(issue object) object {
+	if issue != nil {
+		issue["status"] = issueStatus(stringValue(issue["state"]), stringValue(issue["kind"]))
+		delete(issue, "state")
+	}
+	return issue
+}
+
+func runState(state goal.IssueState) string {
+	switch state {
+	case goal.IssueDone, goal.IssueBlocked:
+		return "ended"
+	default:
+		return string(state)
+	}
+}
+
+func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(object)) (object, error) {
+	return d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
+		if mutate != nil {
+			mutate(v)
+		}
+		if to == goal.IssueQueued {
+			v["run_id"] = newID("run")
+		}
+	}, func(tx *sql.Tx, v object) error {
+		goalTopic, spaceTopic := "goal:"+stringValue(v["goal_id"]), "space:"+stringValue(v["space_id"])
+		issueTopic := "issue:" + id
+		if runID := stringValue(v["run_id"]); runID != "" {
+			state := runState(to)
+			if to == goal.IssueQueued {
+				run := object{"id": runID, "issue_id": id, "agent_id": v["agent_id"], "state": state, "created_at": timestamp()}
+				if _, err := tx.Exec("INSERT INTO runs(id,parent,state,data) VALUES(?,?,?,?)", runID, id, state, encode(run)); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.Exec("UPDATE runs SET state=?,data=json_set(data,'$.state',?) WHERE id=?", state, state, runID); err != nil {
+					return err
+				}
+			}
+			change := object{"run_id": runID, "issue_id": id, "from": runState(from), "to": state}
+			for _, topic := range []string{issueTopic, goalTopic, spaceTopic} {
+				if err := emit(tx, topic, "run.state_changed", change); err != nil {
+					return err
+				}
+			}
+		}
+		fromStatus, toStatus := issueStatus(string(from), stringValue(v["kind"])), issueStatus(string(to), stringValue(v["kind"]))
+		if fromStatus == toStatus {
+			return nil
+		}
+		change := object{"issue_id": id, "from": fromStatus, "to": toStatus, "attempt": v["attempt"]}
+		for _, topic := range []string{issueTopic, goalTopic, spaceTopic} {
+			if err := emit(tx, topic, "issue.state_changed", change); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

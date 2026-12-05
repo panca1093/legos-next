@@ -19,17 +19,17 @@ type fakeExec struct {
 	goal.Nop
 	d       *Server
 	mu      sync.Mutex
-	added   []goal.JobSpec
+	added   []goal.IssueSpec
 	started []string
 }
 
-func (f *fakeExec) AddJob(_ context.Context, goalID string, spec goal.JobSpec) (string, error) {
+func (f *fakeExec) AddIssue(_ context.Context, goalID string, spec goal.IssueSpec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.added = append(f.added, spec)
-	id := fmt.Sprintf("job_fake%d", len(f.added))
-	job := object{"id": id, "goal_id": goalID, "kind": spec.Kind, "state": "running"}
-	_, err := f.d.db.Exec("INSERT INTO jobs(id,parent,state,data) VALUES(?,?,?,?)", id, goalID, "running", encode(job))
+	id := fmt.Sprintf("issue_fake%d", len(f.added))
+	issue := object{"id": id, "goal_id": goalID, "kind": spec.Kind, "state": "running"}
+	_, err := f.d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,?,?)", id, goalID, "running", encode(issue))
 	return id, err
 }
 
@@ -40,10 +40,10 @@ func (f *fakeExec) Start(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeExec) jobs() []goal.JobSpec {
+func (f *fakeExec) issues() []goal.IssueSpec {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]goal.JobSpec(nil), f.added...)
+	return append([]goal.IssueSpec(nil), f.added...)
 }
 
 type cfix struct {
@@ -122,8 +122,8 @@ func (f *cfix) newGoal(state string, candidate bool, checks ...object) (id, sha 
 		g["candidate"] = object{"source_id": f.src, "worktree_id": tree, "sha": sha, "merged_commit": nil}
 	}
 	f.exec("INSERT INTO goals(id,parent,state,data) VALUES(?,?,?,?)", id, f.space, state, encode(g))
-	job := object{"id": newID("job"), "goal_id": id, "kind": "edit", "agent_id": f.agent, "state": "done"}
-	f.exec("INSERT INTO jobs(id,parent,state,data) VALUES(?,?,'done',?)", job["id"], id, encode(job))
+	issue := object{"id": newID("iss"), "goal_id": id, "kind": "edit", "agent_id": f.agent, "state": "done"}
+	f.exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'done',?)", issue["id"], id, encode(issue))
 	for _, c := range checks {
 		c["goal_id"] = id
 		if c["state"] == "passed" {
@@ -180,15 +180,15 @@ func TestFailedCheckAutoFixThenBlocked(t *testing.T) {
 		if g["state"] != "active" || num(g["fix_rounds"]) != round {
 			t.Fatalf("round %d: goal %v rounds %v", round, g["state"], g["fix_rounds"])
 		}
-		job := f.ex.jobs()[round-1]
-		if job.Kind != "edit" || job.Agent != "Kai" || !strings.Contains(job.Brief, "broken") {
-			t.Fatalf("unexpected fix job: %+v", job)
+		issue := f.ex.issues()[round-1]
+		if issue.Kind != "edit" || issue.Agent != "Kai" || !strings.Contains(issue.Brief, "broken") {
+			t.Fatalf("unexpected fix issue: %+v", issue)
 		}
 		f.setState(id, "checking")
 	}
 	f.d.checker.RunAll(t.Context(), id)
 	g := f.get("goals", id)
-	if g["state"] != "blocked" || g["reason"] != "auto-fix rounds used up" || len(f.ex.jobs()) != 2 {
+	if g["state"] != "blocked" || g["reason"] != "auto-fix rounds used up" || len(f.ex.issues()) != 2 {
 		t.Fatalf("want blocked after two rounds: %v", g)
 	}
 }
@@ -217,33 +217,33 @@ func TestCommandEnvTimeoutAndNonLoopback(t *testing.T) {
 	}
 }
 
-func reviewGoal(f *cfix) (id, jobID string, review object) {
+func reviewGoal(f *cfix) (id, issueID string, review object) {
 	review = chk("review", object{"agent": "Rex"})
 	id, _ = f.newGoal("checking", true, chk("command", object{"run": "true"}), review)
 	f.d.checker.RunAll(f.t.Context(), id)
-	jobs := f.ex.jobs()
-	last := jobs[len(jobs)-1]
+	issues := f.ex.issues()
+	last := issues[len(issues)-1]
 	if f.goalState(id) != "checking" || last.Kind != "review" || last.Agent != "Rex" {
-		f.t.Fatalf("want a review job and a checking goal: %v %+v", f.goalState(id), last)
+		f.t.Fatalf("want a review issue and a checking goal: %v %+v", f.goalState(id), last)
 	}
-	jobID = stringValue(sub(f.get("checks", stringValue(review["id"])), "spec")["job_id"])
-	if jobID == "" {
-		f.t.Fatal("check did not record the review job")
+	issueID = stringValue(sub(f.get("checks", stringValue(review["id"])), "spec")["issue_id"])
+	if issueID == "" {
+		f.t.Fatal("check did not record the review issue")
 	}
-	return id, jobID, review
+	return id, issueID, review
 }
 
-func (f *cfix) report(jobID, verdict string, notes ...object) {
-	job := f.get("jobs", jobID)
-	job["state"], job["report"], job["review_notes"] = "done", object{"status": "done", "summary": "looked", "verdict": verdict}, notes
-	f.exec("UPDATE jobs SET state='done',data=? WHERE id=?", encode(job), jobID)
+func (f *cfix) report(issueID, verdict string, notes ...object) {
+	issue := f.get("issues", issueID)
+	issue["state"], issue["report"], issue["review_notes"] = "done", object{"status": "done", "summary": "looked", "verdict": verdict}, notes
+	f.exec("UPDATE issues SET state='done',data=? WHERE id=?", encode(issue), issueID)
 }
 
 func TestReviewApproveMeetsGoal(t *testing.T) {
 	f := newCfix(t)
-	id, jobID, review := reviewGoal(f)
-	f.report(jobID, "approve", object{"id": "n1", "file": "a.go", "line": 1, "text": "nit", "state": "open"})
-	f.d.checker.JobEnded(t.Context(), id, jobID)
+	id, issueID, review := reviewGoal(f)
+	f.report(issueID, "approve", object{"id": "n1", "file": "a.go", "line": 1, "text": "nit", "state": "open"})
+	f.d.checker.IssueEnded(t.Context(), id, issueID)
 	if f.goalState(id) != "met" || f.get("checks", stringValue(review["id"]))["state"] != "passed" {
 		t.Fatal("approve with notes must meet the goal")
 	}
@@ -256,14 +256,14 @@ func TestReviewApproveMeetsGoal(t *testing.T) {
 
 func TestReviewChangesResolveNotes(t *testing.T) {
 	f := newCfix(t)
-	id, jobID, review := reviewGoal(f)
-	f.report(jobID, "changes", object{"id": "n1", "file": "a.go", "line": 3, "text": "rename", "state": "open"}, object{"id": "n2", "file": "b.go", "line": 4, "text": "typo", "state": "open"})
-	f.d.checker.JobEnded(t.Context(), id, jobID)
+	id, issueID, review := reviewGoal(f)
+	f.report(issueID, "changes", object{"id": "n1", "file": "a.go", "line": 3, "text": "rename", "state": "open"}, object{"id": "n2", "file": "b.go", "line": 4, "text": "typo", "state": "open"})
+	f.d.checker.IssueEnded(t.Context(), id, issueID)
 	if f.goalState(id) != "checking" || f.get("checks", stringValue(review["id"]))["state"] != "failed" {
 		t.Fatal("changes must fail the review check and leave the goal checking")
 	}
 	noteState := func(n int) any {
-		return f.get("jobs", jobID)["review_notes"].([]any)[n].(map[string]any)["state"]
+		return f.get("issues", issueID)["review_notes"].([]any)[n].(map[string]any)["state"]
 	}
 	if noteState(0) != "open" {
 		t.Fatal("notes must stay open")
@@ -273,19 +273,19 @@ func TestReviewChangesResolveNotes(t *testing.T) {
 	if noteState(1) != "accepted" || f.goalState(id) != "checking" {
 		t.Fatal("accepting one of two notes must not settle the goal")
 	}
-	before := len(f.ex.jobs())
+	before := len(f.ex.issues())
 	f.call("POST", base+"n1/resolve", object{"action": "fix"}, 200)
-	jobs := f.ex.jobs()
-	if len(jobs) != before+1 || jobs[before].Kind != "edit" || jobs[before].Agent != "Kai" || noteState(0) != "fix" || f.goalState(id) != "active" {
-		t.Fatalf("fix must queue an edit job and reactivate the goal: %+v %v", jobs, f.goalState(id))
+	issues := f.ex.issues()
+	if len(issues) != before+1 || issues[before].Kind != "edit" || issues[before].Agent != "Kai" || noteState(0) != "fix" || f.goalState(id) != "active" {
+		t.Fatalf("fix must queue an edit issue and reactivate the goal: %+v %v", issues, f.goalState(id))
 	}
 }
 
 func TestReviewAcceptAllNotesMeetsGoal(t *testing.T) {
 	f := newCfix(t)
-	id, jobID, _ := reviewGoal(f)
-	f.report(jobID, "changes", object{"id": "n1", "file": "a.go", "line": 3, "text": "rename", "state": "open"})
-	f.d.checker.JobEnded(t.Context(), id, jobID)
+	id, issueID, _ := reviewGoal(f)
+	f.report(issueID, "changes", object{"id": "n1", "file": "a.go", "line": 3, "text": "rename", "state": "open"})
+	f.d.checker.IssueEnded(t.Context(), id, issueID)
 	f.call("POST", "/goals/"+id+"/review-notes/n1/resolve", object{"action": "accept"}, 200)
 	if f.goalState(id) != "met" {
 		t.Fatalf("goal is %s, want met", f.goalState(id))
@@ -372,8 +372,8 @@ func TestReopenLimitsRerun(t *testing.T) {
 	f := newCfix(t)
 	id, _ := f.newGoal("met", true)
 	f.call("POST", "/goals/"+id+"/reopen", object{"brief": "also do X"}, 200)
-	if jobs := f.ex.jobs(); len(jobs) != 1 || jobs[0].Agent != "Kai" || jobs[0].Brief != "also do X" || f.goalState(id) != "active" {
-		t.Fatalf("reopen: %+v %s", f.ex.jobs(), f.goalState(id))
+	if issues := f.ex.issues(); len(issues) != 1 || issues[0].Agent != "Kai" || issues[0].Brief != "also do X" || f.goalState(id) != "active" {
+		t.Fatalf("reopen: %+v %s", f.ex.issues(), f.goalState(id))
 	}
 	f.call("POST", "/goals/"+id+"/limits", object{"minutes": 20}, 409)
 	f.setState(id, "blocked")

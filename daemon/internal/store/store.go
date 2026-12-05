@@ -38,7 +38,7 @@ func Open(path string) (*Store, error) {
 	tx, err := db.Begin()
 	if err == nil {
 		defer tx.Rollback()
-		_, err = tx.Exec(migrations.Initial())
+		err = migrations.Apply(tx)
 		if err == nil {
 			err = tx.Commit()
 		}
