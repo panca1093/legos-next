@@ -285,7 +285,7 @@ websocat -H "$H" ws://localhost:7420/api/v1/stream   # {"op":"subscribe","topics
 
 ## 8. Client coverage map (rows 11-12)
 
-Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `RightInspector`, `CodeViewer`, `AgentsView`, `MetricsView`, `SettingsView`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts`) checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits. `built (uncommitted, other session)` means present only in the main checkout's working tree and not on `main`: `GET /worktrees/{id}/files|file|diff` (`worktree_files.go`), `?latest=true` on both message-history routes, and a HEAD-base fix in `workspace.go`.
+Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `RightInspector`, `CodeViewer`, `AgentsView`, `MetricsView`, `SettingsView`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts`) checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits. `built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet` means present only in the main checkout's working tree and not on `main`: `GET /worktrees/{id}/files|file|diff` (`worktree_files.go`), `?latest=true` on both message-history routes, and a HEAD-base fix in `workspace.go`.
 
 ### 8.1 Screen to endpoint map
 
@@ -299,28 +299,28 @@ Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSe
 | Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | missing: documented |
 | New session view | Space, repo, new/existing branch, lead agent, first prompt | `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages`. `mode: read_only` is rejected today ("headless slice supports branch and none") | built for `branch`/`none`; `read_only`: missing: documented |
 | Tabs, session rename, change lead | Tab titles, rename, lead swap | `GET /sessions/{id}`, `PATCH /sessions/{id}` | `GET` built; `PATCH` missing: documented |
-| Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: uncommitted, other session) |
+| Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet) |
 | Composer `@agent` mention | Routes the turn to a participant | `POST /sessions/{id}/messages` (server parses the mention) | built |
 | Composer slash commands `/cost`, `/diff`, `/agent new`, `/reset` | Prototype menu | Session sends parse only `@mention`; slash commands exist only in agent chat (`/soul /skills /memory /engine`) | missing: not documented for session chat (07-spec lists `/goal /memory /cost /agent`) |
 | Card: goal proposal | Start, decline, edit checks/issues/limits; text "go" starts it | `GET/PATCH /goals/{id}`, `POST /goals/{id}/start`, `/decline`, `/cancel`, `/limits`; text answer via the card answerer; `goal.proposed`, `goal.state_changed` | built |
 | Card: permission (ask, allow once, "Always allow tests for Kai") | Renders from `PermissionRequest` | `GET /permissions`, `POST /permissions/{id}/answer`. `remember: true` returns 400 ("Persistent rules are unavailable in this slice") | answer built; "always allow": missing: documented |
 | Card: review (fix / accept note) | Review notes on an issue | `GET /issues/{id}`, `POST /goals/{id}/review-notes/{note_id}/resolve` | built |
-| Card: goal met (merge, PR, diff, reopen, accept) | Candidate sha, merge strategy | `POST /goals/{id}/merge`, `/accept`, `/reopen`; diff: `GET /worktrees/{id}/diff` | merge/accept/reopen built; diff built (uncommitted, other session); `pr` strategy P1/out of scope |
+| Card: goal met (merge, PR, diff, reopen, accept) | Candidate sha, merge strategy | `POST /goals/{id}/merge`, `/accept`, `/reopen`; diff: `GET /worktrees/{id}/diff` | merge/accept/reopen built; diff built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet; `pr` strategy P1/out of scope |
 | Card: cost ("What did this cost?") | Wall time, time split, tokens, TTFT per agent | `GET /goals/{id}/cost` | missing: documented |
 | Card: agent form (`/agent new`) | Create agent inline | `POST /agents` | built |
 | Card: question (`ask_user`) | Agent asks, user answers by text | MCP `ask_user` is documented in §5 but not registered. Registered: `goal_propose`, `agent_goal_propose`, `issue_comment`, `issue_report`, `memory_search`, `memory_save`, plus a test `echo` | missing: documented |
 | Card: sources | Sources of the session's space | `GET /spaces/{id}/sources` | built |
-| Right inspector > Explorer | File tree with change markers, expand a folder | `GET /worktrees/{id}/files?path=` | built (uncommitted, other session) |
-| Code viewer and editor tabs (read-only) | File content, language, change gutter, diff vs base, review-note line | `GET /worktrees/{id}/file?path=`, `GET /worktrees/{id}/diff` | built (uncommitted, other session) |
+| Right inspector > Explorer | File tree with change markers, expand a folder | `GET /worktrees/{id}/files?path=` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
+| Code viewer and editor tabs (read-only) | File content, language, change gutter, diff vs base, review-note line | `GET /worktrees/{id}/file?path=`, `GET /worktrees/{id}/diff` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
 | Right inspector > Goal | Title, "Done when" checks, issues, signals (first token, waited on you, fan-out p95, tokens), rerun check | `GET /goals/{id}`, `POST /checks/{id}/rerun`, `GET /spaces/{id}/issues`, `GET /issues/{id}`, `GET /issues/{id}/runs`; `check.updated`, `issue.state_changed`, `run.state_changed`; per-goal signals from `GET /goals/{id}/cost` | built, except per-goal signals: missing: documented (space-wide stand-in: `GET /metrics/summary`) |
 | Right inspector > Memory | List, add, edit (`If-Match`), pin, delete (10 s client undo) | `GET/POST /memory`, `GET/PATCH/DELETE /memory/{id}`; `memory.saved/deleted` | built |
 | Right inspector > History, Command palette sessions | Past sessions by space/worktree, search | `GET /history?space_id&worktree_id&q` | missing: documented |
-| Command palette files | Open a file by name | `GET /worktrees/{id}/files` | built (uncommitted, other session) |
+| Command palette files | Open a file by name | `GET /worktrees/{id}/files` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
 | Issue board and issue thread (row 12) | Status across goals, comments, cancel, retry | `GET /spaces/{id}/issues`, `GET /issues/{id}`, `GET/POST /issues/{id}/comments`, `POST /issues/{id}/cancel`, `/retry`; `issue.state_changed`, `issue.comment_added` | built |
 | Timeline / span tree | Per-goal timeline | `GET /goals/{id}/timeline`, `GET /spans`; `span.ended` (documented in §4, never emitted) | missing: documented |
 | Raw ACP frames | Frame viewer | `GET /issues/{id}/frames` | P1/out of scope |
 | Agents page: list, hire, edit, delete, engine swap, soul, skills, spaces | Cards and drawer | `GET/POST /agents`, `GET/PATCH/DELETE /agents/{id}` (computed `ready`; `access` accepts only `commands`) | built |
-| Agents page: 1:1 agent chat ("Message") | Standing read-only chat | `GET /agents/{id}/chat`, `GET/POST /agents/{id}/chat/messages`; `agent:<id>` events | built (`?latest=true`: uncommitted, other session) |
+| Agents page: 1:1 agent chat ("Message") | Standing read-only chat | `GET /agents/{id}/chat`, `GET/POST /agents/{id}/chat/messages`; `agent:<id>` events | built (`?latest=true`: on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet) |
 | Agents page: live status and "doing", 7-day stats | Status dot, jobs 7d, success, first token | `agent.status` (documented, never emitted), `GET /agents/{id}/stats`. Stand-in: `GET /metrics/agents` has `issues, success, turn_p95_ms, waited_ms, health`, no TTFT | missing: documented |
 | Metrics page | Summary tiles, TTFT by agent, time breakdown, per-agent table, range 1h/24h/7d | `GET /metrics/summary`, `GET /metrics/latency?metric=ttft\|turn\|permission_wait`, `GET /metrics/agents`; `metrics.tick`. No time-range parameter on any of them (summary is fixed at 90 days) | built; range filter: missing: not documented |
 | Activity and Runs views (row 12) | Mutation log, one row per turn | `GET /activity` (paged by `after_seq`), `GET /runs`, `GET /runs/{id}` | built |
@@ -347,7 +347,7 @@ Ordered by how much each blocks the client. Counts: 11 documented and unbuilt, 2
 12. Session slash commands (row 11 composer; not documented in §2.5): only `/agent` and `/goal` need the daemon, since `/cost` and `/diff` can be client shortcuts to items 5 and `GET /worktrees/{id}/diff`. Fallback is a client-only menu.
 13. `?since=<RFC 3339>` (or `range=1h|24h|7d`) on `GET /metrics/summary`, `/metrics/latency`, `/metrics/agents` (row 12, range control; not documented).
 14. `GET /issues/{id}/frames` (P1; not needed for rows 11-12).
-15. Land the uncommitted server work from the other session on `main` before client work starts: `GET /worktrees/{id}/files|file|diff` (blocks explorer, editor, diff card, palette files) and `?latest=true` on both message-history routes (blocks opening at the newest message).
+15. Merge the server work on `codex/prototype-v2-macos-workbench` into `main` before client work starts: `GET /worktrees/{id}/files|file|diff` (blocks explorer, editor, diff card, palette files) and `?latest=true` on both message-history routes (blocks opening at the newest message).
 16. §2.3 lists `GET / POST /engines` and `GET / PATCH / DELETE /engines/{id}`, but only list, detail and `test` are coded; the `/agents/{id}/stats` row also sits outside the §2.3 table. Fix when item 7 or 9 lands.
 
 ### 8.3 Prototype concepts with no backend yet
