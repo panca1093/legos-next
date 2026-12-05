@@ -11,6 +11,9 @@
 | M1 headless daemon + follow-ups | Done (on `main`) |
 | M2 rows 6–7: chat router, factory MCP, goals, jobs, checks, review, merge | Merged to `main` (PR #1, `a683568`) |
 | Token counting toward goal limits | Done (`ecd52bc`) |
+| M2.1, M2.3 close-out | Merged to `main` (PR #2, `42aede5`) |
+| M2.5 issue and run model (2.5.1–2.5.3) | Merged to `main` (PR #3, `5bb3e31`); race suite and `job` grep gate pass on `main` |
+| M2.2 real-engine smoke | Open |
 | Row 8 memory (pending → saved, retrieval) | Not started |
 | Rows 9–13 | Not started |
 
