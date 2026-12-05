@@ -49,7 +49,7 @@ func detectEngines(ctx context.Context) []detected {
 	return out
 }
 
-func parseDataFlags(name string, args []string, extra func(*flag.FlagSet)) (data string, port int, err error) {
+func parseDataFlags(name string, args []string, extra func(*flag.FlagSet)) (data string, port int, explicit map[string]bool, err error) {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	home := flags.String("home", "", "home directory used for the default data dir")
 	dataFlag := flags.String("data", "", "data directory (default <home>/.legos)")
@@ -61,8 +61,10 @@ func parseDataFlags(name string, args []string, extra func(*flag.FlagSet)) (data
 		return
 	}
 	if flags.NArg() != 0 {
-		return "", 0, fmt.Errorf("unexpected %s arguments", name)
+		return "", 0, nil, fmt.Errorf("unexpected %s arguments", name)
 	}
+	explicit = map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	if data = *dataFlag; data == "" {
 		if *home == "" {
 			if *home, err = os.UserHomeDir(); err != nil {
@@ -77,7 +79,7 @@ func parseDataFlags(name string, args []string, extra func(*flag.FlagSet)) (data
 
 func runInit(ctx context.Context, args []string) error {
 	bind := "loopback"
-	data, port, err := parseDataFlags("init", args, func(f *flag.FlagSet) { f.StringVar(&bind, "bind", "loopback", "loopback|lan|tailnet") })
+	data, port, _, err := parseDataFlags("init", args, func(f *flag.FlagSet) { f.StringVar(&bind, "bind", "loopback", "loopback|lan|tailnet") })
 	if err != nil {
 		return err
 	}
@@ -151,8 +153,16 @@ func writeConfig(path, data string, port int, bind string, engines []detected) e
 }
 
 func runDoctor(ctx context.Context, args []string) error {
-	data, port, err := parseDataFlags("doctor", args, nil)
+	data, port, explicit, err := parseDataFlags("doctor", args, nil)
 	if err != nil {
+		return err
+	}
+	if !explicit["data"] && !explicit["home"] {
+		if data, err = resolveDataDir("", ""); err != nil {
+			return err
+		}
+	}
+	if port, err = configPort(data, port, explicit["port"]); err != nil {
 		return err
 	}
 	var failures []string
@@ -212,4 +222,47 @@ func runDoctor(ctx context.Context, args []string) error {
 		return nil
 	}
 	return errors.New(strings.Join(failures, "\n"))
+}
+
+// resolveDataDir: explicit -data, else an existing ./.factory (dev), else ~/.legos when init has run there.
+func resolveDataDir(explicit, fallback string) (string, error) {
+	if explicit != "" {
+		return filepath.Abs(explicit)
+	}
+	if info, err := os.Stat(".factory"); err == nil && info.IsDir() {
+		return filepath.Abs(".factory")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		legos := filepath.Join(home, ".legos")
+		if _, err := os.Stat(filepath.Join(legos, "config.toml")); err == nil || fallback == "" {
+			return legos, nil
+		}
+	}
+	return filepath.Abs(fallback)
+}
+
+func configPort(data string, port int, explicit bool) (int, error) {
+	raw, err := os.ReadFile(filepath.Join(data, "config.toml"))
+	if err != nil {
+		return port, nil
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		key, value, ok := strings.Cut(line, "=")
+		value = strings.TrimSpace(value)
+		switch strings.TrimSpace(key) {
+		case "bind":
+			if bind, _ := strconv.Unquote(value); ok && bind != "loopback" {
+				return 0, fmt.Errorf("config.toml bind %q is not supported yet; use loopback", bind)
+			}
+		case "port":
+			if n, err := strconv.Atoi(value); err == nil && ok && !explicit {
+				port = n
+			}
+		}
+	}
+	return port, nil
 }
