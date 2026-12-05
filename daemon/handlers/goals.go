@@ -171,6 +171,7 @@ func (d *Server) proposeGoal(_ context.Context, s mcp.Session, args json.RawMess
 	if err != nil {
 		return nil, err
 	}
+	d.recordActivity(s.SpaceID, "agent:"+s.AgentID, "goal.proposed", "goal", id, object{"title": plan.Title})
 	return object{"goal_id": id, "state": goal.Proposed}, nil
 }
 
@@ -284,7 +285,7 @@ func (d *Server) patchGoal(w http.ResponseWriter, r *http.Request, _ string) err
 }
 
 func (d *Server) activate(id string) error {
-	_, err := d.moveGoal(id, goal.Proposed, goal.Active, func(v object) { v["started_at"] = timestamp() })
+	_, err := d.moveGoal(id, goal.Proposed, goal.Active, func(v object) { v["started_at"] = timestamp() }, "you")
 	return err
 }
 
@@ -307,7 +308,7 @@ func (d *Server) declineGoal(w http.ResponseWriter, r *http.Request, _ string) e
 	if _, err := d.db.Get("goals", id); err != nil {
 		return err
 	}
-	if _, err := d.moveGoal(id, goal.Proposed, goal.Declined, func(v object) { v["closed_at"] = timestamp() }); err != nil {
+	if _, err := d.moveGoal(id, goal.Proposed, goal.Declined, func(v object) { v["closed_at"] = timestamp() }, "you"); err != nil {
 		return err
 	}
 	return d.replyGoal(w, 200, id)
@@ -319,7 +320,7 @@ func (d *Server) cancelGoal(w http.ResponseWriter, r *http.Request, _ string) er
 	if err != nil {
 		return err
 	}
-	if _, err := d.moveGoal(id, goal.GoalState(stringValue(g["state"])), goal.Cancelled, func(v object) { v["closed_at"] = timestamp() }); err != nil {
+	if _, err := d.moveGoal(id, goal.GoalState(stringValue(g["state"])), goal.Cancelled, func(v object) { v["closed_at"] = timestamp() }, "you"); err != nil {
 		return err
 	}
 	if err := d.exec.Cancel(d.ctx, id); err != nil {

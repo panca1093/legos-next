@@ -30,6 +30,7 @@ type step struct {
 	Stop       string                          `json:"stop"`
 	Absent     string                          `json:"absent"`
 	Usage      map[string]any                  `json:"usage"`
+	Cost       float64                         `json:"cost"`
 }
 
 var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
@@ -64,7 +65,7 @@ func runScripted() {
 	}
 	var mcpURL, mcpAuth string
 	var turns [][]step
-	prompts, cwd := 0, ""
+	prompts, cwd, cumulative := 0, "", 0.0
 	cwd, _ = os.Getwd()
 	for msg, ok := read(); ok; msg, ok = read() {
 		switch msg.Method {
@@ -148,6 +149,10 @@ func runScripted() {
 					reason = s.Stop
 				case s.Usage != nil:
 					usage = s.Usage
+				case s.Cost > 0:
+					cumulative += s.Cost
+					write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+						"sessionUpdate": "usage_update", "used": 1, "size": 1000, "cost": map[string]any{"amount": cumulative, "currency": "USD"}}})})
 				}
 			}
 			result := map[string]any{"stopReason": reason}

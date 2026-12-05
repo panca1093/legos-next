@@ -40,6 +40,31 @@ type Peer struct {
 	writeMu  sync.Mutex
 	nextID   int
 	frame    func(string, Message, int)
+	stderr   *tail
+}
+
+const stderrTail = 2048
+
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if len(t.b) > stderrTail {
+		t.b = t.b[len(t.b)-stderrTail:]
+	}
+	return len(p), nil
+}
+
+// StderrTail returns the last 2 KB the engine wrote to stderr.
+func (p *Peer) StderrTail() string {
+	p.stderr.mu.Lock()
+	defer p.stderr.mu.Unlock()
+	return string(p.stderr.b)
 }
 
 func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message, int)) (*Peer, error) {
@@ -53,6 +78,8 @@ func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message
 		}
 	}
 	cmd.Env = append(cmd.Env, e.Env...)
+	errTail := &tail{}
+	cmd.Stderr = errTail
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		stop()
@@ -70,7 +97,7 @@ func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message
 		stop()
 		return nil, err
 	}
-	p := &Peer{cmd: cmd, input: input, output: stdout, stop: stop, replies: make(chan Message, 32), readDone: make(chan struct{}), frame: frame}
+	p := &Peer{cmd: cmd, input: input, output: stdout, stop: stop, replies: make(chan Message, 32), readDone: make(chan struct{}), frame: frame, stderr: errTail}
 	go func() {
 		defer close(p.readDone)
 		defer close(p.replies)

@@ -80,6 +80,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	var text strings.Builder
 	created := false
 	messageStart := time.Now()
+	stats := newTurnStats()
 	tools := map[string]object{}
 	permissionCtx, cancelPermissions := context.WithCancel(ctx)
 	var permissions sync.WaitGroup
@@ -96,6 +97,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			if update.SessionID != native {
 				return nil
 			}
+			stats.observe(update.Update)
 			switch update.Update["sessionUpdate"] {
 			case "agent_message_chunk":
 				content, _ := update.Update["content"].(map[string]any)
@@ -148,7 +150,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := d.requestPermission(permissionCtx, id, agentID, native, msg.Params)
+				result := stats.timed(func() object { return d.requestPermission(permissionCtx, id, agentID, native, msg.Params) })
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -159,6 +161,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		return nil
 	}
 	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	callErr := err
 	if err == nil {
 		var outcome struct {
 			Reason string `json:"stopReason"`
@@ -189,6 +192,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 	}
 	permissions.Wait()
+	d.recordTurn(stats, live, stringValue(session["space_id"]), id, agentID, "message", promptResult, callErr)
 	if created {
 		if completeErr := d.transaction(func(tx *sql.Tx) error {
 			return updateMessage(tx, "message.completed", reply, reply)
@@ -207,6 +211,7 @@ type liveEngine struct {
 	revoke      func()
 	release     func()
 	releaseSlot func()
+	cost        float64
 }
 
 func (l *liveEngine) close() {

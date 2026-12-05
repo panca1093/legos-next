@@ -69,9 +69,12 @@ func (d *Server) patch(table, id string, mutate func(object), event string) (obj
 }
 
 func (d *Server) setCheck(id string, mutate func(object)) {
-	if _, err := d.patch("checks", id, mutate, "check.updated"); err != nil {
+	v, err := d.patch("checks", id, mutate, "check.updated")
+	if err != nil {
 		d.log.Error("update check", "check", id, "error", err)
+		return
 	}
+	d.recordActivity("goal:"+stringValue(v["goal_id"]), "daemon", "check.updated", "check", id, object{"state": v["state"], "goal_id": v["goal_id"]})
 }
 
 func (d *Server) postCard(goalID, card, ref string) {
@@ -422,7 +425,7 @@ func (d *Server) mergeGoal(ctx context.Context, id, sha, message string) (object
 	g, err = d.moveGoal(id, goal.Met, goal.Done, func(v object) {
 		v["outcome"], v["closed_at"] = "merged", timestamp()
 		sub(v, "candidate")["merged_commit"] = commit
-	})
+	}, "you")
 	if err != nil {
 		return nil, "", err
 	}
@@ -452,7 +455,7 @@ func (d *Server) acceptGoal(id string) (object, error) {
 	if g["candidate"] != nil {
 		return nil, conflict("a goal with a candidate must be merged")
 	}
-	return d.moveGoal(id, goal.Met, goal.Done, func(v object) { v["outcome"], v["closed_at"] = "accepted", timestamp() })
+	return d.moveGoal(id, goal.Met, goal.Done, func(v object) { v["outcome"], v["closed_at"] = "accepted", timestamp() }, "you")
 }
 
 func (d *Server) merge(w http.ResponseWriter, r *http.Request, _ string) error {
@@ -498,7 +501,7 @@ func (d *Server) reopen(w http.ResponseWriter, r *http.Request, _ string) error 
 	if agent == "" {
 		return conflict("the goal has no editing agent to reopen with")
 	}
-	g, err := d.moveGoal(id, goal.Met, goal.Active, nil)
+	g, err := d.moveGoal(id, goal.Met, goal.Active, nil, "you")
 	if err != nil {
 		return err
 	}
@@ -524,7 +527,7 @@ func (d *Server) extendLimits(w http.ResponseWriter, r *http.Request, _ string) 
 				limits[key] = int(n)
 			}
 		}
-	})
+	}, "you")
 	if err != nil {
 		return err
 	}
@@ -548,10 +551,10 @@ func (d *Server) rerun(w http.ResponseWriter, r *http.Request, _ string) error {
 	}
 	switch g["state"] {
 	case "met":
-		if _, err := d.moveGoal(goalID, goal.Met, goal.Active, nil); err != nil {
+		if _, err := d.moveGoal(goalID, goal.Met, goal.Active, nil, "you"); err != nil {
 			return err
 		}
-		if _, err := d.moveGoal(goalID, goal.Active, goal.Checking, nil); err != nil {
+		if _, err := d.moveGoal(goalID, goal.Active, goal.Checking, nil, "you"); err != nil {
 			return err
 		}
 	case "checking":
@@ -621,7 +624,7 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 		reply(w, 200, object{"issue": nil})
 		return nil
 	}
-	if _, err := d.moveGoal(goalID, goal.GoalState(stringValue(g["state"])), goal.Active, nil); err != nil {
+	if _, err := d.moveGoal(goalID, goal.GoalState(stringValue(g["state"])), goal.Active, nil, "you"); err != nil {
 		return err
 	}
 	brief := "Fix this review note:\n" + stringValue(note["file"]) + ": " + stringValue(note["text"])
