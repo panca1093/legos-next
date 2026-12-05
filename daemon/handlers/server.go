@@ -67,6 +67,7 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 func (d *Server) Close() {
 	d.stop()
 	d.workers.Wait()
+	d.closeMemory()
 	d.mu.Lock()
 	live := d.live
 	d.live = map[string]*liveEngine{}

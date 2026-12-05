@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"factory/internal/acp"
+	"factory/internal/memory"
 	"factory/internal/store"
 )
 
@@ -176,6 +177,11 @@ func runDoctor(ctx context.Context, args []string) error {
 			}
 			db.Close()
 		}
+	}
+	if memory.NewLocal(filepath.Join(data, "models", "multilingual-e5-small")).Installed() {
+		fmt.Println("ok memory model")
+	} else {
+		fmt.Println("warn memory model not downloaded (118 MB, fetched by the first serve)")
 	}
 	installed := 0
 	for _, d := range detectEngines(ctx) {

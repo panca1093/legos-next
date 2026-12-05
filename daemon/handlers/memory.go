@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"factory/internal/mcp"
@@ -20,9 +21,58 @@ const (
 type memoryState struct{ embed memory.Embedder }
 
 func (d *Server) initMemory() {
-	d.memory = &memoryState{embed: memory.NewOllama()}
+	d.memory = &memoryState{embed: memory.NewLocal(filepath.Join(d.root, "models", "multilingual-e5-small"))}
 	d.mcp.Handle("memory_search", "Search memory notes visible to this agent.", memorySearchSchema, d.memorySearch)
 	d.mcp.Handle("memory_save", "Save a short durable fact. During a goal it stays pending until the goal is met.", memorySaveSchema, d.memorySave)
+}
+
+// StartMemory loads the local embedder in the background; tests and `factory init` never call it.
+func (d *Server) StartMemory() {
+	if l, ok := d.memory.embed.(*memory.Local); ok {
+		l.OnReady = d.reindexMemory
+		l.Start(d.ctx)
+	}
+}
+
+func (d *Server) closeMemory() {
+	if l, ok := d.memory.embed.(*memory.Local); ok {
+		l.Close()
+	}
+}
+
+// reindexMemory embeds notes saved while the model was still loading.
+func (d *Server) reindexMemory() {
+	rows, err := d.db.Query("SELECT rowid,parent,data FROM memory_notes WHERE rowid NOT IN (SELECT note_id FROM memory_vec)")
+	if err != nil {
+		d.log.Warn("memory reindex", "err", err)
+		return
+	}
+	type pending struct {
+		rowid       int64
+		scope, text string
+	}
+	var todo []pending
+	for rows.Next() {
+		var p pending
+		var raw string
+		if rows.Scan(&p.rowid, &p.scope, &raw) == nil {
+			var note object
+			if json.Unmarshal([]byte(raw), &note) == nil {
+				p.text = stringValue(note["title"]) + "\n" + stringValue(note["body"])
+				todo = append(todo, p)
+			}
+		}
+	}
+	rows.Close()
+	for _, p := range todo {
+		v, err := d.memory.embed.Embed(d.ctx, p.text)
+		if err != nil {
+			return
+		}
+		if err := d.transaction(func(tx *sql.Tx) error { return memory.Index(tx, p.rowid, p.scope, v) }); err != nil {
+			d.log.Warn("memory reindex", "err", err)
+		}
+	}
 }
 
 func (d *Server) registerMemory(handle func(string, bool, endpoint)) {

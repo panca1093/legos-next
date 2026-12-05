@@ -2,18 +2,13 @@
 package memory
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"hash/fnv"
 	"math"
-	"net/http"
-	"os"
 	"slices"
 	"strings"
-	"time"
 
 	vec "github.com/asg017/sqlite-vec-go-bindings/cgo"
 )
@@ -22,38 +17,6 @@ const Dims, TopK = 384, 8
 
 type Embedder interface {
 	Embed(ctx context.Context, text string) ([]float32, error)
-}
-
-type Ollama struct{ URL, Model string }
-
-func NewOllama() Ollama {
-	url := os.Getenv("LEGOS_OLLAMA_URL")
-	if url == "" {
-		url = "http://127.0.0.1:11434"
-	}
-	return Ollama{URL: url, Model: "all-minilm:22m"}
-}
-
-func (o Ollama) Embed(ctx context.Context, text string) ([]float32, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	payload, _ := json.Marshal(map[string]string{"model": o.Model, "prompt": text})
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(o.URL, "/")+"/api/embeddings", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Embedding []float32 `json:"embedding"`
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&out) != nil || len(out.Embedding) != Dims {
-		return nil, fmt.Errorf("ollama embeddings: status %d, %d dims", resp.StatusCode, len(out.Embedding))
-	}
-	return out.Embedding, nil
 }
 
 // Fake is a deterministic bag-of-words embedder: texts sharing words land close together.
@@ -133,7 +96,13 @@ func Retrieve(ctx context.Context, db *sql.DB, emb Embedder, scopes []string, te
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	if v, err := emb.Embed(ctx, text); err == nil {
+	embed := emb.Embed
+	if q, ok := emb.(interface {
+		EmbedQuery(context.Context, string) ([]float32, error)
+	}); ok {
+		embed = q.EmbedQuery
+	}
+	if v, err := embed(ctx, text); err == nil {
 		blob, err := vec.SerializeFloat32(v)
 		if err != nil {
 			return nil, err

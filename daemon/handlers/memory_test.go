@@ -218,6 +218,22 @@ func TestMemoryEmbedderDownFallsBackToPinned(t *testing.T) {
 	f.call("DELETE", "/memory/"+stringValue(plain["id"]), nil, 204)
 }
 
+func TestMemoryReindexAfterEmbedderLoads(t *testing.T) {
+	f := newMemoryFixture(t)
+	f.d.memory.embed = downEmbedder{}
+	f.note("space", f.spaceA, "Fact", "staging is quokka", false)
+	f.d.memory.embed = memory.Fake{}
+	f.d.reindexMemory()
+	var vectors int
+	_ = f.d.db.QueryRow("SELECT count(*) FROM memory_vec").Scan(&vectors)
+	if vectors != 1 {
+		t.Fatalf("vectors after reindex: %d", vectors)
+	}
+	if got := f.d.retrieveNotes(f.spaceA, f.a, "quokka staging"); len(got) != 1 {
+		t.Fatalf("retrieval after reindex: %v", got)
+	}
+}
+
 func TestMemoryNoteReachesNextPrompt(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "prompts.log")
 	t.Setenv("LEGOS_FAKE_PROMPT_LOG", log)
