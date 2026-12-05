@@ -19,7 +19,7 @@ func (d *Server) getRecord(table, id string) endpoint {
 	return func(w http.ResponseWriter, r *http.Request, _ string) error {
 		value, err := d.db.Get(table, r.PathValue(id))
 		if err == nil {
-			if table == "agents" || table == "spaces" {
+			if table == "agents" || table == "spaces" || table == "routines" {
 				w.Header().Set("ETag", etag(value))
 			}
 			if table == "sessions" {

@@ -56,6 +56,11 @@ func TestRoutinesFireOncePerOccurrenceAndNeverReplay(t *testing.T) {
 		t.Fatalf("assignee %q", reason)
 	}
 	call("PATCH", "/routines/"+stringValue(created["id"]), object{"enabled": false}, 412)
+	call("DELETE", "/routines/"+stringValue(created["id"]), nil, 204)
+	tick(night(8, 2, 0))
+	if got := routineCount(t, d); got != 4 {
+		t.Fatalf("deleted routine fired: %d issues", got)
+	}
 }
 
 func TestCronMatching(t *testing.T) {

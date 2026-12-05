@@ -86,6 +86,7 @@ func (c cronSpec) matches(t time.Time) bool {
 func (d *Server) registerRoutines(handle func(pattern string, auth bool, next endpoint)) {
 	handle("GET /spaces/{space_id}/routines", true, d.listRecords("routines", "space_id"))
 	handle("POST /spaces/{space_id}/routines", true, d.createRoutine)
+	handle("GET /routines/{routine_id}", true, d.getRecord("routines", "routine_id"))
 	handle("PATCH /routines/{routine_id}", true, func(w http.ResponseWriter, r *http.Request, _ string) error {
 		return d.patchRecord(w, r, "routines", r.PathValue("routine_id"), d.routineInput)
 	})
@@ -141,6 +142,7 @@ func (d *Server) createRoutine(w http.ResponseWriter, r *http.Request, _ string)
 		return err
 	}
 	d.recordActivity(spaceID, "you", "routine.created", "routine", stringValue(v["id"]), object{"name": v["title"]})
+	w.Header().Set("ETag", etag(v))
 	reply(w, 201, v)
 	return nil
 }
