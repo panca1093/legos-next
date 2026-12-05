@@ -246,7 +246,7 @@ func (d *Server) autoFix(ctx context.Context, g, failed object) {
 		return
 	}
 	brief := "Check failed: " + checkName(failed) + "\n\n" + stringValue(failed["evidence"])
-	d.addIssue(ctx, id, goal.IssueSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix: " + checkName(failed), Brief: brief})
+	d.addIssue(ctx, id, goal.IssueSpec{Key: "fix-" + newID("k"), Wake: "check_failed", Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix: " + checkName(failed), Brief: brief})
 }
 
 func (d *Server) addIssue(ctx context.Context, goalID string, spec goal.IssueSpec) string {
@@ -601,7 +601,7 @@ func (d *Server) resolveNote(w http.ResponseWriter, r *http.Request, _ string) e
 		return err
 	}
 	brief := "Fix this review note:\n" + stringValue(note["file"]) + ": " + stringValue(note["text"])
-	issueID := d.addIssue(d.ctx, goalID, goal.IssueSpec{Key: "fix-" + newID("k"), Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix review note", Brief: brief})
+	issueID := d.addIssue(d.ctx, goalID, goal.IssueSpec{Key: "fix-" + newID("k"), Wake: "review_returned", Agent: agent, Kind: "edit", Source: stringValue(sub(g, "candidate")["source_id"]), Title: "Fix review note", Brief: brief})
 	issue, _ := d.db.Get("issues", issueID)
 	if issue == nil {
 		issue = object{"id": issueID}

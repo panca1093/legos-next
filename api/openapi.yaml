@@ -560,6 +560,22 @@ paths:
       operationId: getIssue
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Issue"}}}}
+  /issues/{issue_id}/comments:
+    parameters: [{$ref: "#/components/parameters/IssueId"}]
+    get:
+      tags: [goals]
+      operationId: listIssueComments
+      responses:
+        "200": {description: Issue thread, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/IssueComment"}}}}}}}
+    post:
+      tags: [goals]
+      operationId: addIssueComment
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string}}}}}
+      responses:
+        "201": {description: Comment added, content: {application/json: {schema: {$ref: "#/components/schemas/IssueComment"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /issues/{issue_id}/runs:
     parameters: [{$ref: "#/components/parameters/IssueId"}]
     get:
@@ -1023,7 +1039,18 @@ components:
             candidate_sha: {type: [string, "null"], description: "The commit this result applies to; reset to pending when the candidate changes"}
             evidence: {type: string, examples: ["Kai · 3.2 s"]}
     IssueStatus: {type: string, enum: [todo, in_progress, in_review, done, blocked, cancelled]}
-    RunState: {type: string, enum: [queued, starting, running, awaiting_permission, cancelling, ended, failed, cancelled]}
+    RunState: {type: string, enum: [queued, starting, running, awaiting_permission, cancelling, ended, failed, cancelled, refused]}
+    IssueComment:
+      type: object
+      required: [id, seq, issue_id, author, body, created_at]
+      properties:
+        id: {type: string}
+        seq: {type: integer}
+        issue_id: {type: string}
+        author: {type: string, enum: [user, agent]}
+        agent_id: {type: string}
+        body: {type: string}
+        created_at: {type: string, format: date-time}
     Run:
       type: object
       required: [id, issue_id, agent_id, state]
@@ -1032,6 +1059,9 @@ components:
         issue_id: {type: string}
         agent_id: {type: string}
         state: {$ref: "#/components/schemas/RunState"}
+        wake: {type: object, additionalProperties: true}
+        stop_reason: {type: string}
+        usage: {type: [object, "null"], additionalProperties: true}
         created_at: {type: string, format: date-time}
     Issue:
       type: object

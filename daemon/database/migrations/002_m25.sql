@@ -31,3 +31,13 @@ SET type='issue.state_changed',
             WHEN 'awaiting_permission' THEN 'in_progress' WHEN 'cancelling' THEN 'in_progress'
             WHEN 'failed' THEN 'blocked' ELSE json_extract(data,'$.to') END)
 WHERE type='job.state_changed';
+
+UPDATE issues
+SET data=json_set(data,'$.run_id','run_'||lower(hex(randomblob(16))))
+WHERE state IN ('queued','starting','running','awaiting_permission','cancelling');
+
+INSERT INTO runs(id,parent,state,data)
+SELECT json_extract(data,'$.run_id'),id,state,
+    json_object('id',json_extract(data,'$.run_id'),'issue_id',id,'agent_id',json_extract(data,'$.agent_id'),'state',state)
+FROM issues
+WHERE json_type(data,'$.run_id')='text';

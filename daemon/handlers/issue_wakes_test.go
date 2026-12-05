@@ -1,0 +1,105 @@
+package handlers
+
+import (
+	"testing"
+	"time"
+
+	"factory/internal/goal"
+	"factory/internal/mcp"
+)
+
+func TestIssueCommentsCoalesceAfterRecovery(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+	goalID := f.goal("active")
+	issueID := f.issue(goalID, "read", "Kai", "read")
+	if _, err := f.d.moveIssue(issueID, goal.IssuePending, goal.IssueQueued, nil); err != nil {
+		t.Fatal(err)
+	}
+	url := "/issues/" + issueID
+	f.call("POST", url+"/comments", object{"body": "first context"}, 201)
+	time.Sleep(100 * time.Millisecond)
+	f.call("POST", url+"/comments", object{"body": "second context"}, 201)
+	if err := f.d.exec.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" || f.state("issues", issueID) == "failed" })
+	if state := f.state("issues", issueID); state != "done" {
+		t.Fatalf("issue = %v", f.data("issues", issueID))
+	}
+	runs := f.call("GET", url+"/runs", nil, 200)["items"].([]any)
+	if len(runs) != 1 {
+		t.Fatalf("runs = %v", runs)
+	}
+	wake := sub(runs[0].(map[string]any), "wake")
+	comments := wake["comments"].([]any)
+	if wake["reason"] != "comment" || len(comments) != 2 ||
+		comments[0].(map[string]any)["body"] != "first context" || comments[1].(map[string]any)["body"] != "second context" {
+		t.Fatalf("wake = %v", wake)
+	}
+}
+
+func TestLateIssueCommentWakesFollowUp(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{
+		{"sleep_ms": 350}, {"usage": object{"totalTokens": 7}}, report(object{"status": "done"})[0],
+	}}}, "Kai")
+	id := f.goal("active")
+	issueID := f.issue(id, "read", "Kai", "read")
+	url := "/issues/" + issueID
+	f.start(id)
+	eventually(t, func() bool {
+		runs := f.call("GET", url+"/runs", nil, 200)["items"].([]any)
+		return len(runs) == 1 && runs[0].(map[string]any)["wake"] != nil
+	})
+	f.call("POST", url+"/comments", object{"body": "late context"}, 201)
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" || f.state("issues", issueID) == "failed" })
+	if state := f.state("issues", issueID); state != "done" {
+		t.Fatalf("issue = %v", f.data("issues", issueID))
+	}
+	runs := f.call("GET", url+"/runs", nil, 200)["items"].([]any)
+	if len(runs) != 2 {
+		t.Fatalf("runs = %v", runs)
+	}
+	for _, val := range runs {
+		run := val.(map[string]any)
+		if run["state"] != "ended" || run["stop_reason"] != "end_turn" || sub(run, "usage")["totalTokens"] != float64(7) {
+			t.Fatalf("turn evidence = %v", run)
+		}
+	}
+	first, next := sub(runs[0].(map[string]any), "wake"), sub(runs[1].(map[string]any), "wake")
+	if len(first["comments"].([]any)) != 0 || next["reason"] != "comment" || len(next["comments"].([]any)) != 1 {
+		t.Fatalf("first wake = %v, next wake = %v", first, next)
+	}
+	f.call("POST", url+"/comments", object{"body": "closed bookkeeping"}, 201)
+	if got := f.call("GET", url+"/runs", nil, 200)["items"].([]any); len(got) != 2 {
+		t.Fatalf("terminal comment created a run: %v", got)
+	}
+}
+
+func TestAssigneeCommentDoesNotWakeIssue(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+	id := f.goal("active")
+	issueID := f.issue(id, "read", "Kai", "read")
+	comment, err := f.d.addIssueComment(issueID, "@Iris context", mcp.Session{AgentID: f.agents["Kai"], SpaceID: f.space})
+	if err != nil || comment["author"] != "agent" {
+		t.Fatalf("comment = %v, %v", comment, err)
+	}
+	if got := f.data("issues", issueID)["wake_comment_seq"]; got != nil {
+		t.Fatalf("assignee comment caused wake %v", got)
+	}
+}
+
+func TestRefusedIssueRunKeepsReason(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+	if _, err := f.d.db.Exec("INSERT INTO engine_tests VALUES('eng_fake',0)"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.goal("active")
+	issueID := f.issue(id, "read", "Kai", "read")
+	f.start(id)
+	eventually(t, func() bool { return f.state("issues", issueID) == "blocked" })
+	issue := f.call("GET", "/issues/"+issueID, nil, 200)
+	runs := f.call("GET", "/issues/"+issueID+"/runs", nil, 200)["items"].([]any)
+	if issue["reason"] != "the engine's last test failed" || len(runs) != 1 || runs[0].(map[string]any)["state"] != "refused" {
+		t.Fatalf("issue = %v, runs = %v", issue, runs)
+	}
+}

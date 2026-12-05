@@ -140,7 +140,7 @@ For external writes, the approved goal or a later explicit approval must cover t
 
 | Rule | Decision |
 |---|---|
-| Queue | Per agent; wakes for an issue that already has a queued or live run are merged into it |
+| Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread. |
 | Admission | Refuse a turn when the goal is over its minutes or tokens limit, the agent is paused, or the engine failed its last test; the issue goes `blocked` with the reason |
 | Concurrency | Per-agent `max_parallel` (default 1) and node-wide engine cap (NFR: ≥ 8 processes) |
 | Session | One ACP session per (agent, issue), reused across wakes of that issue; closed when the issue ends |

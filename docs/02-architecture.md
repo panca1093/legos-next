@@ -214,7 +214,7 @@ stateDiagram-v2
 | `answered` | Assignee of a blocked issue you answered |
 | `schedule` (P1) | Assignee of a routine's issue |
 
-Wakes for an issue that already has a queued or live run merge into it; the composer adds a **wake block** (reason, new comments, unblocked dependencies) to the next prompt.
+Wakes queued before dispatch coalesce. A comment received during a successful turn is retained for a follow-up. The composer sends the reason, unseen comments, and completed dependencies in the next prompt.
 
 | Rule | Decision |
 |---|---|

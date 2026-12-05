@@ -53,7 +53,7 @@ func publicIssue(issue object) object {
 
 func runState(state goal.IssueState) string {
 	switch state {
-	case goal.IssueDone, goal.IssueBlocked:
+	case goal.IssueDone, goal.IssueBlocked, goal.IssuePending:
 		return "ended"
 	default:
 		return string(state)
@@ -65,17 +65,29 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 		if mutate != nil {
 			mutate(v)
 		}
-		if to == goal.IssueQueued {
+		if to == goal.IssueQueued || from == goal.IssueQueued && v["run_id"] == nil {
 			v["run_id"] = newID("run")
 		}
 	}, func(tx *sql.Tx, v object) error {
 		goalTopic, spaceTopic := "goal:"+stringValue(v["goal_id"]), "space:"+stringValue(v["space_id"])
 		issueTopic := "issue:" + id
+		if to == goal.IssueStarting {
+			if err := admitIssue(tx, v); err != nil {
+				return err
+			}
+		}
+		if from == goal.IssueRunning && to == goal.IssueDone && issueNumber(v, "wake_comment_seq") > issueNumber(v, "comment_cursor") {
+			return errPendingComment
+		}
 		if runID := stringValue(v["run_id"]); runID != "" {
 			state := runState(to)
-			if to == goal.IssueQueued {
+			if from == goal.IssueQueued && to == goal.IssueBlocked {
+				state = "refused"
+			}
+			if to == goal.IssueQueued || from == goal.IssueQueued {
 				run := object{"id": runID, "issue_id": id, "agent_id": v["agent_id"], "state": state, "created_at": timestamp()}
-				if _, err := tx.Exec("INSERT INTO runs(id,parent,state,data) VALUES(?,?,?,?)", runID, id, state, encode(run)); err != nil {
+				if _, err := tx.Exec(`INSERT INTO runs(id,parent,state,data) VALUES(?,?,?,?)
+				    ON CONFLICT(id) DO UPDATE SET state=excluded.state,data=json_set(runs.data,'$.state',excluded.state)`, runID, id, state, encode(run)); err != nil {
 					return err
 				}
 			} else {

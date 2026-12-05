@@ -86,6 +86,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 | POST | `/checks/{check_id}/rerun` | Re-run one check |
 | GET | `/spaces/{space_id}/issues` | Issue status across goals in the space |
 | GET | `/issues/{issue_id}/runs` | Individual turn states, newest last |
+| GET / POST | `/issues/{issue_id}/comments` | Read or append to the issue thread |
 | GET | `/issues/{issue_id}` | Detail incl. attempts |
 | POST | `/issues/{issue_id}/cancel` · `/retry` | Transitions; `retry` takes `{answer?}` for blocked issues |
 | GET | `/issues/{issue_id}/frames` | Raw ACP frames (P1) |
@@ -180,6 +181,7 @@ Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>
 | `message.created` / `message.delta` / `message.completed` | `session:<id>` | Message, or `{message_id, part_index, append}` |
 | `session.typing` | `session:<id>` | `{agent_id, verb, on}` ("editing files", "running tests") |
 | `goal.proposed` / `goal.state_changed` | `session:<id>`, `space:<id>`, `goal:<id>` | Goal / `{goal_id, from, to, outcome?, candidate_sha?}` |
+| `issue.comment_added` | `issue:<id>`, `goal:<id>`, `space:<id>` | IssueComment |
 | `check.updated` | `goal:<id>` | `{check_id, state, candidate_sha, evidence}` |
 | `issue.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, from, to, attempt}` |
 | `run.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, run_id, from, to}` |
@@ -198,6 +200,7 @@ Served at `http://127.0.0.1:7420/mcp` and passed to each ACP `session/new` as an
 goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{}}],
                "issues":[{"key":"implement","agent":"Kai","kind":"edit|review|read","source":"payments-api","title":"…","brief":"…","blocked_by":[]}],
                "limits":{"minutes":30,"tokens":80000}}
+issue_comment: {"issue_id":"…","body":"…"}
 issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
 memory_search:{"query":"string","k":8}
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}

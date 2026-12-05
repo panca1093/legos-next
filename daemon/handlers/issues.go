@@ -34,14 +34,17 @@ type executor struct {
 }
 
 type goalRun struct {
-	wake   chan struct{}
-	cancel context.CancelFunc
+	wake     chan struct{}
+	cancel   context.CancelFunc
+	timer    *time.Timer
+	nextWake time.Time
 }
 
 type issueRun struct {
-	cancel context.CancelFunc
-	peer   *acp.Peer
-	native string
+	cancel        context.CancelFunc
+	peer          *acp.Peer
+	native        string
+	commentCursor int64
 }
 
 func (d *Server) initIssues() {
@@ -76,6 +79,7 @@ func (d *Server) RecoverIssues() {
 
 func (d *Server) registerIssues(handle func(pattern string, auth bool, next endpoint)) {
 	x := d.exec.(*executor)
+	d.registerIssueComments(handle)
 	handle("GET /issues/{issue_id}", true, func(w http.ResponseWriter, r *http.Request, _ string) error {
 		issue, err := d.db.Get("issues", r.PathValue("issue_id"))
 		if err != nil {
@@ -278,6 +282,9 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 	issue := object{"id": id, "goal_id": goalID, "space_id": g["space_id"], "key": spec.Key, "agent_id": agents[i]["id"], "kind": spec.Kind,
 		"title": spec.Title, "brief": spec.Brief, "blocked_by": needs, "source_id": sourceID, "worktree_id": nil, "state": "pending",
 		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
+	if spec.Wake != "" {
+		issue["wake_reason"] = spec.Wake
+	}
 	if _, err := d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'pending',?)", id, goalID, encode(issue)); err != nil {
 		return "", err
 	}
@@ -393,7 +400,7 @@ func (x *executor) retry(id, answer string) (object, error) {
 	}
 	issue, err = d.moveIssue(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
 		v["attempt"] = v["attempt"].(float64) + 1
-		v["reason"], v["report"] = nil, nil
+		v["reason"], v["report"], v["wake_reason"] = nil, nil, "answered"
 		if answer != "" {
 			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
 		}
@@ -495,6 +502,13 @@ func (x *executor) wake(goalID string) {
 
 func (x *executor) loop(ctx context.Context, id string, r *goalRun) {
 	defer x.d.workers.Done()
+	defer func() {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if r.timer != nil {
+			r.timer.Stop()
+		}
+	}()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	for {
@@ -547,20 +561,9 @@ func (x *executor) step(ctx context.Context, id string) bool {
 		}
 		return false
 	}
-	limits, _ := g["limits"].(map[string]any)
-	if started, err := time.Parse(time.RFC3339Nano, stringValue(g["started_at"])); err == nil && limits["minutes"] != nil {
-		if minutes, _ := limits["minutes"].(float64); minutes > 0 && time.Since(started).Minutes() > minutes {
-			x.cancelRunning(id)
-			return block("limit")
-		}
-	}
-	if used, _ := g["used"].(map[string]any); used != nil {
-		if max, _ := limits["tokens"].(float64); max > 0 {
-			if tokens, _ := used["tokens"].(float64); tokens >= max {
-				x.cancelRunning(id)
-				return block("limit")
-			}
-		}
+	if limitReached(g) {
+		x.cancelRunning(id)
+		return block("limit")
 	}
 	var issues []object
 	for {
@@ -656,7 +659,14 @@ func (x *executor) schedule(g object, issues []object) bool {
 	for _, j := range issues {
 		needs, _ := parseList(j["blocked_by"])
 		if j["state"] == "pending" && !slices.ContainsFunc(needs, func(k string) bool { return !done[k] }) {
-			if _, err := d.moveIssue(stringValue(j["id"]), goal.IssuePending, goal.IssueQueued, nil); err == nil {
+			if _, err := d.moveIssue(stringValue(j["id"]), goal.IssuePending, goal.IssueQueued, func(v object) {
+				if v["wake_reason"] == nil {
+					v["wake_reason"] = "assigned"
+					if len(needs) > 0 {
+						v["wake_reason"] = "unblocked"
+					}
+				}
+			}); err == nil {
 				changed = true
 			}
 		}
@@ -670,12 +680,22 @@ func (x *executor) schedule(g object, issues []object) bool {
 		if j["state"] != "queued" || running >= maxParallel || edit && lease {
 			continue
 		}
+		if ready := issueNumber(j, "wake_ready_ms"); ready > time.Now().UnixMilli() {
+			x.wakeAt(stringValue(g["id"]), time.UnixMilli(ready))
+			continue
+		}
 		started, err := d.moveIssue(stringValue(j["id"]), goal.IssueQueued, goal.IssueStarting, func(v object) {
 			if edit && c != nil {
 				v["worktree_id"] = c["worktree_id"]
 			}
 		})
 		if err != nil {
+			var refused admissionRefused
+			if errors.As(err, &refused) {
+				if _, moveErr := d.moveIssue(stringValue(j["id"]), goal.IssueQueued, goal.IssueBlocked, func(v object) { v["reason"] = refused.Error() }); moveErr == nil {
+					changed = true
+				}
+			}
 			continue
 		}
 		running, lease, changed = running+1, lease || edit, true
@@ -683,4 +703,40 @@ func (x *executor) schedule(g object, issues []object) bool {
 		go x.run(g, started)
 	}
 	return changed
+}
+
+func (x *executor) wakeAt(id string, at time.Time) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	r := x.runs[id]
+	if r == nil || r.timer != nil && !at.Before(r.nextWake) {
+		return
+	}
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	r.nextWake = at
+	r.timer = time.AfterFunc(time.Until(at), func() {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if x.runs[id] != r || !r.nextWake.Equal(at) {
+			return
+		}
+		r.timer = nil
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	})
+}
+
+func (x *executor) wakeAgentQueues() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, r := range x.runs {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
 }

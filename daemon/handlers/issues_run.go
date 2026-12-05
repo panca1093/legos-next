@@ -27,13 +27,15 @@ func (x *executor) run(g, issue object) {
 	goalID, issueID := stringValue(g["id"]), stringValue(issue["id"])
 	ctx, cancel := context.WithCancel(d.ctx)
 	defer cancel()
-	jr := &issueRun{cancel: cancel}
+	jr := &issueRun{cancel: cancel, commentCursor: issueNumber(issue, "comment_cursor")}
 	x.mu.Lock()
 	x.live[issueID] = jr
 	x.mu.Unlock()
 	defer func() {
 		x.mu.Lock()
-		delete(x.live, issueID)
+		if x.live[issueID] == jr {
+			delete(x.live, issueID)
+		}
 		x.mu.Unlock()
 	}()
 	from, to, reason := x.work(ctx, jr, g, issue)
@@ -44,15 +46,24 @@ func (x *executor) run(g, issue object) {
 	if reason != "" {
 		reasonValue = reason
 	}
-	if _, err := d.moveIssue(issueID, from, to, func(v object) { v["reason"] = reasonValue }); err != nil {
+	if _, err := d.moveIssue(issueID, from, to, func(v object) {
+		v["reason"], v["comment_cursor"] = reasonValue, jr.commentCursor
+	}); errors.Is(err, errPendingComment) {
+		to = goal.IssuePending
+		if _, err := d.moveIssue(issueID, from, to, func(v object) {
+			v["report"], v["comment_cursor"] = nil, jr.commentCursor
+		}); err != nil {
+			_, _ = d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil)
+		}
+	} else if err != nil {
 		if _, err := d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil); err != nil {
 			d.log.Error("end issue", "issue", issueID, "error", err)
 		}
 	}
-	if issue["kind"] == "review" && to != goal.IssueCancelled {
+	if issue["kind"] == "review" && to != goal.IssueCancelled && to != goal.IssuePending {
 		d.checker.IssueEnded(d.ctx, goalID, issueID)
 	}
-	x.wake(goalID)
+	x.wakeAgentQueues()
 }
 
 func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (from, to goal.IssueState, reason string) {
@@ -193,6 +204,16 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		}
 		return nil
 	}
+	wake, cursor, err := d.issueWake(issueID)
+	if err != nil {
+		return fail(err)
+	}
+	prompt += "\n\nWake: " + encode(wake)
+	if runID := stringValue(issue["run_id"]); runID != "" {
+		if _, err := d.db.Exec("UPDATE runs SET data=json_set(data,'$.wake',json(?)) WHERE id=?", encode(wake), runID); err != nil {
+			return fail(err)
+		}
+	}
 	result, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
 	cancelPermissions()
 	permissions.Wait()
@@ -209,20 +230,30 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		Usage  map[string]any `json:"usage"`
 	}
 	decoded := json.Unmarshal(result, &outcome) == nil
-	if tokens := usageTokens(outcome.Usage); decoded && tokens > 0 {
+	if decoded {
 		if uerr := d.transaction(func(tx *sql.Tx) error {
-			if _, err := tx.Exec("UPDATE issues SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), issueID); err != nil {
+			if runID := stringValue(issue["run_id"]); runID != "" {
+				if _, err := tx.Exec("UPDATE runs SET data=json_set(data,'$.stop_reason',?,'$.usage',json(?)) WHERE id=?",
+					outcome.Reason, encode(outcome.Usage), runID); err != nil {
+					return err
+				}
+			}
+			if tokens := usageTokens(outcome.Usage); tokens > 0 {
+				if _, err := tx.Exec("UPDATE issues SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), issueID); err != nil {
+					return err
+				}
+				_, err := tx.Exec("UPDATE goals SET data=json_set(data,'$.used.tokens',coalesce(json_extract(data,'$.used.tokens'),0)+?) WHERE id=?", tokens, goalID)
 				return err
 			}
-			_, err := tx.Exec("UPDATE goals SET data=json_set(data,'$.used.tokens',coalesce(json_extract(data,'$.used.tokens'),0)+?) WHERE id=?", tokens, goalID)
-			return err
+			return nil
 		}); uerr != nil {
-			d.log.Error("record issue usage", "issue", issueID, "error", uerr)
+			return fail(uerr)
 		}
 	}
 	if !decoded || outcome.Reason != "end_turn" {
 		return fail(fmt.Errorf("stop_%s", outcome.Reason))
 	}
+	jr.commentCursor = cursor
 	if live.revoke == nil {
 		return from, goal.IssueDone, ""
 	}

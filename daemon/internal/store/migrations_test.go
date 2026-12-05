@@ -42,6 +42,10 @@ func TestUpgradePreservesIssuesAndReplayReferences(t *testing.T) {
 		if err != nil || issue["state"] != "queued" || len(issue["blocked_by"].([]any)) != 1 || issue["needs"] != nil {
 			t.Fatalf("migrated issue = %v, %v", issue, err)
 		}
+		runs, err := db.List("runs", "job_existing")
+		if err != nil || len(runs) != 1 || runs[0]["state"] != "queued" || runs[0]["id"] != issue["run_id"] {
+			t.Fatalf("migrated queued run = %v, %v", runs, err)
+		}
 		var issueID, from, to string
 		if err := db.QueryRow("SELECT json_extract(data,'$.issue_id'),json_extract(data,'$.from'),json_extract(data,'$.to') FROM events WHERE type='issue.state_changed'").Scan(&issueID, &from, &to); err != nil || issueID != "job_existing" || from != "todo" || to != "in_progress" {
 			t.Fatalf("migrated event: %q %q %q, %v", issueID, from, to, err)

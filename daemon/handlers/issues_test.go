@@ -252,6 +252,12 @@ func TestRecoverResumesQueuedIssues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := f.d.db.Exec("DELETE FROM runs WHERE parent=?", issues[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.d.db.Exec("UPDATE issues SET data=json_remove(data,'$.run_id') WHERE id=?", issues[0]); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.d.exec.(*executor).candidate(t.Context(), goalID); err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +268,10 @@ func TestRecoverResumesQueuedIssues(t *testing.T) {
 	for _, issueID := range issues {
 		if state := f.state("issues", issueID); state != "done" {
 			t.Fatalf("recovered issue %s is %s", issueID, state)
+		}
+		runs := f.call("GET", "/issues/"+issueID+"/runs", nil, 200)["items"].([]any)
+		if len(runs) != 1 || runs[0].(map[string]any)["state"] != "ended" {
+			t.Fatalf("recovered runs = %v", runs)
 		}
 	}
 }

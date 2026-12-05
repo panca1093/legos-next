@@ -51,9 +51,9 @@ var goalTransitions = map[GoalState][]GoalState{
 
 var issueTransitions = map[IssueState][]IssueState{
 	IssuePending:            {IssueQueued, IssueCancelled},
-	IssueQueued:             {IssueStarting, IssueCancelled},
+	IssueQueued:             {IssueStarting, IssueCancelled, IssueBlocked},
 	IssueStarting:           {IssueRunning, IssueFailed, IssueCancelling},
-	IssueRunning:            {IssueAwaitingPermission, IssueDone, IssueBlocked, IssueFailed, IssueCancelling},
+	IssueRunning:            {IssueAwaitingPermission, IssueDone, IssueBlocked, IssueFailed, IssueCancelling, IssuePending},
 	IssueAwaitingPermission: {IssueRunning, IssueCancelling},
 	IssueCancelling:         {IssueCancelled},
 	IssueFailed:             {IssueQueued},
@@ -88,6 +88,7 @@ type CheckSpec struct {
 }
 
 type IssueSpec struct {
+	Wake   string   `json:"-"`
 	Key    string   `json:"key"`
 	Agent  string   `json:"agent"` // agent name; resolved to an ID when stored
 	Kind   string   `json:"kind"`  // edit | review | read
