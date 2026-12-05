@@ -202,3 +202,15 @@ func TestAgentChatSlashCommands(t *testing.T) {
 		t.Fatalf("unknown engine changed the agent: %v", got)
 	}
 }
+
+func TestAgentChatRefusesEngineWithoutReadOnlyMode(t *testing.T) {
+	d, call := newAPI(t)
+	d.engines["eng_plain"] = acp.Engine{Key: "plain", Name: "Plain", Command: "plain-acp"}
+	agent := call("POST", "/agents", object{"name": "Pia", "role": "Helper", "engine_id": "eng_plain"}, 201)
+	url := "/agents/" + stringValue(agent["id"]) + "/chat"
+	call("GET", url, nil, 200)
+	got := call("POST", url+"/messages", object{"text": "edit README.md"}, 422)
+	if got["code"] != "engine_unsupported" {
+		t.Fatalf("response = %v", got)
+	}
+}
