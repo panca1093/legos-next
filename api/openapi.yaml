@@ -5,6 +5,7 @@ info:
   description: |
     REST contract for the Legos (Workspace Agents Studio) daemon. Conventions, message/card model,
     WebSocket stream, factory MCP tools and ACP mapping are in docs/03-api-spec.md.
+    Every authenticated GET except /stream returns an X-Event-Seq header: the newest stream seq reflected in the body.
 servers:
   - url: http://127.0.0.1:7420/api/v1
 security:
@@ -123,6 +124,18 @@ paths:
     post:
       tags: [engines]
       operationId: testEngine
+      description: |
+        Spawns the engine, runs initialize and session/new in a temp dir, then kills it. The pass/fail result is stored per engine and
+        drives Agent.ready. With agent_id the daemon may also start that agent's first chat turn (welcome_started).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_id: {type: string, description: "Agent whose first chat turn to start on success; 404 if unknown"}
+                space_id: {type: string, description: "Space named in the welcome greeting"}
       responses:
         "200":
           description: Spawned, initialized, killed
@@ -130,15 +143,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, protocol_version, timings_ms]
+                required: [ok, protocol_version, timings_ms, welcome_started]
                 properties:
+                  welcome_started: {type: boolean, description: "True when the agent's welcome turn was started (agent uses this engine, engine has a read-only mode, its chat is empty, no turn running)"}
                   ok: {type: boolean}
                   protocol_version: {type: integer}
                   agent_capabilities: {type: object, additionalProperties: true}
                   timings_ms: {type: object, properties: {spawn: {type: number}, initialize: {type: number}}}
                   mcp_http: {type: boolean, description: Engine advertised MCP-over-HTTP support}
                   stderr_tail: {type: string}
-        "502": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "502":
+          description: The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready
+          content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
 
   /agents:
     get:
@@ -646,11 +663,11 @@ paths:
     get:
       tags: [memory]
       operationId: listMemory
+      description: Unpaginated; includes pending notes, ordered by id.
       parameters:
         - {name: scope, in: query, schema: {$ref: "#/components/schemas/MemoryScope"}}
         - {name: scope_id, in: query, schema: {type: string}}
-        - {name: q, in: query, schema: {type: string}, description: Semantic search (sqlite-vec)}
-        - {$ref: "#/components/parameters/Limit"}
+        - {name: q, in: query, schema: {type: string}, description: "Case-insensitive substring match on title and body (not semantic)"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}}
     post:
@@ -658,7 +675,7 @@ paths:
       operationId: addMemory
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryInput"}}}}
       responses:
-        "201": {description: Saved, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "201": {description: Saved, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
   /memory/{note_id}:
     parameters: [{name: note_id, in: path, required: true, schema: {type: string, pattern: "^mem_"}}]
     get:
@@ -670,9 +687,10 @@ paths:
       tags: [memory]
       operationId: editMemory
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryInput"}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryPatch"}}}}
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "412": {$ref: "#/components/responses/Problem"}
     delete:
       tags: [memory]
       operationId: deleteMemory
@@ -683,7 +701,8 @@ paths:
     get:
       tags: [observability]
       operationId: getMetricsSummary
-      parameters: [{$ref: "#/components/parameters/Range"}]
+      description: Over runs of the last 90 days. Percentiles are null when there are no samples.
+      parameters: [{name: space_id, in: query, schema: {type: string}}]
       responses:
         "200":
           description: KPIs
@@ -692,36 +711,34 @@ paths:
               schema:
                 type: object
                 properties:
-                  goals_met: {type: integer}
-                  issues: {type: integer}
-                  ttft_p95_ms: {type: number}
-                  waited_on_you_p95_ms: {type: number}
-                  fanout_p95_ms: {type: number}
+                  goals_met: {type: integer, description: "Goals in met or done"}
+                  ttft_p95_ms: {type: [number, "null"]}
+                  waited_p95_ms: {type: [number, "null"], description: "Permission waits above zero"}
+                  fanout_p95_ms: {type: [number, "null"]}
+                  cost: {type: number}
                   tokens: {type: integer}
-                  hops:
-                    type: array
-                    description: p95 per latency hop
-                    items: {type: object, properties: {hop: {type: string, enum: [device_to_daemon, daemon_to_stdin, ttft, ingest, fanout]}, p95_ms: {type: number}}}
+                  tokens_today: {type: integer, description: "Since local midnight"}
+                  runs: {type: integer}
   /metrics/latency:
     get:
       tags: [observability]
       operationId: getLatencySeries
       parameters:
-        - {name: metric, in: query, required: true, schema: {$ref: "#/components/schemas/LatencyMetric"}}
-        - {name: agent_id, in: query, schema: {type: array, items: {type: string}}, explode: true}
-        - {name: engine_id, in: query, schema: {type: array, items: {type: string}}, explode: true}
-        - {$ref: "#/components/parameters/Range"}
-        - {name: bucket, in: query, schema: {type: string, enum: [1m, 5m, 1h, 1d], default: 1h}}
+        - {name: metric, in: query, schema: {$ref: "#/components/schemas/LatencyMetric"}}
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: agent_id, in: query, schema: {type: string}}
+        - {name: engine, in: query, schema: {type: string}}
       responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/LatencySeries"}}}}
+        "200": {description: One item per agent and engine, content: {application/json: {schema: {$ref: "#/components/schemas/LatencySeries"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
   /metrics/agents:
     get:
       tags: [observability]
       operationId: getAgentMetrics
-      parameters: [{$ref: "#/components/parameters/Range"}]
+      parameters: [{name: space_id, in: query, schema: {type: string}}]
       responses:
         "200":
-          description: Per-agent table
+          description: One item per agent
           content:
             application/json:
               schema:
@@ -733,15 +750,14 @@ paths:
                       type: object
                       properties:
                         agent_id: {type: string}
-                        engine_id: {type: string}
+                        name: {type: string}
                         issues: {type: integer}
-                        success_rate: {type: number}
-                        ttft_p50_ms: {type: number}
-                        ttft_p95_ms: {type: number}
-                        turn_p95_ms: {type: number}
-                        waited_on_you_p95_ms: {type: number}
+                        success: {type: [number, "null"], description: "done / (done + failed) issues"}
+                        runs: {type: integer}
+                        turn_p95_ms: {type: [number, "null"]}
+                        waited_ms: {type: number}
                         errors: {type: integer}
-                        health: {type: string, enum: [healthy, degraded, down]}
+                        health: {type: string, enum: [ok, idle, degraded], description: "idle: no runs; degraded: more than 25% of runs errored"}
   /spans:
     get:
       tags: [observability]
@@ -754,6 +770,99 @@ paths:
         - {$ref: "#/components/parameters/Cursor"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Span"}}, next_cursor: {type: [string, "null"]}}}}}}
+
+  /agents/{agent_id}/chat:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgentChat
+      description: The agent's standing 1:1 chat; created on first call, one per agent.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/AgentChat"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/chat/messages:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: listAgentChatMessages
+      description: Oldest first. Replies stream on topic agent:<agent_id>.
+      parameters:
+        - {name: after_seq, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200": {description: OK, headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/AgentChatMessage"}}, next_cursor: {type: "null"}}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [agents]
+      operationId: sendAgentChatMessage
+      description: |
+        Read-only chat: the engine runs in its read-only mode in a scratch folder and permission requests are rejected.
+        Slash commands (/soul, /skills, /memory, /engine [engine_id]) are answered by a system message without reaching the engine.
+        An unknown /command replies with the command list.
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, maxLength: 20000}}}}}
+      responses:
+        "202":
+          description: Accepted (also the replay of an idempotent retry); the reply arrives on the stream
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {$ref: "#/components/schemas/AgentChatMessage"}
+                  routed_to: {type: array, items: {type: string}, description: "[agent_id], or [] for slash commands"}
+                  answered_card: {type: "null"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "409": {description: "invalid_transition (a turn is already running) or idempotency_conflict", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+        "422": {description: "engine_unsupported: the agent's engine has no read-only mode", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+        "429": {description: "rate_limited: the engine already has 2 running turns", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+        "502": {description: "engine_error: engine not registered or executable missing", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+        "503": {description: "shutting_down", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+
+  /activity:
+    get:
+      tags: [observability]
+      operationId: listActivity
+      description: Mutation log, oldest first. Page by passing next_after_seq back as after_seq.
+      parameters:
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: actor, in: query, schema: {type: string}, description: "you, agent:<id> or daemon"}
+        - {name: entity, in: query, schema: {type: string}}
+        - {name: entity_id, in: query, schema: {type: string}}
+        - {name: after_seq, in: query, schema: {type: integer, default: 0}, description: Exclusive}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ActivityRow"}}
+                  next_after_seq: {type: integer, description: "Seq of the last item; the request's after_seq when items is empty"}
+  /runs:
+    get:
+      tags: [observability]
+      operationId: listRuns
+      description: One row per agent turn (issue runs and session or agent-chat turns), newest first.
+      parameters:
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: agent_id, in: query, schema: {type: string}}
+        - {name: issue_id, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Run"}}}}}}}
+  /runs/{run_id}:
+    parameters: [{name: run_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [observability]
+      operationId: getRun
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
 
 components:
   securitySchemes:
@@ -794,6 +903,7 @@ components:
         status: {type: integer}
         code: {type: string, enum: [validation_failed, unauthenticated, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, rate_limited, internal_error, engine_error, shutting_down]}
         detail: {type: string}
+        retryable: {type: boolean, description: "Set on engine_error from POST /engines/{id}/test"}
         errors: {type: array, items: {type: object, properties: {field: {type: string}, code: {type: string}, message: {type: string}}}}
 
     Node:
@@ -867,6 +977,7 @@ components:
             id: {type: string}
             status: {type: string, enum: [idle, working, blocked_by_you, stopped]}
             doing: {type: string, examples: ["Running go test ./..."]}
+            ready: {type: boolean, readOnly: true, description: "Computed: the agent's engine has a stored passing POST /engines/{id}/test"}
             created_at: {type: string, format: date-time}
 
     SpaceInput:
@@ -1053,15 +1164,26 @@ components:
         created_at: {type: string, format: date-time}
     Run:
       type: object
-      required: [id, issue_id, agent_id, state]
+      description: "An issue run or a session / agent-chat turn. Fields not yet known are null."
+      required: [id, agent_id]
       properties:
         id: {type: string}
-        issue_id: {type: string}
+        issue_id: {type: [string, "null"], description: "Issue runs only"}
+        session_id: {type: [string, "null"], description: "Turn runs: the session, or the agent chat id (ach_...) for agent chats"}
+        space_id: {type: [string, "null"]}
         agent_id: {type: string}
         state: {$ref: "#/components/schemas/RunState"}
-        wake: {type: object, additionalProperties: true}
-        stop_reason: {type: string}
-        usage: {type: [object, "null"], additionalProperties: true}
+        wake_reason: {type: [string, "null"], description: "chat for agent-chat turns"}
+        engine: {type: [string, "null"]}
+        stop_reason: {type: [string, "null"]}
+        usage:
+          type: [object, "null"]
+          properties: {input_tokens: {type: number}, output_tokens: {type: number}, total_tokens: {type: number}}
+        cost: {type: [number, "null"], description: "This turn's share of the engine's cumulative usage_update cost"}
+        ttft_ms: {type: [number, "null"]}
+        permission_wait_ms: {type: [number, "null"]}
+        stderr_tail: {type: [string, "null"]}
+        elapsed_ms: {type: [number, "null"]}
         created_at: {type: string, format: date-time}
     Issue:
       type: object
@@ -1093,6 +1215,7 @@ components:
         title: {type: string}
         state: {$ref: "#/components/schemas/GoalState"}
         proposed_by: {type: string}
+        origin: {type: object, description: "Present when proposed from an agent chat via agent_goal_propose", properties: {agent_chat_message_id: {type: string}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}
@@ -1154,23 +1277,32 @@ components:
       type: object
       required: [title, body, scope]
       properties:
-        title: {type: string, maxLength: 120}
+        title: {type: string, description: "At most 128 bytes"}
         body: {type: string, maxLength: 4000}
         scope: {$ref: "#/components/schemas/MemoryScope"}
-        scope_id: {type: string}
+        scope_id: {type: string, description: "Required for space and agent; must exist"}
         pinned: {type: boolean, default: false}
+    MemoryPatch:
+      type: object
+      properties:
+        title: {type: string, description: "At most 128 bytes"}
+        body: {type: string, maxLength: 4000}
+        pinned: {type: boolean}
     MemoryNote:
-      allOf:
-        - {$ref: "#/components/schemas/MemoryInput"}
-        - type: object
-          properties:
-            id: {type: string}
-            path: {type: string, examples: [memory/payments-platform/health-503.md]}
-            saved_by: {type: string, description: "agent_id or user"}
-            state: {type: string, enum: [pending, saved]}
-            uses: {type: integer}
-            goal_id: {type: [string, "null"]}
-            created_at: {type: string, format: date-time}
+      type: object
+      required: [id, scope, scope_key, title, body, pinned, uses, saved_by, state, created_at]
+      properties:
+        id: {type: string, pattern: "^mem_"}
+        scope: {$ref: "#/components/schemas/MemoryScope"}
+        scope_key: {type: string, description: "space:<id>, user or agent:<id>"}
+        title: {type: string}
+        body: {type: string}
+        pinned: {type: boolean}
+        uses: {type: integer, description: Times retrieved into a prompt or memory_search}
+        saved_by: {type: string, description: "you or agent:<agent_id>"}
+        state: {type: string, enum: [pending, saved]}
+        goal_id: {type: string, description: "Present only while pending"}
+        created_at: {type: string, format: date-time}
 
     Frame:
       type: object
@@ -1196,16 +1328,58 @@ components:
         end: {type: [string, "null"], format: date-time}
         duration_ms: {type: [number, "null"]}
         attrs: {type: object, additionalProperties: true}
-    LatencyMetric: {type: string, enum: [ttft, turn, tool_call, permission_wait, rpc_rtt, ingest, fanout, device_to_daemon]}
+    LatencyMetric: {type: string, enum: [ttft, turn, permission_wait], default: ttft}
     LatencySeries:
       type: object
       properties:
-        metric: {$ref: "#/components/schemas/LatencyMetric"}
-        series:
+        items:
           type: array
           items:
             type: object
             properties:
+              metric: {$ref: "#/components/schemas/LatencyMetric"}
               agent_id: {type: string}
-              engine_id: {type: string}
-              points: {type: array, items: {type: object, properties: {t: {type: string, format: date-time}, count: {type: integer}, p50: {type: number}, p95: {type: number}, p99: {type: number}}}}
+              engine: {type: string}
+              count: {type: integer}
+              p50_ms: {type: [number, "null"]}
+              p95_ms: {type: [number, "null"]}
+              points: {type: array, description: Newest 200, items: {type: object, properties: {at: {type: string, format: date-time}, ms: {type: number}}}}
+
+    AgentChat:
+      type: object
+      properties:
+        id: {type: string, pattern: "^ach_"}
+        agent_id: {type: string}
+        created_at: {type: string, format: date-time}
+    AgentChatMessage:
+      type: object
+      required: [id, chat_id, agent_id, seq, author, parts]
+      properties:
+        id: {type: string, pattern: "^msg_"}
+        chat_id: {type: string, pattern: "^ach_"}
+        agent_id: {type: string}
+        seq: {type: integer}
+        author:
+          type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [user, agent, system]}
+            agent_id: {type: string}
+            device_id: {type: string}
+        parts: {type: array, items: {$ref: "#/components/schemas/MessagePart"}}
+        created_at: {type: string, format: date-time}
+    ActivityRow:
+      type: object
+      properties:
+        seq: {type: integer}
+        id: {type: string, pattern: "^act_"}
+        space_id: {type: string, description: "Empty for agent-scoped rows"}
+        actor: {type: string, description: "you, agent:<id> or daemon"}
+        action:
+          type: string
+          description: Open set
+          examples: [goal.proposed, goal.state_changed, goal.merged, goal.accepted, issue.created, issue.state_changed, check.updated, permission.requested, permission.resolved, memory.saved, memory.updated, memory.pinned, memory.deleted, space.created, space.updated, space.archived, agent.created, agent.updated, agent.deleted]
+        entity: {type: string}
+        entity_id: {type: string}
+        at: {type: string, format: date-time}
+        data: {type: object, additionalProperties: true}

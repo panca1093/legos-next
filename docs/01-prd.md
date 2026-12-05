@@ -255,7 +255,7 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | R7 | Worktree disk growth | Prune on merge/cancel; per-repo quota warning |
 | R8 | Compose desktop is JVM-based | Accept for prototype; measure cold start |
 | Q1 | Should the lead agent be allowed to start low-risk goals without asking? | P1 policy "auto-start when every check is read-only" |
-| Q2 | Embedding source for memory similarity | S6 selected local `all-minilm:22m` for P0 |
+| Q2 | Embedding source for memory similarity | S6 selected a local model for P0; shipped as in-process multilingual-e5-small (int8) |
 
 ## 11. Milestones
 

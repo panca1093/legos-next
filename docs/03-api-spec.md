@@ -13,9 +13,9 @@
 | IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `issue_` issue · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span |
 | Time | RFC 3339 UTC with ms; durations in ms (`duration_ms`) |
 | Pagination | `?limit=50&cursor=…` → `{"items":[…],"next_cursor":…}`; max 200 |
-| Idempotency | `Idempotency-Key` required on `POST /sessions/{id}/messages` and `POST /goals/{id}/merge`; kept 24 h |
+| Idempotency | `Idempotency-Key` (1–128 chars) required on `POST /sessions/{id}/messages`, `POST /agents/{id}/chat/messages` and `POST /goals/{id}/merge`; kept 24 h per device. Same key with the same text replays the original response; with different text it is `409 idempotency_conflict` |
 | Concurrency | Every `GET` of an agent, space, engine, memory note or goal returns an `ETag`; `PATCH` requires `If-Match` with it (412 on mismatch) |
-| Snapshot cursor | Every `GET` that returns stream-backed state (sessions, messages, goals, permissions, tree) sets `X-Event-Seq: <seq>`, the newest event already reflected in the body. Resume the stream from it (§4) |
+| Snapshot cursor | Every authenticated `GET` except `/stream` sets `X-Event-Seq: <seq>`, the newest event already reflected in the body. Resume the stream from it (§4) |
 | Commands | Non-CRUD state changes are sub-resource verbs: `POST /goals/{id}/start` |
 | Forward compatibility | Clients ignore unknown fields and unknown card types (render a generic row) |
 
@@ -37,13 +37,35 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 |---|---|---|
 | GET / POST | `/engines` | List (presets included) / register |
 | GET / PATCH / DELETE | `/engines/{engine_id}` | Detail / update / remove (409 if an agent uses it) |
-| POST | `/engines/{engine_id}/test` | Spawn → `initialize` → kill; capabilities + timings |
+| POST | `/engines/{engine_id}/test` | Spawn → `initialize` → `session/new` in a temp dir → kill. Optional body `{agent_id?, space_id?}`. The pass/fail result is stored per engine and drives `ready` on agents |
+
+`200` body: `{ok, protocol_version, agent_capabilities, mcp_http, timings_ms:{spawn, initialize}, welcome_started}`. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
 
 ### 2.3 Agents
 | Method | Path | Description |
 |---|---|---|
 | GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
+| GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
+| GET | `/agents/{agent_id}/chat/messages` | History, oldest first: `?after_seq` (default 0), `?limit` (1–200, default 50) → `{items, next_cursor: null}` |
+| POST | `/agents/{agent_id}/chat/messages` | Send `{text}` (≤ 20,000 chars) with `Idempotency-Key`. `202 {message, routed_to, answered_card: null}`; the reply streams on topic `agent:<id>` |
+
+Every agent object carries a computed `ready: boolean`: the agent's engine has a stored **passing** `POST /engines/{id}/test`. A failed or never-run test means `false`. Clients show an agent as usable only when `ready` is `true`.
+
+**Agent chat** is read-only: the turn runs in the engine's read-only mode in a scratch folder (never a worktree) and every permission request is rejected. Messages use `chat_id` (not `session_id`): `{id: msg_…, chat_id, agent_id, seq, created_at, author:{kind: user|agent|system, device_id?|agent_id?}, parts}`. Events on topic `agent:<agent_id>`: `message.created`, `message.delta` (`{message_id, part_index, append}`), `message.completed`. Slash commands are answered by a `system` message and never reach the engine: `/soul`, `/skills`, `/memory` (the agent's own saved notes), `/engine [engine_id]` (show or swap the engine; `409` while a turn runs). Any other `/word` replies with the command list.
+
+| Status | Code | When |
+|---|---|---|
+| 202 | — | Accepted (also the replay of an idempotent retry) |
+| 400 | `validation_failed` | Empty or oversized `text`, or missing `Idempotency-Key` |
+| 409 | `invalid_transition` | A turn is already running in this chat |
+| 409 | `idempotency_conflict` | Key reused with different text |
+| 422 | `engine_unsupported` | The agent's engine has no read-only mode, so it cannot back an agent chat |
+| 429 | `rate_limited` | The engine already has 2 running turns |
+| 502 | `engine_error` | Engine not registered, or its executable is missing |
+| 503 | `shutting_down` | Daemon is stopping |
+
+The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | GET | `/agents/{agent_id}/stats` | 7-day issues, success rate, TTFT p50/p95, waited on you |
 
 ### 2.4 Spaces, sources, worktrees, files
@@ -101,16 +123,26 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 ### 2.8 Memory
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/memory` | List (`?scope=space\|user\|agent&scope_id&q`) / add a note |
-| GET / PATCH / DELETE | `/memory/{note_id}` | Detail (path, saved by, uses) / edit / delete. Delete is immediate; the 10-second undo is client-side (the client waits 10 s before sending DELETE) |
+| GET / POST | `/memory` | List (`?scope=space\|user\|agent&scope_id&q`) / add a note. `scope_id` is required for `space` and `agent` and must exist (404 otherwise). `q` is a case-insensitive substring match on title and body, not a semantic search. The list is unpaginated and includes `pending` notes, ordered by id |
+| GET / PATCH / DELETE | `/memory/{note_id}` | Detail / edit `{title?, body?, pinned?}` / delete. `GET` and `PATCH` return an `ETag`; `PATCH` needs `If-Match` (412 `precondition_failed` on mismatch). Delete is immediate (204, no `If-Match`); the 10-second undo is client-side (the client waits 10 s before sending DELETE) |
+
+Note: `{id: mem_…, scope: space|user|agent, scope_key, title, body, pinned, uses, saved_by, state: saved|pending, goal_id?, created_at}`. `scope_key` is `space:<id>`, `user` or `agent:<id>`. `title` is required, at most 128 bytes; `body` at most 4000 bytes. `saved_by` is `you` or `agent:<agent_id>`. `goal_id` is present only while `state` is `pending`. `uses` counts retrievals into prompts or `memory_search`. Notes are embedded in-process with multilingual-e5-small (int8, 384 dimensions, pure-Go ONNX runtime, no Ollama or external service); the 118 MB model is downloaded and checksum-verified on first `serve` into `<data>/models/multilingual-e5-small`. A note saved before the model is ready is indexed once it loads. Until then retrieval returns pinned notes only.
 
 ### 2.9 Observability
 | Method | Path | Description |
 |---|---|---|
-| GET | `/metrics/summary` | KPIs: goals met, TTFT p95, waited on you p95, fan-out p95 |
-| GET | `/metrics/latency` | Series by metric, agent and engine |
-| GET | `/metrics/agents` | Per-agent table (issues, success, turn p95, waited, errors, health) |
-| GET | `/spans` | Query spans |
+| GET | `/activity` | Mutation log, oldest first. Filters `space_id`, `actor`, `entity`, `entity_id`; `?after_seq` (exclusive) and `?limit` (1–200, default 50). Returns `{items, next_after_seq}`; pass `next_after_seq` back as `after_seq` to page (it equals the request's `after_seq` when `items` is empty) |
+| GET | `/runs` | One row per agent turn (issue runs and session/agent-chat turns), newest first. Filters `space_id`, `agent_id`, `issue_id`; `?limit` (1–200, default 50). `{items}` |
+| GET | `/runs/{run_id}` | One run (`404` if unknown) |
+| GET | `/metrics/summary` | `?space_id`. Over runs of the last 90 days: `{goals_met, ttft_p95_ms, waited_p95_ms, fanout_p95_ms, cost, tokens, tokens_today, runs}`. Percentiles are `null` with no samples; `waited_p95_ms` ignores zero waits; `goals_met` counts goals in `met` or `done`; `tokens_today` counts from local midnight |
+| GET | `/metrics/latency` | `?metric=ttft\|turn\|permission_wait` (default `ttft`; else 400), `space_id`, `agent_id`, `engine`. `{items:[{metric, agent_id, engine, count, p50_ms, p95_ms, points:[{at, ms}]}]}`, one item per agent and engine, `points` capped at the newest 200 |
+| GET | `/metrics/agents` | `?space_id`. One item per agent: `{agent_id, name, issues, success, runs, turn_p95_ms, waited_ms, errors, health}`. `success` is done ÷ (done + failed) issues or `null`; `health` is `idle` (no runs), `degraded` (> 25% of runs errored) or `ok` |
+
+**Run** (`runs` row or turn row): `{id, session_id?, issue_id, space_id, agent_id, state?, wake_reason, engine, stop_reason, usage:{input_tokens, output_tokens, total_tokens}|null, cost, ttft_ms, permission_wait_ms, stderr_tail, elapsed_ms, created_at}`. Fields not yet known (a queued run) are `null`. `state` and `issue_id` exist only on issue runs; session and agent-chat turns have `wake_reason` `chat` for agent chats. `cost` is this turn's share of the engine's cumulative `usage_update.cost`.
+
+**Activity row:** `{seq, id: act_…, space_id, actor: you|agent:<id>|daemon, action, entity, entity_id, at, data}`. Actions recorded: `goal.proposed`, `goal.state_changed`, `goal.merged`, `goal.accepted` (when a goal reaches `done`, the action is `goal.<outcome>`), `issue.created`, `issue.state_changed`, `check.updated`, `permission.requested`, `permission.resolved`, `memory.saved`, `memory.updated`, `memory.pinned`, `memory.deleted`, `space.created`/`space.updated`/`space.archived`, `agent.created`/`agent.updated`/`agent.deleted`.
+
+`metrics.tick` (topic `node`) is emitted after any recorded activity or run, at most once every 5 s (a burst collapses into one trailing tick).
 
 ## 3. Messages and cards
 
@@ -158,7 +190,7 @@ The router resolves a text answer only when exactly one open card in the session
 {"op":"resume","after":18233}
 {"op":"ping"}
 // server → client
-{"op":"welcome","seq":18240,"oldest_seq":9100,"server_time":"…"}
+{"op":"welcome","seq":18240,"oldest_seq":9100,"server_time":"…"}   // reply to hello
 {"op":"event","seq":18241,"topic":"session:ses_…","type":"message.delta","data":{…}}
 {"op":"resync_required","oldest_seq":9100}
 {"op":"pong","server_time":"…"}
@@ -166,15 +198,16 @@ The router resolves a text answer only when exactly one open card in the session
 ```
 
 **Rules**
-1. **Order:** `hello` → `subscribe` (all topics) → `resume {after}`. Events are delivered only for subscribed topics, in `seq` order, each at most once per connection. Without `resume`, delivery starts after `welcome.seq`.
-2. **`after`** is the client's last processed `seq`, or the `X-Event-Seq` of the REST snapshot it just loaded. The server replays every subscribed event with `seq > after`, then continues live with no gap or duplicate.
-3. **Resync:** if `after < oldest_seq - 1` (older than the 7-day replay window) the server sends `resync_required`. The client reloads the affected resources over REST and resumes from their `X-Event-Seq`.
+1. **Order:** `hello` → `subscribe` (all topics) → `resume {after}`. Events are delivered only for subscribed topics, in `seq` order, each at most once per connection. `hello` is answered with `welcome {seq, oldest_seq, server_time}`: `seq` is the newest event id, `oldest_seq` the oldest still replayable (`seq + 1` when none). `ping` is answered with `pong {server_time}`.
+2. **`after`** is the client's last processed `seq`, or the `X-Event-Seq` of the REST snapshot it just loaded. The server replays every subscribed event with `seq > after`, then continues live with no gap or duplicate. **Live delivery starts at `resume`, or 250 ms after the first `subscribe` if no `resume` arrives**; in that case it starts after `welcome.seq` (or after the connection's head if `hello` was skipped), so send `resume` right after the subscribes.
+3. **Resync:** the server sends `resync_required {oldest_seq}` instead of resuming when `after` is negative, newer than the head, older than `oldest_seq - 1` (the 7-day replay window), or **below the highest seq already delivered on this connection**. The client reloads the affected resources over REST and resumes from their `X-Event-Seq`. A rejected `resume` leaves the connection's position unchanged.
 4. **Adding topics later:** a new `subscribe` applies from the connection's current position. To backfill a newly opened session, load it over REST and use its `X-Event-Seq`; events after that arrive live.
 5. **Cursors** are kept by the client per node; the server keeps none between connections. `seq` survives daemon restarts.
 6. **Fan-out:** one event can be written to several topics (`needs` and `session:<id>`); a client subscribed to both receives each copy, with its own `seq`.
-7. **Slow consumers** (1,024 undelivered events) are closed with code `4008`; revoked devices with `4003`. Clients reconnect and resume.
+7. **Errors:** an invalid topic (not one of the forms below, over 64 characters, or more than 128 topics) or an unknown `op` returns `{"op":"error","code":"validation_failed","detail":…}`; valid topics in the same `subscribe` still apply. Frames over 16 KiB close the connection.
+8. **Close codes:** slow consumers (1,024 undelivered events) are closed with `4008`; revoked devices with `4003` (checked every second). A client that has stopped reading may see `1006` (abnormal closure) instead, because the close frame cannot be written to it. Clients reconnect and resume.
 
-Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>` (tree badges, goals, memory) · `session:<id>` (messages, typing, cards) · `goal:<id>` (checks, issues, spans) · `issue:<id>` (frames summary).
+Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>` (tree badges, goals, memory) · `session:<id>` (messages, typing, cards) · `goal:<id>` (checks, issues, spans) · `issue:<id>` (frames summary) · `agent:<id>` (the agent's 1:1 chat).
 
 | `type` | Topics | `data` |
 |---|---|---|
@@ -186,11 +219,12 @@ Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>
 | `issue.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, from, to, attempt}` |
 | `run.state_changed` | `issue:<id>`, `goal:<id>`, `space:<id>` | `{issue_id, run_id, from, to}` |
 | `permission.requested` / `permission.resolved` | `needs`, `session:<id>` | PermissionRequest / `{permission_id, outcome, option_id, by}` |
-| `memory.saved` / `memory.deleted` | `space:<id>` | MemoryNote / `{note_id}` |
+| `message.created` / `message.delta` / `message.completed` | `agent:<id>` | Chat message (uses `chat_id`), or `{message_id, part_index, append}` |
+| `memory.saved` / `memory.deleted` | `space:<id>` for space-scoped notes, `node` for user and agent notes | MemoryNote / `{note_id}`. Emitted only for `saved` notes (a pending note emits `memory.saved` when its goal is met) and also on every edit |
 | `worktree.updated` | `space:<id>` | `{worktree_id, state, changed_files}` |
 | `agent.status` | `node` | `{agent_id, status, doing}` |
 | `span.ended` | `goal:<id>` | Span (goal, issue, turn, tool_call, permission_wait, check) |
-| `metrics.tick` | `node` | `{active_goals, needs, ttft_p95_ms, fanout_p95_ms, tokens_today}` |
+| `metrics.tick` | `node` | `{active_goals, needs, ttft_p95_ms, fanout_p95_ms, tokens_today}`; at most one per 5 s, sent after new activity or a finished run |
 
 ## 5. Factory MCP tools (agent → daemon)
 
@@ -202,10 +236,15 @@ goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{
                "limits":{"minutes":30,"tokens":80000}}
 issue_comment: {"issue_id":"…","body":"…"}
 issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
-memory_search:{"query":"string","k":8}
-memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}
+agent_goal_propose: goal_propose's input plus {"space_id":"string","session_id":"string"}   // agent chat only
+memory_search:{"query":"string","k":8}                      // k clamped to 1–8; returns {items:[{id,title,body,scope}]}
+memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}   // returns {id,state}; default scope space
 ask_user:     {"question":"string","options":["string"]}
 ```
+`memory_save` inside a goal returns a note in `pending` state; it becomes `saved` when the goal is met and is discarded on cancel. If the goal is already `cancelled` the call fails with `goal_closed`. With `memory_on` false both memory tools return `forbidden`. Retrieval into prompts is pinned notes plus the nearest saved notes in the user, space and agent scopes.
+
+**`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat.
+
 Validation errors return MCP tool errors with the same `code`s as REST (`plan_invalid`, `outside_space`). `plan_invalid` covers: unknown agent, agent not allowed in the space, a lead/review/memory role on an engine without MCP, editing issues in more than one repo, cycles in `blocked_by`, and a review issue that does not need every editing issue.
 
 **Engines without MCP over HTTP** (pi-acp 0.0.35) get no factory tools. There is no prose fallback in P0. Such agents can chat and run `edit`/`read` issues; `end_turn` counts as `issue_report(done)`. They cannot lead, review, or use memory tools (`engine_unsupported`).

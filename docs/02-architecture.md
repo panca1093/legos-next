@@ -100,7 +100,7 @@ flowchart TB
 | **ACP client** | NDJSON framing, request correlation, inbound `fs/*` and `session/request_permission`, frame timestamps | Policy decisions |
 | **Factory MCP server** | Tools agents call: `goal_propose`, `issue_report`, `issue_comment`, `issue_create` (P1), `memory_search`, `memory_save`, `ask_user` | Accept calls without a valid per-session token |
 | **Permission broker** | Access levels, "always allow" rules, pending queue, first-answer-wins, timeouts | — |
-| **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts | — |
+| **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts. Embeddings run in-process: multilingual-e5-small (int8, 384 dims) on a pure-Go ONNX runtime, model downloaded on first `serve`; no Ollama or other external embedder | — |
 | **Telemetry** | Frames, spans, rollups, run rows, activity rows, stall detection, retention | — |
 
 ## 4. Domain model
@@ -328,8 +328,9 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `issue_report {status, summary, verdict?, notes?}` | issue assignee | Moves the issue (done / blocked); review verdicts feed checks |
 | `issue_comment {issue_id, body}` | assignee, reviewer, lead | Adds to the thread; wakes the assignee if the author is someone else |
 | `issue_create {title, brief, assignee, kind}` (P1) | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it; depth ≤ 2 |
-| `memory_search {query, k}` | any | Returns notes in scope |
-| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merge or accept), discarded on cancel. Outside a goal: saved immediately |
+| `agent_goal_propose {space_id, session_id, …goal_propose}` | agent in its own 1:1 chat, `can_lead` | Same validation as `goal_propose`, but the proposal lands in the named session's chat; the goal records `origin.agent_chat_message_id` |
+| `memory_search {query, k}` | any (memory on) | Returns notes in scope, k ≤ 8 |
+| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `met`, discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
 | `ask_user {question, options?}` | any | Question card in the session |
 
 ### 5.4 Engine capabilities and isolation (P0)
@@ -429,7 +430,7 @@ erDiagram
 | `acp_sessions` | `engine_process_id`, `acp_session_id`, `agent_id`, `issue_id?`, `session_id?`, `cwd` |
 | `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `outcome`, `selected_option_id`, `answered_by` |
 | `permission_rules` | `agent_id`, `space_id?`, `pattern` (e.g. `execute:go test*`), `created_from` |
-| `memory_notes` | `scope` (space/user/agent), `scope_id`, `scope_key` (`space:<id>` / `user` / `agent:<id>`), `title`, `body`, `by_agent_id?`, `goal_id?`, `pinned`, `state` (pending/saved), `uses` |
+| `memory_notes` | `scope` (space/user/agent), `scope_id`, `scope_key` (`space:<id>` / `user` / `agent:<id>`), `title`, `body`, `saved_by` (`you` / `agent:<id>`), `goal_id?` (pending only), `pinned`, `state` (pending/saved), `uses`, `created_at` |
 | `memory_vec` | `vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384])`; `scope_key` is `space:<id>`, `user` or `agent:<id>` and is filtered inside the KNN query (S6) |
 | `pairing_codes` | `digest`, `expires_at`, `used_at`, `created_by` (`daemon`, `cli`, or a device id) |
 | `frames`, `spans`, `metric_rollups`, `events`, `devices` | Telemetry and stream tables; retention in §6 |
@@ -438,7 +439,8 @@ Frames and spans go through the batched telemetry writer (never written from the
 
 ## 8. Deployment & connectivity
 
-- **`factory init`** creates the data dir (default `~/.legos`), runs migrations, writes `config.toml` (`port` 7420, `bind` loopback), writes `secret.key` (32 bytes, 0600, encrypts engine API keys stored in Legos, P1) and records detected engines. **`factory doctor`** checks data dir, migrations, sqlite-vec, each engine's `initialize` and the port. `--service` installs a launchd/systemd unit (P1).
+- **`factory init`** (flags `-home`, `-data`, `-port` 7420, `-bind loopback|lan|tailnet`; `lan` and `tailnet` are rejected until TLS exists) creates the data dir (default `<home>/.legos`, mode 0700), runs migrations, writes `config.toml` once (never overwritten: top-level `data`, `port`, `bind`, then one `[[engine]]` table with `command`, `path`, `version` per detected engine), writes `secret.key` (32 random bytes, 0600, kept if present; encrypts engine API keys stored in Legos, P1), prints detected engines with install hints and a 10-minute pairing code. **`factory doctor`** checks data dir (mode 700), migrations, sqlite-vec, the memory model (warning only), each installed engine's `initialize` (at least one engine must pass) and that the port is free; it prints `ok`/`warn` lines and exits non-zero with one line per failure.
+- **Data dir and port resolution** (`serve`, `migrate`, `pair`): `-data`, else an existing `./.factory` (dev), else `~/.legos` if `config.toml` exists there, else `./.factory`. `doctor` uses the same order but falls back to `~/.legos`. `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
 - Loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel (trusted single-user nodes only in P0, §5.4).
 - **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest.
 - Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.
