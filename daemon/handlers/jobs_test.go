@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -148,6 +149,12 @@ func TestJobRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 	f.call("POST", "/permissions/"+stringValue(permission["id"])+"/answer", object{"option_id": "yes"}, 200)
 	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("jobs", jobID) == "done" })
 	eventually(t, func() bool { n, _ := f.checker.calls(); return n == 1 })
+	eventually(t, func() bool {
+		var total, agentSpans int
+		err := f.d.db.QueryRow(`SELECT COUNT(*), COUNT(CASE WHEN agent_id=? THEN 1 END)
+			FROM spans WHERE session_id=? AND name IN ('spawn','initialize')`, f.agents["Kai"], f.session).Scan(&total, &agentSpans)
+		return err == nil && total == 2 && agentSpans == 2
+	})
 
 	candidate := f.data("goals", goalID)["candidate"].(map[string]any)
 	sha := stringValue(candidate["sha"])
@@ -173,13 +180,20 @@ func TestJobsRespectNeedsAndCandidateLease(t *testing.T) {
 	step := func(file string) []object {
 		return []object{{"write": object{"path": file, "content": file}}, {"sleep_ms": 150}, report(object{"status": "done"})[0]}
 	}
-	f := newJobFixture(t, map[string]any{"Kai": [][]object{step("a.txt")}, "Mia": [][]object{step("b.txt")}, "Iris": [][]object{step("c.txt")}}, "Kai", "Mia", "Iris")
+	read := append([]object{{"absent": "a.txt"}}, step("c.txt")...)
+	f := newJobFixture(t, map[string]any{"Kai": [][]object{step("a.txt")}, "Mia": [][]object{step("b.txt")}, "Iris": [][]object{read}}, "Kai", "Mia", "Iris")
 	goalID := f.goal("active")
 	a := f.job(goalID, "a", "Kai", "edit")
 	b := f.job(goalID, "b", "Mia", "edit")
 	c := f.job(goalID, "c", "Iris", "read", "a")
 	f.start(goalID)
-	eventually(t, func() bool { return f.state("goals", goalID) == "checking" })
+	eventually(t, func() bool {
+		state := f.state("goals", goalID)
+		return state == "checking" || state == "blocked"
+	})
+	if state := f.state("goals", goalID); state != "checking" {
+		t.Fatalf("goal %s: read job %v", state, f.data("jobs", c))
+	}
 	rows, err := f.d.db.Query("SELECT data FROM events WHERE type='job.state_changed' AND topic=? ORDER BY seq", "goal:"+goalID)
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +229,39 @@ func TestJobsRespectNeedsAndCandidateLease(t *testing.T) {
 	for _, id := range []string{a, b, c} {
 		if f.state("jobs", id) != "done" {
 			t.Fatalf("job %s is %s", id, f.state("jobs", id))
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	worktree := f.data("worktrees", stringValue(sub(f.data("goals", goalID), "candidate")["worktree_id"]))
+	repo := f.data("sources", f.source)
+	for _, dir := range []string{stringValue(repo["path"]), stringValue(worktree["path"])} {
+		if _, err := os.Stat(filepath.Join(dir, "c.txt")); !os.IsNotExist(err) {
+			t.Fatalf("read job left a file in %s: %v", dir, err)
+		}
+	}
+}
+
+func TestRecoverResumesQueuedJobs(t *testing.T) {
+	f := newJobFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done"})}}, "Kai")
+	goalID := f.goal("active")
+	jobs := []string{f.job(goalID, "first", "Kai", "edit"), f.job(goalID, "second", "Kai", "edit")}
+	for _, jobID := range jobs {
+		if _, err := f.d.moveJob(jobID, goal.JobPending, goal.JobQueued, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.d.exec.(*executor).candidate(t.Context(), goalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.exec.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return f.state("goals", goalID) == "checking" })
+	for _, jobID := range jobs {
+		if state := f.state("jobs", jobID); state != "done" {
+			t.Fatalf("recovered job %s is %s", jobID, state)
 		}
 	}
 }

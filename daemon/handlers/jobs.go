@@ -66,7 +66,7 @@ func (d *Server) initJobs() {
 		})
 }
 
-// RecoverJobs marks jobs interrupted by a daemon restart failed and their goals blocked.
+// RecoverJobs blocks interrupted goals and resumes goals whose jobs can still run.
 func (d *Server) RecoverJobs() {
 	if err := d.exec.Recover(d.ctx); err != nil {
 		d.log.Error("recover jobs", "error", err)
@@ -418,7 +418,33 @@ func (x *executor) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	return d.recoverChecking()
+	if err := d.recoverChecking(); err != nil {
+		return err
+	}
+	active, err := d.db.Query("SELECT id FROM goals WHERE state='active'")
+	if err != nil {
+		return err
+	}
+	defer active.Close()
+	var ids []string
+	for active.Next() {
+		var id string
+		if err := active.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := active.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := x.Start(ctx, id); err != nil {
+			if _, moveErr := d.moveGoal(id, goal.Active, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
+				return moveErr
+			}
+		}
+	}
+	return nil
 }
 
 func (x *executor) wake(goalID string) {

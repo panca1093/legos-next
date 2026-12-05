@@ -73,7 +73,7 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	if readOnly && !e.ReadOnly {
 		return fail(errors.New("engine_unsupported: " + e.Name + " has no read-only mode for review and read jobs"))
 	}
-	cwd, release, err := d.jobDir(g, job, sessionID)
+	cwd, release, err := d.jobDir(ctx, g, job, sessionID)
 	if err != nil {
 		return fail(err)
 	}
@@ -94,8 +94,7 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	}
 	start := time.Now()
 	defer d.span(sessionID, agentID, "job", start)
-	// startEngine keys engine_sessions by agent id; the job id keeps a job from replacing the chat's native session.
-	live, _, err := d.startEngine(ctx, e, cwd, sessionID, jobID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, JobID: jobID}, readOnly)
+	live, _, err := d.startEngine(ctx, e, cwd, sessionID, agentID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, JobID: jobID}, readOnly)
 	if err != nil {
 		return fail(err)
 	}
@@ -241,31 +240,16 @@ func (x *executor) work(ctx context.Context, jr *jobRun, g, job object) (from, t
 	return from, goal.JobDone, ""
 }
 
-// jobDir returns the job's working directory and a release func. Review jobs get a detached checkout of the candidate sha
-// that checks approved, so the reviewer can neither see later edits nor change what gets merged.
-func (d *Server) jobDir(g, job object, sessionID string) (string, func(), error) {
+func (d *Server) jobDir(ctx context.Context, g, job object, sessionID string) (string, func(), error) {
 	none := func() {}
-	if c, _ := g["candidate"].(map[string]any); c != nil {
-		source, err := d.db.Get("sources", stringValue(c["source_id"]))
-		if err != nil {
-			return "", none, err
-		}
+	if c := sub(g, "candidate"); c != nil && job["kind"] != "read" {
 		if sha := stringValue(c["sha"]); job["kind"] == "review" && sha != "" {
-			repo, dir := stringValue(source["path"]), filepath.Join(d.root, "worktrees", "rev_"+stringValue(job["id"]))
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if _, err := git.Run(ctx, repo, "worktree", "add", "--detach", dir, sha); err != nil {
+			source, err := d.db.Get("sources", stringValue(c["source_id"]))
+			if err != nil {
 				return "", none, err
 			}
-			return dir, func() {
-				clean, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				if _, err := git.Run(clean, repo, "worktree", "remove", "--force", dir); err != nil {
-					os.RemoveAll(dir)
-				}
-			}, nil
+			return d.detachedJobDir(ctx, stringValue(source["path"]), sha, "rev_")
 		}
-		// TODO: read jobs still share the candidate checkout; pin them like reviews once they need a stable snapshot
 		tree, err := d.db.Get("worktrees", stringValue(c["worktree_id"]))
 		return stringValue(tree["path"]), none, err
 	}
@@ -274,12 +258,31 @@ func (d *Server) jobDir(g, job object, sessionID string) (string, func(), error)
 		if err != nil {
 			return "", none, err
 		}
+		if job["kind"] == "read" && source["kind"] == "repo" {
+			return d.detachedJobDir(ctx, stringValue(source["path"]), "refs/heads/"+stringValue(source["base_branch"]), "read_")
+		}
 		if path := stringValue(source["path"]); path != "" {
 			return path, none, nil
 		}
 	}
 	dir := filepath.Join(d.root, "sessions", sessionID)
 	return dir, none, os.MkdirAll(dir, 0o700)
+}
+
+func (d *Server) detachedJobDir(ctx context.Context, repo, ref, prefix string) (string, func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	dir := filepath.Join(d.root, "worktrees", prefix+newID("wt"))
+	if _, err := git.Run(ctx, repo, "worktree", "add", "--detach", dir, ref); err != nil {
+		return "", nil, err
+	}
+	return dir, func() {
+		clean, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := git.Run(clean, repo, "worktree", "remove", "--force", dir); err != nil {
+			os.RemoveAll(dir)
+		}
+	}, nil
 }
 
 // readOnlyReject answers an edit, delete, move or execute permission request with the engine's reject option.
