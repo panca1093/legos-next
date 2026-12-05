@@ -184,7 +184,7 @@ func TestAgentChatSlashCommands(t *testing.T) {
 	}
 	say("/soul", "I am Mira soul")
 	say("/skills", `"text":"go"`)
-	say("/memory", "memory arrives with row 8")
+	say("/memory", "No memory notes for this agent.")
 	say("/engine", "eng_fake (installed: true)")
 	say("/engine eng_other", "Engine set to eng_other")
 	if got := call("GET", "/agents/"+agentID, nil, 200)["engine_id"]; got != "eng_other" {

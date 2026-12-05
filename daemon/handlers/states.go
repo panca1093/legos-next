@@ -10,7 +10,7 @@ import (
 
 // Persist rule (docs/04-skeleton.md §3.3): the guarded state UPDATE and its event commit in one transaction.
 func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object)) (object, error) {
-	return d.move("goals", id, string(from), string(to), goal.CheckGoal(from, to), mutate, func(tx *sql.Tx, v object) error {
+	g, err := d.move("goals", id, string(from), string(to), goal.CheckGoal(from, to), mutate, func(tx *sql.Tx, v object) error {
 		change := object{"goal_id": id, "from": from, "to": to}
 		for _, key := range []string{"outcome"} {
 			if v[key] != nil {
@@ -25,6 +25,10 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 		}
 		return emit(tx, "session:"+stringValue(v["session_id"]), "goal.state_changed", change)
 	})
+	if err == nil && (to == goal.Met || to == goal.Cancelled) {
+		d.settleMemory(id, to == goal.Met)
+	}
+	return g, err
 }
 
 func issueStatus(state, kind string) string {

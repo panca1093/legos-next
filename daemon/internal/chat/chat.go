@@ -32,7 +32,14 @@ func Latest(history []store.Object) string {
 	return ""
 }
 
-func Compose(agentID, name, role, soul string, skills []string, sources, history []store.Object) string {
+func Memory(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	return "Memory:\n- " + strings.Join(notes, "\n- ") + "\n"
+}
+
+func Compose(agentID, name, role, soul string, skills, notes []string, sources, history []store.Object) string {
 	var prompt strings.Builder
 	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")
 	prompt.WriteString("Work only in the active workspace. Ask for permission before running commands.\n")
@@ -40,6 +47,7 @@ func Compose(agentID, name, role, soul string, skills []string, sources, history
 	if len(skills) > 0 {
 		prompt.WriteString("Skills: " + strings.Join(skills, ", ") + "\n")
 	}
+	prompt.WriteString(Memory(notes))
 	for _, source := range sources {
 		where, _ := source["path"].(string)
 		if where == "" {
