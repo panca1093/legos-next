@@ -66,6 +66,9 @@ func (d *Server) welcome(agentID, spaceID, testedEngine string) (bool, error) {
 		return false, err
 	}
 	e := d.engines[testedEngine]
+	if !e.ReadOnly {
+		return false, nil
+	}
 	if _, err := exec.LookPath(e.Command); err != nil || d.active[e.ID()] >= 2 || d.ctx.Err() != nil {
 		return false, nil
 	}

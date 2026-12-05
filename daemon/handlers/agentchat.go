@@ -268,6 +268,9 @@ func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, de
 	if !ok {
 		return problem{502, "engine_error", "The agent's engine is not registered"}
 	}
+	if !e.ReadOnly {
+		return problem{422, "engine_unsupported", e.Name + " has no read-only mode, so it cannot back an agent chat"}
+	}
 	if d.active[e.ID()] >= 2 {
 		return problem{429, "rate_limited", "All slots for this engine are busy"}
 	}
@@ -354,11 +357,8 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 	}
 	reused := live != nil
 	if live == nil {
-		var session *mcp.Session
-		if e.ReadOnly {
-			session = &mcp.Session{SessionID: chatID, AgentID: agentID, AgentChat: chatID}
-		}
-		if live, reused, err = d.startEngine(ctx, e, cwd, chatID, agentID, session, e.ReadOnly); err != nil {
+		session := &mcp.Session{SessionID: chatID, AgentID: agentID, AgentChat: chatID}
+		if live, reused, err = d.startEngine(ctx, e, cwd, chatID, agentID, session, true); err != nil {
 			return err
 		}
 	}
@@ -492,5 +492,5 @@ func (d *Server) agentGoalPropose(ctx context.Context, s mcp.Session, args json.
 	}
 	var origin string
 	_ = d.db.QueryRow("SELECT id FROM agent_chat_messages WHERE chat_id=? AND json_extract(data,'$.author.kind')='user' ORDER BY seq DESC LIMIT 1", s.AgentChat).Scan(&origin)
-	return d.proposeGoal(ctx, mcp.Session{SessionID: in.SessionID, SpaceID: in.SpaceID, AgentID: s.AgentID, CanLead: true, Origin: origin}, args)
+	return d.proposeGoal(ctx, mcp.Session{SessionID: in.SessionID, SpaceID: in.SpaceID, AgentID: s.AgentID, CanLead: agent["can_lead"] == true, Origin: origin}, args)
 }

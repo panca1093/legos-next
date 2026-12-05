@@ -82,15 +82,22 @@ func TestAgentGoalProposeLandsInChosenSession(t *testing.T) {
 	}
 	openSession, closedSession := session(open), session(closed)
 	fakeScript(t, map[string]any{"Mira": [][]object{
+		{{"mcp": "agent_goal_propose", "args": withTarget(goodPlan("Not a lead"), open, openSession)}},
 		{{"mcp": "agent_goal_propose", "args": withTarget(goodPlan("Ship it"), open, openSession)}},
 		{{"mcp": "agent_goal_propose", "args": withTarget(goodPlan("Sneak in"), closed, closedSession)}},
 	}})
-	_ = mira
 	send := func(text, want string) {
 		call("POST", url+"/messages", object{"text": text}, 202)
 		eventually(t, func() bool {
 			return strings.Contains(encode(call("GET", url+"/messages", nil, 200)), want) && chatIdle(d)
 		})
+	}
+	send("propose as a non-lead", "MCP error: forbidden")
+	if goals := call("GET", "/spaces/"+stringValue(open["id"])+"/goals", nil, 200)["items"].([]any); len(goals) != 0 {
+		t.Fatalf("non-lead agent proposed a goal: %v", goals)
+	}
+	if _, err := d.db.Exec("UPDATE agents SET data=json_set(data,'$.can_lead',json('true')) WHERE id=?", mira); err != nil {
+		t.Fatal(err)
 	}
 	send("propose", "MCP ok")
 	cards := encode(call("GET", "/sessions/"+openSession+"/messages", nil, 200))
@@ -106,7 +113,7 @@ func TestAgentGoalProposeLandsInChosenSession(t *testing.T) {
 		t.Fatalf("goal lacks session or back-link: %v", goal)
 	}
 	var userMessage string
-	if err := d.db.QueryRow("SELECT id FROM agent_chat_messages WHERE json_extract(data,'$.author.kind')='user'").Scan(&userMessage); err != nil || goal["origin"].(map[string]any)["agent_chat_message_id"] != userMessage {
+	if err := d.db.QueryRow("SELECT id FROM agent_chat_messages WHERE json_extract(data,'$.author.kind')='user' ORDER BY seq DESC LIMIT 1").Scan(&userMessage); err != nil || goal["origin"].(map[string]any)["agent_chat_message_id"] != userMessage {
 		t.Fatalf("back-link %v does not name the chat message %s (%v)", goal["origin"], userMessage, err)
 	}
 	send("again", "MCP error: forbidden")
