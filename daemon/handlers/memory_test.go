@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -257,5 +258,93 @@ func TestAgentChatMemoryCommandListsNotes(t *testing.T) {
 	answer, _, err := f.d.agentCommand("ach_x", object{"id": f.a}, "/memory")
 	if err != nil || !strings.Contains(answer, "goose for migrations") {
 		t.Fatalf("/memory = %q, %v", answer, err)
+	}
+}
+
+func TestMemoryDeleteDuringReindexDoesNotBreakNextSave(t *testing.T) {
+	f := newMemoryFixture(t)
+	f.d.memory.embed = downEmbedder{}
+	gone := f.note("space", f.spaceA, "Gone", "deleted while reindexing", false)
+	f.d.memory.embed = memory.Fake{}
+	var rowid int64
+	_ = f.d.db.QueryRow("SELECT rowid FROM memory_notes WHERE id=?", gone["id"]).Scan(&rowid)
+	f.call("DELETE", "/memory/"+stringValue(gone["id"]), nil, 204)
+	if err := f.d.indexNote(stringValue(gone["id"])); err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := memory.Fake{}.Embed(t.Context(), "stale")
+	if err := f.d.transaction(func(tx *sql.Tx) error { return memory.Index(tx, rowid, "user", stale) }); err != nil {
+		t.Fatal(err)
+	}
+	f.note("space", f.spaceA, "Next", "saved after the stale vector", false)
+	var vectors int
+	_ = f.d.db.QueryRow("SELECT count(*) FROM memory_vec").Scan(&vectors)
+	if vectors != 1 {
+		t.Fatalf("vectors = %d", vectors)
+	}
+}
+
+type flakyEmbedder struct{ failed bool }
+
+func (e *flakyEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	if !e.failed {
+		e.failed = true
+		return nil, errors.New("not ready")
+	}
+	return memory.Fake{}.Embed(ctx, text)
+}
+
+func TestMemorySaveRetriesIndexAfterEmbedderBecomesReady(t *testing.T) {
+	f := newMemoryFixture(t)
+	f.d.memory.embed = &flakyEmbedder{}
+	f.note("space", f.spaceA, "Fact", "staging is quokka", false)
+	var vectors int
+	_ = f.d.db.QueryRow("SELECT count(*) FROM memory_vec").Scan(&vectors)
+	if vectors != 0 {
+		t.Fatalf("vectors = %d", vectors)
+	}
+	f.d.reindexMemory()
+	if got := f.d.retrieveNotes(f.spaceA, f.a, "quokka staging"); len(got) != 1 {
+		t.Fatalf("retrieval: %v", got)
+	}
+}
+
+func TestMemoryPendingNotesDoNotStarveSavedHits(t *testing.T) {
+	f := newMemoryFixture(t)
+	f.note("space", f.spaceA, "Saved", "the staging database is named quokka", false)
+	for i := range memory.TopK + 2 {
+		if _, err := f.d.saveNote(noteInput{scopeKey: "space:" + f.spaceA, title: "P", body: "staging database named quokka pending" + strings.Repeat(" x", i), actor: "agent:" + f.a, goalID: "gol_x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var vectors int
+	_ = f.d.db.QueryRow("SELECT count(*) FROM memory_vec").Scan(&vectors)
+	if vectors != 1 {
+		t.Fatalf("pending notes indexed: %d vectors", vectors)
+	}
+	if got := joined(f.d.retrieveNotes(f.spaceA, f.a, "staging database named quokka pending")); !strings.Contains(got, "Saved:") {
+		t.Fatalf("saved hit starved: %q", got)
+	}
+}
+
+func TestMemorySaveOnClosedGoals(t *testing.T) {
+	f := newMemoryFixture(t)
+	save := func(goalState string) (any, error) {
+		goalID, issueID := newID("gol"), newID("iss")
+		if _, err := f.d.db.Exec("INSERT INTO goals(id,parent,state,data) VALUES(?,?,?,?)", goalID, f.spaceA, goalState, encode(object{"id": goalID, "space_id": f.spaceA, "state": goalState})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,?,?)", issueID, goalID, "running", encode(object{"id": issueID, "goal_id": goalID, "space_id": f.spaceA})); err != nil {
+			t.Fatal(err)
+		}
+		return f.d.memorySave(t.Context(), mcp.Session{SpaceID: f.spaceA, AgentID: f.a, IssueID: issueID}, []byte(`{"title":"T","body":"closed goal fact"}`))
+	}
+	out, err := save("met")
+	if err != nil || out.(object)["state"] != "saved" {
+		t.Fatalf("met goal save: %v %v", out, err)
+	}
+	var te *mcp.ToolError
+	if _, err := save("cancelled"); !errors.As(err, &te) || te.Code != "goal_closed" {
+		t.Fatalf("cancelled goal save: %v", err)
 	}
 }
