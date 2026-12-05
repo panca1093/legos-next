@@ -24,7 +24,7 @@ Each row ends with a check that passes or fails. "Parallel" lists slices with di
 |---|---|---|
 | 2.1 | Verified locally. Resume active goals on restart, attribute startup spans to the agent, and run repo-backed read jobs in a temporary checkout of the configured base branch. | A goal with two queued jobs resumes. Startup spans carry the agent ID. A read job cannot see changes in the candidate, and neither the candidate nor the main checkout contains files it wrote. Daemon race suite passes. |
 | 2.2 | Real-engine smoke: Flow 2 with Claude + Codex | One goal reaches `met` on real engines; tokens recorded per turn |
-| 2.3 | Keep `main` green after 2.1–2.2 | `go test -race ./...` passes on `main` |
+| 2.3 | The M2.1 checkpoint passes the race suite on the close-out branch. Live engine verification remains under 2.2. | `go test -race ./... -count=1` passed at `41411c3`. Rerun after 2.2 and before merging into `main`. |
 
 ### M2.5 Work model v0.3 (D3, D4 P0 part)
 
