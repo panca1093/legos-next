@@ -220,6 +220,11 @@ func TestHeadlessApproval(t *testing.T) {
 		}
 	}
 	replay.CloseNow()
+	var needs int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE topic='needs' AND type IN ('permission.requested','permission.resolved')
+		AND coalesce(json_extract(data,'$.id'),json_extract(data,'$.permission_id'))=?`, approvalID).Scan(&needs); err != nil || needs != 2 {
+		t.Fatalf("needs topic has %d permission events: %v", needs, err)
+	}
 	eventually(t, func() bool { return request("GET", sessionURL, nil, "", 200)["busy"] == false })
 	request("POST", sessionURL+"/messages", object{"text": "again"}, "turn-2", 202)
 	eventually(t, func() bool {

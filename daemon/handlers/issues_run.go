@@ -421,7 +421,7 @@ func (x *executor) permission(ctx context.Context, issueID, session, agent, nati
 		if _, err := tx.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'pending',?)", id, session, encode(value)); err != nil {
 			return err
 		}
-		if err := emit(tx, "blocked_by", "permission.requested", value); err != nil {
+		if err := emit(tx, "needs", "permission.requested", value); err != nil {
 			return err
 		}
 		if err := emit(tx, "session:"+session, "permission.requested", value); err != nil {

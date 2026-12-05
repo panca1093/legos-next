@@ -147,6 +147,11 @@ func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 		t.Fatalf("permission issue_id = %v", permission["issue_id"])
 	}
 	f.call("POST", "/permissions/"+stringValue(permission["id"])+"/answer", object{"option_id": "yes"}, 200)
+	var needs int
+	if err := f.d.db.QueryRow(`SELECT COUNT(*) FROM events WHERE topic='needs' AND type IN ('permission.requested','permission.resolved')
+		AND coalesce(json_extract(data,'$.id'),json_extract(data,'$.permission_id'))=?`, permission["id"]).Scan(&needs); err != nil || needs != 2 {
+		t.Fatalf("needs topic has %d permission events: %v", needs, err)
+	}
 	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("issues", issueID) == "done" })
 	eventually(t, func() bool { n, _ := f.checker.calls(); return n == 1 })
 	eventually(t, func() bool {

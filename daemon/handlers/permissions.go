@@ -55,7 +55,7 @@ func (d *Server) requestPermission(ctx context.Context, session, agent, native s
 		if _, err := tx.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'pending',?)", id, session, encode(value)); err != nil {
 			return err
 		}
-		if err := emit(tx, "blocked_by", "permission.requested", value); err != nil {
+		if err := emit(tx, "needs", "permission.requested", value); err != nil {
 			return err
 		}
 		if err := emit(tx, "session:"+session, "permission.requested", value); err != nil {
@@ -107,7 +107,7 @@ func resolvePermission(tx *sql.Tx, value object, outcome, option, device string)
 	if _, err := tx.Exec("UPDATE permissions SET state='resolved',data=? WHERE id=?", encode(value), value["id"]); err != nil {
 		return err
 	}
-	if err := emit(tx, "blocked_by", "permission.resolved", result); err != nil {
+	if err := emit(tx, "needs", "permission.resolved", result); err != nil {
 		return err
 	}
 	return emit(tx, "session:"+stringValue(value["session_id"]), "permission.resolved", result)
