@@ -1,7 +1,617 @@
 package handlers
 
-// Slice 7b owns this file. Register routes in registerJobs and wire dependencies in initJobs.
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 
-func (d *Server) initJobs() {}
+	"factory/internal/acp"
+	"factory/internal/git"
+	"factory/internal/goal"
+	"factory/internal/mcp"
+)
 
-func (d *Server) registerJobs(handle func(pattern string, auth bool, next endpoint)) {}
+const maxParallel = 2
+
+var killGrace = 10 * time.Second
+
+// executor implements goal.Executor and goal.JobReporter. One loop goroutine per goal owns scheduling and the
+// goal's state; job workers own their own job's transitions and wake the loop when they end.
+type executor struct {
+	d    *Server
+	cand sync.Mutex // serialises candidate creation
+	mu   sync.Mutex // guards runs, live and jobRun.peer/native
+	runs map[string]*goalRun
+	live map[string]*jobRun
+}
+
+type goalRun struct {
+	wake   chan struct{}
+	cancel context.CancelFunc
+}
+
+type jobRun struct {
+	cancel context.CancelFunc
+	peer   *acp.Peer
+	native string
+}
+
+func (d *Server) initJobs() {
+	x := &executor{d: d, runs: map[string]*goalRun{}, live: map[string]*jobRun{}}
+	d.exec, d.reporter = x, x
+	d.mcp.Handle("job_report", "End your job: report done or blocked.",
+		`{"type":"object","required":["status"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},"reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},"notes":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}`,
+		func(ctx context.Context, s mcp.Session, args json.RawMessage) (any, error) {
+			if s.JobID == "" {
+				return nil, &mcp.ToolError{Code: "forbidden", Message: "job_report is only available inside a job"}
+			}
+			var r goal.JobReport
+			if err := json.Unmarshal(args, &r); err != nil {
+				return nil, &mcp.ToolError{Code: "validation_failed", Message: "invalid arguments"}
+			}
+			var p problem
+			if err := d.reporter.Report(ctx, s.JobID, r); errors.As(err, &p) {
+				return nil, &mcp.ToolError{Code: p.code, Message: p.detail}
+			} else if err != nil {
+				return nil, err
+			}
+			return object{"ok": true}, nil
+		})
+}
+
+// RecoverJobs marks jobs interrupted by a daemon restart failed and their goals blocked.
+func (d *Server) RecoverJobs() {
+	if err := d.exec.Recover(d.ctx); err != nil {
+		d.log.Error("recover jobs", "error", err)
+	}
+}
+
+func (d *Server) registerJobs(handle func(pattern string, auth bool, next endpoint)) {
+	x := d.exec.(*executor)
+	handle("GET /jobs/{job_id}", true, d.getRecord("jobs", "job_id"))
+	handle("POST /jobs/{job_id}/cancel", true, func(w http.ResponseWriter, r *http.Request, _ string) error {
+		job, err := x.cancelJob(r.PathValue("job_id"))
+		if err == nil {
+			reply(w, 200, job)
+		}
+		return err
+	})
+	handle("POST /jobs/{job_id}/retry", true, func(w http.ResponseWriter, r *http.Request, _ string) error {
+		input := object{}
+		if r.ContentLength != 0 {
+			var err error
+			if input, err = body(w, r); err != nil {
+				return err
+			}
+		}
+		job, err := x.retry(r.PathValue("job_id"), stringValue(input["answer"]))
+		if err == nil {
+			reply(w, 200, job)
+		}
+		return err
+	})
+}
+
+func (x *executor) ensure(goalID string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if r := x.runs[goalID]; r != nil {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if x.d.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(x.d.ctx)
+	r := &goalRun{wake: make(chan struct{}, 1), cancel: cancel}
+	r.wake <- struct{}{}
+	x.runs[goalID] = r
+	x.d.workers.Add(1)
+	go x.loop(ctx, goalID, r)
+}
+
+func (x *executor) Start(ctx context.Context, goalID string) error {
+	if err := x.candidate(ctx, goalID); err != nil {
+		return err
+	}
+	x.ensure(goalID)
+	return nil
+}
+
+var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+func (x *executor) candidate(ctx context.Context, goalID string) error {
+	x.cand.Lock()
+	defer x.cand.Unlock()
+	g, err := x.d.db.Get("goals", goalID)
+	if err != nil || g["candidate"] != nil {
+		return err
+	}
+	jobs, err := x.d.db.List("jobs", goalID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(jobs, func(j object) bool { return j["kind"] == "edit" })
+	if i < 0 {
+		return nil
+	}
+	source, err := x.d.db.Get("sources", stringValue(jobs[i]["source_id"]))
+	if err != nil {
+		return err
+	}
+	if source["kind"] != "repo" {
+		return bad("An editing job needs a repo source")
+	}
+	slug := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(stringValue(g["title"])), "-"), "-")
+	branch := "goal/" + goalID + "-" + slug[:min(len(slug), 40)]
+	tree, err := x.d.addWorktree(ctx, source, strings.TrimSuffix(branch, "-"), "")
+	if err != nil {
+		return err
+	}
+	if err := x.d.transaction(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("INSERT INTO worktrees(id,parent,data) VALUES(?,?,?)", tree["id"], source["id"], encode(tree)); err != nil {
+			return err
+		}
+		if err := emit(tx, "space:"+stringValue(source["space_id"]), "worktree.updated", tree); err != nil {
+			return err
+		}
+		return patch(tx, "goals", goalID, func(v object) error {
+			v["candidate"] = object{"source_id": source["id"], "worktree_id": tree["id"], "sha": nil, "merged_commit": nil}
+			return nil
+		})
+	}); err != nil {
+		x.d.rollbackWorktree(stringValue(source["path"]), tree)
+		return err
+	}
+	return nil
+}
+
+func patch(tx *sql.Tx, table, id string, mutate func(object) error) error {
+	var raw string
+	if err := tx.QueryRow("SELECT data FROM "+table+" WHERE id=?", id).Scan(&raw); err != nil {
+		return err
+	}
+	var v object
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return err
+	}
+	if err := mutate(v); err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE "+table+" SET data=? WHERE id=?", encode(v), id)
+	return err
+}
+
+func (x *executor) AddJob(ctx context.Context, goalID string, spec goal.JobSpec) (string, error) {
+	d := x.d
+	g, err := d.db.Get("goals", goalID)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains([]string{"edit", "review", "read"}, spec.Kind) {
+		return "", bad("kind must be edit, review or read")
+	}
+	agents, err := d.db.List("agents", "")
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(agents, func(a object) bool {
+		return a["id"] == spec.Agent || strings.EqualFold(stringValue(a["name"]), spec.Agent)
+	})
+	if i < 0 {
+		return "", bad("Unknown agent " + spec.Agent)
+	}
+	var sourceID any
+	if spec.Source != "" {
+		sources, err := d.db.List("sources", stringValue(g["space_id"]))
+		if err != nil {
+			return "", err
+		}
+		j := slices.IndexFunc(sources, func(s object) bool { return s["id"] == spec.Source || s["name"] == spec.Source })
+		if j < 0 {
+			return "", problem{422, "outside_space", "Unknown source " + spec.Source}
+		}
+		sourceID = sources[j]["id"]
+	}
+	existing, err := d.db.List("jobs", goalID)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range spec.Needs {
+		if !slices.ContainsFunc(existing, func(j object) bool { return j["key"] == key }) {
+			return "", bad("Unknown job key in needs: " + key)
+		}
+	}
+	id := newID("job")
+	if spec.Key == "" {
+		spec.Key = id
+	}
+	needs := spec.Needs
+	if needs == nil {
+		needs = []string{}
+	}
+	job := object{"id": id, "goal_id": goalID, "space_id": g["space_id"], "key": spec.Key, "agent_id": agents[i]["id"], "kind": spec.Kind,
+		"title": spec.Title, "brief": spec.Brief, "needs": needs, "source_id": sourceID, "worktree_id": nil, "state": "pending",
+		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
+	if _, err := d.db.Exec("INSERT INTO jobs(id,parent,state,data) VALUES(?,?,'pending',?)", id, goalID, encode(job)); err != nil {
+		return "", err
+	}
+	if spec.Kind == "edit" {
+		if err := x.candidate(ctx, goalID); err != nil {
+			return "", err
+		}
+	}
+	x.ensure(goalID)
+	return id, nil
+}
+
+func (x *executor) Report(ctx context.Context, jobID string, r goal.JobReport) error {
+	job, err := x.d.db.Get("jobs", jobID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case r.Status != "done" && r.Status != "blocked":
+		return bad("status must be done or blocked")
+	case r.Status == "blocked" && r.Reason == "":
+		return bad("reason is required when blocked")
+	case r.Verdict != "" && (job["kind"] != "review" || r.Verdict != "approve" && r.Verdict != "changes"):
+		return bad("verdict is only valid for review jobs: approve or changes")
+	}
+	notes := []object{}
+	for _, n := range r.Notes {
+		notes = append(notes, object{"id": newID("note"), "file": n.File, "line": n.Line, "text": n.Text, "state": "open"})
+	}
+	return x.d.transaction(func(tx *sql.Tx) error {
+		return patch(tx, "jobs", jobID, func(v object) error {
+			if v["state"] != "running" && v["state"] != "awaiting_permission" {
+				return conflict("The job is not running")
+			}
+			if v["report"] != nil {
+				return conflict("The job already reported")
+			}
+			v["report"] = object{"status": r.Status, "summary": r.Summary, "reason": r.Reason, "verdict": r.Verdict}
+			if job["kind"] == "review" {
+				v["review_notes"] = notes
+			}
+			return nil
+		})
+	})
+}
+
+func (x *executor) Cancel(ctx context.Context, goalID string) error {
+	x.mu.Lock()
+	r := x.runs[goalID]
+	delete(x.runs, goalID)
+	x.mu.Unlock()
+	if r != nil {
+		r.cancel()
+	}
+	jobs, err := x.d.db.List("jobs", goalID)
+	for _, j := range jobs {
+		if _, cerr := x.cancelJob(stringValue(j["id"])); cerr != nil && !errors.As(cerr, &problem{}) {
+			err = cerr
+		}
+	}
+	return err
+}
+
+func (x *executor) cancelJob(id string) (object, error) {
+	d := x.d
+	job, err := d.db.Get("jobs", id)
+	if err != nil {
+		return nil, err
+	}
+	from := goal.JobState(stringValue(job["state"]))
+	to := goal.JobCancelling
+	if from == goal.JobPending || from == goal.JobQueued {
+		to = goal.JobCancelled
+	}
+	if job, err = d.moveJob(id, from, to, nil); err != nil {
+		return nil, err
+	}
+	x.mu.Lock()
+	jr := x.live[id]
+	var peer *acp.Peer
+	var native string
+	if jr != nil {
+		peer, native = jr.peer, jr.native
+	}
+	x.mu.Unlock()
+	switch {
+	case jr == nil:
+	case peer == nil:
+		jr.cancel()
+	default:
+		time.AfterFunc(killGrace, peer.Stop)
+		go func() {
+			_ = peer.Write(acp.Message{Method: "session/cancel", Params: acp.Raw(object{"sessionId": native})})
+		}()
+	}
+	x.wake(stringValue(job["goal_id"]))
+	return job, nil
+}
+
+func (x *executor) retry(id, answer string) (object, error) {
+	d := x.d
+	job, err := d.db.Get("jobs", id)
+	if err != nil {
+		return nil, err
+	}
+	g, err := d.db.Get("goals", stringValue(job["goal_id"]))
+	if err != nil {
+		return nil, err
+	}
+	if g["state"] != "blocked" && g["state"] != "active" {
+		return nil, conflict("The goal is " + stringValue(g["state"]))
+	}
+	job, err = d.moveJob(id, goal.JobState(stringValue(job["state"])), goal.JobQueued, func(v object) {
+		v["attempt"] = v["attempt"].(float64) + 1
+		v["reason"], v["report"] = nil, nil
+		if answer != "" {
+			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if g["state"] == "blocked" {
+		if _, err := d.moveGoal(stringValue(g["id"]), goal.Blocked, goal.Active, func(v object) { delete(v, "reason") }); err != nil {
+			return nil, err
+		}
+	}
+	x.ensure(stringValue(g["id"]))
+	return job, nil
+}
+
+func (x *executor) Recover(ctx context.Context) error {
+	d := x.d
+	rows, err := d.db.Query("SELECT id,state,parent FROM jobs WHERE state IN ('starting','running','awaiting_permission','cancelling')")
+	if err != nil {
+		return err
+	}
+	type stale struct{ id, state, goal string }
+	var found []stale
+	for rows.Next() {
+		var s stale
+		if err := rows.Scan(&s.id, &s.state, &s.goal); err != nil {
+			rows.Close()
+			return err
+		}
+		found = append(found, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	interrupted := func(v object) { v["reason"] = "interrupted" }
+	for _, s := range found {
+		from := goal.JobState(s.state)
+		if from == goal.JobCancelling {
+			_, err = d.moveJob(s.id, from, goal.JobCancelled, nil)
+		} else {
+			if from == goal.JobAwaitingPermission {
+				_, err = d.moveJob(s.id, from, goal.JobRunning, nil)
+				from = goal.JobRunning
+			}
+			if err == nil {
+				_, err = d.moveJob(s.id, from, goal.JobFailed, interrupted)
+			}
+			if err == nil {
+				if _, gerr := d.moveGoal(s.goal, goal.Active, goal.Blocked, interrupted); gerr != nil && !errors.As(gerr, &problem{}) {
+					err = gerr
+				}
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *executor) wake(goalID string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if r := x.runs[goalID]; r != nil {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (x *executor) loop(ctx context.Context, id string, r *goalRun) {
+	defer x.d.workers.Done()
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			x.mu.Lock()
+			if x.runs[id] == r {
+				delete(x.runs, id)
+			}
+			x.mu.Unlock()
+			return
+		case <-r.wake:
+		case <-tick.C:
+		}
+		if x.step(ctx, id) {
+			continue
+		}
+		x.mu.Lock()
+		select {
+		case <-r.wake:
+			x.mu.Unlock()
+			continue
+		default:
+		}
+		if x.runs[id] == r {
+			delete(x.runs, id)
+		}
+		x.mu.Unlock()
+		return
+	}
+}
+
+var busyStates = []string{"pending", "queued", "starting", "running", "awaiting_permission", "cancelling"}
+
+// step reports whether the loop must keep running.
+func (x *executor) step(ctx context.Context, id string) bool {
+	d := x.d
+	g, err := d.db.Get("goals", id)
+	if err != nil {
+		d.log.Error("goal loop", "goal", id, "error", err)
+		return false
+	}
+	state := goal.GoalState(stringValue(g["state"]))
+	if state != goal.Active && state != goal.Checking {
+		return false
+	}
+	block := func(reason any) bool {
+		if _, err := d.moveGoal(id, state, goal.Blocked, func(v object) { v["reason"] = reason }); err != nil {
+			d.log.Error("block goal", "goal", id, "error", err)
+		}
+		return false
+	}
+	// TODO: tokens are not counted, only wall minutes
+	limits, _ := g["limits"].(map[string]any)
+	if started, err := time.Parse(time.RFC3339Nano, stringValue(g["started_at"])); err == nil && limits["minutes"] != nil {
+		if minutes, _ := limits["minutes"].(float64); minutes > 0 && time.Since(started).Minutes() > minutes {
+			x.cancelRunning(id)
+			return block("limit")
+		}
+	}
+	var jobs []object
+	for {
+		if jobs, err = d.db.List("jobs", id); err != nil {
+			d.log.Error("goal loop", "goal", id, "error", err)
+			return false
+		}
+		if !x.schedule(g, jobs) {
+			break
+		}
+	}
+	busy, titles := false, []string{}
+	var failed object
+	for _, j := range jobs {
+		s := stringValue(j["state"])
+		switch {
+		case slices.Contains(busyStates, s):
+			busy = true
+		case s == "failed" || s == "blocked":
+			if failed == nil {
+				failed = j
+			}
+		case s == "done":
+			titles = append(titles, stringValue(j["title"]))
+		}
+	}
+	if state == goal.Checking {
+		return busy
+	}
+	if failed != nil {
+		return block(failed["reason"])
+	}
+	if busy {
+		return true
+	}
+	sha := ""
+	if c, _ := g["candidate"].(map[string]any); c != nil {
+		tree, err := d.db.Get("worktrees", stringValue(c["worktree_id"]))
+		if err == nil {
+			_, err = git.Run(ctx, stringValue(tree["path"]), "add", "-A")
+		}
+		if err == nil {
+			_, err = git.Run(ctx, stringValue(tree["path"]), "-c", "user.name=Legos", "-c", "user.email=legos@localhost", "-c", "commit.gpgsign=false",
+				"commit", "--allow-empty", "-m", "legos: "+strings.Join(titles, ", "))
+		}
+		if err == nil {
+			sha, err = git.Run(ctx, stringValue(tree["path"]), "rev-parse", "HEAD")
+		}
+		if err != nil {
+			d.log.Error("commit candidate", "goal", id, "error", err)
+			return block("commit failed")
+		}
+	}
+	if _, err := d.moveGoal(id, goal.Active, goal.Checking, func(v object) {
+		if c, _ := v["candidate"].(map[string]any); c != nil {
+			c["sha"] = sha
+		}
+	}); err != nil {
+		d.log.Error("start checking", "goal", id, "error", err)
+		return false
+	}
+	d.workers.Add(1)
+	go func() {
+		defer d.workers.Done()
+		d.checker.RunAll(d.ctx, id)
+	}()
+	return false
+}
+
+// cancelRunning cancels every in-flight job of a goal that was blocked by a limit.
+func (x *executor) cancelRunning(goalID string) {
+	jobs, _ := x.d.db.List("jobs", goalID)
+	for _, j := range jobs {
+		if slices.Contains([]string{"starting", "running", "awaiting_permission"}, stringValue(j["state"])) {
+			_, _ = x.cancelJob(stringValue(j["id"]))
+		}
+	}
+}
+
+// schedule makes one pass over jobs and reports whether it changed any state.
+func (x *executor) schedule(g object, jobs []object) bool {
+	d := x.d
+	done, running, lease, changed := map[string]bool{}, 0, false, false
+	for _, j := range jobs {
+		switch s := stringValue(j["state"]); s {
+		case "done":
+			done[stringValue(j["key"])] = true
+		case "starting", "running", "awaiting_permission", "cancelling":
+			running++
+			lease = lease || j["kind"] == "edit"
+		}
+	}
+	for _, j := range jobs {
+		needs, _ := parseList(j["needs"])
+		if j["state"] == "pending" && !slices.ContainsFunc(needs, func(k string) bool { return !done[k] }) {
+			if _, err := d.moveJob(stringValue(j["id"]), goal.JobPending, goal.JobQueued, nil); err == nil {
+				changed = true
+			}
+		}
+	}
+	if changed {
+		return true
+	}
+	c, _ := g["candidate"].(map[string]any)
+	for _, j := range jobs {
+		edit := j["kind"] == "edit"
+		if j["state"] != "queued" || running >= maxParallel || edit && lease {
+			continue
+		}
+		started, err := d.moveJob(stringValue(j["id"]), goal.JobQueued, goal.JobStarting, func(v object) {
+			if edit && c != nil {
+				v["worktree_id"] = c["worktree_id"]
+			}
+		})
+		if err != nil {
+			continue
+		}
+		running, lease, changed = running+1, lease || edit, true
+		d.workers.Add(1)
+		go x.run(g, started)
+	}
+	return changed
+}
