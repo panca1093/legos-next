@@ -20,6 +20,7 @@ tags:
   - name: goals
   - name: permissions
   - name: memory
+  - name: skills
   - name: observability
 
 paths:
@@ -151,6 +152,11 @@ paths:
                   agent_capabilities: {type: object, additionalProperties: true}
                   timings_ms: {type: object, properties: {spawn: {type: number}, initialize: {type: number}}}
                   mcp_http: {type: boolean, description: Engine advertised MCP-over-HTTP support}
+                  available_commands: {type: [array, "null"], items: {type: string}, description: "Command names from available_commands_update; collected (up to 3 s) only when agent_id has delivered skills"}
+                  skills:
+                    type: array
+                    description: "Per skill the agent selects: delivered (text, or exec and confirmed) and listed (the engine names it in available_commands_update)"
+                    items: {type: object, properties: {slug: {type: string}, hash: {type: string}, delivered: {type: boolean}, listed: {type: boolean}}}
                   stderr_tail: {type: string}
         "404": {$ref: "#/components/responses/Problem"}
         "502":
@@ -193,6 +199,70 @@ paths:
       responses:
         "204": {description: Deleted}
         "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/skills:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [skills]
+      operationId: listAgentSkills
+      description: "Resolves Agent.skills entries (`slug` = latest version, `slug@hash` = pinned) against the library; entries not in the library are skipped."
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/AgentSkill"}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/skills/{slug}/confirm:
+    parameters:
+      - {$ref: "#/components/parameters/AgentId"}
+      - {name: slug, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [skills]
+      operationId: confirmAgentSkill
+      description: "Confirms the version the agent's entry resolves to now. A new hash of an exec skill needs a new confirmation; until then it is not passed in additionalDirectories."
+      responses:
+        "200": {description: Confirmed, content: {application/json: {schema: {$ref: "#/components/schemas/AgentSkill"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills:
+    get:
+      tags: [skills]
+      operationId: listSkills
+      description: Latest version of every skill in the library.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/SkillVersion"}}}}}}}
+  /skills/import:
+    post:
+      tags: [skills]
+      operationId: importSkill
+      description: "Copies a folder with SKILL.md (frontmatter name + description) into the library. Symlinks that leave the folder are rejected. Identical content returns the existing version."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path: {type: string, description: Absolute folder path}
+                git_url: {type: string, description: "https, ssh or file URL; needs commit"}
+                commit: {type: string, description: Full 40-character SHA}
+      responses:
+        "201": {description: New version, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "200": {description: Already in the library, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}:
+    parameters: [{name: slug, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [skills]
+      operationId: getSkill
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {slug: {type: string}, latest: {$ref: "#/components/schemas/SkillVersion"}, versions: {type: array, items: {$ref: "#/components/schemas/SkillVersion"}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/versions/{hash}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: hash, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [skills]
+      operationId: getSkillVersion
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/stats:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
     get:
@@ -962,7 +1032,7 @@ components:
         name: {type: string, maxLength: 32}
         role: {type: string, maxLength: 48}
         soul: {type: string, maxLength: 4000}
-        skills: {type: array, items: {type: string}}
+        skills: {type: array, items: {type: string}, description: "Library references: `slug` (latest version) or `slug@hash`; other text is kept as a label only"}
         memory_on: {type: boolean, default: true}
         access: {$ref: "#/components/schemas/Access"}
         engine_id: {type: string}
@@ -1182,9 +1252,32 @@ components:
         cost: {type: [number, "null"], description: "This turn's share of the engine's cumulative usage_update cost"}
         ttft_ms: {type: [number, "null"]}
         permission_wait_ms: {type: [number, "null"]}
+        skills:
+          type: [array, "null"]
+          description: "Skill versions delivered to the engine session this turn ran in"
+          items: {type: object, properties: {slug: {type: string}, hash: {type: string}}}
         stderr_tail: {type: [string, "null"]}
         elapsed_ms: {type: [number, "null"]}
         created_at: {type: string, format: date-time}
+    SkillVersion:
+      type: object
+      properties:
+        slug: {type: string}
+        hash: {type: string, description: Content hash of the folder; a version never changes}
+        name: {type: string}
+        description: {type: string}
+        trust: {type: string, enum: [text, exec], description: "text only if every file is markdown; exec if there is scripts/, an executable file or any non-markdown file"}
+        source: {type: object, additionalProperties: true, description: "{kind: folder, path} or {kind: git, url, commit}"}
+        created_at: {type: string, format: date-time}
+    AgentSkill:
+      type: object
+      properties:
+        slug: {type: string}
+        hash: {type: string, description: "The version the agent's entry resolves to now"}
+        name: {type: string}
+        trust: {type: string, enum: [text, exec]}
+        confirmed: {type: boolean}
+        delivered: {type: boolean, description: "text, or exec and confirmed for this agent and hash"}
     Issue:
       type: object
       properties:
