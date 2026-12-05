@@ -1,0 +1,98 @@
+# PLAN — Legos · Workspace Agents Studio
+
+> Status: Draft v0.1 · 2026-12-05 · Orders the work in [07-spec.md](07-spec.md). Replaces PRD §11 milestones from M2 on; [04-skeleton.md §5](04-skeleton.md#5-build-order-with-verification-gates) stays the gate list for rows 1–13.
+> Milestones M2.5 and later implement D1–D7 of [07-spec.md §1](07-spec.md#1-decisions-to-confirm), confirmed 2026-12-05.
+
+## 1. Where we are
+
+| Item | State |
+|---|---|
+| M0 spikes S1–S6 | Done |
+| M1 headless daemon + follow-ups | Done (on `main`) |
+| M2 rows 6–7: chat router, factory MCP, goals, jobs, checks, review, merge | Merged to `main` (PR #1, `a683568`) |
+| Token counting toward goal limits | Done (`ecd52bc`) |
+| Row 8 memory (pending → saved, retrieval) | Not started |
+| Rows 9–13 | Not started |
+
+## 2. Milestones
+
+Each row ends with a check that passes or fails. "Parallel" lists slices with disjoint files that can be built at the same time.
+
+### M2 close-out
+
+| # | Work | Verify |
+|---|---|---|
+| 2.1 | Open review gaps: Recover restarts loops for goals with only queued jobs; startup spans under their own key; read jobs off the shared candidate checkout | Restart test: a goal with two queued jobs resumes; span tree has no job id on `startEngine` |
+| 2.2 | Real-engine smoke: Flow 2 with Claude + Codex | One goal reaches `met` on real engines; tokens recorded per turn |
+| 2.3 | Keep `main` green after 2.1–2.2 | `go test -race ./...` passes on `main` |
+
+### M2.5 Work model v0.3 (D3, D4 P0 part)
+
+| # | Work | Verify |
+|---|---|---|
+| 2.5.1 | Migration `jobs` → `issues`; issue status vs run state split (spec §3.3); `job_report` → `issue_report`; events `issue.*` + `run.*`; OpenAPI + docs 02/03 updated | `TestGoalLifecycleEndToEnd` passes renamed; no `job` left in API or events (grep gate) |
+| 2.5.2 | Issue comments + `comment` wake; wake block in the composer; per-agent wake queue with merge and admission (spec §3.4 P0 rows) | Two comments 100 ms apart → one turn that sees both; over-limit goal admits no turn |
+| 2.5.3 | Session per (agent, issue) | A second wake on one issue skips `session/new` |
+
+Parallel: none (2.5.1 renames files that 2.5.2 and 2.5.3 touch). Run them in sequence.
+
+### M2.6 Onboarding headless (D1, D2 daemon part)
+
+| # | Work | Verify |
+|---|---|---|
+| 2.6.1 | `factory init` (data dir, config, `secret.key`, engine detection, bind guard) + `factory doctor` | Fresh temp HOME: `init` then `serve` reaches healthy; `doctor` fails with one line per broken prerequisite |
+| 2.6.2 | Agent chat: model, routing, no-worktree rule, `/soul` `/skills` `/memory` `/engine`, propose-into-space | Agent chat cannot edit; its goal proposal lands in the chosen session chat with a back-link |
+| 2.6.3 | Welcome turn after first agent + engine test | Headless script: pair → space → agent → engine test → streamed welcome |
+
+Parallel: 2.6.1 with 2.6.2 (CLI vs handlers); 2.6.3 after both.
+
+### Rows 8–10 (existing build order, extended)
+
+| # | Work | Verify |
+|---|---|---|
+| 8 | Memory pending → saved, retrieval (unchanged from skeleton) | Notes injected into the next prompt |
+| 9 | Stream resume (unchanged) | 500 events after disconnect arrive in order |
+| 10 | Telemetry + **Activity** + **Runs** (spec §3.6); cost from the `usage_update.cost` change | Every state change has one activity row; run tokens match `PromptResponse.usage`; Metrics cost = sum of runs |
+
+Parallel: 8, 9 and 10 touch different packages (`memory`, `stream`, telemetry handlers).
+
+### M3 Clients (PRD M3, extended)
+
+| # | Work | Verify |
+|---|---|---|
+| 11 | Shell, tree, tabs, session chat + cards, panel, read-only editor; **onboarding wizard**; **agent chat** | Flows 1–6 on macOS + Android; fresh install to welcome in < 5 min |
+| 12 | Agents + Metrics pages; **issue board**; **Activity** and **Runs** views; light/dark | Board status equals cards on two devices; contrast check |
+
+### M4 Platforms (unchanged)
+
+| # | Work | Verify |
+|---|---|---|
+| 13 | Windows + iOS, VPS deploy, `factory init --service` | Flow 3 approved from a phone over Tailscale |
+
+### M5 Autonomy (P1)
+
+| # | Work | Verify |
+|---|---|---|
+| 5.1 | L2 delegation: `issue_create` sub-issues, `blocked_by`, `can_delegate`/`can_receive` | Builder → tester sub-issue → builder resumes |
+| 5.2 | L4 escalation through the lead | A blocked sub-issue reaches you as one card via the lead |
+| 5.3 | Routines: `schedule` wake creates an issue on a cron | A nightly routine creates one issue per night; missed runs are not replayed |
+| 5.4 | Skill library: import, versions, trust, `additionalDirectories` delivery, `engine:test` skill check | Engine swap keeps skills; run row names skill versions; `exec` skill waits for confirmation |
+| 5.5 | Budgets: per-space and per-agent daily token/cost caps on the admission gate | Cap reached → no new turn, one card |
+
+Parallel: 5.3 with 5.4 with 5.5; 5.2 after 5.1.
+
+### M6 Studio and reach (P2)
+
+| # | Work | Verify |
+|---|---|---|
+| 6.1 | Skill Studio: editor, saved test inputs, test turn in a scratch space, compare versions, restore | Two versions run on one saved input side by side |
+| 6.2 | Push notifications (PRD PM-5) | A permission request reaches a locked phone |
+
+## 3. Risks to the plan
+
+| Risk | Mitigation |
+|---|---|
+| The M2.5 rename touches every goal file (~2.6k LOC, ~300 `job` references) | Do it right after the PR merges, before clients consume the API; one migration, no compatibility layer |
+| `PromptResponse.usage` is unstable in ACP | Optional field; "not reported" path tested with pi |
+| Engines differ in skill discovery through `additionalDirectories` | `engine:test` skill check (5.4) before any agent relies on a skill |
+| Agent chat and session chat confuse users | Different entry points (Agents page vs space tree) and different composer placeholder; usability check in M3 |

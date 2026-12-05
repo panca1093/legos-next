@@ -6,13 +6,15 @@ Chat with a team of agents you shape. Each agent has a role, skills and memory, 
 
 | Doc | What it answers |
 |---|---|
-| [docs/01-prd.md](docs/01-prd.md) | Problem, concepts (space, source, worktree, agent, engine, session, goal, check, job, memory), requirements, flows, NFRs, risks, milestones |
-| [docs/02-architecture.md](docs/02-architecture.md) | Decisions, components, goal/job state machines, chat → merge sequence, engines + ACP + factory MCP, prompt composition, data model |
+| [docs/01-prd.md](docs/01-prd.md) | Problem, concepts (space, source, worktree, agent, engine, session and agent chat, goal, check, issue, wake, skill, memory), requirements, flows, NFRs, risks, milestones |
+| [docs/02-architecture.md](docs/02-architecture.md) | Decisions, components, goal, issue and run state machines, wakes, chat → merge sequence, engines + ACP + factory MCP, prompt composition, data model |
 | [docs/03-api-spec.md](docs/03-api-spec.md) | Conventions, endpoints, message and card model, WebSocket events, factory MCP tools, ACP mapping |
 | [api/openapi.yaml](api/openapi.yaml) | REST contract (source of truth) |
 | [docs/04-skeleton.md](docs/04-skeleton.md) | Repo layout, spikes, daemon and client patterns, build order with pass/fail gates |
 | [docs/05-design-system.md](docs/05-design-system.md) | Tokens (light Teal Ocean, dark neutral graphite) with measured contrast, layout, components, chat cards, patterns |
 | [Alignment audit](docs/06-alignment-audit.md) | Cross-document review and decisions before implementation |
+| [docs/07-spec.md](docs/07-spec.md) | Feature contracts (rules + acceptance) and the v0.3 decisions drawn from Paperclip |
+| [docs/08-plan.md](docs/08-plan.md) | Milestones from M2 close-out to P2, with verify gates and parallel slices |
 | [App diagram](docs/legos-app.png) · [Editable Excalidraw](docs/legos-app.excalidraw) | Desktop and phone, goal lifecycle, and daemon boundaries |
 
 **Stack:** Go + [Laravel Go](https://github.com/laravel/go) daemon · SQLite (WAL) + sqlite-vec · ACP v1 over stdio · factory MCP server · Kotlin Multiplatform + Compose Multiplatform.

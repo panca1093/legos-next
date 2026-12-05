@@ -1,7 +1,8 @@
 # PRD — Legos · Workspace Agents Studio
 
-> Status: Draft v0.2 · 2026-12-05 · Owner: Saifullah Panca
-> v0.2 replaces the v0.1 "workflow run" model with the model validated in the UI prototype ([canvas](https://claude.ai/artifact/B8ev4Qekjk79oQjLJVy9QK)): chat-first sessions, spaces with sources, worktrees, user-made agents on swappable engines, goals with done-when checks, and memory.
+> Status: Draft v0.3 · 2026-12-05 · Owner: Saifullah Panca
+> v0.3 applies decisions D1–D7 of [07-spec.md](07-spec.md#1-decisions-to-confirm), drawn from a study of Paperclip: onboarding without an organization, session chat vs agent chat, goal → issues → sub-issues (checks kept), agent turns started by wakes, a coordination ladder, Metrics/Activity/Runs, and a skill library. Code still uses v0.2 names (`jobs`) until plan milestone M2.5.
+> v0.2 replaced the v0.1 "workflow run" model with the model validated in the UI prototype ([canvas](https://claude.ai/artifact/B8ev4Qekjk79oQjLJVy9QK)): chat-first sessions, spaces with sources, worktrees, user-made agents on swappable engines, goals with done-when checks, and memory.
 > Scope: the **initial prototype** (P0) plus the direction after it (P1/P2).
 
 ## 1. Problem
@@ -17,7 +18,7 @@ Coding agents (Claude Code, Codex, Gemini CLI, pi, Antigravity, …) are each st
 
 ## 2. Product vision
 
-**Legos is a workspace where you chat with a team of agents you shape.** You describe what you want in plain words. A lead agent turns it into a goal with checks and hands jobs to the right agents. Code changes happen in the goal's own git worktree, never in your checkout, and you only get interrupted when it matters. Agents keep memory per space; the model vendor underneath (the **engine**, reached over ACP) is a swappable detail.
+**Legos is a workspace where you chat with a team of agents you shape.** You describe what you want in plain words. A lead agent turns it into a goal with checks and hands issues to the right agents. Code changes happen in the goal's own git worktree, never in your checkout, and you only get interrupted when it matters. Agents keep memory per space; the model vendor underneath (the **engine**, reached over ACP) is a swappable detail.
 
 It is developer-first and chat-first. Conversation is the primary interface; panels show state (files, history, memory, goals) and never force a step-by-step flow.
 
@@ -36,25 +37,30 @@ One headless daemon runs next to your code (laptop, VPS, home server). Native ap
 | Term | Definition |
 |---|---|
 | **Node** | One running daemon. Owns the engines it spawns, the worktrees it creates and its SQLite database. |
-| **Space** | A working context, e.g. "Payments platform". Not one repo: it holds **sources** (repos, folders, docs, links) or none at all (research). Sessions, goals, jobs and memory belong to a space. |
+| **Space** | A working context, e.g. "Payments platform". Not one repo: it holds **sources** (repos, folders, docs, links) or none at all (research). Chats, goals, issues and memory belong to a space. |
 | **Source** | Something a space knows about: `repo` (git, with a base branch), `folder`, `doc` (file), `link` (URL). |
 | **Worktree** | A git worktree of a repo source, on its own branch, stored in the daemon's data directory. A goal that edits code gets one **candidate** worktree for its repo (`goal/…`); sessions can be bound to their own (`session/…`). |
 | **Candidate** | The goal's worktree plus the exact commit (`candidate_sha`) that its checks passed on. Only that commit can be merged. |
-| **Agent** | A coworker the user creates: name, role, **soul** (how it works, goal-driven by default), skills, memory on/off, access level ("ask me before edits / commands / nothing"), and an **engine**. |
+| **Agent** | A coworker the user creates: name, role, **soul** (how it works, goal-driven by default), skills (from the skill library), memory on/off, access level ("ask me before edits / commands / nothing"), and an **engine**. |
 | **Engine** | The harness an agent runs on: `claude-agent-acp`, `codex-acp`, `pi-acp`, Antigravity (`agy acp`). Spawned as a process, spoken to over ACP. Swapping it keeps the agent's memory and skills. |
-| **Lead agent** | The agent a session talks to by default (Rhea in the prototype). It proposes goals and jobs and routes work. Any agent with the planner role can lead. |
-| **Session** | A chat thread in a space. Holds messages from you, agents and the system, and inline cards (goal proposal, permission request, review, goal met, cost). May be bound to a worktree. Several sessions can be open as tabs. |
-| **Goal** | Optional outcome that a session can grow into: a title, **done-when checks**, limits (time, tokens), and jobs. Proposed by the lead agent, started by you. Ends with **merge** (it changed code) or **accept** (it did not). |
-| **Check** | A done-when condition verified by the daemon: `command` (e.g. `go test ./...` in the worktree), `http` (e.g. `GET /healthz → 200`), or `review` (an agent approves). |
-| **Job** | One agent's unit of work toward a goal: `edit` (holds the candidate lease), `review` (read-only at the candidate commit) or `read` (no repo). Runs as one ACP session with one or more turns. |
+| **Lead agent** | The agent a session chat talks to by default (Rhea in the prototype). It proposes goals and issues and routes work. Any agent with the planner role can lead. |
+| **Session chat** | A chat thread in a space. Holds messages from you, agents and the system, and inline cards (goal proposal, permission request, review, goal met, cost). May be bound to a worktree. Several can be open as tabs. ("Session" in v0.2.) |
+| **Agent chat** | A standing 1:1 chat with one agent, about the agent itself (soul, skills, memory, engine). No worktree; it can propose a goal into a session chat of a space but never edits. Onboarding ends here. |
+| **Goal** | Optional outcome that a session chat can grow into: a title, **done-when checks**, limits (time, tokens), and issues. Proposed by the lead agent, started by you. Ends with **merge** (it changed code) or **accept** (it did not). |
+| **Check** | A done-when condition verified by the daemon: `command` (e.g. `go test ./...` in the worktree), `http` (e.g. `GET /healthz → 200`), or `review` (an agent approves). Checks are not issues. |
+| **Issue** | One agent's unit of work toward a goal ("job" in v0.2): `edit` (holds the candidate lease), `review` (read-only at the candidate commit) or `read` (no repo). Has one assignee, a comment thread, blockers and a status: todo, in progress, in review, blocked, done, cancelled. |
+| **Sub-issue** | An issue an assignee creates under its own issue for another agent (delegation, P1). Same goal, limits and candidate. |
+| **Agent turn / run** | One ACP `session/prompt` until its `stopReason`. Its run state (queued, starting, running, awaiting permission) is separate from the issue's status. |
+| **Wake** | Why a turn starts: your message, an assignment, a comment on the agent's issue, a blocker done, a failed check, a review note, your answer, or a schedule (P1). Wakes for one issue merge into one turn. |
+| **Skill** | A versioned `SKILL.md` folder in the node's skill library, attached to agents and handed to the engine with each session (P1). |
 | **Permission request** | An engine's `session/request_permission`, resolved by the agent's access level or shown to you as an inline card on every device. |
 | **Memory note** | A short durable fact saved by an agent (or you), scoped to a space, a user, or an agent's own skills. Read by every agent in that scope. |
-| **Frame / Span** | Telemetry: a raw JSON-RPC line with timestamps, and a timed operation (goal > job > turn > tool_call / permission_wait). |
+| **Frame / Span** | Telemetry: a raw JSON-RPC line with timestamps, and a timed operation (goal > issue > turn > tool_call / permission_wait). |
 
 ## 5. Goals & non-goals
 
 ### Goals (prototype)
-- G1. **Chat-first work:** ask in a session, get a proposed goal with checks and jobs, start it with one word or click.
+- G1. **Chat-first work:** ask in a session chat, get a proposed goal with checks and issues, start it with one word or click.
 - G2. **User-made agents** on any of the supported engines, swappable without losing memory or skills.
 - G3. **Isolation:** agents edit only the goal's candidate worktree, never your checkout; merging the exact checked commit is an explicit decision.
 - G4. **Human-in-the-loop** permission requests answered inline from any device.
@@ -64,7 +70,7 @@ One headless daemon runs next to your code (laptop, VPS, home server). Native ap
 - G8. One daemon binary works locally and on a VPS, with secure remote access.
 
 ### Non-goals (prototype)
-- Multi-daemon federation; multi-user teams and RBAC.
+- Multi-daemon federation; multi-user teams and RBAC; organizations and org charts (a space is the working context).
 - Push notifications while the app is closed (P2).
 - Editing files in the built-in editor (read-only in P0; P1 adds editing).
 - Visual workflow editor or YAML pipelines (removed in v0.2: plans come from the lead agent).
@@ -93,32 +99,42 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | AG-5 | Antigravity via `agy acp`, with a headless permission round trip in M1 and separate Factory MCP verification in S5 | P0 |
 | AG-6 | Agents page: status, current work, 7-day stats, skills, engine | P0 |
 | AG-7 | Create an agent from chat (`/agent new …`) with an inline form | P0 |
+| AG-8 | Agent chat: a standing 1:1 with each agent; `/soul`, `/skills`, `/memory`, `/engine`; read-only, no worktree; can propose a goal into a chosen space's session chat (linked back) | P0 |
+| AG-9 | Pause and resume an agent; a paused agent gets no new turns | P1 |
 
-### 6.3 Sessions (chat)
+### 6.3 Session chats
 | ID | Requirement | Pri |
 |---|---|---|
-| SE-1 | Create sessions in a space; optionally bind to a repo worktree (new branch, or base branch read-only on engines with a read-only mode) | P0 |
+| SE-1 | Create session chats in a space; optionally bind to a repo worktree (new branch, or base branch read-only on engines with a read-only mode) | P0 |
 | SE-2 | Messages go to the lead agent by default; `@agent` routes to a specific agent | P0 |
 | SE-3 | Stream agent output: text, thoughts (collapsed), tool calls as compact rows | P0 |
 | SE-4 | Inline cards: goal proposal, permission request, review, goal met, cost, agent form | P0 |
 | SE-5 | Context-aware suggestion chips above the composer | P0 |
 | SE-6 | Slash commands: `/agent`, `/goal`, `/memory`, `/cost` | P0 |
-| SE-7 | Multiple sessions open as tabs; session history per worktree / space / all | P0 |
+| SE-7 | Multiple session and agent chats open as tabs; session history per worktree / space / all | P0 |
 | SE-8 | Answer an inline card by typing ("yes, run them") as well as by clicking | P0 |
 
-### 6.4 Goals, checks & jobs
+### 6.4 Goals, checks & issues
 | ID | Requirement | Pri |
 |---|---|---|
-| GO-1 | Lead agent proposes a goal: title, checks, jobs (agent, kind, repo, dependencies), limits. P0 goals edit at most one repo | P0 |
+| GO-1 | Lead agent proposes a goal: title, checks, issues (assignee, kind, repo, blockers), limits. P0 goals edit at most one repo | P0 |
 | GO-2 | You start, edit or decline a proposal; "go" in chat starts it | P0 |
-| GO-3 | Jobs run in dependency order. Editing jobs share the candidate one at a time; read and review jobs run in parallel (`max_parallel`) | P0 |
-| GO-4 | Daemon verifies checks on the candidate commit: `command` in a disposable checkout, `http` against a URL, `review` by an agent after the other checks pass. A failed `command`/`http` check triggers up to 2 automatic fix rounds, then asks you | P0 |
-| GO-5 | A review note can be sent back as a new job ("ask Kai to fix it") or accepted | P0 |
+| GO-3 | Issues run when their blockers are done. Editing issues share the candidate one at a time; read and review issues run in parallel (`max_parallel`) | P0 |
+| GO-4 | Daemon verifies checks on the candidate commit: `command` in a disposable checkout, `http` against a URL, `review` by an agent after the other checks pass. A failed `command`/`http` check creates a fix issue, up to 2 automatic rounds,, then asks you | P0 |
+| GO-5 | A review note can be sent back as a fix issue ("ask Kai to fix it") or accepted | P0 |
 | GO-6 | Goal met → you merge exactly the checked candidate commit (squash by default) into the base branch; worktrees are removed after the merge | P0 |
 | GO-6b | Goals without code changes end with **Accept**; no Git operation happens | P0 |
-| GO-7 | Limits: stop and ask when time or token budget is reached | P0 |
-| GO-8 | Cancel a goal or a job; retry a failed or blocked job (with your answer) | P0 |
+| GO-7 | Limits: stop and ask when time or token budget is reached; tokens come from each turn's reported usage | P0 |
+| GO-8 | Cancel a goal or an issue; retry a blocked issue (with your answer) | P0 |
 | GO-9 | Open a pull request on the git host instead of merging locally | P1 |
+| GO-10 | Issue status (todo, in progress, in review, blocked, done, cancelled) is separate from its turn's run state | P0 |
+| GO-11 | Each issue has a comment thread; a comment from anyone but the assignee wakes the assignee; `@agent` in a comment is context only and wakes nobody | P0 |
+| GO-12 | Wakes for one issue merge into one turn; a turn is refused when the goal is over its limits or the agent is paused | P0 |
+| GO-13 | Issue board per space: issues by status across goals, same state as the cards | P0 |
+| GO-14 | Delegation: an assignee creates sub-issues for agents in the space and waits on them; depth ≤ 2; counts against the goal's limits | P1 |
+| GO-15 | Escalation: a blocked issue goes to the lead first, then to you as one question card | P1 |
+| GO-16 | Routines: a schedule creates an issue for an agent (the timer wake) | P1 |
+| GO-17 | Per-space and per-agent daily token/cost caps | P1 |
 
 ### 6.5 Permissions
 | ID | Requirement | Pri |
@@ -152,15 +168,36 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | ID | Requirement | Pri |
 |---|---|---|
 | OB-1 | Record every ACP frame (direction, method, rpc id, size, monotonic timestamps) | P0 |
-| OB-2 | Spans: goal, job, turn, tool_call, permission_wait, check, spawn, initialize | P0 |
+| OB-2 | Spans: goal, issue, turn, tool_call, permission_wait, check, spawn, initialize | P0 |
 | OB-3 | Metrics per agent and engine: time to first token, turn, tool call, waited on you, RPC round trip, ingest, fan-out | P0 |
 | OB-4 | Status bar and goal panel show live time split (agents thinking / waiting on you / tools) | P0 |
 | OB-5 | Metrics page: KPIs, first-token p50/p95 by agent, per-hop latency, per-agent table | P0 |
 | OB-6 | "What did this cost?" answered inline from the same data | P0 |
-| OB-7 | Raw ACP traffic view per job | P1 |
+| OB-7 | Raw ACP traffic view per turn | P1 |
 | OB-8 | OTLP export | P1 |
+| OB-9 | Activity view: every state change and mutation (goal, issue, check, permission answer, merge, agent config, memory) with its actor; kept until the space is deleted | P0 |
+| OB-10 | Runs view: one row per agent turn with wake reason, issue, engine, stop reason, tokens, cost, TTFT, tool rows, permission waits | P0 |
 
-### 6.9 Clients & connectivity
+### 6.9 Onboarding
+| ID | Requirement | Pri |
+|---|---|---|
+| ON-1 | `factory init`: data dir (default `~/.legos`), migrations, `config.toml` (port 7420, loopback), `secret.key` (0600) for stored engine API keys, engines detected on `PATH` with versions | P0 |
+| ON-2 | `factory doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port) | P0 |
+| ON-3 | A non-loopback bind refuses to start without TLS or a private-network address | P0 |
+| ON-4 | First-pairing wizard: pair → space (repo optional) → first agent (name only) → engine test (no prompt sent) → agent chat with a welcome turn | P0 |
+| ON-5 | No organization step | P0 |
+| ON-6 | `factory init --service` installs a launchd/systemd unit | P1 |
+
+### 6.10 Skills
+| ID | Requirement | Pri |
+|---|---|---|
+| SK-1 | Skill library: `SKILL.md` folders, immutable versions by content hash; import from a folder or a git URL pinned to a commit | P1 |
+| SK-2 | Trust: `text` or `exec` (has scripts); an `exec` skill needs your confirmation per agent | P1 |
+| SK-3 | Selected skill versions reach the engine through ACP `additionalDirectories`; each run records the versions it used | P1 |
+| SK-4 | Engine test reports whether the engine lists an attached skill | P1 |
+| SK-5 | Skill Studio: edit, saved test inputs, test turn in a scratch space, compare versions, restore | P2 |
+
+### 6.11 Clients & connectivity
 | ID | Requirement | Pri |
 |---|---|---|
 | CL-1 | Desktop (macOS, Windows): full workspace | P0 |
@@ -173,10 +210,10 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 
 ## 7. Key user flows (prototype)
 
-1. **First run.** Install the daemon → `factory pair` → pair the desktop app. Create a space ("Payments platform") and attach two repos and a runbook. Make or accept default agents (Rhea lead/Claude, Kai builder/Codex, Iris reviewer/Antigravity).
-2. **Ask → goal.** "Add a /healthz endpoint to payments-api, with tests." Rhea answers with a goal card: checks (`go test ./...` passes, `GET /healthz` returns 200, Iris approves) and jobs (Kai implements in payments-api, Iris reviews). You say "go".
+1. **First run.** `factory init` → pair the desktop app → create a space ("Payments platform") with payments-api → name the first agent (Rhea) → test her engine (Claude) → Rhea's agent chat opens with a welcome. Later attach a second repo and a runbook and add Kai (builder/Codex) and Iris (reviewer/Antigravity).
+2. **Ask → goal.** "Add a /healthz endpoint to payments-api, with tests." Rhea answers with a goal card: checks (`go test ./...` passes, `GET /healthz` returns 200, Iris approves) and issues (Kai implements in payments-api, Iris reviews). You say "go".
 3. **Approve inline.** Kai edits three files in the goal's candidate worktree (`goal/healthz`) and asks to run `go test ./...`. The card shows on desktop and phone; you allow it once from the phone.
-4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a job in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass; a goal-met card offers local merge or diff. Opening a PR is P1.
+4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a fix issue for Kai in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass; a goal-met card offers local merge or diff. Opening a PR is P1.
 5. **Merge and remember.** Squash into `main`, worktrees removed, Kai and Iris save two notes to the space memory (shown as "new").
 6. **Ask about cost.** "What did this cost?" → inline card: wall time, waited on you, tokens, first-token per agent.
 7. **Just ask.** In a sourceless or read-only session ("Why is checkout slow on Fridays?") Iris reads the Grafana link and the runbook and answers; she offers to turn it into a goal. A research goal with no code ends with **Accept**, and its notes are saved then.
@@ -210,7 +247,7 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | R1 | Laravel Go's stock SQLite pool does not register sqlite-vec | Spike S1 verifies a `database/sql` pool with sqlite-vec and tracks the daemon migration gate |
 | R2 | Lead-agent plans may be vague or unsafe | Plans are structured (JSON via a factory tool), validated by the daemon (known agents, repos in the space, acyclic), and always shown before starting |
 | R3 | Agents need factory tools (save memory, propose goal, report) | Daemon serves an MCP endpoint passed in `session/new.mcpServers`; verify each engine's MCP-over-HTTP support (spike S5) |
-| R4 | Multi-agent context: each engine has its own ACP session | Daemon composes each prompt from the session transcript summary, the job brief and memory notes; agents never read each other's raw sessions |
+| R4 | Multi-agent context: each engine has its own ACP session | Daemon composes each prompt from the session transcript summary, the issue brief and its comments, and memory notes; agents never read each other's raw sessions |
 | R5 | Antigravity requires process isolation for session-provided HTTP MCP servers | Launch `agy acp --process-per-session` and preserve the harness's permission decision |
 | R9 | Engines are not OS-sandboxed in P0 | Trusted repos and owner-only nodes in P0; checks in disposable checkouts; OS sandbox in P1 before any shared use |
 | R10 | pi-acp 0.0.35 has no MCP over HTTP | pi agents cannot lead, review or use memory in P0; evaluate `@openma/pi-acp` |
@@ -227,5 +264,6 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | M0 (wk 1) | Spikes S1–S6 | Each spike's "done when" in [04-skeleton.md](04-skeleton.md) §2 |
 | M1 (wk 2–3) | Headless daemon: spaces, sources, worktrees, agents, session routing, permissions, frames/spans. Initial engines are Claude, Codex and Antigravity. M1 follow-ups before M2: multi-device pairing, batched frame writer, long-lived engine sessions, no slow I/O under the global lock ([04-skeleton.md](04-skeleton.md#m1-follow-ups-before-m2)). | For each engine, open a workspace session, send a prompt, stream the response, and answer a permission request via curl + websocat. See the [M1 verification checklist](04-skeleton.md#m1-headless-verification). |
 | M2 (wk 3–5) | Goals: proposal tool, jobs executor, checks runner, review loop, merge; memory with retrieval | Flows 2–5 headless |
+| M2.5–M6 | Issues, wakes, onboarding, Activity/Runs, clients, delegation, skills: see [08-plan.md](08-plan.md) | Per-milestone gates in the plan |
 | M3 (wk 5–7) | KMP client: rail, space tree, session tabs, inline cards, right panel (Explorer/History/Memory/Goal), editor (read-only), Agents and Metrics pages, light/dark | Flows 1–8 on macOS + Android |
 | M4 (wk 7–8) | Windows + iOS builds, VPS deploy, latency calibration | Success metrics in §9 |
