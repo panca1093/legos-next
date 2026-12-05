@@ -147,6 +147,9 @@ func (d *Server) proposeGoal(_ context.Context, s mcp.Session, args json.RawMess
 	g := object{"id": id, "space_id": s.SpaceID, "session_id": s.SessionID, "title": plan.Title, "state": goal.Proposed, "proposed_by": s.AgentID,
 		"limits": plan.Limits, "used": object{"minutes": 0, "tokens": 0}, "progress": 0, "outcome": nil, "candidate": nil, "fix_rounds": 0,
 		"started_at": nil, "closed_at": nil, "created_at": timestamp()}
+	if s.Origin != "" {
+		g["origin"] = object{"agent_chat_message_id": s.Origin}
+	}
 	err = d.transaction(func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO goals(id,parent,state,data) VALUES(?,?,?,?)", id, s.SpaceID, goal.Proposed, encode(g)); err != nil {
 			return err

@@ -132,7 +132,7 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, r *http.Request,
 					if op.Op == "unsubscribe" {
 						delete(topics, topic)
 					} else if len(topics) < 128 && len(topic) <= 64 &&
-						(topic == "node" || topic == "needs" || strings.HasPrefix(topic, "session:") || strings.HasPrefix(topic, "space:") || strings.HasPrefix(topic, "goal:") || strings.HasPrefix(topic, "issue:")) {
+						(topic == "node" || topic == "needs" || strings.HasPrefix(topic, "session:") || strings.HasPrefix(topic, "space:") || strings.HasPrefix(topic, "goal:") || strings.HasPrefix(topic, "issue:") || strings.HasPrefix(topic, "agent:")) {
 						topics[topic] = true
 					}
 				}

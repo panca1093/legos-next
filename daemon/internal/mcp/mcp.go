@@ -20,6 +20,8 @@ type Session struct {
 	AgentID   string
 	IssueID   string // empty for chat turns
 	CanLead   bool
+	AgentChat string // set inside an agent chat; SessionID is then the chat ID
+	Origin    string // agent chat message that led to a proposal
 }
 
 // ToolError is returned to the agent as an MCP tool error with a REST-style code (plan_invalid, outside_space, …).

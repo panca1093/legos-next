@@ -3,12 +3,9 @@ package handlers
 // Contract for the M2.6 and rows 8-10 workstreams. Each stub below is owned by one
 // workstream and is replaced in its own file; do not move these signatures.
 
-type agentChatState struct{} // owner: 2.6.2, file handlers/agentchat.go
 type memoryState struct{}    // owner: row 8,  file handlers/memory.go
 type telemetryState struct{} // owner: row 10, file handlers/telemetry.go
 
-func (d *Server) initAgentChat()                                        {} // 2.6.2
-func (d *Server) registerAgentChat(handle func(string, bool, endpoint)) {} // 2.6.2
 func (d *Server) initMemory()                                           {} // row 8
 func (d *Server) registerMemory(handle func(string, bool, endpoint))    {} // row 8
 func (d *Server) initTelemetry()                                        {} // row 10

@@ -41,7 +41,6 @@ type Server struct {
 
 	cardAnswerers []cardAnswerer
 
-	agentChat *agentChatState
 	memory    *memoryState
 	telemetry *telemetryState
 }

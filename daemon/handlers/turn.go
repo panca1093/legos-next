@@ -365,8 +365,12 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
+	sessionsTable := "engine_sessions"
+	if strings.HasPrefix(id, "ach_") {
+		sessionsTable = "agent_chat_engine_sessions"
+	}
 	if agentCaps["loadSession"] == true {
-		_ = d.db.QueryRow("SELECT native_id FROM engine_sessions WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
+		_ = d.db.QueryRow("SELECT native_id FROM "+sessionsTable+" WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
 	}
 	if stored != "" {
 		params["sessionId"] = stored
@@ -385,7 +389,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	if err := json.Unmarshal(result, &created); err != nil || created.SessionID == "" {
 		return nil, false, errors.New("engine did not return a session ID")
 	}
-	if _, err := d.db.Exec("INSERT INTO engine_sessions(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
+	if _, err := d.db.Exec("INSERT INTO "+sessionsTable+"(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
