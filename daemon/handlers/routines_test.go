@@ -80,3 +80,16 @@ func TestCronMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineGoalReachesMet(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "done", "summary": "ok"})}}, "Kai")
+	f.d.checker = checker{f.d}
+	rt := f.call("POST", "/spaces/"+f.space+"/routines", object{"agent_id": f.agents["Kai"], "title": "Nightly", "cron": "0 2 * * *"}, 201)
+	if err := f.d.fireRoutines(time.Date(2026, 12, 1, 2, 0, 7, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		var state string
+		return f.d.db.QueryRow("SELECT state FROM goals WHERE json_extract(data,'$.origin.routine_id')=?", rt["id"]).Scan(&state) == nil && state == "met"
+	})
+}
