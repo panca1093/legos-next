@@ -36,6 +36,7 @@ func Compose(agentID, name, role, soul string, skills []string, sources, history
 	var prompt strings.Builder
 	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")
 	prompt.WriteString("Work only in the active workspace. Ask for permission before running commands.\n")
+	prompt.WriteString("For multi-step work, if you can lead, call the goal_propose tool instead of doing it all in chat.\n")
 	if len(skills) > 0 {
 		prompt.WriteString("Skills: " + strings.Join(skills, ", ") + "\n")
 	}
