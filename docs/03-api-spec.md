@@ -54,7 +54,7 @@ Skills: `Agent.skills` entries are library references, `slug` (latest version) o
 
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, budget) |
+| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, budget) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
 | GET | `/agents/{agent_id}/chat/messages` | History, oldest first: `?after_seq` (default 0), `?limit` (1–200, default 50) → `{items, next_cursor: null}` |
@@ -248,12 +248,17 @@ goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{
                "limits":{"minutes":30,"tokens":80000}}
 issue_comment: {"issue_id":"…","body":"…"}
 issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
+issue_create: {"title":"string","brief":"string?","assignee":"agent name or id","kind":"read|edit?"}   // returns {issue_id}; kind defaults to read
 agent_goal_propose: goal_propose's input plus {"space_id":"string","session_id":"string"}   // agent chat only
 memory_search:{"query":"string","k":8}                      // k clamped to 1–8; returns {items:[{id,title,body,scope}]}
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}   // returns {id,state}; default scope space
 ask_user:     {"question":"string","options":["string"]}
 ```
 `memory_save` inside a goal returns a note in `pending` state; it becomes `saved` when the goal is done (merged or accepted, so it cannot be reopened) and is discarded on cancel. A `met` goal can still be reopened, so its notes stay pending; a goal that is already `done` saves directly. If the goal is already `cancelled` the call fails with `goal_closed`. With `memory_on` false both memory tools return `forbidden`. Retrieval into prompts is pinned notes plus the nearest saved notes in the user, space and agent scopes.
+
+**`issue_create`** (L2 delegation) makes a sub-issue under the caller's running issue and appends its key to the caller's `blocked_by`. The caller's turn can end without `issue_report`: the issue returns to `todo` and wakes with reason `unblocked` when the sub-issue is done; its wake block lists `parent_chain` (goal → issue → sub-issue) and `sub_issues` with status and summary. Sub-issues carry `parent_id`, share the goal's limits and candidate, and are `edit` or `read` only. Errors: `forbidden` (caller's `can_delegate` is off, or the assignee's `can_receive` is off), `depth_exceeded` (the caller is itself a sub-issue), `self_assign`, `outside_space` (unknown agent or an agent not allowed in the space), `limit_reached` (goal not active or over its limits), `invalid_transition` (caller's issue is not running). `can_delegate` omitted means on for the goal's lead (`proposed_by`) and off for others; `can_receive` omitted means on. An `@mention` in a comment never wakes anyone.
+
+**Escalation (L4).** When a sub-issue ends with `issue_report(blocked)`, the daemon adds one `read` issue for the goal's lead (`escalates` = the sub-issue, wake reason `escalated`) instead of blocking the goal. If the lead reports done, the sub-issue restarts with the lead's summary appended to its brief. If the lead reports blocked (or fails), the goal blocks with the lead's reason: the one question for the user. `POST /issues/{id}/retry` with an answer on the escalation issue restarts the sub-issue and cancels the escalation. A sub-issue escalates once; a second block goes straight to the user, as does a block when the lead is the assignee or cannot receive.
 
 **`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat.
 

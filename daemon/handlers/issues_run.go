@@ -62,6 +62,9 @@ func (x *executor) run(g, issue object) {
 	}
 	if _, err := d.moveIssue(issueID, from, to, func(v object) {
 		v["reason"], v["comment_cursor"] = reasonValue, jr.commentCursor
+		if to == goal.IssuePending {
+			v["report"], v["wake_reason"] = nil, nil
+		}
 	}, "agent:"+stringValue(issue["agent_id"])); errors.Is(err, errPendingComment) {
 		to = goal.IssuePending
 		if _, err := d.moveIssue(issueID, from, to, func(v object) {
@@ -290,7 +293,13 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		return fail(err)
 	}
 	report, _ := current["report"].(map[string]any)
+	all, err := d.db.List("issues", goalID)
+	if err != nil {
+		return fail(err)
+	}
 	switch {
+	case waitingOnSubIssues(current, all):
+		return from, goal.IssuePending, ""
 	case report == nil:
 		return from, goal.IssueFailed, "no issue_report"
 	case report["status"] == "blocked":

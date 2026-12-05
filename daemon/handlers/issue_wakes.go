@@ -221,7 +221,12 @@ func (d *Server) issueWake(issueID string) (object, int64, error) {
 		}
 	}
 	dependencies, _ := parseList(issue["blocked_by"])
-	return object{"reason": reason, "issue_id": issueID, "comments": comments, "unblocked_dependencies": dependencies}, seen, nil
+	chain, subs, err := d.delegationWake(issue)
+	if err != nil {
+		return nil, 0, err
+	}
+	return object{"reason": reason, "issue_id": issueID, "comments": comments, "unblocked_dependencies": dependencies,
+		"parent_chain": chain, "sub_issues": subs}, seen, nil
 }
 
 func limitReached(g object) bool {

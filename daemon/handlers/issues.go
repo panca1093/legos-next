@@ -52,6 +52,7 @@ type issueRun struct {
 func (d *Server) initIssues() {
 	x := &executor{d: d, runs: map[string]*goalRun{}, live: map[string]*issueRun{}}
 	d.exec, d.reporter = x, x
+	x.initDelegation()
 	d.mcp.Handle("issue_report", "End your issue: report done or blocked.",
 		`{"type":"object","required":["status"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},"reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},"notes":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}`,
 		func(ctx context.Context, s mcp.Session, args json.RawMessage) (any, error) {
@@ -287,6 +288,12 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 	if spec.Wake != "" {
 		issue["wake_reason"] = spec.Wake
 	}
+	if spec.Parent != "" {
+		issue["parent_id"] = spec.Parent
+	}
+	if spec.Escalates != "" {
+		issue["escalates"] = spec.Escalates
+	}
 	if _, err := d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'pending',?)", id, goalID, encode(issue)); err != nil {
 		return "", err
 	}
@@ -396,6 +403,13 @@ func (x *executor) retry(id, answer string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	escalation := stringValue(issue["escalation"])
+	if sub := stringValue(issue["escalates"]); sub != "" {
+		escalation, id = id, sub
+		if issue, err = d.db.Get("issues", id); err != nil {
+			return nil, err
+		}
+	}
 	g, err := d.db.Get("goals", stringValue(issue["goal_id"]))
 	if err != nil {
 		return nil, err
@@ -405,13 +419,16 @@ func (x *executor) retry(id, answer string) (object, error) {
 	}
 	issue, err = d.moveIssue(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
 		v["attempt"] = v["attempt"].(float64) + 1
-		v["reason"], v["report"], v["wake_reason"] = nil, nil, "answered"
+		v["reason"], v["report"], v["wake_reason"], v["escalation"] = nil, nil, "answered", nil
 		if answer != "" {
 			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
 		}
 	}, "you")
 	if err != nil {
 		return nil, err
+	}
+	if e, err := d.db.Get("issues", escalation); err == nil {
+		_, _ = d.moveIssue(escalation, goal.IssueState(stringValue(e["state"])), goal.IssueCancelled, nil, "you")
 	}
 	if g["state"] == "blocked" {
 		if _, err := d.moveGoal(stringValue(g["id"]), goal.Blocked, goal.Active, func(v object) { delete(v, "reason") }, "you"); err != nil {
@@ -593,7 +610,9 @@ func (x *executor) step(ctx context.Context, id string) bool {
 		case slices.Contains(busyStates, s):
 			busy = true
 		case s == "failed" || s == "blocked":
-			if failed == nil {
+			if x.escalate(g, j, issues) {
+				busy = true
+			} else if failed == nil {
 				failed = j
 			}
 		case s == "done":

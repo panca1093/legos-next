@@ -212,6 +212,7 @@ stateDiagram-v2
 | `unblocked` | Assignee, when its last `blocked_by` issue is done |
 | `check_failed` / `review_returned` | Last editor, on its new fix issue |
 | `answered` | Assignee of a blocked issue you answered |
+| `escalated` | The goal's lead, on the escalation issue for a blocked sub-issue |
 | `schedule` | Assignee of a routine's issue. A daemon ticker (15 s) matches each enabled routine's cron against the current minute and claims it by writing `last_run_at`, so a minute fires once even across restarts; missed minutes are never replayed. Each fire creates a goal (active, no checks) with one `read` issue |
 
 Wakes queued before dispatch coalesce. A comment received during a successful turn is retained for a follow-up. The composer sends the reason, unseen comments, and completed dependencies in the next prompt.
@@ -219,7 +220,7 @@ Wakes queued before dispatch coalesce. A comment received during a successful tu
 | Rule | Decision |
 |---|---|
 | Permission timeout | Answered to the engine as *reject* (`outcome: selected` with the first `reject_*` option, else `cancelled`). The run keeps going; the agent decides what to do next. |
-| `issue_report(blocked)` | Issue → `blocked`, goal → `blocked` with the agent's reason as a question card (P1: the lead is woken first). Your answer moves the issue to `todo` and wakes the assignee with it in the wake block. |
+| `issue_report(blocked)` | Issue → `blocked`, goal → `blocked` with the agent's reason as a question card. A blocked sub-issue goes to the lead first: the daemon adds one `read` escalation issue for the goal's lead (wake `escalated`, once per sub-issue, skipped when the lead is the assignee or cannot receive). Lead reports done → the sub-issue restarts with the summary; lead reports blocked → the goal blocks with the lead's reason, the one question card. Your answer moves the issue to `todo` and wakes the assignee with it in the wake block. |
 | Engines without MCP over HTTP | No `issue_report`: `end_turn` means done. They cannot lead, review, or use memory tools (§5.4). |
 | Review issues | A review issue starts only after every `command`/`http` check has passed on the candidate, so reviewers never read a failing build. Its verdict is its `review` check. |
 | Run failure | A failed run moves its issue to `blocked` with the run's error as the reason. |
@@ -327,7 +328,7 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `goal_propose {title, checks[], issues[], limits}` | lead agent | Validated → proposal card |
 | `issue_report {status, summary, verdict?, notes?}` | issue assignee | Moves the issue (done / blocked); review verdicts feed checks |
 | `issue_comment {issue_id, body}` | assignee, reviewer, lead | Adds to the thread; wakes the assignee if the author is someone else |
-| `issue_create {title, brief, assignee, kind}` (P1) | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it; depth ≤ 2 |
+| `issue_create {title, brief, assignee, kind}` | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it (back to `todo`, wakes `unblocked`); depth ≤ 2 |
 | `agent_goal_propose {space_id, session_id, …goal_propose}` | agent in its own 1:1 chat, `can_lead` | Same validation as `goal_propose`, but the proposal lands in the named session's chat; the goal records `origin.agent_chat_message_id` |
 | `memory_search {query, k}` | any (memory on) | Returns notes in scope, k ≤ 8 |
 | `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merged or accepted), discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
@@ -421,7 +422,7 @@ erDiagram
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
 | `goals` | `space_id`, `session_id`, `title`, `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
 | `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
-| `issues` | `goal_id`, `parent_id?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
+| `issues` | `goal_id`, `parent_id?` (delegating issue), `escalates?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |

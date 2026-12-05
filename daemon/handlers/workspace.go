@@ -256,6 +256,11 @@ func (d *Server) agentInput(input object) (object, error) {
 	out := object{"name": name, "role": role, "soul": soul, "engine_id": id, "access": access,
 		"space_ids": append([]string{}, spaces...), "skills": append([]string{}, skills...), "can_lead": canLead,
 		"memory_on": !ok || memory, "color": stringValue(input["color"])}
+	for _, key := range []string{"can_delegate", "can_receive"} {
+		if v, ok := input[key].(bool); ok {
+			out[key] = v
+		}
+	}
 	return out, budgetInput(out, input["budget"])
 }
 
