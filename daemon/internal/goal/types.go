@@ -56,8 +56,8 @@ var issueTransitions = map[IssueState][]IssueState{
 	IssueRunning:            {IssueAwaitingPermission, IssueDone, IssueBlocked, IssueFailed, IssueCancelling, IssuePending},
 	IssueAwaitingPermission: {IssueRunning, IssueCancelling},
 	IssueCancelling:         {IssueCancelled},
-	IssueFailed:             {IssueQueued},
-	IssueBlocked:            {IssueQueued},
+	IssueFailed:             {IssueQueued, IssueCancelled},
+	IssueBlocked:            {IssueQueued, IssueCancelled},
 }
 
 func CheckGoal(from, to GoalState) error {

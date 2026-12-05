@@ -200,10 +200,12 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 }
 
 type liveEngine struct {
-	peer   *acp.Peer
-	native string
-	idle   *time.Timer
-	revoke func()
+	peer        *acp.Peer
+	native      string
+	idle        *time.Timer
+	revoke      func()
+	release     func()
+	releaseSlot func()
 }
 
 func (l *liveEngine) close() {
@@ -211,6 +213,12 @@ func (l *liveEngine) close() {
 		l.revoke()
 	}
 	l.peer.Close()
+	if l.release != nil {
+		l.release()
+	}
+	if l.releaseSlot != nil {
+		l.releaseSlot()
+	}
 }
 
 const engineIdle = 10 * time.Minute
@@ -235,9 +243,10 @@ func (d *Server) keepLive(key string, l *liveEngine) {
 	d.mu.Lock()
 	keep := d.ctx.Err() == nil
 	if keep {
-		l.idle = time.AfterFunc(engineIdle, func() {
+		var timer *time.Timer
+		timer = time.AfterFunc(engineIdle, func() {
 			d.mu.Lock()
-			current := d.live[key] == l
+			current := d.live[key] == l && l.idle == timer
 			if current {
 				delete(d.live, key)
 			}
@@ -246,7 +255,12 @@ func (d *Server) keepLive(key string, l *liveEngine) {
 				l.close()
 			}
 		})
+		l.idle = timer
 		d.live[key] = l
+		select {
+		case d.engineIdleNotice <- struct{}{}:
+		default:
+		}
 	}
 	d.mu.Unlock()
 	if !keep {
@@ -254,8 +268,47 @@ func (d *Server) keepLive(key string, l *liveEngine) {
 	}
 }
 
+func (d *Server) acquireEngineSlot(ctx context.Context) (func(), error) {
+	for {
+		select {
+		case d.engineSlots <- struct{}{}:
+			return func() { <-d.engineSlots }, nil
+		default:
+		}
+		d.mu.Lock()
+		var idle *liveEngine
+		for key, engine := range d.live {
+			idle = engine
+			delete(d.live, key)
+			engine.idle.Stop()
+			break
+		}
+		d.mu.Unlock()
+		if idle != nil {
+			idle.close()
+			continue
+		}
+		select {
+		case d.engineSlots <- struct{}{}:
+			return func() { <-d.engineSlots }, nil
+		case <-d.engineIdleNotice:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // startEngine spawns an engine session; a non-nil mcpSession gets the factory MCP when the engine supports it. readOnly asks the engine to refuse edits and shell.
 func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session, readOnly bool) (live *liveEngine, resumed bool, err error) {
+	releaseSlot, err := d.acquireEngineSlot(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() {
+		if err != nil {
+			releaseSlot()
+		}
+	}()
 	spawn := time.Now()
 	if readOnly && e.Key == "codex" {
 		e.Env = append(slices.Clone(e.Env), "INITIAL_AGENT_MODE=read-only")
@@ -307,7 +360,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	sessionKey := agentID
 	if mcpSession != nil && mcpSession.IssueID != "" {
 		// A issue must not replace the agent's native chat session.
-		sessionKey = mcpSession.IssueID
+		sessionKey = issueEngineKey(mcpSession.IssueID, agentID)
 	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
@@ -317,7 +370,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	if stored != "" {
 		params["sessionId"] = stored
 		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
-			return &liveEngine{peer: p, native: stored, revoke: revoke}, true, nil
+			return &liveEngine{peer: p, native: stored, revoke: revoke, releaseSlot: releaseSlot}, true, nil
 		}
 		delete(params, "sessionId")
 	}
@@ -335,5 +388,5 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
-	return &liveEngine{peer: p, native: created.SessionID, revoke: revoke}, false, nil
+	return &liveEngine{peer: p, native: created.SessionID, revoke: revoke, releaseSlot: releaseSlot}, false, nil
 }

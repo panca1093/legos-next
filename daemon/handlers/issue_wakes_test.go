@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -39,9 +41,10 @@ func TestIssueCommentsCoalesceAfterRecovery(t *testing.T) {
 }
 
 func TestLateIssueCommentWakesFollowUp(t *testing.T) {
-	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{
-		{"sleep_ms": 350}, {"usage": object{"totalTokens": 7}}, report(object{"status": "done"})[0],
-	}}}, "Kai")
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{
+		{{"sleep_ms": 350}, {"usage": object{"totalTokens": 7}}, report(object{"status": "done"})[0]},
+		{{"usage": object{"totalTokens": 11}}, report(object{"status": "done"})[0]},
+	}}, "Kai")
 	id := f.goal("active")
 	issueID := f.issue(id, "read", "Kai", "read")
 	url := "/issues/" + issueID
@@ -59,9 +62,9 @@ func TestLateIssueCommentWakesFollowUp(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("runs = %v", runs)
 	}
-	for _, val := range runs {
+	for i, val := range runs {
 		run := val.(map[string]any)
-		if run["state"] != "ended" || run["stop_reason"] != "end_turn" || sub(run, "usage")["totalTokens"] != float64(7) {
+		if run["state"] != "ended" || run["stop_reason"] != "end_turn" || sub(run, "usage")["totalTokens"] != []float64{7, 11}[i] {
 			t.Fatalf("turn evidence = %v", run)
 		}
 	}
@@ -69,6 +72,12 @@ func TestLateIssueCommentWakesFollowUp(t *testing.T) {
 	if len(first["comments"].([]any)) != 0 || next["reason"] != "comment" || len(next["comments"].([]any)) != 1 {
 		t.Fatalf("first wake = %v, next wake = %v", first, next)
 	}
+	eventually(t, func() bool {
+		var starts, prompts, saved int
+		return f.d.db.QueryRow("SELECT count(*) FROM frames WHERE session_id=? AND method='session/new'", f.session).Scan(&starts) == nil && starts == 1 &&
+			f.d.db.QueryRow("SELECT count(*) FROM frames WHERE session_id=? AND method='session/prompt'", f.session).Scan(&prompts) == nil && prompts == 2 &&
+			f.d.db.QueryRow("SELECT count(*) FROM engine_sessions WHERE session_id=?", f.session).Scan(&saved) == nil && saved == 0
+	})
 	f.call("POST", url+"/comments", object{"body": "closed bookkeeping"}, 201)
 	if got := f.call("GET", url+"/runs", nil, 200)["items"].([]any); len(got) != 2 {
 		t.Fatalf("terminal comment created a run: %v", got)
@@ -102,4 +111,32 @@ func TestRefusedIssueRunKeepsReason(t *testing.T) {
 	if issue["reason"] != "the engine's last test failed" || len(runs) != 1 || runs[0].(map[string]any)["state"] != "refused" {
 		t.Fatalf("issue = %v, runs = %v", issue, runs)
 	}
+}
+
+func TestEngineAdmissionCapsLiveProcesses(t *testing.T) {
+	d, _ := newAPI(t)
+	var releases []func()
+	for i := 0; i < cap(d.engineSlots); i++ {
+		release, err := d.acquireEngineSlot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if release, err := d.acquireEngineSlot(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("capacity produced %v", err)
+	}
+	for _, release := range releases {
+		release()
+	}
+	release, err := d.acquireEngineSlot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 }

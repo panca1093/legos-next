@@ -45,6 +45,8 @@ type issueRun struct {
 	peer          *acp.Peer
 	native        string
 	commentCursor int64
+	engine        *liveEngine
+	cancelled     bool
 }
 
 func (d *Server) initIssues() {
@@ -357,7 +359,7 @@ func (x *executor) cancelIssue(id string) (object, error) {
 	}
 	from := goal.IssueState(stringValue(issue["state"]))
 	to := goal.IssueCancelling
-	if from == goal.IssuePending || from == goal.IssueQueued {
+	if from == goal.IssuePending || from == goal.IssueQueued || from == goal.IssueBlocked || from == goal.IssueFailed {
 		to = goal.IssueCancelled
 	}
 	if issue, err = d.moveIssue(id, from, to, nil); err != nil {
@@ -368,11 +370,13 @@ func (x *executor) cancelIssue(id string) (object, error) {
 	var peer *acp.Peer
 	var native string
 	if jr != nil {
+		jr.cancelled = true
 		peer, native = jr.peer, jr.native
 	}
 	x.mu.Unlock()
 	switch {
 	case jr == nil:
+		x.d.closeIssueEngine(issue)
 	case peer == nil:
 		jr.cancel()
 	default:
@@ -677,7 +681,7 @@ func (x *executor) schedule(g object, issues []object) bool {
 	c, _ := g["candidate"].(map[string]any)
 	for _, j := range issues {
 		edit := j["kind"] == "edit"
-		if j["state"] != "queued" || running >= maxParallel || edit && lease {
+		if j["state"] != "queued" || running >= maxParallel || edit && lease || x.hasIssueWorker(stringValue(j["id"])) {
 			continue
 		}
 		if ready := issueNumber(j, "wake_ready_ms"); ready > time.Now().UnixMilli() {
@@ -693,6 +697,7 @@ func (x *executor) schedule(g object, issues []object) bool {
 			var refused admissionRefused
 			if errors.As(err, &refused) {
 				if _, moveErr := d.moveIssue(stringValue(j["id"]), goal.IssueQueued, goal.IssueBlocked, func(v object) { v["reason"] = refused.Error() }); moveErr == nil {
+					x.d.closeIssueEngine(j)
 					changed = true
 				}
 			}
@@ -739,4 +744,10 @@ func (x *executor) wakeAgentQueues() {
 		default:
 		}
 	}
+}
+
+func (x *executor) hasIssueWorker(id string) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.live[id] != nil
 }

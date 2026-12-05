@@ -277,7 +277,10 @@ func TestRecoverResumesQueuedIssues(t *testing.T) {
 }
 
 func TestIssueBlockedThenRetryWithAnswer(t *testing.T) {
-	f := newIssueFixture(t, map[string]any{"Kai": [][]object{report(object{"status": "blocked", "reason": "which database?"})}}, "Kai")
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{
+		report(object{"status": "blocked", "reason": "which database?"}),
+		{{"write": object{"path": "db.txt", "content": "pg"}}, report(object{"status": "done"})[0]},
+	}}, "Kai")
 	goalID := f.goal("active")
 	issueID := f.issue(goalID, "implement", "Kai", "edit")
 	f.start(goalID)
@@ -286,10 +289,6 @@ func TestIssueBlockedThenRetryWithAnswer(t *testing.T) {
 		t.Fatalf("goal reason %v", got)
 	}
 
-	script := encode(map[string]any{"Kai": [][]object{{{"write": object{"path": "db.txt", "content": "pg"}}, report(object{"status": "done"})[0]}}})
-	if err := os.WriteFile(os.Getenv("LEGOS_FAKE_SCRIPT"), []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	retried := f.call("POST", "/issues/"+issueID+"/retry", object{"answer": "postgres"}, 200)
 	if retried["attempt"] != float64(1) || !strings.Contains(stringValue(retried["brief"]), "postgres") {
 		t.Fatalf("retry result %v", retried)

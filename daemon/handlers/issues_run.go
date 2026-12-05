@@ -31,12 +31,26 @@ func (x *executor) run(g, issue object) {
 	x.mu.Lock()
 	x.live[issueID] = jr
 	x.mu.Unlock()
+	key := issueEngineKey(issueID, stringValue(issue["agent_id"]))
+	keep, terminal := false, false
 	defer func() {
 		x.mu.Lock()
+		cancelled := jr.cancelled
+		retain := keep && !cancelled && d.ctx.Err() == nil
+		if retain && jr.engine != nil {
+			d.keepLive(key, jr.engine)
+		}
 		if x.live[issueID] == jr {
 			delete(x.live, issueID)
 		}
 		x.mu.Unlock()
+		if !retain && jr.engine != nil {
+			jr.engine.close()
+		}
+		if terminal || cancelled {
+			d.forgetIssueSession(stringValue(g["session_id"]), key)
+		}
+		x.wakeAgentQueues()
 	}()
 	from, to, reason := x.work(ctx, jr, g, issue)
 	if d.ctx.Err() != nil {
@@ -53,9 +67,11 @@ func (x *executor) run(g, issue object) {
 		if _, err := d.moveIssue(issueID, from, to, func(v object) {
 			v["report"], v["comment_cursor"] = nil, jr.commentCursor
 		}); err != nil {
+			to = goal.IssueCancelled
 			_, _ = d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil)
 		}
 	} else if err != nil {
+		to = goal.IssueCancelled
 		if _, err := d.moveIssue(issueID, goal.IssueCancelling, goal.IssueCancelled, nil); err != nil {
 			d.log.Error("end issue", "issue", issueID, "error", err)
 		}
@@ -63,7 +79,8 @@ func (x *executor) run(g, issue object) {
 	if issue["kind"] == "review" && to != goal.IssueCancelled && to != goal.IssuePending {
 		d.checker.IssueEnded(d.ctx, goalID, issueID)
 	}
-	x.wakeAgentQueues()
+	keep = to == goal.IssuePending || to == goal.IssueBlocked
+	terminal = to == goal.IssueDone || to == goal.IssueCancelled
 }
 
 func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (from, to goal.IssueState, reason string) {
@@ -84,11 +101,6 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	if readOnly && !e.ReadOnly {
 		return fail(errors.New("engine_unsupported: " + e.Name + " has no read-only mode for review and read issues"))
 	}
-	cwd, release, err := d.issueDir(ctx, g, issue, sessionID)
-	if err != nil {
-		return fail(err)
-	}
-	defer release()
 	sources, err := d.db.List("sources", stringValue(g["space_id"]))
 	if err != nil {
 		return fail(err)
@@ -105,14 +117,20 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	}
 	start := time.Now()
 	defer d.span(sessionID, agentID, "issue", start)
-	live, _, err := d.startEngine(ctx, e, cwd, sessionID, agentID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, IssueID: issueID}, readOnly)
-	if err != nil {
-		return fail(err)
+	live := d.takeLive(issueEngineKey(issueID, agentID))
+	if live == nil {
+		cwd, release, err := d.issueDir(ctx, g, issue, sessionID)
+		if err != nil {
+			return fail(err)
+		}
+		live, _, err = d.startEngine(ctx, e, cwd, sessionID, agentID, &mcp.Session{SessionID: sessionID, SpaceID: stringValue(g["space_id"]), AgentID: agentID, IssueID: issueID}, readOnly)
+		if err != nil {
+			release()
+			return fail(err)
+		}
+		live.release = release
 	}
-	defer func() {
-		live.close()
-		_, _ = d.db.Exec("DELETE FROM engine_sessions WHERE session_id=? AND agent_id=?", sessionID, issueID)
-	}()
+	jr.engine = live
 	p, native := live.peer, live.native
 	x.mu.Lock()
 	jr.peer, jr.native = p, native
@@ -269,6 +287,27 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		return from, goal.IssueBlocked, stringValue(report["reason"])
 	}
 	return from, goal.IssueDone, ""
+}
+
+func issueEngineKey(issueID, agentID string) string {
+	return "issue:" + issueID + "/" + agentID
+}
+
+func (d *Server) forgetIssueSession(sessionID, key string) {
+	if _, err := d.db.Exec("DELETE FROM engine_sessions WHERE session_id=? AND agent_id=?", sessionID, key); err != nil {
+		d.log.Error("forget issue ACP session", "error", err)
+	}
+}
+
+func (d *Server) closeIssueEngine(issue object) {
+	key := issueEngineKey(stringValue(issue["id"]), stringValue(issue["agent_id"]))
+	if live := d.takeLive(key); live != nil {
+		live.close()
+	}
+	g, err := d.db.Get("goals", stringValue(issue["goal_id"]))
+	if err == nil {
+		d.forgetIssueSession(stringValue(g["session_id"]), key)
+	}
 }
 
 func (d *Server) issueDir(ctx context.Context, g, issue object, sessionID string) (string, func(), error) {

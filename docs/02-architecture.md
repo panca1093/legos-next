@@ -304,7 +304,7 @@ The daemon is the ACP **client**:
  "clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":false},
  "clientInfo":{"name":"legos","version":"0.2.0"}}
 ```
-- One **long-lived** ACP session per (agent, chat) and per (agent, issue): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. Processes are capped per engine (`max_processes`).
+- One **long-lived** ACP session per (agent, chat) and per (agent, issue): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. The node admits up to eight provider processes, including idle sessions. Starting a new session can evict an idle process when all slots are occupied.
 - `session/new` gets `cwd` = the worktree (or a read-only checkout of the base branch) and `mcpServers` = the factory MCP endpoint with a per-session bearer token.
 - `fs/*` requests are confined to `cwd`; read-only sessions reject writes with `-32602`.
 

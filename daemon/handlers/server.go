@@ -22,14 +22,16 @@ type Server struct {
 	started time.Time
 	engines map[string]acp.Engine
 
-	mu          sync.Mutex
-	turns       map[string]context.CancelFunc
-	active      map[string]int
-	permissions map[string]*approval
-	workers     sync.WaitGroup
-	hub         *stream.Hub
-	writer      *store.Writer
-	live        map[string]*liveEngine
+	mu               sync.Mutex
+	turns            map[string]context.CancelFunc
+	active           map[string]int
+	permissions      map[string]*approval
+	workers          sync.WaitGroup
+	hub              *stream.Hub
+	writer           *store.Writer
+	live             map[string]*liveEngine
+	engineSlots      chan struct{}
+	engineIdleNotice chan struct{}
 
 	mcp      *mcp.Server
 	MCPURL   string // set by bootstrap and tests; engines reach the factory tools here
@@ -43,7 +45,8 @@ type Server struct {
 func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine) *Server {
 	ctx, cancel := context.WithCancel(ctx)
 	d := &Server{db: db, log: slog.Default(), ctx: ctx, stop: cancel, root: root, started: time.Now(),
-		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{}}
+		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{},
+		engineSlots: make(chan struct{}, 8), engineIdleNotice: make(chan struct{}, 1)}
 	d.mcp, d.exec, d.reporter, d.checker = mcp.New(), goal.Nop{}, goal.Nop{}, goal.Nop{}
 	d.initGoals()
 	d.initIssues()

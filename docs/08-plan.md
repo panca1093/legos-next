@@ -32,7 +32,7 @@ Each row ends with a check that passes or fails. "Parallel" lists slices with di
 |---|---|---|
 | 2.5.1 | Migration `jobs` → `issues`; issue status vs run state split (spec §3.3); `job_report` → `issue_report`; events `issue.*` + `run.*`; OpenAPI + docs 02/03 updated | The renamed `TestGoalLifecycleEndToEnd` passes. No `job` remains in API or events (grep gate). A goal with no candidate still reaches `met` and can be accepted. |
 | 2.5.2 | Issue comments + `comment` wake; wake block in the composer; per-agent wake queue with merge and admission (spec §3.4 P0 rows) | Two comments 100 ms apart → one turn that sees both; over-limit goal admits no turn |
-| 2.5.3 | Session per (agent, issue) | A second wake on one issue skips `session/new` |
+| 2.5.3 | Session per (agent, issue) | A second wake on one issue reuses the native session and records a separate run with its own usage. Terminal issues release the process and checkout. |
 
 Parallel: none (2.5.1 renames files that 2.5.2 and 2.5.3 touch). Run them in sequence.
 

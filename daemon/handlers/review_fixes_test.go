@@ -139,9 +139,10 @@ func TestReviewRunsAtPinnedShaInThrowawayCheckout(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "scratch.txt")); err == nil {
 		t.Fatal("reviewer wrote into the candidate worktree")
 	}
-	if left, _ := filepath.Glob(filepath.Join(f.d.root, "worktrees", "rev_*")); len(left) != 0 {
-		t.Fatalf("review checkout left behind: %v", left)
-	}
+	eventually(t, func() bool {
+		left, err := filepath.Glob(filepath.Join(f.d.root, "worktrees", "rev_*"))
+		return err == nil && len(left) == 0
+	})
 }
 
 func TestReadOnlyRejectsMutatingPermissions(t *testing.T) {
