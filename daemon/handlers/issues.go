@@ -467,7 +467,7 @@ func (x *executor) Recover(ctx context.Context) error {
 	if err := d.recoverChecking(); err != nil {
 		return err
 	}
-	active, err := d.db.Query("SELECT id FROM goals WHERE state='active'")
+	active, err := d.db.Query("SELECT id FROM goals WHERE state IN ('active','checking')")
 	if err != nil {
 		return err
 	}
@@ -485,7 +485,12 @@ func (x *executor) Recover(ctx context.Context) error {
 	}
 	for _, id := range ids {
 		if err := x.Start(ctx, id); err != nil {
-			if _, moveErr := d.moveGoal(id, goal.Active, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
+			current, readErr := d.db.Get("goals", id)
+			if readErr != nil {
+				return readErr
+			}
+			state := goal.GoalState(stringValue(current["state"]))
+			if _, moveErr := d.moveGoal(id, state, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
 				return moveErr
 			}
 		}

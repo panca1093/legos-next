@@ -202,6 +202,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 type liveEngine struct {
 	peer        *acp.Peer
 	native      string
+	engineID    string
 	idle        *time.Timer
 	revoke      func()
 	release     func()
@@ -360,7 +361,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	sessionKey := agentID
 	if mcpSession != nil && mcpSession.IssueID != "" {
 		// A issue must not replace the agent's native chat session.
-		sessionKey = issueEngineKey(mcpSession.IssueID, agentID)
+		sessionKey = issueEngineKey(mcpSession.IssueID, agentID) + "/" + e.ID()
 	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
@@ -370,7 +371,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	if stored != "" {
 		params["sessionId"] = stored
 		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
-			return &liveEngine{peer: p, native: stored, revoke: revoke, releaseSlot: releaseSlot}, true, nil
+			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot}, true, nil
 		}
 		delete(params, "sessionId")
 	}
@@ -388,5 +389,5 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
-	return &liveEngine{peer: p, native: created.SessionID, revoke: revoke, releaseSlot: releaseSlot}, false, nil
+	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot}, false, nil
 }

@@ -124,7 +124,13 @@ func (d *Server) recoverChecking() error {
 		return err
 	}
 	for _, id := range ids {
-		checks, _ := d.db.List("checks", id)
+		checks, err := d.db.List("checks", id)
+		if err != nil {
+			return err
+		}
+		if d.hasQueuedReviews(checks) {
+			continue
+		}
 		for _, c := range checks {
 			if c["state"] == "running" {
 				d.setCheck(stringValue(c["id"]), func(v object) { v["state"], v["evidence"] = "failed", "interrupted by a daemon restart" })
@@ -135,6 +141,24 @@ func (d *Server) recoverChecking() error {
 		}
 	}
 	return nil
+}
+
+func (d *Server) hasQueuedReviews(checks []object) bool {
+	queued := false
+	for _, check := range checks {
+		if check["state"] == "passed" {
+			continue
+		}
+		if check["kind"] != "review" || check["state"] != "running" {
+			return false
+		}
+		issue, err := d.db.Get("issues", stringValue(sub(check, "spec")["issue_id"]))
+		if err != nil || (issue["state"] != "pending" && issue["state"] != "queued") {
+			return false
+		}
+		queued = true
+	}
+	return queued
 }
 
 func (d *Server) runChecks(ctx context.Context, goalID, only string) {

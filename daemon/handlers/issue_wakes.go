@@ -201,6 +201,9 @@ func limitReached(g object) bool {
 }
 
 func admitIssue(tx *sql.Tx, issue object) error {
+	if issueNumber(issue, "wake_ready_ms") > time.Now().UnixMilli() {
+		return errAgentBusy
+	}
 	goalValue, err := store.ReadObject(tx.QueryRow("SELECT data FROM goals WHERE id=?", issue["goal_id"]))
 	if err != nil {
 		return err

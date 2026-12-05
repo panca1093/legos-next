@@ -117,7 +117,13 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	}
 	start := time.Now()
 	defer d.span(sessionID, agentID, "issue", start)
-	live := d.takeLive(issueEngineKey(issueID, agentID))
+	key := issueEngineKey(issueID, agentID)
+	live := d.takeLive(key)
+	if live != nil && live.engineID != e.ID() {
+		live.close()
+		d.forgetIssueSession(sessionID, key)
+		live = nil
+	}
 	if live == nil {
 		cwd, release, err := d.issueDir(ctx, g, issue, sessionID)
 		if err != nil {
@@ -294,7 +300,8 @@ func issueEngineKey(issueID, agentID string) string {
 }
 
 func (d *Server) forgetIssueSession(sessionID, key string) {
-	if _, err := d.db.Exec("DELETE FROM engine_sessions WHERE session_id=? AND agent_id=?", sessionID, key); err != nil {
+	if _, err := d.db.Exec(`DELETE FROM engine_sessions
+		WHERE session_id=? AND (agent_id=? OR substr(agent_id,1,length(?)+1)=?||'/')`, sessionID, key, key, key); err != nil {
 		d.log.Error("forget issue ACP session", "error", err)
 	}
 }

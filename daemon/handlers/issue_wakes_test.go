@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -19,11 +20,11 @@ func TestIssueCommentsCoalesceAfterRecovery(t *testing.T) {
 	}
 	url := "/issues/" + issueID
 	f.call("POST", url+"/comments", object{"body": "first context"}, 201)
-	time.Sleep(100 * time.Millisecond)
-	f.call("POST", url+"/comments", object{"body": "second context"}, 201)
 	if err := f.d.exec.Recover(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(100 * time.Millisecond)
+	f.call("POST", url+"/comments", object{"body": "second context"}, 201)
 	eventually(t, func() bool { return f.state("issues", issueID) == "done" || f.state("issues", issueID) == "failed" })
 	if state := f.state("issues", issueID); state != "done" {
 		t.Fatalf("issue = %v", f.data("issues", issueID))
@@ -139,4 +140,32 @@ func TestEngineAdmissionCapsLiveProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
+}
+
+func TestIssueRetryUsesUpdatedEngine(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{
+		report(object{"status": "blocked", "reason": "needs input"}),
+	}}, "Kai")
+	engine := f.d.engines["eng_fake"]
+	engine.Key = "fake_alternate"
+	f.d.engines[engine.ID()] = engine
+	goalID := f.goal("active")
+	issueID := f.issue(goalID, "read", "Kai", "read")
+	f.start(goalID)
+	eventually(t, func() bool {
+		return f.state("issues", issueID) == "blocked" && f.state("goals", goalID) == "blocked"
+	})
+	if _, err := f.d.db.Exec("UPDATE agents SET data=json_set(data,'$.engine_id',?) WHERE id=?", engine.ID(), f.agents["Kai"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("LEGOS_FAKE_SCRIPT"),
+		[]byte(encode(map[string]any{"Kai": [][]object{report(object{"status": "done"})}})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("POST", "/issues/"+issueID+"/retry", object{"answer": "use the updated engine"}, 200)
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" })
+	eventually(t, func() bool {
+		var launches int
+		return f.d.db.QueryRow("SELECT count(*) FROM frames WHERE session_id=? AND method='session/new'", f.session).Scan(&launches) == nil && launches == 2
+	})
 }

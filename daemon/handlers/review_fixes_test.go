@@ -112,6 +112,29 @@ func TestRecoverBlocksGoalInterruptedDuringReview(t *testing.T) {
 	}
 }
 
+func TestRecoverResumesQueuedReviewOfCheckedCandidate(t *testing.T) {
+	fakeScript(t, map[string]any{"Kai": [][]object{
+		report(object{"status": "done", "verdict": "approve"}),
+	}})
+	f := newCfix(t)
+	review := chk("review", object{"agent": "Kai"})
+	review["state"] = "running"
+	id, sha := f.newGoal("checking", true, passedCheck(), review)
+	issueID := newID("iss")
+	issue := object{"id": issueID, "goal_id": id, "space_id": f.space, "kind": "review", "agent_id": f.agent, "state": "queued"}
+	f.exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'queued',?)", issueID, id, encode(issue))
+	review["candidate_sha"], review["spec"].(object)["issue_id"] = sha, issueID
+	f.exec("UPDATE checks SET data=? WHERE id=?", encode(review), review["id"])
+	f.d.exec = f.real
+	if err := f.d.exec.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return f.goalState(id) == "met" })
+	if check := f.get("checks", stringValue(review["id"])); check["state"] != "passed" || check["candidate_sha"] != sha {
+		t.Fatalf("resumed review = %v", check)
+	}
+}
+
 // The reviewer runs in a detached checkout of the sha the checks approved: later candidate edits are invisible and its own writes are discarded.
 func TestReviewRunsAtPinnedShaInThrowawayCheckout(t *testing.T) {
 	fakeScript(t, map[string]any{"Kai": [][]object{{
