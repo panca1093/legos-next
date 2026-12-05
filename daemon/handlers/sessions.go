@@ -196,6 +196,33 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	if err != nil {
 		return err
 	}
+	record := func(message, response object) error {
+		return d.transaction(func(tx *sql.Tx) error {
+			if err := addMessage(tx, message); err != nil {
+				return err
+			}
+			_, err := tx.Exec("INSERT INTO idempotency(session_id,device_id,key,text,response,created_at) VALUES(?,?,?,?,?,?) "+
+				"ON CONFLICT(session_id,device_id,key) DO UPDATE SET text=excluded.text,response=excluded.response,created_at=excluded.created_at",
+				id, device, key, text, encode(response), time.Now().Unix())
+			return err
+		})
+	}
+	card, answered, err := d.textAnswer(id, text, device)
+	for i := 0; err == nil && !answered && i < len(d.cardAnswerers); i++ {
+		card, answered, err = d.cardAnswerers[i](id, text, device)
+	}
+	if err != nil {
+		return err
+	}
+	if answered {
+		message := newMessage(id, object{"kind": "user", "device_id": device}, object{"type": "text", "text": text})
+		response := object{"message": message, "routed_to": []string{}, "answered_card": card}
+		if err := record(message, response); err != nil {
+			return err
+		}
+		reply(w, 202, response)
+		return nil
+	}
 	if _, ok := d.turns[id]; ok {
 		return conflict("A turn is already running in this session")
 	}
@@ -245,15 +272,7 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	}
 	message := newMessage(id, object{"kind": "user", "device_id": device}, object{"type": "text", "text": text})
 	response := object{"message": message, "routed_to": []string{stringValue(agent["id"])}, "answered_card": nil}
-	if err := d.transaction(func(tx *sql.Tx) error {
-		if err := addMessage(tx, message); err != nil {
-			return err
-		}
-		_, err := tx.Exec("INSERT INTO idempotency(session_id,device_id,key,text,response,created_at) VALUES(?,?,?,?,?,?) "+
-			"ON CONFLICT(session_id,device_id,key) DO UPDATE SET text=excluded.text,response=excluded.response,created_at=excluded.created_at",
-			id, device, key, text, encode(response), time.Now().Unix())
-		return err
-	}); err != nil {
+	if err := record(message, response); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 15*time.Minute)

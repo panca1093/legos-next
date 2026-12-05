@@ -1064,7 +1064,7 @@ components:
           description: "Each instant counted once, priority waiting > tools > agents > idle; the four sum to wall_ms"
           properties: {waiting_on_you_ms: {type: number}, tools_ms: {type: number}, agents_ms: {type: number}, idle_ms: {type: number}}
         agent_time_ms: {type: number, description: "Sum of all agents' turn spans; can exceed wall_ms with parallel jobs"}
-        tokens: {type: [integer, "null"], description: "Only from engine usage_update; null when no engine reported"}
+        tokens: {type: [integer, "null"], description: "Only from the turn result usage (optional in ACP); null when no engine reported"}
         jobs: {type: integer}
         by_agent:
           type: array

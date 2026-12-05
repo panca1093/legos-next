@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,13 +21,18 @@ import (
 
 func newAPI(t *testing.T) (*Server, func(method, path string, input any, want int) object) {
 	t.Helper()
+	t.Setenv("LEGOS_TEST_ENGINE", "1")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	db, err := store.Open(filepath.Join(root, "node", "legos.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	d := New(t.Context(), db, filepath.Join(root, "node"), []acp.Engine{{Key: "fake", Name: "Fake", Command: "true"}})
+	d := New(t.Context(), db, filepath.Join(root, "node"), []acp.Engine{{Key: "fake", Name: "Fake", Command: executable, Args: []string{"-test.run=^TestFakeACP$"}, ReadOnly: true}})
 	t.Cleanup(d.Close)
 	handler, err := routes.New(d.Register)
 	if err != nil {
@@ -34,6 +40,7 @@ func newAPI(t *testing.T) (*Server, func(method, path string, input any, want in
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	d.MCPURL = server.URL + "/mcp"
 	token := ""
 	call := func(method, path string, input any, want int) object {
 		t.Helper()
@@ -46,6 +53,7 @@ func newAPI(t *testing.T) (*Server, func(method, path string, input any, want in
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", newID("key"))
 		resp, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -98,17 +106,7 @@ func TestPermissionAnswerDuringWorktreeCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "--allow-empty", "-m", "init"}} {
-		cmd := exec.Command(realGit, args...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
+	repo := fixtureRepo(t, realGit)
 	space := call("POST", "/spaces", object{"name": "s"}, 201)
 	agent := call("POST", "/agents", object{"name": "Kai", "role": "Builder", "engine_id": "eng_fake", "can_lead": true}, 201)
 	source := call("POST", "/spaces/"+stringValue(space["id"])+"/sources", object{"kind": "repo", "name": "r", "path": repo}, 201)
@@ -169,4 +167,52 @@ func TestPairMultipleDevices(t *testing.T) {
 	if devices := call("GET", "/devices", nil, 200); len(devices["items"].([]any)) != 2 {
 		t.Fatalf("want 2 paired devices: %v", devices)
 	}
+}
+
+func fixtureRepo(t *testing.T, git string) string {
+	t.Helper()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "probe.txt"), []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-b", "main"}, {"add", "probe.txt"}, {"-c", "user.name=F", "-c", "user.email=f@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "init"}} {
+		cmd := exec.Command(git, args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return repo
+}
+
+func TestTextAnswersOnlyOpenPermission(t *testing.T) {
+	_, call := newAPI(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	space := call("POST", "/spaces", object{"name": "s"}, 201)
+	spaceURL := "/spaces/" + stringValue(space["id"])
+	agent := call("POST", "/agents", object{"name": "Kai", "role": "Builder", "engine_id": "eng_fake", "can_lead": true}, 201)
+	source := call("POST", spaceURL+"/sources", object{"kind": "repo", "name": "r", "path": fixtureRepo(t, git)}, 201)
+	session := call("POST", spaceURL+"/sessions", object{"mode": "branch", "source_id": source["id"], "lead_agent_id": agent["id"]}, 201)
+	url := "/sessions/" + stringValue(session["id"])
+	call("POST", url+"/messages", object{"text": "@Kai go"}, 202)
+	var permission string
+	eventually(t, func() bool {
+		if items := call("GET", "/permissions", nil, 200)["items"].([]any); len(items) == 1 {
+			permission = stringValue(items[0].(map[string]any)["id"])
+		}
+		return permission != ""
+	})
+	answer := call("POST", url+"/messages", object{"text": "Yes."}, 202)
+	if answer["answered_card"] != permission || len(answer["routed_to"].([]any)) != 0 {
+		t.Fatalf("text did not answer the open card: %v", answer)
+	}
+	eventually(t, func() bool {
+		return strings.Contains(encode(call("GET", url+"/messages", nil, 200)), "Ready. Approved.")
+	})
 }

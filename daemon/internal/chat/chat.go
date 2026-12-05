@@ -32,12 +32,20 @@ func Latest(history []store.Object) string {
 	return ""
 }
 
-func Compose(agentID, name, role, soul string, skills []string, history []store.Object) string {
+func Compose(agentID, name, role, soul string, skills []string, sources, history []store.Object) string {
 	var prompt strings.Builder
 	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")
 	prompt.WriteString("Work only in the active workspace. Ask for permission before running commands.\n")
+	prompt.WriteString("For multi-step work, if you can lead, call the goal_propose tool instead of doing it all in chat.\n")
 	if len(skills) > 0 {
 		prompt.WriteString("Skills: " + strings.Join(skills, ", ") + "\n")
+	}
+	for _, source := range sources {
+		where, _ := source["path"].(string)
+		if where == "" {
+			where, _ = source["url"].(string)
+		}
+		prompt.WriteString(fmt.Sprintf("Space source: %v (%v) %s\n", source["name"], source["kind"], where))
 	}
 	for _, msg := range history {
 		author, _ := msg["author"].(map[string]any)

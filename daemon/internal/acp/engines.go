@@ -7,6 +7,8 @@ const Version = "0.2.0"
 type Engine struct {
 	Key, Name, Command string
 	Args               []string
+	Env                []string
+	ReadOnly           bool // the engine can enforce a read-only session (docs/02-architecture.md §5.4)
 }
 
 func (e Engine) ID() string { return "eng_" + e.Key }
@@ -22,7 +24,7 @@ func (e Engine) API() map[string]any {
 }
 
 var Presets = []Engine{
-	{Key: "claude", Name: "Claude Code", Command: "claude-agent-acp"},
-	{Key: "codex", Name: "Codex", Command: "codex-acp"},
+	{Key: "claude", Name: "Claude Code", Command: "claude-agent-acp", ReadOnly: true},
+	{Key: "codex", Name: "Codex", Command: "codex-acp", ReadOnly: true},
 	{Key: "antigravity", Name: "Antigravity", Command: "agy", Args: []string{"acp", "--process-per-session"}},
 }
