@@ -96,7 +96,7 @@ func TestMemoryOffAndPendingNeverReturned(t *testing.T) {
 	}
 }
 
-func TestMemoryGoalMetSavesAndCancelDeletes(t *testing.T) {
+func TestMemoryGoalDoneSavesAndCancelDeletes(t *testing.T) {
 	f := newMemoryFixture(t)
 	insert := func(table, id, parent, state string, v object) {
 		if _, err := f.d.db.Exec("INSERT INTO "+table+"(id,parent,state,data) VALUES(?,?,?,?)", id, parent, state, encode(v)); err != nil {
@@ -130,8 +130,14 @@ func TestMemoryGoalMetSavesAndCancelDeletes(t *testing.T) {
 	if _, err := f.d.moveGoal(met, goal.Checking, goal.Met, nil); err != nil {
 		t.Fatal(err)
 	}
+	if state(kept) != "pending" || count("memory.saved") != 0 {
+		t.Fatalf("a met goal can still be reopened: state=%s saved events=%d", state(kept), count("memory.saved"))
+	}
+	if _, err := f.d.moveGoal(met, goal.Met, goal.Done, nil); err != nil {
+		t.Fatal(err)
+	}
 	if state(kept) != "saved" || count("memory.saved") != 1 {
-		t.Fatalf("after met: state=%s saved events=%d", state(kept), count("memory.saved"))
+		t.Fatalf("after done: state=%s saved events=%d", state(kept), count("memory.saved"))
 	}
 	if !strings.Contains(joined(f.d.retrieveNotes(f.spaceA, f.a, "blue pipeline")), "blue pipeline") {
 		t.Fatal("promoted note not retrievable")
@@ -340,8 +346,12 @@ func TestMemorySaveOnClosedGoals(t *testing.T) {
 		return f.d.memorySave(t.Context(), mcp.Session{SpaceID: f.spaceA, AgentID: f.a, IssueID: issueID}, []byte(`{"title":"T","body":"closed goal fact"}`))
 	}
 	out, err := save("met")
-	if err != nil || out.(object)["state"] != "saved" {
+	if err != nil || out.(object)["state"] != "pending" {
 		t.Fatalf("met goal save: %v %v", out, err)
+	}
+	out, err = save("done")
+	if err != nil || out.(object)["state"] != "saved" {
+		t.Fatalf("done goal save: %v %v", out, err)
 	}
 	var te *mcp.ToolError
 	if _, err := save("cancelled"); !errors.As(err, &te) || te.Code != "goal_closed" {

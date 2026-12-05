@@ -27,8 +27,8 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 	})
 	if err == nil {
 		d.recordActivity(stringValue(g["space_id"]), actorOf(actor), goalAction(to, g["outcome"]), "goal", id, object{"from": from, "to": to, "outcome": g["outcome"]})
-		if to == goal.Met || to == goal.Cancelled {
-			d.settleMemory(id, to == goal.Met)
+		if to == goal.Done || to == goal.Cancelled {
+			d.settleMemory(id, to == goal.Done)
 		}
 	}
 	return g, err

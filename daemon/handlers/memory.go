@@ -156,7 +156,7 @@ func (d *Server) memoryScopeKey(scope, id string) (string, error) {
 
 type noteInput struct {
 	scopeKey, title, body, actor, goalID string
-	pinned, goalMet                      bool
+	pinned, goalDone                     bool
 }
 
 func (d *Server) saveNote(in noteInput) (object, error) {
@@ -165,13 +165,13 @@ func (d *Server) saveNote(in noteInput) (object, error) {
 		return nil, bad("title is required (at most 128 bytes) and body at most 4000 bytes")
 	}
 	state := "saved"
-	if in.goalID != "" && !in.goalMet {
+	if in.goalID != "" && !in.goalDone {
 		state = "pending"
 	}
 	scope, _, _ := strings.Cut(in.scopeKey, ":")
 	note := object{"id": newID("mem"), "scope": scope, "scope_key": in.scopeKey, "title": title, "body": in.body, "pinned": in.pinned,
 		"uses": 0, "saved_by": in.actor, "state": state, "created_at": timestamp()}
-	if in.goalID != "" && !in.goalMet {
+	if in.goalID != "" && !in.goalDone {
 		note["goal_id"] = in.goalID
 	}
 	err := d.transaction(func(tx *sql.Tx) error {
@@ -374,10 +374,10 @@ func (d *Server) pendingNotes(goalID string) ([]int64, []object, error) {
 	return rowids, notes, rows.Err()
 }
 
-// settleMemory promotes a goal's pending notes when it is met and deletes them when it is cancelled.
-func (d *Server) settleMemory(goalID string, met bool) {
+// settleMemory promotes a goal's pending notes when it is done (merged or accepted, so it can no longer be reopened) and deletes them when it is cancelled.
+func (d *Server) settleMemory(goalID string, done bool) {
 	rowids, notes, err := d.pendingNotes(goalID)
-	if err == nil && len(notes) > 0 && !met {
+	if err == nil && len(notes) > 0 && !done {
 		err = d.removeNotes(rowids, notes)
 	} else if err == nil && len(notes) > 0 {
 		err = d.transaction(func(tx *sql.Tx) error {
@@ -455,7 +455,7 @@ func (d *Server) memorySave(_ context.Context, s mcp.Session, args json.RawMessa
 		}
 		goalID = stringValue(issue["goal_id"])
 	}
-	goalMet := false
+	goalDone := false
 	if goalID != "" {
 		g, err := d.db.Get("goals", goalID)
 		if err != nil {
@@ -464,11 +464,11 @@ func (d *Server) memorySave(_ context.Context, s mcp.Session, args json.RawMessa
 		switch g["state"] {
 		case "cancelled":
 			return nil, &mcp.ToolError{Code: "goal_closed", Message: "the goal was cancelled, so this note cannot be saved"}
-		case "met":
-			goalMet = true
+		case "done":
+			goalDone = true
 		}
 	}
-	note, err := d.saveNote(noteInput{scopeKey: key, title: in.Title, body: in.Body, actor: "agent:" + s.AgentID, goalID: goalID, goalMet: goalMet})
+	note, err := d.saveNote(noteInput{scopeKey: key, title: in.Title, body: in.Body, actor: "agent:" + s.AgentID, goalID: goalID, goalDone: goalDone})
 	var p problem
 	if errors.As(err, &p) {
 		return nil, &mcp.ToolError{Code: p.code, Message: p.detail}
