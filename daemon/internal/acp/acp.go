@@ -40,6 +40,31 @@ type Peer struct {
 	writeMu  sync.Mutex
 	nextID   int
 	frame    func(string, Message, int)
+	stderr   *tail
+}
+
+const stderrTail = 2048
+
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if len(t.b) > stderrTail {
+		t.b = t.b[len(t.b)-stderrTail:]
+	}
+	return len(p), nil
+}
+
+// StderrTail returns the last 2 KB the engine wrote to stderr.
+func (p *Peer) StderrTail() string {
+	p.stderr.mu.Lock()
+	defer p.stderr.mu.Unlock()
+	return string(p.stderr.b)
 }
 
 func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message, int)) (*Peer, error) {
@@ -53,6 +78,8 @@ func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message
 		}
 	}
 	cmd.Env = append(cmd.Env, e.Env...)
+	errTail := &tail{}
+	cmd.Stderr = errTail
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		stop()
@@ -70,7 +97,7 @@ func Spawn(ctx context.Context, e Engine, cwd string, frame func(string, Message
 		stop()
 		return nil, err
 	}
-	p := &Peer{cmd: cmd, input: input, output: stdout, stop: stop, replies: make(chan Message, 32), readDone: make(chan struct{}), frame: frame}
+	p := &Peer{cmd: cmd, input: input, output: stdout, stop: stop, replies: make(chan Message, 32), readDone: make(chan struct{}), frame: frame, stderr: errTail}
 	go func() {
 		defer close(p.readDone)
 		defer close(p.replies)
@@ -141,7 +168,7 @@ func (p *Peer) Call(ctx context.Context, method string, params any, incoming fun
 				}
 			} else if string(msg.ID) == id {
 				if msg.Error != nil {
-					return nil, fmt.Errorf("%s rejected by engine (ACP %d)", method, msg.Error.Code)
+					return nil, fmt.Errorf("%s rejected by engine (ACP %d): %s", method, msg.Error.Code, msg.Error.Message)
 				}
 				return msg.Result, nil
 			}
@@ -194,9 +221,22 @@ func (p *Peer) Initialize(ctx context.Context) (map[string]any, error) {
 	return result, nil
 }
 
-func Probe(ctx context.Context, e Engine) (map[string]any, error) {
+func Probe(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, false) }
+
+// TestSession is Probe plus session/new in a temp dir; it never sends a prompt.
+func TestSession(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, true) }
+
+func probe(ctx context.Context, e Engine, newSession bool) (map[string]any, error) {
 	start := time.Now()
-	p, err := Spawn(ctx, e, "", func(string, Message, int) {})
+	dir := ""
+	if newSession {
+		var err error
+		if dir, err = os.MkdirTemp("", "legos-probe-"); err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+	}
+	p, err := Spawn(ctx, e, dir, func(string, Message, int) {})
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +246,14 @@ func Probe(ctx context.Context, e Engine) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	initialized := time.Now()
+	if newSession {
+		sessionCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		if _, err := p.Call(sessionCtx, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, p.Reject); err != nil {
+			return nil, err
+		}
+	}
 	mcpHTTP := false
 	if agentCaps, ok := caps["agentCapabilities"].(map[string]any); ok {
 		if mcp, ok := agentCaps["mcpCapabilities"].(map[string]any); ok {
@@ -213,5 +261,5 @@ func Probe(ctx context.Context, e Engine) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"ok": true, "protocol_version": 1, "agent_capabilities": caps["agentCapabilities"], "mcp_http": mcpHTTP,
-		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": time.Since(spawned).Milliseconds()}}, nil
+		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": initialized.Sub(spawned).Milliseconds()}}, nil
 }

@@ -30,6 +30,7 @@ type step struct {
 	Stop       string                          `json:"stop"`
 	Absent     string                          `json:"absent"`
 	Usage      map[string]any                  `json:"usage"`
+	Cost       float64                         `json:"cost"`
 }
 
 var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
@@ -64,13 +65,23 @@ func runScripted() {
 	}
 	var mcpURL, mcpAuth string
 	var turns [][]step
-	prompts, cwd := 0, ""
+	prompts, cwd, cumulative := 0, "", 0.0
 	cwd, _ = os.Getwd()
 	for msg, ok := read(); ok; msg, ok = read() {
+		if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {
+			if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				fmt.Fprintln(f, msg.Method)
+				f.Close()
+			}
+		}
 		switch msg.Method {
 		case "initialize":
 			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
 		case "session/new", "session/load":
+			if reason := os.Getenv("LEGOS_FAKE_FAIL_NEW"); reason != "" {
+				write(acp.Message{ID: msg.ID, Error: &acp.RPCError{Code: -32000, Message: reason}})
+				continue
+			}
 			var params struct {
 				MCPServers []struct {
 					URL     string                         `json:"url"`
@@ -88,6 +99,12 @@ func runScripted() {
 			}
 			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture"})})
 		case "session/prompt":
+			if path := os.Getenv("LEGOS_FAKE_PROMPT_LOG"); path != "" {
+				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(f, "%s\n", msg.Params)
+					f.Close()
+				}
+			}
 			if prompts == 0 {
 				var p struct{ Prompt []struct{ Text string } }
 				_ = json.Unmarshal(msg.Params, &p)
@@ -148,6 +165,10 @@ func runScripted() {
 					reason = s.Stop
 				case s.Usage != nil:
 					usage = s.Usage
+				case s.Cost > 0:
+					cumulative += s.Cost
+					write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+						"sessionUpdate": "usage_update", "used": 1, "size": 1000, "cost": map[string]any{"amount": cumulative, "currency": "USD"}}})})
 				}
 			}
 			result := map[string]any{"stopReason": reason}

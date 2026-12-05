@@ -68,18 +68,22 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}()
 	skills, _ := parseList(agent["skills"])
 	prompt := chat.Latest(history)
+	notes := d.retrieveNotes(stringValue(session["space_id"]), agentID, prompt)
 	if !reused {
 		sources, err := d.db.List("sources", stringValue(session["space_id"]))
 		if err != nil {
 			return err
 		}
-		prompt = chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, sources, history)
+		prompt = chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, notes, sources, history)
+	} else {
+		prompt = chat.Memory(notes) + prompt
 	}
 
 	reply := newMessage(id, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
 	var text strings.Builder
 	created := false
 	messageStart := time.Now()
+	stats := newTurnStats()
 	tools := map[string]object{}
 	permissionCtx, cancelPermissions := context.WithCancel(ctx)
 	var permissions sync.WaitGroup
@@ -96,6 +100,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			if update.SessionID != native {
 				return nil
 			}
+			stats.observe(update.Update)
 			switch update.Update["sessionUpdate"] {
 			case "agent_message_chunk":
 				content, _ := update.Update["content"].(map[string]any)
@@ -148,7 +153,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := d.requestPermission(permissionCtx, id, agentID, native, msg.Params)
+				result := stats.timed(func() object { return d.requestPermission(permissionCtx, id, agentID, native, msg.Params) })
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -159,6 +164,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		return nil
 	}
 	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	callErr := err
 	if err == nil {
 		var outcome struct {
 			Reason string `json:"stopReason"`
@@ -189,6 +195,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 	}
 	permissions.Wait()
+	d.recordTurn(stats, live, stringValue(session["space_id"]), id, agentID, "message", promptResult, callErr)
 	if created {
 		if completeErr := d.transaction(func(tx *sql.Tx) error {
 			return updateMessage(tx, "message.completed", reply, reply)
@@ -207,6 +214,7 @@ type liveEngine struct {
 	revoke      func()
 	release     func()
 	releaseSlot func()
+	cost        float64
 }
 
 func (l *liveEngine) close() {
@@ -365,8 +373,12 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	}
 	var stored string
 	agentCaps, _ := caps["agentCapabilities"].(map[string]any)
+	sessionsTable := "engine_sessions"
+	if strings.HasPrefix(id, "ach_") {
+		sessionsTable = "agent_chat_engine_sessions"
+	}
 	if agentCaps["loadSession"] == true {
-		_ = d.db.QueryRow("SELECT native_id FROM engine_sessions WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
+		_ = d.db.QueryRow("SELECT native_id FROM "+sessionsTable+" WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
 	}
 	if stored != "" {
 		params["sessionId"] = stored
@@ -385,7 +397,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	if err := json.Unmarshal(result, &created); err != nil || created.SessionID == "" {
 		return nil, false, errors.New("engine did not return a session ID")
 	}
-	if _, err := d.db.Exec("INSERT INTO engine_sessions(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
+	if _, err := d.db.Exec("INSERT INTO "+sessionsTable+"(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}

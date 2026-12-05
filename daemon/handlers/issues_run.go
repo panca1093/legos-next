@@ -62,7 +62,7 @@ func (x *executor) run(g, issue object) {
 	}
 	if _, err := d.moveIssue(issueID, from, to, func(v object) {
 		v["reason"], v["comment_cursor"] = reasonValue, jr.commentCursor
-	}); errors.Is(err, errPendingComment) {
+	}, "agent:"+stringValue(issue["agent_id"])); errors.Is(err, errPendingComment) {
 		to = goal.IssuePending
 		if _, err := d.moveIssue(issueID, from, to, func(v object) {
 			v["report"], v["comment_cursor"] = nil, jr.commentCursor
@@ -110,7 +110,8 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		return fail(err)
 	}
 	skills, _ := parseList(agent["skills"])
-	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, sources, nil)
+	notes := d.retrieveNotes(stringValue(g["space_id"]), agentID, stringValue(issue["title"])+"\n"+stringValue(issue["brief"]))
+	prompt := chat.Compose(agentID, stringValue(agent["name"]), stringValue(agent["role"]), stringValue(agent["soul"]), skills, notes, sources, nil)
 	prompt += "\nIssue: " + stringValue(issue["title"]) + "\n" + stringValue(issue["brief"]) + "\n\nDone when:\n"
 	for _, c := range checks {
 		prompt += fmt.Sprintf("- %v: %s\n", c["kind"], encode(c["spec"]))
@@ -141,11 +142,12 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	x.mu.Lock()
 	jr.peer, jr.native = p, native
 	x.mu.Unlock()
-	if _, err := d.moveIssue(issueID, goal.IssueStarting, goal.IssueRunning, nil); err != nil {
+	if _, err := d.moveIssue(issueID, goal.IssueStarting, goal.IssueRunning, nil, "agent:"+agentID); err != nil {
 		return goal.IssueCancelling, goal.IssueCancelled, ""
 	}
 	from = goal.IssueRunning
 
+	stats := newTurnStats()
 	reply := newMessage(sessionID, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
 	var text strings.Builder
 	created := false
@@ -167,6 +169,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 				return nil
 			}
 			u := update.Update
+			stats.observe(u)
 			switch u["sessionUpdate"] {
 			case "agent_message_chunk":
 				content, _ := u["content"].(map[string]any)
@@ -218,7 +221,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := x.permission(permissionCtx, issueID, sessionID, agentID, native, msg.Params)
+				result := stats.timed(func() object { return x.permission(permissionCtx, issueID, sessionID, agentID, native, msg.Params) })
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -241,6 +244,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	result, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
 	cancelPermissions()
 	permissions.Wait()
+	d.endRun(stringValue(issue["run_id"]), stats, live, g, wake, result, err)
 	if created {
 		if cerr := d.transaction(func(tx *sql.Tx) error { return updateMessage(tx, "message.completed", reply, reply) }); cerr != nil {
 			d.log.Error("complete issue message", "issue", issueID, "error", cerr)
@@ -437,8 +441,11 @@ func (x *executor) permission(ctx context.Context, issueID, session, agent, nati
 		d.log.Error("record permission", "error", err)
 		return cancelled
 	}
-	_, _ = d.moveIssue(issueID, goal.IssueRunning, goal.IssueAwaitingPermission, nil)
-	defer func() { _, _ = d.moveIssue(issueID, goal.IssueAwaitingPermission, goal.IssueRunning, nil) }()
+	d.permissionActivity(value, "agent:"+agent, "permission.requested", nil)
+	_, _ = d.moveIssue(issueID, goal.IssueRunning, goal.IssueAwaitingPermission, nil, "agent:"+agent)
+	defer func() {
+		_, _ = d.moveIssue(issueID, goal.IssueAwaitingPermission, goal.IssueRunning, nil, "agent:"+agent)
+	}()
 	timer := time.NewTimer(time.Until(start.Add(5 * time.Minute)))
 	defer timer.Stop()
 	outcome := "cancelled"
@@ -457,6 +464,8 @@ func (x *executor) permission(ctx context.Context, issueID, session, agent, nati
 	delete(d.permissions, id)
 	if err := d.transaction(func(tx *sql.Tx) error { return resolvePermission(tx, value, outcome, "", "") }); err != nil {
 		d.log.Error("resolve expired permission", "error", err)
+	} else {
+		d.permissionActivity(value, "daemon", "permission.resolved", object{"outcome": outcome})
 	}
 	return cancelled
 }

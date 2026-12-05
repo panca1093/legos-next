@@ -37,6 +37,7 @@ func Serve(ctx context.Context, db *store.Store, root string, port int) error {
 		return err
 	}
 	d.RecoverIssues()
+	d.StartMemory()
 	fmt.Fprintf(os.Stderr, "Legos listening at http://%s\nPairing code (10 minutes): %s\n", listener.Addr(), code)
 	exited := make(chan error, 1)
 	go func() { exited <- server.Serve(listener) }()

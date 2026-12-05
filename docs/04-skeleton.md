@@ -329,7 +329,7 @@ func (s *Server) GoalPropose(ctx context.Context, sess MCPSession, in GoalPlan) 
 CREATE VIRTUAL TABLE memory_vec USING vec0(
   note_id   INTEGER PRIMARY KEY,
   scope_key TEXT,               -- 'space:<id>' | 'user' | 'agent:<id>'; filtered inside the KNN (S6 benchmark)
-  embedding float[384]          -- all-minilm:22m (S6)
+  embedding float[384]          -- multilingual-e5-small int8, in-process (hugot pure-Go backend); S6 measured all-minilm:22m
 );
 
 -- 1) pinned notes in scope (always included)

@@ -40,6 +40,9 @@ type Server struct {
 	checker  goal.Checker
 
 	cardAnswerers []cardAnswerer
+
+	memory    *memoryState
+	telemetry *telemetryState
 }
 
 func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine) *Server {
@@ -48,9 +51,13 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{},
 		engineSlots: make(chan struct{}, 8), engineIdleNotice: make(chan struct{}, 1)}
 	d.mcp, d.exec, d.reporter, d.checker = mcp.New(), goal.Nop{}, goal.Nop{}, goal.Nop{}
+	go d.hub.Retain(ctx)
 	d.initGoals()
 	d.initIssues()
 	d.initChecks()
+	d.initAgentChat()
+	d.initMemory()
+	d.initTelemetry()
 	for _, preset := range engines {
 		d.engines[preset.ID()] = preset
 	}
@@ -60,6 +67,7 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 func (d *Server) Close() {
 	d.stop()
 	d.workers.Wait()
+	d.closeMemory()
 	d.mu.Lock()
 	live := d.live
 	d.live = map[string]*liveEngine{}

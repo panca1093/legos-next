@@ -290,6 +290,7 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 	if _, err := d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'pending',?)", id, goalID, encode(issue)); err != nil {
 		return "", err
 	}
+	d.recordActivity(stringValue(g["space_id"]), "daemon", "issue.created", "issue", id, object{"goal_id": goalID, "agent_id": issue["agent_id"], "title": spec.Title})
 	if spec.Kind == "edit" {
 		if err := x.candidate(ctx, goalID); err != nil {
 			return "", err
@@ -362,7 +363,7 @@ func (x *executor) cancelIssue(id string) (object, error) {
 	if from == goal.IssuePending || from == goal.IssueQueued || from == goal.IssueBlocked || from == goal.IssueFailed {
 		to = goal.IssueCancelled
 	}
-	if issue, err = d.moveIssue(id, from, to, nil); err != nil {
+	if issue, err = d.moveIssue(id, from, to, nil, "you"); err != nil {
 		return nil, err
 	}
 	x.mu.Lock()
@@ -408,12 +409,12 @@ func (x *executor) retry(id, answer string) (object, error) {
 		if answer != "" {
 			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
 		}
-	})
+	}, "you")
 	if err != nil {
 		return nil, err
 	}
 	if g["state"] == "blocked" {
-		if _, err := d.moveGoal(stringValue(g["id"]), goal.Blocked, goal.Active, func(v object) { delete(v, "reason") }); err != nil {
+		if _, err := d.moveGoal(stringValue(g["id"]), goal.Blocked, goal.Active, func(v object) { delete(v, "reason") }, "you"); err != nil {
 			return nil, err
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -161,7 +162,20 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 	if !ok {
 		return sql.ErrNoRows
 	}
-	result, err := acp.Probe(r.Context(), e)
+	var input object
+	if r.ContentLength != 0 {
+		var err error
+		if input, err = body(w, r); err != nil {
+			return err
+		}
+	}
+	agentID, spaceID := stringValue(input["agent_id"]), stringValue(input["space_id"])
+	if agentID != "" {
+		if _, err := d.db.Get("agents", agentID); err != nil {
+			return err
+		}
+	}
+	result, err := acp.TestSession(r.Context(), e)
 	if r.Context().Err() == nil {
 		if _, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed",
 			r.PathValue("engine_id"), err == nil); writeErr != nil {
@@ -169,7 +183,18 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 		}
 	}
 	if err != nil {
-		return problem{502, "engine_error", err.Error()}
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(502)
+		fmt.Fprintln(w, encode(object{"type": "about:blank", "status": 502, "title": http.StatusText(502), "code": "engine_error", "detail": err.Error(), "retryable": true}))
+		return nil
+	}
+	result["welcome_started"] = false
+	if agentID != "" {
+		started, err := d.welcome(agentID, spaceID, e.ID())
+		if err != nil {
+			return err
+		}
+		result["welcome_started"] = started
 	}
 	reply(w, 200, result)
 	return nil

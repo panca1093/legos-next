@@ -9,8 +9,8 @@ import (
 )
 
 // Persist rule (docs/04-skeleton.md §3.3): the guarded state UPDATE and its event commit in one transaction.
-func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object)) (object, error) {
-	return d.move("goals", id, string(from), string(to), goal.CheckGoal(from, to), mutate, func(tx *sql.Tx, v object) error {
+func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object), actor ...string) (object, error) {
+	g, err := d.move("goals", id, string(from), string(to), goal.CheckGoal(from, to), mutate, func(tx *sql.Tx, v object) error {
 		change := object{"goal_id": id, "from": from, "to": to}
 		for _, key := range []string{"outcome"} {
 			if v[key] != nil {
@@ -25,6 +25,13 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 		}
 		return emit(tx, "session:"+stringValue(v["session_id"]), "goal.state_changed", change)
 	})
+	if err == nil {
+		d.recordActivity(stringValue(g["space_id"]), actorOf(actor), goalAction(to, g["outcome"]), "goal", id, object{"from": from, "to": to, "outcome": g["outcome"]})
+		if to == goal.Met || to == goal.Cancelled {
+			d.settleMemory(id, to == goal.Met)
+		}
+	}
+	return g, err
 }
 
 func issueStatus(state, kind string) string {
@@ -60,8 +67,8 @@ func runState(state goal.IssueState) string {
 	}
 }
 
-func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(object)) (object, error) {
-	return d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
+func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(object), actor ...string) (object, error) {
+	issue, err := d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
 		if mutate != nil {
 			mutate(v)
 		}
@@ -85,7 +92,7 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 				state = "refused"
 			}
 			if to == goal.IssueQueued || from == goal.IssueQueued {
-				run := object{"id": runID, "issue_id": id, "agent_id": v["agent_id"], "state": state, "created_at": timestamp()}
+				run := object{"id": runID, "issue_id": id, "agent_id": v["agent_id"], "space_id": v["space_id"], "state": state, "created_at": timestamp()}
 				if _, err := tx.Exec(`INSERT INTO runs(id,parent,state,data) VALUES(?,?,?,?)
 				    ON CONFLICT(id) DO UPDATE SET state=excluded.state,data=json_set(runs.data,'$.state',excluded.state)`, runID, id, state, encode(run)); err != nil {
 					return err
@@ -114,6 +121,13 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 		}
 		return nil
 	})
+	if err == nil {
+		fromStatus, toStatus := issueStatus(string(from), stringValue(issue["kind"])), issueStatus(string(to), stringValue(issue["kind"]))
+		if fromStatus != toStatus {
+			d.recordActivity(stringValue(issue["space_id"]), actorOf(actor), "issue.state_changed", "issue", id, object{"from": fromStatus, "to": toStatus, "goal_id": issue["goal_id"]})
+		}
+	}
+	return issue, err
 }
 
 func (d *Server) move(table, id, from, to string, allowed error, mutate func(object), publish func(*sql.Tx, object) error) (object, error) {
