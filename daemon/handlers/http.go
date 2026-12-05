@@ -121,4 +121,7 @@ func (d *Server) Register(router *routing.Router) {
 	d.registerGoals(handle)
 	d.registerIssues(handle)
 	d.registerChecks(handle)
+	d.registerAgentChat(handle)
+	d.registerMemory(handle)
+	d.registerTelemetry(handle)
 }

@@ -14,7 +14,13 @@ import (
 
 func Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: factory migrate | serve | pair | engine:test <claude|codex|antigravity>")
+		return errors.New("usage: factory init | doctor | migrate | serve | pair | engine:test <claude|codex|antigravity>")
+	}
+	switch args[0] {
+	case "init":
+		return runInit(ctx, args[1:])
+	case "doctor":
+		return runDoctor(ctx, args[1:])
 	}
 	if args[0] == "engine:test" {
 		if len(args) < 2 {

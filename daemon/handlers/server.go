@@ -40,6 +40,10 @@ type Server struct {
 	checker  goal.Checker
 
 	cardAnswerers []cardAnswerer
+
+	agentChat *agentChatState
+	memory    *memoryState
+	telemetry *telemetryState
 }
 
 func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine) *Server {
@@ -51,6 +55,9 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 	d.initGoals()
 	d.initIssues()
 	d.initChecks()
+	d.initAgentChat()
+	d.initMemory()
+	d.initTelemetry()
 	for _, preset := range engines {
 		d.engines[preset.ID()] = preset
 	}
