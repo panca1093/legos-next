@@ -13,7 +13,7 @@
 | Token counting toward goal limits | Done (`ecd52bc`) |
 | M2.1, M2.3 close-out | Merged to `main` (PR #2, `42aede5`) |
 | M2.5 issue and run model (2.5.1–2.5.3) | Merged to `main` (PR #3, `5bb3e31`); race suite and `job` grep gate pass on `main` |
-| M2.2 real-engine smoke (Claude, Codex, Antigravity) | Open; run later on `main` |
+| M2.2 real-engine smoke | Passed 2026-12-06 with Claude (lead, reviewer) and Codex (builder): goal `met`, both checks passed, tokens recorded per turn (`e2e/live_goal.py`). Antigravity goal run still open |
 | M2.6 onboarding headless (2.6.1–2.6.3) | Built on `feat/m2-6-onboarding-rows-8-10` |
 | Rows 8, 9, 10 memory, stream resume, telemetry | Built on `feat/m2-6-onboarding-rows-8-10` |
 | Rows 11–13 | Not started |

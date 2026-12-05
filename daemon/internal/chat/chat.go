@@ -42,7 +42,7 @@ func Memory(notes []string) string {
 func Compose(agentID, name, role, soul string, skills, notes []string, sources, history []store.Object) string {
 	var prompt strings.Builder
 	prompt.WriteString("Agent: " + name + " (" + role + ")\n" + soul + "\n")
-	prompt.WriteString("Work only in the active workspace. Ask for permission before running commands.\n")
+	prompt.WriteString("Work only in the active workspace. Run commands directly: the client asks the user for approval when one needs it, so never ask for permission in chat.\n")
 	prompt.WriteString("For multi-step work, if you can lead, call the goal_propose tool instead of doing it all in chat.\n")
 	if len(skills) > 0 {
 		prompt.WriteString("Skills: " + strings.Join(skills, ", ") + "\n")
