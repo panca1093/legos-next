@@ -1,0 +1,32 @@
+.fx{--bg:#eef3f3;--sf:#ffffff;--sf2:#f2f7f7;--line:#e0e9e9;--line2:#c3d1d1;--ink:#0c1f21;--mu:#536667;--br:#0b6b6e;--br2:#0fa3a8;--tint:#d9faf6;--hero:#062c30;--heroInk:#d9faf6;--heroMu:#82ece4;--heroLine:rgba(217,250,246,.14);--pri:#0c1f21;--onPri:#ffffff;--act:#0b6b6e;--onAct:#ffffff;--wa:#8f5200;--was:#fff1db;--ok:#13763b;--oks:#e1f5e7;--er:#b3302a;--ers:#fde8e6;--sh:0 1px 2px rgba(6,44,48,.04),0 10px 28px rgba(6,44,48,.06);--kw:#0b6b6e;--str:#9a5b12;--cm:#5f7071;--fn:#0b5f8a;font:14px/1.5 Inter,system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg)}
+.fx.dark{--bg:#0c0c0e;--sf:#151517;--sf2:#1d1d20;--line:#28282c;--line2:#3a3a40;--ink:#ececee;--mu:#a3a3ab;--br:#2ed4c7;--br2:#0fa3a8;--tint:rgba(46,212,199,.12);--hero:#1b2425;--heroInk:#ececee;--heroMu:#82ece4;--heroLine:rgba(255,255,255,.12);--pri:#ececee;--onPri:#111113;--act:#2ed4c7;--onAct:#062c30;--wa:#f5b14a;--was:rgba(245,177,74,.13);--ok:#5ee08f;--oks:rgba(94,224,143,.12);--er:#ff8a80;--ers:rgba(255,138,128,.13);--sh:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.3);--kw:#2ed4c7;--str:#e3b179;--cm:#8a8a94;--fn:#82ece4}
+.fx *{box-sizing:border-box}
+.fx button,.fx a{font:inherit;color:inherit;cursor:pointer}
+.fx button:focus-visible,.fx a:focus-visible,.fx input:focus-visible{outline:2px solid var(--br);outline-offset:2px}
+.card{background:var(--sf);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--sf);color:var(--ink);font-weight:500;white-space:nowrap;text-decoration:none;transition:background .14s,transform .14s}
+.btn:hover{background:var(--sf2)}.btn:active{transform:scale(.97)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--onPri)}
+.btn.act{background:var(--act);border-color:var(--act);color:var(--onAct)}
+.btn.ghost{background:transparent;border-color:transparent}.btn.ghost:hover{background:var(--sf2)}
+.btn.sm{height:32px;padding:0 13px;font-size:13px}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500;background:var(--sf2);color:var(--mu);white-space:nowrap}
+.chip.wa{background:var(--was);color:var(--wa)}.chip.ok{background:var(--oks);color:var(--ok)}.chip.er{background:var(--ers);color:var(--er)}.chip.br{background:var(--tint);color:var(--br)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:fxsp .8s linear infinite;flex-shrink:0;display:inline-block}
+.mono{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;font-size:12.5px}
+.av{width:28px;height:28px;border-radius:9px;display:inline-grid;place-items:center;font:600 11px/1 Inter,sans-serif;color:#062c30;flex-shrink:0;border:1px solid rgba(6,44,48,.12)}
+.lbl{font-size:12px;color:var(--mu)}
+.pn{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--sf);border:1px solid var(--line)}
+.pn button{height:34px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--mu);font-weight:500}
+.pn button:hover{color:var(--ink)}.pn button.on{background:var(--pri);color:var(--onPri)}
+.inp{height:42px;padding:0 14px;border-radius:12px;border:1px solid var(--line2);background:var(--sf);color:var(--ink);font:inherit;width:100%}
+.kv{display:grid;grid-template-columns:118px minmax(0,1fr);margin:0;font-size:13px}
+.kv dt,.kv dd{margin:0;padding:9px 0;border-bottom:1px solid var(--line)}.kv dt{color:var(--mu)}.kv dd{font-weight:500;min-width:0;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;gap:12px}
+.tl{display:grid;grid-template-columns:52px 28px minmax(0,1fr);gap:4px 12px;align-items:start}
+@keyframes fxsp{to{transform:rotate(360deg)}}
+@keyframes fxrise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.rise{animation:fxrise .32s cubic-bezier(.22,1,.36,1) both}
+@media (prefers-reduced-motion:reduce){.spin,.rise{animation:none}.btn{transition:none}}

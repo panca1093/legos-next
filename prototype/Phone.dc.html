@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Legos Factory phone</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="fx {{themeCls}}" style="width: 390px; height: 844px; display: flex; flex-direction: column; overflow: hidden; font-family: Inter, system-ui, sans-serif;">
+<header style="padding: 20px 18px 10px; display: flex; align-items: center; gap: 10px;">
+<div style="flex: 1; display: grid; gap: 2px;"><span class="lbl" style="display: flex; align-items: center; gap: 6px;"><span class="dot" style="color: var(--ok);"></span>vps-jakarta · 64 ms</span><h1 style="margin: 0; font-size: 26px; font-weight: 500; letter-spacing: -0.02em;">{{title}}</h1></div>
+<span class="av" style="background: var(--tint); color: var(--br); border-radius: 50%; width: 36px; height: 36px;">SP</span>
+</header>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 16px; display: grid; gap: 14px; align-content: start;">
+
+<sc-if value="{{isHome}}" hint-placeholder-val="{{true}}">
+<section style="border-radius: 20px; background: var(--hero); color: var(--heroInk); padding: 18px; display: grid; gap: 10px;">
+<span style="font-size: 12px; color: var(--heroMu); text-transform: uppercase; letter-spacing: .06em;">Right now</span>
+<span style="font-size: 18px; line-height: 25px; font-weight: 500;">{{heroLine}}</span>
+<div style="display: flex; gap: 22px;"><div><div style="font-size: 24px; font-weight: 500;">3</div><div style="font-size: 12px; color: var(--heroMu);">goals open</div></div><div><div style="font-size: 24px; font-weight: 500;">{{needsCount}}</div><div style="font-size: 12px; color: var(--heroMu);">need you</div></div><div><div style="font-size: 24px; font-weight: 500;">2.1s</div><div style="font-size: 12px; color: var(--heroMu);">first token</div></div></div>
+</section>
+
+<sc-if value="{{pending}}" hint-placeholder-val="{{true}}">
+<section class="card rise" style="padding: 16px; display: grid; gap: 12px; border-color: var(--wa);" aria-live="assertive">
+<span style="font-size: 11px; font-weight: 600; letter-spacing: .05em; color: var(--er);">SHIP /HEALTHZ · REJECTED AUTOMATICALLY IN 4 MIN</span>
+<b style="font-size: 17px; font-weight: 600;">Let Kai run the tests</b>
+<div class="row" style="gap: 10px;"><span class="av" style="background: #0fa3a8;">K</span><span class="lbl">Kai · Builder · job “Implement and test” in app</span></div>
+<div class="mono" style="padding: 12px; border-radius: 12px; background: var(--sf2); font-size: 13px;">$ go test ./...</div>
+<span class="lbl">✓ 3 files edited · ✓ in the job’s own worktree · Low risk</span>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;"><button class="btn act" onClick="{{approve}}" style="height: 46px;">Allow</button><button class="btn" onClick="{{deny}}" style="height: 46px; color: var(--er);">Reject</button></div>
+</section>
+</sc-if>
+<sc-if value="{{resolved}}" hint-placeholder-val="{{false}}"><div class="chip {{resolvedCls}}" style="height: auto; padding: 12px 14px; border-radius: 14px; font-size: 13px; white-space: normal;">{{resolvedText}}</div></sc-if>
+
+<section class="card" style="padding: 6px 14px;">
+<sc-for list="{{runs}}" as="r" hint-placeholder-count="3">
+<div style="display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid {{r.sep}};">
+<div class="row" style="gap: 8px;"><b style="font-weight: 600; flex: 1;">{{r.name}}</b><span class="chip {{r.cls}}"><sc-if value="{{r.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 10px; height: 10px;"></span></sc-if>{{r.status}}</span></div>
+<div style="display: flex; gap: 4px;"><sc-for list="{{r.steps}}" as="s" hint-placeholder-count="4"><i style="flex: 1; height: 5px; border-radius: 3px; background: {{s}};"></i></sc-for></div>
+<span class="lbl">{{r.sub}}</span>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{isMetrics}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+<div style="border-radius: 18px; padding: 16px; background: linear-gradient(135deg, #0b6b6e, #0fa3a8); color: #ffffff;"><div style="font-size: 12px; color: #d9faf6;">Goals met this week</div><div style="font-size: 26px; font-weight: 500;">19</div></div>
+<div class="card" style="padding: 16px;"><div class="lbl">First token p95</div><div style="font-size: 26px; font-weight: 500;">3.4 s</div></div>
+<div class="card" style="padding: 16px;"><div class="lbl">Waited on you</div><div style="font-size: 26px; font-weight: 500;">41 s</div></div>
+<div class="card" style="padding: 16px;"><div class="lbl">Fan-out p95</div><div style="font-size: 26px; font-weight: 500;">21 ms</div></div>
+</div>
+<section class="card" style="padding: 16px; display: grid; gap: 12px;">
+<b style="font-weight: 600;">First token p95 by agent</b>
+<sc-for list="{{bars}}" as="b" hint-placeholder-count="4"><div style="display: grid; grid-template-columns: 76px minmax(0, 1fr) 36px; gap: 8px; align-items: center;"><span class="row" style="gap: 6px; font-size: 13px;"><span class="av" style="width: 20px; height: 20px; border-radius: 6px; font-size: 8px; background: {{b.color}};">{{b.letter}}</span>{{b.name}}</span><div style="height: 8px; border-radius: 4px; background: var(--sf2);"><i style="display: block; height: 100%; border-radius: 4px; background: var(--br2); width: {{b.w}};"></i></div><span class="mono" style="text-align: right;">{{b.v}}</span></div></sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{isNodes}}" hint-placeholder-val="{{false}}">
+<section class="card" style="padding: 6px 14px;">
+<div class="row" style="padding: 12px 0;"><span class="dot" style="color: var(--ok);"></span><span style="flex: 1; display: grid;"><b style="font-weight: 600;">vps-jakarta</b><span class="mono lbl">vps-jakarta.tailnet:7420</span></span><span class="chip br">Current</span></div>
+<div class="row" style="padding: 12px 0; border-top: 1px solid var(--line);"><span class="dot" style="color: var(--mu);"></span><span style="flex: 1; display: grid;"><b style="font-weight: 600;">macbook-local</b><span class="lbl">Loopback only, not reachable from here</span></span></div>
+</section>
+<button class="btn pri" style="height: 46px;">Scan a pairing QR code</button>
+<span class="lbl">On the machine, run <span class="mono">factory pair</span>. It shows a QR code and a 6-word code.</span>
+</sc-if>
+</div>
+<nav aria-label="Main" style="display: flex; gap: 6px; padding: 10px 14px 16px; border-top: 1px solid var(--line); background: var(--sf);">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3"><button onClick="{{t.go}}" aria-current="{{t.current}}" style="flex: 1; height: 44px; border: 0; border-radius: 999px; background: {{t.bg}}; color: {{t.fg}}; font-weight: 500;">{{t.label}}</button></sc-for>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { tab: 'home', approval: 'pending', phase: 0 }; this.timers = []; }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  renderVals() {
+    const s = this.state;
+    const approve = () => { if (s.approval !== 'pending') return; this.setState({ approval: 'approved', phase: 1 }); this.timers.push(setTimeout(() => this.setState({ phase: 2 }), 2400)); };
+    const impl = s.approval === 'denied' ? 'failed' : s.approval === 'approved' ? (s.phase >= 2 ? 'done' : 'working') : 'needs';
+    const C = { done: 'var(--br2)', working: 'var(--br)', needs: 'var(--wa)', queued: 'var(--line2)', failed: 'var(--er)' };
+    const r42 = { needs: ['Needs you', 'wa', false, 'Kai waits for your OK'], working: ['Working', 'br', true, 'Kai is running the tests'], done: ['Working', 'br', true, 'Iris is reviewing'], failed: ['Failed', 'er', false, 'You rejected the command'] }[impl];
+    const runs = [
+      { name: 'Ship /healthz with tests', status: r42[0], cls: r42[1], spin: r42[2], sub: r42[3], steps: ['done', impl, impl === 'done' ? 'working' : 'queued', 'queued'].map((x) => C[x]) },
+      { name: 'Keep the API docs current', status: 'Working', cls: 'br', spin: true, sub: 'Pip is updating 6 pages in api-gateway', steps: ['done', 'working', 'queued', 'queued'].map((x) => C[x]) },
+      { name: 'Fix flaky login test', status: 'Met', cls: 'ok', spin: false, sub: 'Accepted 2 h ago from your desktop', steps: ['done', 'done', 'done', 'done'].map((x) => C[x]) }
+    ].map((r, i) => Object.assign(r, { sep: i === 0 ? 'transparent' : 'var(--line)' }));
+    const needs = (s.approval === 'pending' ? 1 : 0) + 1;
+    const tabs = [['home', 'Home'], ['metrics', 'Metrics'], ['nodes', 'Nodes']].map(([id, label]) => ({ label, current: s.tab === id ? 'page' : 'false', bg: s.tab === id ? 'var(--pri)' : 'transparent', fg: s.tab === id ? 'var(--onPri)' : 'var(--mu)', go: () => this.setState({ tab: id }) }));
+    const bars = [['Rhea', 'R', '#2ed4c7', 3.4], ['Kai', 'K', '#0fa3a8', 5.1], ['Iris', 'I', '#82ece4', 2.2], ['Pip', 'P', '#d9faf6', 4.0]].map(([name, letter, color, v]) => ({ name, letter, color, v: v + 's', w: (v / 6 * 100) + '%' }));
+    return {
+      themeCls: this.props.theme === 'dark' ? 'dark' : '',
+      title: { home: 'Good morning', metrics: 'Metrics', nodes: 'Nodes' }[s.tab], isHome: s.tab === 'home', isMetrics: s.tab === 'metrics', isNodes: s.tab === 'nodes', tabs,
+      heroLine: s.approval === 'pending' ? 'One command waits for your OK. Everything else is moving.' : 'Nothing blocks your agents right now.',
+      needsCount: needs, pending: s.approval === 'pending', resolved: s.approval !== 'pending',
+      resolvedCls: s.approval === 'approved' ? 'ok' : 'er', resolvedText: s.approval === 'approved' ? 'Allowed from this phone after 41 s. Kai is running the tests.' : 'Rejected from this phone. Kai stopped the job.',
+      runs, bars, approve, deny: () => this.setState({ approval: 'denied' })
+    };
+  }
+}
+</script>
+</body>
+</html>

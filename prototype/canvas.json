@@ -1,0 +1,301 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-05T04:35:00Z"
+ },
+ "title": "Legos Factory — UI Prototype",
+ "launch": {
+  "view": "canvas",
+  "page": "light"
+ },
+ "pages": [
+  {
+   "id": "light",
+   "name": "Light theme"
+  },
+  {
+   "id": "dark",
+   "name": "Dark theme"
+  }
+ ],
+ "boards": {
+  "App.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1100,
+   "title": "Play · Legos Workspace Agents Studio",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Phone.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone · approve on the go",
+   "page": "light",
+   "is_interactive": true
+  },
+  "DarkApp.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1100,
+   "title": "Play · Legos Workspace Agents Studio",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PhoneDark.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone · approve on the go",
+   "page": "dark",
+   "is_interactive": true
+  },
+  "light-01-empty.dc.html": {
+   "x": 0,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "01 · New session in a space",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-02-proposal.dc.html": {
+   "x": 1520,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "02 · Rhea proposes a goal",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-03-approval.dc.html": {
+   "x": 3040,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "03 · Kai asks to run tests",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-04-review.dc.html": {
+   "x": 4560,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "04 · Iris reviews",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-05-done.dc.html": {
+   "x": 0,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "05 · Goal met, cost inline",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-06-editor.dc.html": {
+   "x": 1520,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "06 · File editor tab",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-07-memory.dc.html": {
+   "x": 3040,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "07 · Memory panel",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-08-agents.dc.html": {
+   "x": 4560,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "08 · Agents",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "light-09-metrics.dc.html": {
+   "x": 0,
+   "y": 3860,
+   "w": 1440,
+   "h": 1100,
+   "title": "09 · Metrics",
+   "page": "light",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-01-empty.dc.html": {
+   "x": 0,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "01 · New session in a space",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-02-proposal.dc.html": {
+   "x": 1520,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "02 · Rhea proposes a goal",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-03-approval.dc.html": {
+   "x": 3040,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "03 · Kai asks to run tests",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-04-review.dc.html": {
+   "x": 4560,
+   "y": 1420,
+   "w": 1440,
+   "h": 1100,
+   "title": "04 · Iris reviews",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-05-done.dc.html": {
+   "x": 0,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "05 · Goal met, cost inline",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-06-editor.dc.html": {
+   "x": 1520,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "06 · File editor tab",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-07-memory.dc.html": {
+   "x": 3040,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "07 · Memory panel",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-08-agents.dc.html": {
+   "x": 4560,
+   "y": 2640,
+   "w": 1440,
+   "h": 1100,
+   "title": "08 · Agents",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "dark-09-metrics.dc.html": {
+   "x": 0,
+   "y": 3860,
+   "w": 1440,
+   "h": 1100,
+   "title": "09 · Metrics",
+   "page": "dark",
+   "expand": "fill",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "App.dc.html",
+  "Phone.dc.html",
+  "DarkApp.dc.html",
+  "PhoneDark.dc.html",
+  "light-01-empty.dc.html",
+  "light-02-proposal.dc.html",
+  "light-03-approval.dc.html",
+  "light-04-review.dc.html",
+  "light-05-done.dc.html",
+  "light-06-editor.dc.html",
+  "light-07-memory.dc.html",
+  "light-08-agents.dc.html",
+  "light-09-metrics.dc.html",
+  "dark-01-empty.dc.html",
+  "dark-02-proposal.dc.html",
+  "dark-03-approval.dc.html",
+  "dark-04-review.dc.html",
+  "dark-05-done.dc.html",
+  "dark-06-editor.dc.html",
+  "dark-07-memory.dc.html",
+  "dark-08-agents.dc.html",
+  "dark-09-metrics.dc.html"
+ ],
+ "notes": {
+  "lightSteps": {
+   "x": 0,
+   "y": 1120,
+   "text": "Moments in one conversation",
+   "kind": "title1",
+   "maxW": 5920,
+   "page": "light"
+  },
+  "lightHow": {
+   "x": 2000,
+   "y": 0,
+   "w": 420,
+   "page": "light",
+   "fill": "teal",
+   "text": "Press Play and work like in Orca, but chat-first:\n• Left: spaces → repos → worktrees (branches) → sessions. Click one to open it as a tab.\n• Middle: several session and file tabs. Open files from Explorer.\n• Right: Explorer, session History, Memory (expand, delete), Goal.\n• In chat: say “go”, allow Kai’s tests, ask Kai to fix Iris’s note, merge, ask “what did this cost?”.\nRail: theme switch, Sessions / Agents / Metrics, settings and you."
+  },
+  "darkSteps": {
+   "x": 0,
+   "y": 1120,
+   "text": "Moments in one conversation",
+   "kind": "title1",
+   "maxW": 5920,
+   "page": "dark"
+  },
+  "darkHow": {
+   "x": 2000,
+   "y": 0,
+   "w": 420,
+   "page": "dark",
+   "fill": "teal",
+   "text": "Press Play and work like in Orca, but chat-first:\n• Left: spaces → repos → worktrees (branches) → sessions. Click one to open it as a tab.\n• Middle: several session and file tabs. Open files from Explorer.\n• Right: Explorer, session History, Memory (expand, delete), Goal.\n• In chat: say “go”, allow Kai’s tests, ask Kai to fix Iris’s note, merge, ask “what did this cost?”.\nRail: theme switch, Sessions / Agents / Metrics, settings and you."
+  }
+ },
+ "designSystems": []
+}

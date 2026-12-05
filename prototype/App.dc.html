@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Legos · Workspace Agents Studio</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="fx {{themeCls}}" style="width: 100%; height: 1100px; display: flex; gap: 12px; padding: 12px; background: var(--bg); overflow: hidden; font-family: Inter, system-ui, sans-serif;">
+
+<nav aria-label="Main" style="flex: 0 0 60px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 6px 0;">
+<span title="Legos · Workspace Agents Studio" style="width: 46px; height: 46px; border-radius: 15px; background: linear-gradient(135deg, #0b6b6e, #2ed4c7); color: #ffffff; display: grid; place-items: center; font-weight: 600; font-size: 18px; box-shadow: var(--sh);">L</span>
+<div role="radiogroup" aria-label="Theme" style="display: grid; gap: 4px; padding: 5px; border-radius: 999px; background: var(--sf); border: 1px solid var(--line); box-shadow: var(--sh);">
+<button role="radio" aria-checked="{{isLight}}" aria-label="Light theme" onClick="{{setLight}}" style="width: 38px; height: 38px; border: 0; border-radius: 50%; background: {{lightBg}}; color: {{lightFg}}; display: grid; place-items: center;"><svg viewBox="0 0 24 24" width="18" height="18" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></svg></button>
+<button role="radio" aria-checked="{{isDark}}" aria-label="Dark theme" onClick="{{setDark}}" style="width: 38px; height: 38px; border: 0; border-radius: 50%; background: {{darkBg}}; color: {{darkFg}}; display: grid; place-items: center;"><svg viewBox="0 0 24 24" width="17" height="17" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round;" aria-hidden="true"><path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"></path></svg></button>
+</div>
+<div style="margin: auto 0; display: grid; gap: 6px; padding: 6px; border-radius: 999px; background: var(--sf); border: 1px solid var(--line); box-shadow: var(--sh);">
+<sc-for list="{{rail}}" as="r" hint-placeholder-count="4"><button onClick="{{r.go}}" aria-label="{{r.label}}" title="{{r.label}}" aria-current="{{r.current}}" style="position: relative; width: 40px; height: 40px; border: 0; border-radius: 50%; background: {{r.bg}}; color: {{r.fg}}; display: grid; place-items: center;"><svg viewBox="0 0 24 24" width="19" height="19" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;" aria-hidden="true"><path d="{{r.icon}}"></path></svg><sc-if value="{{r.hasBadge}}" hint-placeholder-val="{{false}}"><span style="position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--wa); border: 2px solid var(--sf);"></span></sc-if></button></sc-for>
+</div>
+<div style="display: grid; gap: 6px; padding: 6px; border-radius: 999px; background: var(--sf); border: 1px solid var(--line); box-shadow: var(--sh); justify-items: center;">
+<button aria-label="Settings" title="Settings" style="width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--mu); display: grid; place-items: center;"><svg viewBox="0 0 24 24" width="18" height="18" style="fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4M5.6 18.4 7 17m10-10 1.4-1.4"></path></svg></button>
+<button aria-label="Panca, account" title="Panca" style="width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--tint); color: var(--br); font-weight: 600; font-size: 13px;">SP</button>
+</div>
+</nav>
+
+<sc-if value="{{isChat}}" hint-placeholder-val="{{true}}">
+<aside aria-label="Spaces" class="card" style="flex: 0 0 264px; padding: 16px 12px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto;">
+<div style="padding: 0 6px 6px;"><b style="font-weight: 600; font-size: 17px;">Legos</b><div class="lbl">Workspace Agents Studio</div></div>
+<button class="btn pri sm" onClick="{{newSession}}" style="justify-content: flex-start;">+ New session</button>
+<button class="btn sm" style="justify-content: flex-start; color: var(--mu);"><svg viewBox="0 0 24 24" width="14" height="14" style="fill: none; stroke: currentColor; stroke-width: 2;" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="m20 20-4.5-4.5"></path></svg>Search<span class="mono" style="margin-left: auto; font-size: 11px;">⌘K</span></button>
+<sc-if value="{{hasNeeds}}" hint-placeholder-val="{{true}}"><button class="row" onClick="{{openHealthz}}" style="margin-top: 4px; padding: 8px 10px; border-radius: 12px; border: 0; background: var(--was); color: var(--wa); text-align: left; gap: 8px;"><span class="dot"></span><b style="font-weight: 600; flex: 1;">Needs you</b><span class="mono">{{needsCount}}</span></button></sc-if>
+<div class="lbl" style="padding: 12px 6px 2px; font-weight: 600; letter-spacing: .05em; font-size: 11px;">SPACES</div>
+<sc-for list="{{tree}}" as="sp" hint-placeholder-count="2">
+<div style="display: grid; gap: 2px; margin-bottom: 6px;">
+<div class="row" style="gap: 8px; padding: 6px;"><span style="width: 22px; height: 22px; border-radius: 7px; background: {{sp.color}}; color: #062c30; display: grid; place-items: center; font-size: 11px; font-weight: 600;">{{sp.icon}}</span><span style="flex: 1; display: grid;"><b style="font-weight: 600; font-size: 13px;">{{sp.name}}</b><span class="lbl" style="font-size: 11px;">{{sp.sub}}</span></span></div>
+<sc-for list="{{sp.repos}}" as="rp" hint-placeholder-count="2">
+<div style="margin-left: 14px; padding-left: 8px; border-left: 1px solid var(--line); display: grid; gap: 1px;">
+<div class="row" style="gap: 6px; padding: 4px 6px; font-size: 12.5px;"><svg viewBox="0 0 24 24" width="13" height="13" style="fill: none; stroke: var(--mu); stroke-width: 1.8;" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg><b style="font-weight: 600;">{{rp.name}}</b></div>
+<sc-for list="{{rp.wts}}" as="wt" hint-placeholder-count="2">
+<div class="row" style="gap: 6px; padding: 3px 6px 3px 14px; font-size: 12px; color: var(--mu);"><svg viewBox="0 0 24 24" width="12" height="12" style="fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10M18 10c0 4-6 3-12 7"></path></svg><span class="mono" style="flex: 1; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{wt.branch}}</span><sc-if value="{{wt.hasTag}}" hint-placeholder-val="{{false}}"><span class="chip {{wt.tagCls}}" style="height: 17px; padding: 0 6px; font-size: 10px;">{{wt.tag}}</span></sc-if></div>
+<sc-for list="{{wt.sessions}}" as="se" hint-placeholder-count="1"><button onClick="{{se.open}}" class="row" style="gap: 6px; margin-left: 26px; padding: 5px 8px; border: 0; border-radius: 8px; background: {{se.bg}}; color: {{se.fg}}; text-align: left; font-size: 12.5px;"><span class="av" style="width: 16px; height: 16px; border-radius: 5px; font-size: 8px; border: 0; background: {{se.color}}; color: {{se.ink}};">{{se.letter}}</span><span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{se.title}}</span><sc-if value="{{se.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 9px; height: 9px; color: var(--br);"></span></sc-if></button></sc-for>
+</sc-for>
+</div>
+</sc-for>
+<sc-for list="{{sp.loose}}" as="se" hint-placeholder-count="1"><button onClick="{{se.open}}" class="row" style="gap: 6px; margin-left: 22px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--mu); text-align: left; font-size: 12.5px;"><span class="av" style="width: 16px; height: 16px; border-radius: 5px; font-size: 8px; border: 0; background: {{se.color}}; color: {{se.ink}};">{{se.letter}}</span><span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{se.title}}</span><sc-if value="{{se.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 9px; height: 9px; color: var(--br);"></span></sc-if></button></sc-for>
+</div>
+</sc-for>
+<div style="margin-top: auto; padding: 10px 6px 0; border-top: 1px solid var(--line);" class="row"><span class="dot" style="color: var(--ok);"></span><span class="lbl" style="flex: 1;">vps-jakarta · 4 engines ready</span></div>
+</aside>
+
+<section aria-label="Sessions and files" class="card" style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0;">
+<div role="tablist" aria-label="Open tabs" class="row" style="gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); background: var(--sf2); overflow-x: auto;">
+<sc-for list="{{tabs}}" as="tb" hint-placeholder-count="3"><div class="row" style="gap: 6px; padding: 0 4px 0 12px; height: 36px; border-radius: 10px 10px 0 0; background: {{tb.bg}}; border: 1px solid {{tb.border}}; border-bottom: 0; flex-shrink: 0; max-width: 240px;"><button role="tab" aria-selected="{{tb.on}}" onClick="{{tb.open}}" class="row" style="gap: 7px; border: 0; background: none; padding: 0; font-size: 12.5px; color: {{tb.fg}}; min-width: 0;"><sc-if value="{{tb.isFile}}" hint-placeholder-val="{{false}}"><span class="mono" style="font-size: 10px; color: var(--br); font-weight: 600;">GO</span></sc-if><sc-if value="{{tb.isChat}}" hint-placeholder-val="{{true}}"><span class="av" style="width: 16px; height: 16px; border-radius: 5px; font-size: 8px; border: 0; background: {{tb.color}}; color: {{tb.ink}};">{{tb.letter}}</span></sc-if><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{tb.title}}</span><sc-if value="{{tb.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 9px; height: 9px; color: var(--br);"></span></sc-if></button><button onClick="{{tb.close}}" aria-label="Close {{tb.title}}" style="width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--mu); font-size: 14px;">×</button></div></sc-for>
+<button onClick="{{newSession}}" aria-label="New session" style="width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--mu); font-size: 18px;">+</button>
+</div>
+
+<sc-if value="{{tabHealthz}}" hint-placeholder-val="{{true}}">
+<div class="row" style="padding: 10px 20px; gap: 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap;"><b style="font-weight: 600;">{{threadTitle}}</b><sc-if value="{{hasGoal}}" hint-placeholder-val="{{false}}"><span class="chip {{goalCls}}"><sc-if value="{{goalSpin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 10px; height: 10px;"></span></sc-if>Goal · {{goalStatus}}</span></sc-if><span style="display: flex; margin-left: auto;"><sc-for list="{{inThread}}" as="it" hint-placeholder-count="3"><span class="av" title="{{it.name}}" style="width: 24px; height: 24px; border-radius: 50%; margin-left: -6px; border: 2px solid var(--sf); background: {{it.color}}; color: {{it.fg}}; font-size: 10px;">{{it.letter}}</span></sc-for></span></div>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 20px 20px 8px;">
+<div style="max-width: 760px; margin: 0 auto; display: grid; gap: 18px;">
+<sc-for list="{{msgs}}" as="m" hint-placeholder-count="4">
+
+<sc-if value="{{m.isUser}}" hint-placeholder-val="{{false}}"><div class="rise" style="display: flex; justify-content: flex-end;"><div style="max-width: 78%; padding: 11px 15px; border-radius: 20px 20px 6px 20px; background: var(--pri); color: var(--onPri); line-height: 21px;">{{m.text}}</div></div></sc-if>
+
+<sc-if value="{{m.isSystem}}" hint-placeholder-val="{{false}}"><div class="row rise" style="gap: 10px; font-size: 12px; color: var(--mu);"><span style="flex: 1; height: 1px; background: var(--line);"></span><span>{{m.text}}</span><span style="flex: 1; height: 1px; background: var(--line);"></span></div></sc-if>
+
+<sc-if value="{{m.isAgent}}" hint-placeholder-val="{{true}}">
+<div class="rise" style="display: flex; gap: 12px; align-items: flex-start;">
+<span class="av" style="width: 34px; height: 34px; border-radius: 11px; background: {{m.color}}; color: {{m.fg}};">{{m.letter}}</span>
+<div style="flex: 1; min-width: 0; display: grid; gap: 10px;">
+<div class="row" style="gap: 8px; font-size: 12px; color: var(--mu);"><b style="font-weight: 600; color: var(--ink); font-size: 14px;">{{m.name}}</b><span>{{m.role}}</span><span class="chip" style="height: 20px; font-size: 11px;">{{m.engine}}</span><span style="margin-left: auto;" class="mono">{{m.time}}</span></div>
+<sc-if value="{{m.hasText}}" hint-placeholder-val="{{true}}"><div style="line-height: 22px; white-space: pre-line;">{{m.text}}</div></sc-if>
+
+<sc-if value="{{m.hasTools}}" hint-placeholder-val="{{false}}"><div style="display: grid; gap: 6px;"><sc-for list="{{m.tools}}" as="t" hint-placeholder-count="3"><div style="border: 1px solid var(--line); border-radius: 12px; background: var(--sf); overflow: hidden;"><div class="row" style="padding: 7px 12px; gap: 10px; font-size: 13px;"><sc-if value="{{t.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="color: var(--br);"></span></sc-if><sc-if value="{{t.still}}" hint-placeholder-val="{{true}}"><span class="dot" style="color: var(--ok);"></span></sc-if><span class="chip" style="height: 20px; font-size: 11px;">{{t.kind}}</span><span class="mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{t.title}}</span><span class="mono" style="color: var(--ok);">{{t.extra}}</span><span class="mono" style="color: var(--mu);">{{t.dur}}</span></div><sc-if value="{{t.hasOut}}" hint-placeholder-val="{{false}}"><div class="mono" style="white-space: pre; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--sf2); color: var(--mu); overflow-x: auto;">{{t.out}}</div></sc-if></div></sc-for></div></sc-if>
+
+<sc-if value="{{m.isProposal}}" hint-placeholder-val="{{false}}">
+<div class="card" style="padding: 18px; display: grid; gap: 12px;">
+<div class="row"><span class="chip br">Proposed goal</span><span class="lbl" style="margin-left: auto;">in payments-api · limit 30 min, 80k tokens</span></div>
+<b style="font-size: 17px; font-weight: 600;">Ship a /healthz endpoint with tests</b>
+<div style="display: grid; gap: 6px;"><span class="lbl">Done when</span><sc-for list="{{checks}}" as="c" hint-placeholder-count="3"><div class="row" style="gap: 10px; font-size: 13px;"><span style="width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 600; background: {{c.bg}}; color: {{c.fg}};">{{c.mark}}</span>{{c.text}}</div></sc-for></div>
+<div style="display: grid; gap: 6px;"><span class="lbl">Jobs</span><sc-for list="{{planJobs}}" as="pj" hint-placeholder-count="2"><div class="row" style="gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--sf2); font-size: 13px;"><span class="av" style="width: 22px; height: 22px; font-size: 9px; background: {{pj.color}}; color: {{pj.fg}};">{{pj.letter}}</span><b style="font-weight: 600;">{{pj.agent}}</b><span style="flex: 1;">{{pj.title}}</span><span class="mono lbl" style="font-size: 11px;">{{pj.where}}</span></div></sc-for></div>
+<sc-if value="{{proposalOpen}}" hint-placeholder-val="{{true}}"><div style="display: flex; gap: 8px; flex-wrap: wrap;"><button class="btn act" onClick="{{start}}">Start</button><button class="btn" onClick="{{editPlan}}">Change the plan</button><span class="lbl" style="align-self: center;">or just reply “go”</span></div></sc-if>
+<sc-if value="{{proposalStarted}}" hint-placeholder-val="{{false}}"><span class="lbl">Started by you · {{startedAt}}</span></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{m.isApproval}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{apPending}}" hint-placeholder-val="{{true}}"><div id="needs" style="border-radius: 16px; border: 1px solid var(--wa); background: var(--was); padding: 14px 16px; display: grid; gap: 10px;"><div class="row"><b style="font-weight: 600; color: var(--ink);">Allow Kai to run a command?</b><span class="chip wa" style="margin-left: auto; background: var(--sf);">auto-reject in 4 min</span></div><div class="mono" style="padding: 10px 12px; border-radius: 10px; background: var(--sf); color: var(--ink);">$ go test ./...   <span style="color: var(--mu);"># payments-api, job worktree</span></div><div style="display: flex; gap: 8px; flex-wrap: wrap;"><button class="btn act sm" onClick="{{approve}}">Allow once</button><button class="btn sm" onClick="{{approve}}">Always allow tests for Kai</button><button class="btn ghost sm" onClick="{{deny}}">Reject</button></div></div></sc-if>
+<sc-if value="{{apDone}}" hint-placeholder-val="{{false}}"><div class="chip {{apCls}}" style="height: auto; padding: 8px 12px; border-radius: 12px; white-space: normal; justify-self: start;">{{apText}}</div></sc-if>
+</sc-if>
+
+<sc-if value="{{m.isReview}}" hint-placeholder-val="{{false}}"><sc-if value="{{reviewDone}}" hint-placeholder-val="{{false}}"><div class="card" style="padding: 14px 16px; display: grid; gap: 10px; box-shadow: none;"><div class="row"><span class="chip ok">Approve, 1 note</span><span class="lbl" style="margin-left: auto;">handlers/health.go line 9</span></div><span style="font-size: 13px;">Return 503 when the database ping fails, so the load balancer drains a broken node.</span><sc-if value="{{noteOpen}}" hint-placeholder-val="{{true}}"><div style="display: flex; gap: 8px; flex-wrap: wrap;"><button class="btn act sm" onClick="{{fix}}">Ask Kai to fix it</button><button class="btn ghost sm" onClick="{{skipNote}}">Accept as is</button></div></sc-if></div></sc-if></sc-if>
+
+<sc-if value="{{m.isGoalMet}}" hint-placeholder-val="{{false}}">
+<div class="card" style="padding: 18px; display: grid; gap: 12px;">
+<div class="row"><span class="chip ok"><span class="dot"></span>All checks pass</span><span class="lbl" style="margin-left: auto;">3 jobs · 4 min 51 s · 34.2k tokens</span></div>
+<sc-for list="{{finalChecks}}" as="c" hint-placeholder-count="3"><div class="row" style="gap: 10px; font-size: 13px;"><span style="width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 600; background: var(--oks); color: var(--ok);">✓</span><span style="flex: 1;">{{c.text}}</span><span class="lbl">{{c.evidence}}</span></div></sc-for>
+<sc-if value="{{mergeOpen}}" hint-placeholder-val="{{true}}"><div style="display: flex; gap: 8px; flex-wrap: wrap;"><button class="btn act" onClick="{{merge}}">Merge into payments-api main</button><button class="btn" onClick="{{merge}}">Open a PR instead</button><button class="btn ghost" onClick="{{showDiff}}">See the diff</button></div></sc-if>
+<sc-if value="{{diffOpen}}" hint-placeholder-val="{{false}}"><div style="border: 1px solid var(--line); border-radius: 12px; overflow: hidden;"><sc-for list="{{diff}}" as="d" hint-placeholder-count="8"><div class="mono" style="display: flex; line-height: 21px; background: {{d.bg}};"><span style="width: 36px; text-align: right; padding-right: 10px; color: var(--mu);">{{d.n}}</span><span style="width: 14px; color: var(--ok);">{{d.sign}}</span><span style="white-space: pre;">{{d.code}}</span></div></sc-for></div></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{m.isMerged}}" hint-placeholder-val="{{false}}"><div style="border-radius: 18px; background: var(--hero); color: var(--heroInk); padding: 16px 18px; display: grid; gap: 6px;"><b style="font-weight: 500; font-size: 16px;">Goal met · merged into payments-api main</b><span style="font-size: 13px; color: var(--heroMu);">Worktrees removed. Kai and Iris saved 2 notes to this space’s memory: “health checks live outside auth” and “return 503 on dependency failure”.</span></div></sc-if>
+
+<sc-if value="{{m.isCost}}" hint-placeholder-val="{{false}}">
+<div class="card" style="padding: 16px 18px; display: grid; gap: 12px;">
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;"><sc-for list="{{costKpis}}" as="k" hint-placeholder-count="4"><div style="padding: 10px 12px; border-radius: 12px; background: var(--sf2);"><div class="lbl" style="font-size: 11px;">{{k.label}}</div><div style="font-size: 20px; font-weight: 500;">{{k.value}}</div></div></sc-for></div>
+<span class="lbl">Time to first token, p95 this week (bar) and this goal (number)</span>
+<sc-for list="{{costBars}}" as="b" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 110px minmax(0, 1fr) 54px; gap: 10px; align-items: center; font-size: 13px;"><span class="row" style="gap: 8px;"><span class="av" style="width: 20px; height: 20px; font-size: 9px; background: {{b.color}}; color: {{b.fg}};">{{b.letter}}</span>{{b.name}}</span><div style="height: 8px; border-radius: 4px; background: var(--sf2);"><i style="display: block; height: 100%; border-radius: 4px; background: var(--br2); width: {{b.w}};"></i></div><span class="mono" style="text-align: right;">{{b.v}}</span></div></sc-for>
+<span style="font-size: 13px;">Most of the wall time was Kai’s turns. 41 s of it waited on you, mostly the test approval.</span>
+</div>
+</sc-if>
+
+<sc-if value="{{m.isAgentForm}}" hint-placeholder-val="{{false}}">
+<div class="card" style="padding: 18px; display: grid; gap: 12px;">
+<div class="row" style="gap: 12px;"><span class="av" style="width: 44px; height: 44px; border-radius: 13px; font-size: 16px; background: #0b6b6e; color: #d9faf6;">{{newInitial}}</span><label style="flex: 1; display: grid; gap: 4px;"><span class="lbl">Name</span><input class="inp" value="{{newName}}" onChange="{{onNewName}}" disabled="{{created}}" style="height: 38px;"></label><label style="flex: 1; display: grid; gap: 4px;"><span class="lbl">Role</span><input class="inp" value="{{newRole}}" onChange="{{onNewRole}}" disabled="{{created}}" style="height: 38px;"></label></div>
+<div style="display: grid; gap: 6px;"><span class="lbl">Engine · swappable later, memory and skills stay</span><div style="display: flex; gap: 6px; flex-wrap: wrap;"><sc-for list="{{engines}}" as="en" hint-placeholder-count="5"><button class="chip {{en.cls}}" onClick="{{en.pick}}" aria-pressed="{{en.on}}" title="{{en.note}}" style="height: 30px; padding: 0 12px; border: 1px solid {{en.border}};">{{en.name}}</button></sc-for></div><span class="lbl" style="font-size: 11px;">{{engineNote}}</span></div>
+<div style="display: grid; gap: 6px;"><span class="lbl">Skills</span><div style="display: flex; gap: 6px; flex-wrap: wrap;"><sc-for list="{{skills}}" as="sk" hint-placeholder-count="5"><button class="chip {{sk.cls}}" onClick="{{sk.flip}}" aria-pressed="{{sk.on}}" style="height: 30px; padding: 0 12px; border: 1px solid {{sk.border}};">{{sk.label}}</button></sc-for></div></div>
+<div class="row" style="flex-wrap: wrap;"><span class="lbl">Asks before commands · remembers per space</span><button class="btn act" onClick="{{createAgent}}" disabled="{{created}}" style="margin-left: auto;">{{createLabel}}</button></div>
+</div>
+</sc-if>
+
+<sc-if value="{{m.isSources}}" hint-placeholder-val="{{false}}"><div style="display: flex; gap: 8px; flex-wrap: wrap;"><sc-for list="{{sources}}" as="so" hint-placeholder-count="4"><span class="chip" style="height: 30px; padding: 0 12px; background: var(--sf); border: 1px solid var(--line);"><b style="font-weight: 600; color: var(--br);">{{so.kind}}</b>{{so.name}}</span></sc-for></div></sc-if>
+
+</div>
+</div>
+</sc-if>
+</sc-for>
+
+
+<sc-if value="{{typing}}" hint-placeholder-val="{{false}}"><div class="row" style="gap: 12px;"><span class="av" style="width: 34px; height: 34px; border-radius: 11px; background: {{typingColor}};">{{typingLetter}}</span><span class="lbl">{{typingWho}} is {{typingVerb}}…</span><span class="spin" style="color: var(--br);"></span></div></sc-if>
+</div>
+</div>
+<div style="padding: 8px 24px 20px;">
+<div style="max-width: 780px; margin: 0 auto; display: grid; gap: 10px;">
+<div style="display: flex; gap: 8px; flex-wrap: wrap;"><sc-for list="{{suggest}}" as="sg" hint-placeholder-count="3"><button class="chip" onClick="{{sg.go}}" style="height: 32px; padding: 0 14px; background: var(--sf); border: 1px solid var(--line); color: var(--ink);">{{sg.label}}</button></sc-for></div>
+<div style="border: 1px solid var(--line2); border-radius: 20px; background: var(--sf); box-shadow: var(--sh); padding: 10px 12px 10px 16px; display: grid; gap: 8px;">
+<label><span style="position: absolute; left: -9999px;">Message your agents</span><textarea rows="2" value="{{draft}}" onChange="{{onDraft}}" onKeyDown="{{onKey}}" placeholder="Message Rhea and the team. @ to call an agent, / for commands." style="width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink); font: inherit; line-height: 21px;"></textarea></label>
+<div class="row" style="gap: 6px;"><span class="chip">to <b style="font-weight: 600; color: var(--ink);">{{toWho}}</b></span><span class="chip">+ source</span><span class="chip br">Ask before commands</span><button class="btn pri sm" onClick="{{send}}" style="margin-left: auto; width: 36px; padding: 0;" aria-label="Send">↑</button></div>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{tabSlow}}" hint-placeholder-val="{{false}}">
+<div class="row" style="padding: 10px 20px; gap: 10px; border-bottom: 1px solid var(--line);"><b style="font-weight: 600;">Why is checkout slow on Fridays?</b><span class="chip">no goal · just asking</span></div>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 20px;"><div style="max-width: 760px; margin: 0 auto; display: grid; gap: 18px;">
+<div style="display: flex; justify-content: flex-end;"><div style="max-width: 78%; padding: 11px 15px; border-radius: 20px 20px 6px 20px; background: var(--pri); color: var(--onPri);">Why is checkout slow on Fridays? Look at the Grafana board and the runbook.</div></div>
+<div style="display: flex; gap: 12px;"><span class="av" style="width: 34px; height: 34px; border-radius: 11px; background: #82ece4;">I</span><div style="display: grid; gap: 8px; flex: 1;"><div class="row" style="gap: 8px; font-size: 12px; color: var(--mu);"><b style="color: var(--ink); font-size: 14px; font-weight: 600;">Iris</b>Reviewer<span class="chip" style="height: 20px; font-size: 11px;">Gemini</span></div><div style="border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px; font-size: 13px;" class="row"><span class="dot" style="color: var(--ok);"></span><span class="chip" style="height: 20px; font-size: 11px;">fetch</span><span class="mono" style="flex: 1;">Payments Grafana board · last 8 Fridays</span><span class="mono lbl">1.2s</span></div><div style="line-height: 22px;">p95 for /checkout jumps from 380 ms to 2.1 s between 17:00 and 18:00 on Fridays. That hour overlaps the weekly settlement cron in payments-api, which holds a lock on ledger_entries. The runbook already flags it as “known, low priority”.</div><div style="line-height: 22px;">Want me to turn this into a goal? For example: “Move settlement off peak; done when Friday p95 &lt; 500 ms”.</div></div></div>
+</div></div>
+<div style="padding: 10px 20px 16px;"><div style="max-width: 760px; margin: 0 auto; border: 1px solid var(--line2); border-radius: 18px; padding: 12px 16px; color: var(--mu);">Reply to Iris…</div></div>
+</sc-if>
+
+<sc-if value="{{tabNew}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; display: grid; place-items: center; padding: 40px;"><div style="max-width: 520px; text-align: center; display: grid; gap: 14px; justify-items: center;"><span style="width: 56px; height: 56px; border-radius: 18px; background: linear-gradient(135deg, #0b6b6e, #2ed4c7); color: #fff; display: grid; place-items: center; font-size: 22px; font-weight: 600;">L</span><b style="font-size: 22px; font-weight: 500;">New session in Payments platform</b><span class="lbl" style="font-size: 14px;">Pick where it works. Each session on a branch gets its own worktree, so agents never edit the same checkout.</span><div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;"><span class="chip br" style="height: 32px; padding: 0 14px;">payments-api · new branch</span><span class="chip" style="height: 32px; padding: 0 14px;">payments-api · main (read only)</span><span class="chip" style="height: 32px; padding: 0 14px;">no repo · just talk</span></div></div></div>
+</sc-if>
+
+<sc-if value="{{tabFile}}" hint-placeholder-val="{{false}}">
+<div class="row" style="padding: 8px 16px; gap: 8px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--mu);"><span>{{fileCrumb}}</span><span class="chip mono" style="height: 20px; font-size: 11px; margin-left: auto;">⎇ {{fileBranch}}</span><span class="chip {{fileStateCls}}" style="height: 20px; font-size: 11px;">{{fileState}}</span></div>
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 10px 0; background: var(--sf);">
+<sc-for list="{{fileLines}}" as="ln" hint-placeholder-count="12"><div class="mono" style="display: flex; line-height: 21px; font-size: 13px; background: {{ln.bg}};"><span style="width: 3px; background: {{ln.git}}; flex-shrink: 0;"></span><span style="width: 46px; text-align: right; padding-right: 14px; color: var(--cm); flex-shrink: 0; user-select: none;">{{ln.n}}</span><span style="white-space: pre;"><sc-for list="{{ln.segs}}" as="sg" hint-placeholder-count="3"><span style="color: {{sg.c}};">{{sg.t}}</span></sc-for></span></div></sc-for>
+</div>
+<div class="row" style="padding: 6px 16px; gap: 16px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--mu); background: var(--sf2);"><span>Ln 9, Col 14</span><span>Go</span><span>UTF-8</span><span>LF</span><span style="margin-left: auto;">Edited by {{fileBy}} · open in VS Code ↗</span></div>
+</sc-if>
+
+<div class="row" style="padding: 6px 14px; gap: 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--mu); background: var(--sf2); flex-wrap: wrap;"><span class="row" style="gap: 6px;"><span class="dot" style="color: var(--ok);"></span>vps-jakarta</span><span>Payments platform</span><span class="mono">payments-api</span><span class="mono">⎇ job/kai-healthz</span><span style="margin-left: auto;">first token <b class="mono" style="color: var(--ink);">3.4 s</b></span><span>waited on you <b class="mono" style="color: var(--wa);">{{waitedNow}}</b></span><span>tokens <b class="mono" style="color: var(--ink);">{{tokensNow}}</b></span></div>
+</section>
+
+<aside aria-label="Explorer, history and memory" class="card" style="flex: 0 0 330px; display: flex; flex-direction: column; overflow: hidden; padding: 0;">
+<div role="tablist" aria-label="Panel" class="row" style="gap: 4px; padding: 8px; border-bottom: 1px solid var(--line);"><sc-for list="{{rTabs}}" as="rt" hint-placeholder-count="4"><button role="tab" aria-selected="{{rt.on}}" onClick="{{rt.go}}" title="{{rt.label}}" style="flex: 1; height: 32px; border: 0; border-radius: 9px; background: {{rt.bg}}; color: {{rt.fg}}; font-size: 12px; font-weight: 500;">{{rt.label}}</button></sc-for></div>
+<div style="flex: 1; min-height: 0; overflow-y: auto;">
+
+<sc-if value="{{rExplorer}}" hint-placeholder-val="{{true}}">
+<div style="padding: 12px 14px; display: grid; gap: 8px;">
+<div class="row" style="gap: 6px;"><b style="font-weight: 600; font-size: 13px; flex: 1;">payments-api</b><span class="chip mono" style="height: 22px; font-size: 11px;">⎇ job/kai-healthz</span></div>
+<span class="lbl" style="font-size: 11px;">Worktree .factory/wt/kai-healthz · 3 changed</span>
+<div style="display: grid; gap: 1px; margin-top: 4px;">
+<sc-for list="{{explorer}}" as="ex" hint-placeholder-count="10"><button onClick="{{ex.open}}" class="row" style="gap: 6px; padding: 4px 6px; padding-left: {{ex.indent}}; border: 0; border-radius: 6px; background: {{ex.bg}}; color: {{ex.fg}}; text-align: left; font-size: 12.5px;"><span style="width: 12px; color: var(--mu); font-size: 10px;">{{ex.caret}}</span><span class="mono" style="flex: 1; font-size: 12px;">{{ex.name}}</span><span class="mono" style="font-size: 11px; font-weight: 600; color: {{ex.markColor}};">{{ex.mark}}</span></button></sc-for>
+</div>
+<span class="lbl" style="font-size: 11px; margin-top: 8px;">Other sources in this space: web-checkout (main), On-call runbook, Payments Grafana board</span>
+</div>
+</sc-if>
+
+<sc-if value="{{rSessions}}" hint-placeholder-val="{{false}}">
+<div style="padding: 12px 14px; display: grid; gap: 10px;">
+<div class="row"><b style="font-weight: 600; font-size: 13px; flex: 1;">Agent session history</b><span class="lbl" style="font-size: 11px;">indexed · just now</span></div>
+<div class="pn" role="radiogroup" aria-label="Scope" style="padding: 3px;"><sc-for list="{{sesFilters}}" as="sf" hint-placeholder-count="3"><button role="radio" aria-checked="{{sf.on}}" class="{{sf.cls}}" onClick="{{sf.go}}" style="flex: 1; height: 28px; padding: 0 8px; font-size: 12px;">{{sf.label}}</button></sc-for></div>
+<div class="inp" style="height: 34px; display: flex; align-items: center; color: var(--mu); font-size: 13px;">Search sessions</div>
+<span class="lbl" style="font-size: 11px;">{{sesCount}}</span>
+<sc-for list="{{history}}" as="h" hint-placeholder-count="4"><button onClick="{{h.open}}" style="display: grid; gap: 5px; padding: 10px 12px; border-radius: 12px; border: 1px solid {{h.border}}; background: var(--sf2); text-align: left;"><b style="font-weight: 600; font-size: 13px;">{{h.title}}</b><span style="font-size: 12px; color: var(--mu); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">{{h.excerpt}}</span><span class="row" style="gap: 6px; font-size: 11px; color: var(--mu);"><span class="av" style="width: 16px; height: 16px; border-radius: 5px; font-size: 8px; border: 0; background: {{h.color}}; color: {{h.ink}};">{{h.letter}}</span>{{h.agent}} · {{h.engine}} · {{h.msgs}} msgs · {{h.ago}}<span class="mono" style="margin-left: auto;">{{h.where}}</span></span></button></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{rMemory}}" hint-placeholder-val="{{false}}">
+<div style="padding: 12px 14px; display: grid; gap: 8px;">
+<div class="row"><b style="font-weight: 600; font-size: 13px; flex: 1;">Memory</b><span class="lbl" style="font-size: 11px;">auto memory is on</span></div>
+<span class="lbl" style="font-size: 11px;">Saved by your agents. Every agent in this space reads it.</span>
+<sc-for list="{{memList}}" as="mm" hint-placeholder-count="4">
+<div style="border-radius: 12px; background: {{mm.bg}}; border: 1px solid {{mm.border}};">
+<button onClick="{{mm.pick}}" aria-expanded="{{mm.on}}" class="row" style="width: 100%; gap: 8px; padding: 10px 12px; border: 0; background: none; text-align: left;"><span class="av" style="width: 20px; height: 20px; border-radius: 6px; font-size: 9px; border: 0; background: {{mm.color}}; color: {{mm.ink}};">{{mm.letter}}</span><span style="flex: 1; display: grid;"><b style="font-weight: 600; font-size: 13px;">{{mm.title}}</b><span class="lbl" style="font-size: 11px;">{{mm.scope}} · {{mm.when}}</span></span><sc-if value="{{mm.isNew}}" hint-placeholder-val="{{false}}"><span class="chip ok" style="height: 18px; font-size: 10px; padding: 0 6px;">new</span></sc-if></button>
+<sc-if value="{{mm.on}}" hint-placeholder-val="{{false}}"><div style="padding: 0 12px 12px; display: grid; gap: 8px;"><span class="mono lbl" style="font-size: 11px;">{{mm.path}}</span><span class="lbl" style="font-size: 11px;">Saved by {{mm.by}} · {{mm.uses}}</span><div style="padding: 10px 12px; border-radius: 10px; background: var(--sf); border: 1px solid var(--line); font-size: 13px; line-height: 20px;">{{mm.body}}</div><div style="display: flex; gap: 6px;"><button class="btn sm">Edit</button><button class="btn sm ghost" onClick="{{mm.del}}" style="color: var(--er);">Delete</button></div></div></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{rGoal}}" hint-placeholder-val="{{false}}">
+<div style="padding-top: 12px;">
+<sc-if value="{{pGoal}}" hint-placeholder-val="{{true}}">
+<sc-if value="{{noGoal}}" hint-placeholder-val="{{false}}"><div style="margin: 0 16px; padding: 18px; border-radius: 14px; border: 1px dashed var(--line2); color: var(--mu); font-size: 13px;">No goal yet. Say what you want done; Rhea turns it into a goal with checks you can see here.</div></sc-if>
+<sc-if value="{{hasGoal}}" hint-placeholder-val="{{true}}">
+<div style="padding: 0 16px 16px; display: grid; gap: 14px;">
+<div style="display: grid; gap: 4px;"><b style="font-weight: 600;">Ship a /healthz endpoint with tests</b><span class="lbl">payments-api · started {{startedAt}} · {{budget}}</span></div>
+<div style="height: 6px; border-radius: 3px; background: var(--sf2); overflow: hidden;"><i style="display: block; height: 100%; width: {{goalPct}}; background: var(--br2);"></i></div>
+<div style="display: grid; gap: 8px;"><span class="lbl">Done when</span><sc-for list="{{checks}}" as="c" hint-placeholder-count="3"><div class="row" style="gap: 10px; font-size: 13px;"><span style="width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 600; background: {{c.bg}}; color: {{c.fg}};">{{c.mark}}</span><span style="flex: 1;">{{c.text}}</span></div></sc-for></div>
+<div style="display: grid; gap: 4px;"><span class="lbl">Jobs</span><sc-for list="{{jobs}}" as="j" hint-placeholder-count="3"><div class="row" style="gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px;"><span class="av" style="width: 24px; height: 24px; font-size: 9px; background: {{j.color}}; color: {{j.fg}};">{{j.letter}}</span><span style="flex: 1; display: grid;"><b style="font-weight: 600;">{{j.title}}</b><span class="mono lbl" style="font-size: 11px;">{{j.wt}}</span></span><span class="chip {{j.cls}}" style="height: 22px;"><sc-if value="{{j.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 9px; height: 9px;"></span></sc-if>{{j.status}}</span></div></sc-for></div>
+</div>
+</sc-if>
+</sc-if>
+
+
+<sc-if value="{{pSignals}}" hint-placeholder-val="{{false}}">
+<div style="padding: 0 16px 16px; display: grid; gap: 12px;">
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;"><sc-for list="{{signals}}" as="sg" hint-placeholder-count="4"><div style="padding: 10px 12px; border-radius: 12px; background: var(--sf2);"><div class="lbl" style="font-size: 11px;">{{sg.label}}</div><div class="mono" style="font-size: 16px; color: {{sg.color}};">{{sg.value}}</div></div></sc-for></div>
+<span class="lbl">Where this goal’s time went</span>
+<div style="display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px;"><i style="width: {{split.work}}; background: var(--br2);"></i><i style="width: {{split.wait}}; background: var(--wa);"></i><i style="width: {{split.tool}}; background: var(--line2);"></i></div>
+<div style="display: grid; gap: 4px; font-size: 12px; color: var(--mu);"><span class="row" style="gap: 6px;"><span class="dot" style="color: var(--br2);"></span>Agents thinking {{split.workL}}</span><span class="row" style="gap: 6px;"><span class="dot" style="color: var(--wa);"></span>Waiting on you {{split.waitL}}</span><span class="row" style="gap: 6px;"><span class="dot" style="color: var(--line2);"></span>Tools {{split.toolL}}</span></div>
+<span class="lbl" style="margin-top: 6px;">Engines underneath</span>
+<sc-for list="{{engineRows}}" as="er" hint-placeholder-count="4"><div class="row" style="gap: 8px; font-size: 12px; padding: 6px 0; border-top: 1px solid var(--line);"><span style="flex: 1;">{{er.agent}} <span class="lbl">on {{er.engine}}</span></span><span class="mono">{{er.ttft}}</span><span class="dot" style="color: {{er.dot}};"></span></div></sc-for>
+</div>
+</sc-if>
+
+</div>
+</sc-if>
+</div>
+</aside>
+</sc-if>
+
+<sc-if value="{{isAgents}}" hint-placeholder-val="{{false}}">
+<main style="flex: 1; min-width: 0; overflow-y: auto; padding: 28px 32px; display: grid; gap: 20px; align-content: start;">
+<div class="row" style="flex-wrap: wrap; align-items: flex-end;"><div style="flex: 1; min-width: 280px;"><h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: -0.02em;">Your agents</h1><p style="margin: 4px 0 0; color: var(--mu);">Coworkers you shape. Each has a role, skills and memory; the engine underneath is swappable.</p></div><span class="chip" style="height: 34px; padding: 0 14px; background: var(--sf); border: 1px solid var(--line);"><span class="dot" style="color: var(--br);"></span>{{workingCount}} working · {{needsCount}} need you</span><button class="btn pri" onClick="{{newAgentFromAgents}}">+ New agent</button></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px;">
+<sc-for list="{{agentCards}}" as="a" hint-placeholder-count="4">
+<section class="card" style="padding: 20px; display: grid; gap: 14px; align-content: start;">
+<div class="row" style="gap: 12px;"><span class="av" style="width: 48px; height: 48px; border-radius: 14px; font-size: 18px; background: {{a.color}}; color: {{a.fg}};">{{a.letter}}</span><span style="flex: 1; display: grid;"><b style="font-weight: 600; font-size: 17px;">{{a.name}}</b><span class="lbl">{{a.role}}</span></span><span class="chip {{a.cls}}"><sc-if value="{{a.spin}}" hint-placeholder-val="{{false}}"><span class="spin" style="width: 10px; height: 10px;"></span></sc-if><sc-if value="{{a.still}}" hint-placeholder-val="{{true}}"><span class="dot"></span></sc-if>{{a.status}}</span></div>
+<span style="font-size: 13px; color: var(--mu); font-style: italic;">“{{a.soul}}”</span>
+<div style="padding: 10px 12px; border-radius: 12px; background: var(--sf2); font-size: 13px; display: grid; gap: 2px;"><span class="lbl" style="font-size: 11px;">Now</span><span>{{a.doing}}</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;"><sc-for list="{{a.stats}}" as="st" hint-placeholder-count="3"><div><div class="lbl" style="font-size: 11px;">{{st.k}}</div><div class="mono" style="font-size: 15px;">{{st.v}}</div></div></sc-for></div>
+<div style="display: flex; gap: 6px; flex-wrap: wrap;"><sc-for list="{{a.skills}}" as="sk" hint-placeholder-count="3"><span class="chip">{{sk}}</span></sc-for></div>
+<div class="row" style="padding-top: 10px; border-top: 1px solid var(--line); gap: 8px; font-size: 12px;"><span class="lbl">Engine</span><b style="font-weight: 600;">{{a.engine}}</b><span class="mono lbl" style="font-size: 11px;">{{a.cmd}}</span><span class="lbl" style="margin-left: auto;">{{a.spaces}}</span></div>
+<div style="display: flex; gap: 8px;"><button class="btn sm" onClick="{{goChat}}">Message {{a.name}}</button><button class="btn ghost sm">Edit</button></div>
+</section>
+</sc-for>
+<button onClick="{{newAgentFromAgents}}" class="card" style="padding: 20px; display: grid; place-items: center; gap: 8px; border-style: dashed; box-shadow: none; min-height: 300px; color: var(--mu); text-align: center;"><span style="width: 48px; height: 48px; border-radius: 14px; border: 1.5px dashed var(--line2); display: grid; place-items: center; font-size: 22px;">+</span><b style="font-weight: 600; color: var(--ink);">New agent</b><span style="font-size: 13px;">Pick a role, skills and an engine: Claude, Codex, Gemini, pi or Antigravity.</span></button>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{isMetrics}}" hint-placeholder-val="{{false}}">
+<main style="flex: 1; min-width: 0; overflow-y: auto; padding: 28px 32px; display: grid; gap: 18px; align-content: start;">
+<div class="row" style="flex-wrap: wrap; align-items: flex-end;"><div style="flex: 1;"><h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: -0.02em;">Metrics</h1><p style="margin: 4px 0 0; color: var(--mu);">How your agents and their engines spend time, and how long they wait on you.</p></div><nav class="pn" aria-label="Range"><button class="on">7 days</button><button>24 hours</button><button>1 hour</button></nav></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px;">
+<div style="border-radius: 18px; padding: 20px; background: linear-gradient(135deg, #0b6b6e, #0fa3a8); color: #ffffff; display: grid; gap: 8px; box-shadow: var(--sh);"><span style="font-size: 13px; color: #d9faf6;">Goals met</span><span style="font-size: 32px; font-weight: 500;">19</span><span style="font-size: 12px; color: #d9faf6;">↑ 4 vs last week · 128 jobs</span></div>
+<sc-for list="{{mKpis}}" as="k" hint-placeholder-count="3"><div class="card" style="padding: 20px; display: grid; gap: 8px;"><span style="font-size: 13px; color: var(--mu);">{{k.label}}</span><span style="font-size: 32px; font-weight: 500;">{{k.value}}</span><span class="chip {{k.cls}}" style="justify-self: start;">{{k.note}}</span></div></sc-for>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr); gap: 18px; align-items: start;">
+<section class="card" style="padding: 20px; display: grid; gap: 14px;">
+<div class="row"><b style="font-weight: 600; font-size: 16px;">Time to first token by agent</b><span style="margin-left: auto; display: flex; gap: 12px; font-size: 12px; color: var(--mu);"><span class="row" style="gap: 6px;"><i style="width: 10px; height: 10px; border-radius: 3px; background: var(--ink);"></i>p50</span><span class="row" style="gap: 6px;"><i style="width: 10px; height: 10px; border-radius: 3px; background: var(--br2);"></i>p95</span></span></div>
+<div style="display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 8px;">
+<div class="mono" style="display: grid; align-content: space-between; height: 220px; font-size: 11px; color: var(--mu); text-align: right;"><span>6s</span><span>4s</span><span>2s</span><span>0</span></div>
+<div style="height: 220px; display: flex; align-items: flex-end; justify-content: space-around; gap: 18px; border-bottom: 1px solid var(--line2); background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 73px);"><sc-for list="{{mBars}}" as="b" hint-placeholder-count="4"><div title="{{b.name}}: p50 {{b.p50}}, p95 {{b.p95}}" style="display: flex; align-items: flex-end; gap: 4px; height: 100%;"><i style="width: 26px; height: {{b.h50}}; border-radius: 6px 6px 0 0; background: var(--ink);"></i><i style="width: 26px; height: {{b.h95}}; border-radius: 6px 6px 0 0; background: var(--br2);"></i></div></sc-for></div>
+<span></span>
+<div style="display: flex; justify-content: space-around; font-size: 12px; color: var(--mu); text-align: center;"><sc-for list="{{mBars}}" as="b" hint-placeholder-count="4"><span>{{b.name}}<br><span class="mono" style="font-size: 11px;">{{b.engine}} · {{b.p95}}</span></span></sc-for></div>
+</div>
+</section>
+<section class="card" style="padding: 20px; display: grid; gap: 10px;">
+<b style="font-weight: 600; font-size: 16px;">Where a message spends its time · p95</b>
+<sc-for list="{{hops}}" as="h" hint-placeholder-count="5"><div style="display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line);"><span class="mono" style="color: var(--mu);">{{h.n}}</span><span style="display: grid;"><b style="font-weight: 500;">{{h.label}}</b><span class="lbl">{{h.note}}</span></span><span class="mono" style="font-size: 14px; color: {{h.color}};">{{h.value}}</span></div></sc-for>
+</section>
+</div>
+<section class="card" style="padding: 20px; display: grid; gap: 4px; overflow-x: auto;">
+<b style="font-weight: 600; font-size: 16px; margin-bottom: 8px;">By agent</b>
+<div style="display: grid; grid-template-columns: minmax(160px, 1.2fr) 110px 70px 90px 100px 120px 80px 120px; gap: 10px; padding: 8px 0; font-size: 11px; font-weight: 600; letter-spacing: .05em; color: var(--mu);"><span>AGENT</span><span>ENGINE</span><span>JOBS</span><span>SUCCESS</span><span>TURN P95</span><span>WAITED ON YOU</span><span>ERRORS</span><span>HEALTH</span></div>
+<sc-for list="{{mAgents}}" as="r" hint-placeholder-count="4"><div style="display: grid; grid-template-columns: minmax(160px, 1.2fr) 110px 70px 90px 100px 120px 80px 120px; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px;"><span class="row" style="gap: 8px;"><span class="av" style="width: 24px; height: 24px; font-size: 10px; background: {{r.color}}; color: {{r.fg}};">{{r.letter}}</span><b style="font-weight: 600;">{{r.name}}</b></span><span>{{r.engine}}</span><span class="mono">{{r.jobs}}</span><span class="mono">{{r.success}}</span><span class="mono">{{r.turn}}</span><span class="mono">{{r.wait}}</span><span class="mono">{{r.errors}}</span><span class="chip {{r.cls}}" style="justify-self: start;"><span class="dot"></span>{{r.health}}</span></div></sc-for>
+</section>
+</main>
+</sc-if>
+</div>
+</x-dc>
+
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"start":{"editor":"enum","options":["empty","proposal","approval","review","done","editor","memory","agents","metrics"],"default":"empty"},"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const st = props.start || 'empty';
+    const base = { log: [{ k: 'welcome' }, { k: 'sources' }], draft: '', typing: null, proposal: false, started: false, editsDone: false, approval: null, testsDone: false, reviewDone: false, noteState: 'open', fixDone: false, merged: false, diffOpen: false, cost: false, agentForm: false, created: false, newName: 'Vale', newRole: 'Tester', newEngine: 'antigravity', newSkills: { tests: true, go: true, review: false, docs: false, browser: false }, panelOpen: true, pTab: 'goal', dark: null, view: st === 'agents' ? 'agents' : st === 'metrics' ? 'metrics' : 'chat', tabs: ['healthz', 'slow', 'file:handlers/health.go'], active: st === 'editor' ? 'file:handlers/health.go' : 'healthz', rTab: st === 'memory' ? 'memory' : st === 'editor' ? 'explorer' : st === 'empty' ? 'explorer' : 'goal', memSel: st === 'memory' ? 0 : -1, memDel: {}, sesFilter: 'space' };
+    const U = (text) => ({ k: 'user', text });
+    if (st !== 'empty') { base.log.push(U('Add a /healthz endpoint to payments-api, with tests'), { k: 'proposal' }); base.proposal = true; }
+    if (st === 'approval' || st === 'review' || st === 'done') { base.log.push({ k: 'started' }, { k: 'kaiWork' }, { k: 'approval' }); base.started = true; base.editsDone = true; base.approval = 'pending'; }
+    if (st === 'review' || st === 'done') { base.approval = 'approved'; base.log.push({ k: 'kaiTest' }, { k: 'irisReview' }); base.testsDone = true; base.reviewDone = true; }
+    if (st === 'done' || st === 'metrics' || st === 'editor' || st === 'memory') { base.noteState = 'fix'; base.log.push(U('@Kai please handle Iris’s note'), { k: 'kaiFix' }, { k: 'goalMet' }, { k: 'merged' }, U('What did this cost?'), { k: 'cost' }); base.fixDone = true; base.merged = true; base.cost = true; }
+    this.state = base;
+    this.timers = [];
+  }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  push(entries, extra) { this.setState((s) => Object.assign({ log: s.log.concat(entries) }, extra || {})); }
+  renderVals() {
+    const s = this.state;
+    const set = (o) => () => this.setState(o);
+    const dark = s.dark === null ? this.props.theme === 'dark' : s.dark;
+    const AG = {
+      rhea: { name: 'Rhea', role: 'Lead · planner', engine: 'claude', color: '#2ed4c7', fg: '#062c30' },
+      kai: { name: 'Kai', role: 'Builder', engine: 'codex', color: '#0fa3a8', fg: '#062c30' },
+      iris: { name: 'Iris', role: 'Reviewer', engine: 'gemini', color: '#82ece4', fg: '#062c30' },
+      pip: { name: 'Pip', role: 'Writer', engine: 'pi', color: '#d9faf6', fg: '#062c30' },
+      vale: { name: s.newName || 'Vale', role: s.newRole || 'Tester', engine: s.newEngine, color: '#0b6b6e', fg: '#d9faf6' },
+      sys: { name: 'Factory', role: 'system', engine: 'built in', color: 'var(--sf2)', fg: 'var(--ink)' }
+    };
+    const av = (id) => ({ letter: AG[id].name.charAt(0).toUpperCase(), color: AG[id].color, fg: AG[id].fg, name: AG[id].name });
+    const U = (text) => ({ k: 'user', text });
+
+    const typingSet = (who, verb) => ({ typing: { who, verb } });
+    const propose = () => { this.later(1100, () => this.push([{ k: 'proposal' }], { typing: null, proposal: true })); };
+    const start = () => {
+      if (s.started) return;
+      this.push([{ k: 'started' }, { k: 'kaiWork' }], Object.assign({ started: true }, typingSet('kai', 'editing files')));
+      this.later(1900, () => this.push([{ k: 'approval' }], { editsDone: true, approval: 'pending', typing: null }));
+    };
+    const approve = () => {
+      if (s.approval !== 'pending') return;
+      this.push([{ k: 'kaiTest' }], Object.assign({ approval: 'approved' }, typingSet('kai', 'running tests')));
+      this.later(2100, () => this.push([{ k: 'irisReview' }], Object.assign({ testsDone: true }, typingSet('iris', 'reviewing the diff'))));
+      this.later(4400, () => this.setState({ reviewDone: true, typing: null }));
+    };
+    const deny = () => { if (s.approval === 'pending') this.push([{ k: 'kaiStopped' }], { approval: 'denied', typing: null }); };
+    const finish = () => this.push([{ k: 'goalMet' }], { typing: null });
+    const fix = (text) => {
+      if (s.noteState !== 'open') return;
+      this.push([U(text || '@Kai please handle Iris’s note'), { k: 'kaiFix' }], Object.assign({ noteState: 'fix' }, typingSet('kai', 'fixing the note')));
+      this.later(2000, () => { this.setState({ fixDone: true }); finish(); });
+    };
+    const skipNote = () => { if (s.noteState !== 'open') return; this.setState({ noteState: 'skip' }); finish(); };
+    const merge = () => { if (s.merged) return; this.push([{ k: 'merged' }], { merged: true }); };
+    const askCost = () => { if (s.cost) return; this.push([U('What did this cost?')], typingSet('rhea', 'pulling the numbers')); this.later(900, () => this.push([{ k: 'cost' }], { cost: true, typing: null })); };
+    const askAgent = (text) => { if (s.agentForm) return; this.push([U(text || '/agent new tester'), { k: 'agentForm' }], { agentForm: true }); };
+    const createAgent = () => { if (s.created) return; this.push([{ k: 'agentJoined' }], { created: true }); };
+    const ask = (text) => { this.push([U(text)], typingSet('rhea', 'thinking')); propose(); };
+
+    const send = (raw) => {
+      const text = (typeof raw === 'string' ? raw : s.draft).trim();
+      if (!text) return;
+      this.setState({ draft: '' });
+      if (/^\/agent|new agent|make.*agent/i.test(text)) return askAgent(text);
+      if (/cost|how long|how much|metrics/i.test(text)) return askCost();
+      if (!s.proposal) return ask(text);
+      if (!s.started) { this.push([U(text)]); return start(); }
+      if (s.approval === 'pending') { this.push([U(text)]); return /no|reject|stop|don/i.test(text) ? deny() : approve(); }
+      if (s.reviewDone && s.noteState === 'open') return fix(text);
+      if (s.noteState !== 'open' && s.reviewDone && !s.merged && (s.fixDone || s.noteState === 'skip')) { this.push([U(text)]); return merge(); }
+      this.push([U(text), { k: 'ack' }]);
+    };
+
+    const ENG = { claude: ['Claude', 'Ready · 412 ms'], codex: ['Codex', 'Ready · 288 ms'], gemini: ['Gemini', 'Ready · 530 ms'], pi: ['pi', 'Ready · 2 errors today'], antigravity: ['Antigravity', 'Wrapper, beta: cannot ask for permission yet'] };
+    const T = { welcome: '09:28', proposal: '09:30', started: '09:30', kaiWork: '09:31', kaiTest: '09:32', irisReview: '09:33', kaiFix: '09:34', goalMet: '09:35', cost: '09:36', agentForm: 'now', agentJoined: 'now', ack: 'now', kaiStopped: '09:32' };
+    const tool = (kind, title, dur, extra, o) => Object.assign({ kind, title, dur, extra: extra || '', spin: false, still: true, hasOut: false, out: '' }, o || {});
+    const agentMsg = (id, k, text, extra) => Object.assign({ isAgent: true, isUser: false, isSystem: false, hasText: !!text, text: text || '', hasTools: false, tools: [], isProposal: false, isApproval: false, isReview: false, isGoalMet: false, isMerged: false, isCost: false, isAgentForm: false, isSources: false, time: T[k] || '', engine: ENG[AG[id].engine] ? ENG[AG[id].engine][0] : AG[id].engine, role: AG[id].role }, av(id), extra || {});
+    const msgFor = (e) => {
+      if (e.k === 'user') return { isUser: true, isSystem: false, isAgent: false, text: e.text };
+      if (e.k === 'started') return { isSystem: true, isUser: false, isAgent: false, text: 'Goal started · 2 jobs · worktrees created in payments-api' };
+      if (e.k === 'merged') return agentMsg('rhea', 'goalMet', '', { isMerged: true });
+      if (e.k === 'agentJoined') return { isSystem: true, isUser: false, isAgent: false, text: (s.newName || 'Vale') + ' joined Payments platform · runs on ' + ENG[s.newEngine][0] };
+      if (e.k === 'welcome') return agentMsg('rhea', 'welcome', 'Morning, Panca. This space knows about the four sources below. Tell me what you want done. I turn it into a goal with checks, pick who works on it, and only interrupt you when it matters.');
+      if (e.k === 'sources') return agentMsg('rhea', 'welcome', '', { isSources: true, name: 'Rhea', time: '' });
+      if (e.k === 'proposal') return agentMsg('rhea', 'proposal', 'Here is how I would do it. Kai builds and tests in payments-api; Iris reviews. Nothing touches web-checkout.', { isProposal: true });
+      if (e.k === 'kaiWork') return agentMsg('kai', 'kaiWork', s.editsDone ? 'Handler, route and test are in place. I need to run the tests next.' : 'On it. Reading the router and adding the handler.', { hasTools: true, tools: [tool('memory', 'space note: health checks live outside auth', '0.1s'), tool('edit', 'payments-api/handlers/health.go', s.editsDone ? '1.1s' : '…', s.editsDone ? '+22' : '', s.editsDone ? {} : { spin: true, still: false }), tool('edit', 'payments-api/routes/api.go', s.editsDone ? '0.4s' : '…', s.editsDone ? '+1' : '', s.editsDone ? {} : { spin: true, still: false }), tool('edit', 'payments-api/handlers/health_test.go', s.editsDone ? '0.9s' : '…', s.editsDone ? '+18' : '', s.editsDone ? {} : { spin: true, still: false })] });
+      if (e.k === 'approval') return agentMsg('kai', 'kaiWork', '', { isApproval: true, name: 'Kai', time: '' });
+      if (e.k === 'kaiStopped') return agentMsg('kai', 'kaiStopped', 'Stopped before running anything. Want me to run only the handler tests instead, or leave tests to you?');
+      if (e.k === 'kaiTest') return agentMsg('kai', 'kaiTest', s.testsDone ? 'Tests pass. Handing over to Iris.' : '', { hasTools: true, tools: [s.testsDone ? tool('execute', 'go test ./...', '3.2s', '', { hasOut: true, out: 'ok   payments-api/handlers       0.41s\nok   payments-api/internal/ledger 2.18s' }) : tool('execute', 'go test ./...', '…', '', { spin: true, still: false })] });
+      if (e.k === 'irisReview') return agentMsg('iris', 'irisReview', s.reviewDone ? 'Looks right and matches the goal. One note before you merge:' : 'Reading Kai’s diff in payments-api.', { hasTools: true, tools: [tool('read', 'git diff main…job/kai-healthz', s.reviewDone ? '0.8s' : '…', '', s.reviewDone ? {} : { spin: true, still: false })], isReview: true });
+      if (e.k === 'kaiFix') return agentMsg('kai', 'kaiFix', s.fixDone ? 'Done. /healthz now pings the database and returns 503 when it fails. Tests updated and passing.' : '', { hasTools: true, tools: [tool('edit', 'payments-api/handlers/health.go', s.fixDone ? '0.7s' : '…', s.fixDone ? '+6 −1' : '', s.fixDone ? {} : { spin: true, still: false }), tool('execute', 'go test ./handlers/...', s.fixDone ? '1.1s' : '…', '', s.fixDone ? {} : { spin: true, still: false })] });
+      if (e.k === 'goalMet') return agentMsg('rhea', 'goalMet', 'Every check holds. Your call:', { isGoalMet: true });
+      if (e.k === 'cost') return agentMsg('rhea', 'cost', 'Here is what this goal took:', { isCost: true });
+      if (e.k === 'agentForm') return agentMsg('rhea', 'agentForm', s.created ? '' : 'Sure. Fill this in, or just tell me in words what the new agent should do.', { isAgentForm: true });
+      if (e.k === 'ack') return agentMsg('rhea', 'ack', 'Noted. I added that to this space’s memory, so every agent here will see it.');
+      return agentMsg('rhea', 'ack', '');
+    };
+    const msgs = s.log.map(msgFor);
+
+    const apText = s.approval === 'approved' ? 'Allowed once by you · waited 41 s' : 'Rejected by you · nothing ran';
+    const impl = s.approval === 'denied' ? 'failed' : !s.started ? 'queued' : !s.editsDone ? 'working' : s.approval === 'pending' ? 'needs' : s.testsDone && (s.noteState !== 'fix' || s.fixDone) ? 'done' : 'working';
+    const review = s.approval === 'denied' ? 'held' : !s.testsDone ? 'queued' : s.reviewDone ? 'done' : 'working';
+    const goalDone = s.reviewDone && (s.noteState === 'skip' || s.fixDone);
+    const ST = { done: ['Done', 'ok'], working: ['Working', 'br'], needs: ['Needs you', 'wa'], queued: ['Queued', ''], failed: ['Stopped', 'er'], held: ['On hold', ''] };
+    const goalState = s.merged ? ['met', 'ok', false, '100%'] : goalDone ? ['ready to merge', 'wa', false, '92%'] : s.approval === 'pending' ? ['needs you', 'wa', false, '45%'] : s.approval === 'denied' ? ['stopped', 'er', false, '35%'] : s.started ? ['working', 'br', true, s.testsDone ? '72%' : '40%'] : ['proposed', '', false, '10%'];
+    const ck = (text, ok) => ({ text, mark: ok ? '✓' : '·', bg: ok ? 'var(--oks)' : 'var(--sf2)', fg: ok ? 'var(--ok)' : 'var(--mu)' });
+    const checks = [ck('go test ./... passes in payments-api', s.testsDone), ck('GET /healthz returns 200 (503 if the DB is down)', s.testsDone), ck('Iris approves the change', s.reviewDone)];
+    const jobs = [Object.assign(av('kai'), { title: 'Implement and test', wt: 'payments-api · job/kai-healthz', status: ST[impl][0], cls: ST[impl][1], spin: impl === 'working' }), Object.assign(av('iris'), { title: 'Review the change', wt: 'payments-api · read only', status: ST[review][0], cls: ST[review][1], spin: review === 'working' })];
+    const planJobs = [Object.assign(av('kai'), { agent: 'Kai', title: 'Implement and test', where: 'payments-api' }), Object.assign(av('iris'), { agent: 'Iris', title: 'Review the change', where: 'read only' })];
+
+    const doing = { rhea: s.merged ? 'Idle' : 'Leading this thread', kai: { queued: 'Idle', working: s.testsDone ? 'Fixing a review note' : 'Editing payments-api', needs: 'Waiting for your OK', done: 'Finished its job', failed: 'Stopped' }[impl], iris: { queued: 'Waiting for Kai', working: 'Reviewing', done: 'Approved with a note', held: 'On hold' }[review], pip: 'Docs in Launch research', vale: 'New · ready' };
+    const teamIds = s.created ? ['rhea', 'kai', 'iris', 'pip', 'vale'] : ['rhea', 'kai', 'iris', 'pip'];
+    const team = teamIds.map((id) => { const spin = (id === 'kai' && impl === 'working') || (id === 'iris' && review === 'working') || id === 'pip'; const dot = id === 'kai' && impl === 'needs' ? 'var(--wa)' : 'var(--line2)'; return Object.assign(av(id), { doing: doing[id], spin, still: !spin, dot }); });
+    const needs = s.approval === 'pending' ? 1 : 0;
+    const spaces = [
+      { name: 'Payments platform', icon: 'P', color: '#2ed4c7', sources: '2 repos · runbook · Grafana', bg: 'var(--tint)', threads: [{ title: s.proposal ? 'Add /healthz to payments-api' : 'New chat', bg: 'var(--sf2)', fg: 'var(--ink)', spin: s.started && !s.merged && needs === 0 && !goalDone, hasFlag: needs > 0 || goalDone || s.merged, flag: s.merged ? 'met' : needs ? 'needs you' : 'merge?', flagCls: s.merged ? 'ok' : 'wa' }, { title: 'Why is login test flaky?', bg: 'transparent', fg: 'var(--mu)', spin: false, hasFlag: true, flag: 'met', flagCls: 'ok' }, { title: 'Q1 latency review', bg: 'transparent', fg: 'var(--mu)', spin: false, hasFlag: false, flag: '', flagCls: '' }] },
+      { name: 'Launch research', icon: 'L', color: '#82ece4', sources: 'no code · 6 docs · 3 links', bg: 'transparent', threads: [{ title: 'Competitor pricing notes', bg: 'transparent', fg: 'var(--mu)', spin: true, hasFlag: false, flag: '', flagCls: '' }] },
+      { name: 'Personal site', icon: 'S', color: '#d9faf6', sources: '1 repo', bg: 'transparent', threads: [] }
+    ];
+    const sources = [{ kind: 'repo', name: 'payments-api', where: '~/code/payments-api · main' }, { kind: 'repo', name: 'web-checkout', where: '~/code/web-checkout · main' }, { kind: 'doc', name: 'On-call runbook', where: 'notes/runbook.md' }, { kind: 'link', name: 'Payments Grafana board', where: 'grafana.internal/d/payments' }];
+    const memory = [Object.assign(av('kai'), { text: 'Health checks live outside the auth middleware.' }), Object.assign(av('iris'), { text: 'Return 503 when a dependency fails.' }), Object.assign(av('rhea'), { text: 'web-checkout deploys separately; never change both in one goal.' })];
+    const inThread = (s.started ? ['rhea', 'kai', 'iris'] : ['rhea']).map(av);
+    const engines = Object.keys(ENG).map((k) => ({ name: ENG[k][0], note: ENG[k][1], on: s.newEngine === k, cls: s.newEngine === k ? 'br' : '', border: s.newEngine === k ? 'var(--br)' : 'var(--line)', pick: () => { if (!s.created) this.setState({ newEngine: k }); } }));
+    const SK = [['tests', 'Write tests'], ['go', 'Go'], ['review', 'Code review'], ['docs', 'Docs'], ['browser', 'Browser']];
+    const skills = SK.map(([k, label]) => ({ label, on: !!s.newSkills[k], cls: s.newSkills[k] ? 'br' : '', border: s.newSkills[k] ? 'var(--br)' : 'var(--line)', flip: () => { if (!s.created) this.setState({ newSkills: Object.assign({}, s.newSkills, { [k]: !s.newSkills[k] }) }); } }));
+
+    let suggest = [];
+    if (s.agentForm && !s.created) suggest = [];
+    else if (!s.proposal && !s.typing) suggest = [['Add a /healthz endpoint to payments-api, with tests', () => send('Add a /healthz endpoint to payments-api, with tests')], ['Why is checkout slow on Fridays?', () => send('Why is checkout slow on Fridays?')], ['/agent new tester', () => askAgent()]];
+    else if (s.proposal && !s.started) suggest = [['Go', () => send('Go')], ['Use Vale for extra tests too', () => send('Go, and let Vale add extra tests')]];
+    else if (s.approval === 'pending') suggest = [['Yes, run them', () => send('Yes, run them')], ['Why do you need that?', () => this.push([U('Why do you need that?'), { k: 'ack' }])]];
+    else if (s.approval === 'denied') suggest = [['Run only the handler tests', () => this.setState({ approval: 'pending', log: s.log.concat([U('Run only the handler tests'), { k: 'approval' }]) })]];
+    else if (s.reviewDone && s.noteState === 'open') suggest = [['@Kai fix Iris’s note', () => fix('@Kai fix Iris’s note')], ['Accept as is', skipNote]];
+    else if (goalDone && !s.merged) suggest = [['Merge it', () => send('Merge it')], ['Show me the diff', set({ diffOpen: true })]];
+    else if (s.merged && !s.cost) suggest = [['What did this cost?', askCost], ['/agent new tester', () => askAgent()]];
+    else if (s.merged) suggest = [['/agent new tester', () => askAgent()], ['New chat', () => this.setState({ log: [{ k: 'welcome' }, { k: 'sources' }], proposal: false, started: false, editsDone: false, approval: null, testsDone: false, reviewDone: false, noteState: 'open', fixDone: false, merged: false, cost: false, diffOpen: false })]];
+    suggest = suggest.map(([label, fn]) => ({ label, go: fn }));
+
+    const typingWho = s.typing ? AG[s.typing.who] : null;
+    const split = goalDone || s.merged ? { work: '64%', wait: '15%', tool: '21%', workL: '3 min 6 s', waitL: '41 s', toolL: '1 min 4 s' } : { work: '50%', wait: '35%', tool: '15%', workL: '1 min 22 s', waitL: s.approval === 'pending' ? '38 s and counting' : '41 s', toolL: '25 s' };
+    const signals = [['First token', '2.6 s', 'var(--ink)'], ['Waited on you', s.approval === 'pending' ? '38 s' : '41 s', 'var(--wa)'], ['Fan-out p95', '21 ms', 'var(--ink)'], ['Tokens', goalDone || s.merged ? '34.2k' : '18.9k', 'var(--ink)']].map(([label, value, color]) => ({ label, value, color }));
+    const engineRows = [['Rhea', 'claude', '1.9 s', 'var(--ok)'], ['Kai', 'codex', '2.6 s', 'var(--ok)'], ['Iris', 'gemini', '1.4 s', 'var(--ok)'], ['Pip', 'pi', '2.1 s', 'var(--wa)']].map(([agent, engine, ttft, dot]) => ({ agent, engine, ttft, dot }));
+    const costKpis = [['Wall time', '4 min 51 s'], ['Waited on you', '41 s'], ['Tokens', '34.2k'], ['Jobs', '3']].map(([label, value]) => ({ label, value }));
+    const costBars = [['rhea', 3.4, '1.9 s'], ['kai', 5.1, '2.6 s'], ['iris', 2.2, '1.4 s']].map(([id, p95, v]) => Object.assign(av(id), { w: (p95 / 6 * 100) + '%', v }));
+    const code = [['1', '', 'package handlers'], ['3', '+', 'import "net/http"'], ['5', '+', '// Health reports liveness for load balancers.'], ['6', '+', 'func Health(db Pinger) http.HandlerFunc {'], ['7', '+', '\treturn func(w http.ResponseWriter, r *http.Request) {'], ['8', '+', '\t\tif err := db.Ping(r.Context()); err != nil {'], ['9', '+', '\t\t\thttp.Error(w, `{"status":"down"}`, http.StatusServiceUnavailable)'], ['10', '+', '\t\t\treturn'], ['11', '+', '\t\t}'], ['12', '+', '\t\tw.Write([]byte(`{"status":"ok"}`))'], ['13', '+', '\t}'], ['14', '+', '}']];
+    const diff = code.map(([n, sign, c]) => ({ n, sign, code: c, bg: sign === '+' ? 'var(--oks)' : 'transparent' }));
+    const finalChecks = [{ text: 'go test ./... passes in payments-api', evidence: 'Kai · 3.2 s' }, { text: 'GET /healthz returns 200, 503 when the DB is down', evidence: 'factory HTTP check' }, { text: 'Iris approves the change', evidence: s.noteState === 'fix' ? 'note fixed' : 'note accepted' }];
+    const pTabs = [['goal', 'Goal'], ['space', 'Space'], ['signals', 'Signals']].map(([id, label]) => ({ label, cls: s.pTab === id ? 'on' : '', current: s.pTab === id ? 'page' : 'false', go: set({ pTab: id }) }));
+
+    const railDef = [['chat', 'Chats', 'M5 18l-1 3 4-2h9a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7'], ['agents', 'Agents', 'M12 3v4m0 10v4M3 12h4m10 0h4M6 6l2.5 2.5m7 7L18 18M6 18l2.5-2.5m7-7L18 6'], ['metrics', 'Metrics', 'M4 20V10m6 10V4m6 16v-7m4 7H3']];
+    const rail = railDef.map(([id, label, icon]) => ({ label: id === 'chat' ? 'Sessions' : label, icon, current: s.view === id ? 'page' : 'false', bg: s.view === id ? 'var(--pri)' : 'transparent', fg: s.view === id ? 'var(--onPri)' : 'var(--mu)', hasBadge: id === 'chat' && needs > 0, badge: needs, go: set({ view: id }) }));
+    const openTab = (id) => () => this.setState((x) => ({ view: 'chat', active: id, tabs: x.tabs.includes(id) ? x.tabs : x.tabs.concat([id]) }));
+    const closeTab = (id) => () => this.setState((x) => { const t = x.tabs.filter((q) => q !== id); if (!t.length) t.push('new'); return { tabs: t, active: x.active === id ? t[t.length - 1] : x.active }; });
+    const TAB = { healthz: [s.proposal ? 'Add /healthz to payments-api' : 'New chat', 'rhea'], slow: ['Why is checkout slow?', 'iris'], 'new': ['New session', 'rhea'] };
+    const fileTitle = (id) => id.replace('file:', '').split('/').pop();
+    const tabs = s.tabs.map((id) => { const isFile = id.indexOf('file:') === 0; const on = s.active === id; const a = isFile ? null : av(TAB[id][1]); return { title: isFile ? fileTitle(id) : TAB[id][0], isFile, isChat: !isFile, letter: a ? a.letter : '', color: a ? a.color : '', ink: a ? a.fg : '', spin: id === 'healthz' && !!s.typing, on, bg: on ? 'var(--sf)' : 'transparent', border: on ? 'var(--line)' : 'transparent', fg: on ? 'var(--ink)' : 'var(--mu)', open: openTab(id), close: closeTab(id) }; });
+    const SRC = {
+      'handlers/health.go': () => s.fixDone ? ['package handlers', '', 'import (', '\t"context"', '\t"net/http"', ')', '', '// Pinger is satisfied by *sql.DB.', 'type Pinger interface{ PingContext(ctx context.Context) error }', '', '// Health reports liveness for load balancers.', 'func Health(db Pinger) http.HandlerFunc {', '\treturn func(w http.ResponseWriter, r *http.Request) {', '\t\tif err := db.PingContext(r.Context()); err != nil {', '\t\t\thttp.Error(w, `{"status":"down"}`, http.StatusServiceUnavailable)', '\t\t\treturn', '\t\t}', '\t\tw.Write([]byte(`{"status":"ok"}`))', '\t}', '}'] : ['package handlers', '', 'import "net/http"', '', '// Health reports liveness for load balancers.', 'func Health(w http.ResponseWriter, r *http.Request) {', '\tw.Header().Set("Content-Type", "application/json")', '\tw.WriteHeader(http.StatusOK)', '\tw.Write([]byte(`{"status":"ok"}`))', '}'],
+      'handlers/health_test.go': () => ['package handlers', '', 'import (', '\t"net/http"', '\t"net/http/httptest"', '\t"testing"', ')', '', 'func TestHealth(t *testing.T) {', '\trec := httptest.NewRecorder()', '\tHealth(rec, httptest.NewRequest("GET", "/healthz", nil))', '\tif rec.Code != http.StatusOK {', '\t\tt.Fatalf("got %d, want 200", rec.Code)', '\t}', '}'],
+      'routes/api.go': () => ['package routes', '', 'func API(r *Router) {', '\tr.Get("/healthz", handlers.Health) // outside auth', '\tr.Group(auth.Required, func(r *Router) {', '\t\tr.Post("/payments", handlers.CreatePayment)', '\t\tr.Get("/payments/{id}", handlers.GetPayment)', '\t})', '}']
+    };
+    const ADDED = { 'handlers/health.go': 'all', 'handlers/health_test.go': 'all', 'routes/api.go': [4] };
+    const tok = (line) => { const out = []; const re = /(\/\/.*$)|(`[^`]*`|"[^"]*")|\b(package|import|func|return|if|nil|type|interface|error|err)\b/g; let last = 0, m; while ((m = re.exec(line))) { if (m.index > last) out.push({ t: line.slice(last, m.index), c: 'var(--ink)' }); out.push({ t: m[0], c: m[1] ? 'var(--cm)' : m[2] ? 'var(--str)' : 'var(--kw)' }); last = re.lastIndex; } if (last < line.length) out.push({ t: line.slice(last), c: 'var(--ink)' }); if (!out.length) out.push({ t: ' ', c: 'var(--ink)' }); return out; };
+    const filePath = s.active.indexOf('file:') === 0 ? s.active.slice(5) : 'handlers/health.go';
+    const src = (SRC[filePath] || SRC['handlers/health.go'])();
+    const added = ADDED[filePath];
+    const fileLines = src.map((l, i) => { const isAdd = added === 'all' || (Array.isArray(added) && added.includes(i + 1)); return { n: i + 1, segs: tok(l), git: isAdd ? 'var(--br2)' : 'transparent', bg: i === 8 ? 'var(--tint)' : 'transparent' }; });
+    const EXP = [['handlers', 0, 'dir'], ['health.go', 1, 'handlers/health.go', 'M'], ['health_test.go', 1, 'handlers/health_test.go', 'A'], ['payments.go', 1, null], ['internal', 0, 'dir'], ['ledger', 1, 'dir'], ['routes', 0, 'dir'], ['api.go', 1, 'routes/api.go', 'M'], ['go.mod', 0, null], ['README.md', 0, null]];
+    const explorer = EXP.map(([name, depth, path, mark]) => { const on = path && s.active === 'file:' + path; return { name: path === 'dir' ? name + '/' : name, caret: path === 'dir' ? '▾' : '', indent: (6 + depth * 14) + 'px', mark: mark || '', markColor: mark === 'A' ? 'var(--ok)' : 'var(--wa)', bg: on ? 'var(--tint)' : 'transparent', fg: path && path !== 'dir' ? 'var(--ink)' : 'var(--mu)', open: path && path !== 'dir' ? openTab('file:' + path) : () => {} }; });
+    const lastAgentLine = (() => { const ms = msgs.filter((m) => m.isAgent && m.text); return ms.length ? ms[ms.length - 1].name + ': ' + ms[ms.length - 1].text : 'Rhea: Tell me what you want done.'; })();
+    const HIST = [['healthz', 'Add /healthz to payments-api', lastAgentLine, 'rhea', 'Claude', String(s.log.length), 'now', 'job/kai-healthz', 'wt'], ['slow', 'Why is checkout slow on Fridays?', 'Iris: p95 jumps 380 ms → 2.1 s when the settlement cron overlaps 17:00–18:00.', 'iris', 'Gemini', '4', '2h ago', 'main', 'space'], [null, 'Fix flaky login test', 'Kai: seeded the clock in the session fixture; 50 runs green. Merged.', 'kai', 'Codex', '22', '1d ago', 'job/kai-login-flake', 'space'], [null, 'Q1 latency review', 'Rhea: summary posted to #payments with the 3 slowest endpoints.', 'rhea', 'Claude', '31', '3d ago', 'main', 'space'], [null, 'Competitor pricing notes', 'Pip: drafted a comparison table from 6 pricing pages.', 'pip', 'pi', '18', '5h ago', 'Launch research', 'all']];
+    const scopeOk = { wt: ['wt'], space: ['wt', 'space'], all: ['wt', 'space', 'all'] }[s.sesFilter === 'worktree' ? 'wt' : s.sesFilter];
+    const history = HIST.filter((h) => scopeOk.includes(h[8])).map(([id, title, excerpt, ag, engine, msgsN, ago, where]) => { const a = av(ag); return { title, excerpt, agent: a.name, engine, msgs: msgsN, ago, where, letter: a.letter, color: a.color, ink: a.fg, border: id && s.active === id ? 'var(--br)' : 'var(--line)', open: id ? openTab(id) : () => {} }; });
+    const sesFilters = [['worktree', 'Worktree'], ['space', 'Space'], ['all', 'All']].map(([id, label]) => ({ label, on: s.sesFilter === id, cls: s.sesFilter === id ? 'on' : '', go: set({ sesFilter: id }) }));
+    const MEM = [['m503', 'Return 503 when a dependency fails', 'iris', 'Space · Payments platform', s.merged ? 'just now' : 'saved when the goal is accepted', 'memory/payments-platform/health-503.md', 'Health endpoints must ping their hard dependencies (database, ledger) and answer 503 when one fails, so the load balancer drains a broken node. Learned on “Add /healthz to payments-api”.', s.merged ? 'used by 1 session' : 'pending', s.merged], ['mauth', 'Health checks live outside auth', 'kai', 'Space · Payments platform', '2 days ago', 'memory/payments-platform/health-outside-auth.md', 'Register /healthz and /readyz before the auth middleware group in routes/api.go. Load balancers do not send tokens.', 'used by 6 sessions', false], ['mdeploy', 'web-checkout deploys separately', 'rhea', 'Space · Payments platform', '5 days ago', 'memory/payments-platform/deploys.md', 'web-checkout ships on its own pipeline. Never change payments-api and web-checkout in the same goal; open two goals instead.', 'used by 9 sessions', false], ['msquash', 'Panca prefers squash merges', 'rhea', 'You · all spaces', '2 weeks ago', 'memory/user/preferences.md', 'Merge with squash, one commit per goal, message in the imperative mood. Never add co-author trailers.', 'used by 23 sessions', false]];
+    const memList = MEM.filter((m) => !s.memDel[m[0]]).map(([id, title, by, scope, when, path, body, uses, isNew], i) => { const a = av(by); const on = s.memSel === i; return { title, by: a.name, scope, when, path, body, uses, isNew, letter: a.letter, color: a.color, ink: a.fg, on, bg: on ? 'var(--sf2)' : 'transparent', border: on ? 'var(--line2)' : 'var(--line)', pick: set({ memSel: on ? -1 : i }), del: () => this.setState({ memDel: Object.assign({}, s.memDel, { [id]: true }), memSel: -1 }) }; });
+    const rTabs = [['explorer', 'Explorer'], ['sessions', 'History'], ['memory', 'Memory'], ['goal', 'Goal']].map(([id, label]) => ({ label, on: s.rTab === id, bg: s.rTab === id ? 'var(--pri)' : 'transparent', fg: s.rTab === id ? 'var(--onPri)' : 'var(--mu)', go: set({ rTab: id }) }));
+    const sesA = (id, title, active, spin) => { const a = av(id); return { title, letter: a.letter, color: a.color, ink: a.fg, bg: active ? 'var(--tint)' : 'transparent', fg: active ? 'var(--ink)' : 'var(--mu)', spin, open: () => {} }; };
+    const tree = [
+      { name: 'Payments platform', icon: 'P', color: '#2ed4c7', sub: '2 repos · runbook · Grafana', loose: [], repos: [
+        { name: 'payments-api', wts: [
+          { branch: 'main', hasTag: false, tag: '', tagCls: '', sessions: [Object.assign(sesA('iris', 'Why is checkout slow?', s.active === 'slow', false), { open: openTab('slow') })] },
+          { branch: 'job/kai-healthz', hasTag: s.proposal, tag: s.merged ? 'merged' : needs ? 'needs you' : 'active', tagCls: s.merged ? 'ok' : needs ? 'wa' : 'br', sessions: [Object.assign(sesA('rhea', s.proposal ? 'Add /healthz' : 'New chat', s.active === 'healthz', !!s.typing), { open: openTab('healthz') })] },
+          { branch: 'job/kai-login-flake', hasTag: true, tag: 'merged', tagCls: 'ok', sessions: [] } ] },
+        { name: 'web-checkout', wts: [{ branch: 'main', hasTag: false, tag: '', tagCls: '', sessions: [] }] } ] },
+      { name: 'Launch research', icon: 'L', color: '#82ece4', sub: 'no repo · 6 docs · 3 links', repos: [], loose: [sesA('pip', 'Competitor pricing notes', false, true)] }
+    ];
+    const isFileTab = s.active.indexOf('file:') === 0;
+    const fileBy = filePath === 'routes/api.go' || filePath.indexOf('health') >= 0 ? 'Kai' : 'you';
+    const SOUL = { rhea: 'Turn a goal into the fewest jobs that prove it is done.', kai: 'Smallest change that passes the check. Never skip the test.', iris: 'Read the whole diff. Approve only what you would ship yourself.', pip: 'Docs match the code, or they say they do not.', vale: 'Every change ends with a test that would have caught the bug.' };
+    const SKL = { rhea: ['Planning', 'Go', 'Git'], kai: ['Go', 'Write tests', 'Git'], iris: ['Code review', 'Security'], pip: ['Docs', 'Markdown'], vale: Object.keys(s.newSkills).filter((k) => s.newSkills[k]) };
+    const STATS = { rhea: [['Jobs 7d', '41'], ['Success', '96.8%'], ['1st token', '1.9 s']], kai: [['Jobs 7d', '52'], ['Success', '93.1%'], ['1st token', '2.6 s']], iris: [['Jobs 7d', '29'], ['Success', '97.5%'], ['1st token', '1.4 s']], pip: [['Jobs 7d', '6'], ['Success', '88.0%'], ['1st token', '2.1 s']], vale: [['Jobs 7d', '0'], ['Success', '—'], ['1st token', '—']] };
+    const CMD = { claude: 'claude-agent-acp', codex: 'codex-acp', gemini: 'gemini --acp', pi: 'pi-acp', antigravity: 'wrapper (beta)' };
+    const SPC = { rhea: 'all spaces', kai: 'Payments, Personal site', iris: 'all spaces', pip: 'Launch research', vale: 'Payments platform' };
+    const agentCards = team.map((tm) => { const id = Object.keys(AG).find((k) => AG[k].name === tm.name) || 'vale'; const stLbl = tm.spin ? ['Working', 'br'] : tm.dot === 'var(--wa)' ? ['Needs you', 'wa'] : ['Idle', '']; return Object.assign({}, tm, { role: AG[id].role, soul: SOUL[id], skills: SKL[id], stats: STATS[id].map(([k, v]) => ({ k, v })), engine: ENG[AG[id].engine][0], cmd: CMD[AG[id].engine], spaces: SPC[id], status: stLbl[0], cls: stLbl[1] }); });
+    const mKpis = [['First token p95', '3.4 s', '▼ 0.6 s', 'ok'], ['Waited on you p95', '41 s', '↑ 9 s', 'wa'], ['Fan-out p95', '21 ms', 'target < 50 ms', '']].map(([label, value, note, cls]) => ({ label, value, note, cls }));
+    const mBars = [['rhea', 1.9, 3.4], ['kai', 2.6, 5.1], ['iris', 1.2, 2.2], ['pip', 2.1, 4.0]].map(([id, a, b]) => ({ name: AG[id].name, engine: AG[id].engine, p50: a + 's', p95: b + 's', h50: (a / 6 * 100) + '%', h95: (b / 6 * 100) + '%' }));
+    const hops = [['1', 'Your device → daemon', 'over Tailscale', '64 ms', 'var(--ink)'], ['2', 'Daemon → engine stdin', 'queue and write', '0.3 ms', 'var(--ink)'], ['3', 'Prompt → first token', 'the engine and its model', '3.4 s', 'var(--wa)'], ['4', 'Engine stdout → event bus', 'parse and timestamp', '0.05 ms', 'var(--ink)'], ['5', 'Event bus → every device', 'WebSocket fan-out', '21 ms', 'var(--ink)']].map(([n, label, note, value, color]) => ({ n, label, note, value, color }));
+    const mAgents = [['rhea', '41', '96.8%', '44 s', '0 s', '0', 'Healthy', 'ok'], ['kai', '52', '93.1%', '58 s', '41 s', '0', 'Healthy', 'ok'], ['iris', '29', '97.5%', '33 s', '0 s', '0', 'Healthy', 'ok'], ['pip', '6', '88.0%', '47 s', '12 s', '2', '2 engine errors', 'wa']].map(([id, jobs, success, turn, wait, errors, health, cls]) => Object.assign(av(id), { name: AG[id].name, engine: ENG[AG[id].engine][0], jobs, success, turn, wait, errors, health, cls }));
+
+    return {
+      themeCls: dark ? 'dark' : '', themeIcon: dark ? '☀' : '☾', toggleTheme: () => this.setState({ dark: !dark }),
+      isLight: !dark, isDark: dark, setLight: set({ dark: false }), setDark: set({ dark: true }), lightBg: dark ? 'transparent' : 'var(--pri)', lightFg: dark ? 'var(--mu)' : 'var(--onPri)', darkBg: dark ? 'var(--pri)' : 'transparent', darkFg: dark ? 'var(--onPri)' : 'var(--mu)',
+      tree, tabs, explorer, history, sesFilters, sesCount: history.length + ' sessions · ' + { worktree: 'this worktree', space: 'Payments platform', all: 'all spaces' }[s.sesFilter], memList, rTabs, rExplorer: s.rTab === 'explorer', rSessions: s.rTab === 'sessions', rMemory: s.rTab === 'memory', rGoal: s.rTab === 'goal',
+      tabHealthz: s.active === 'healthz', tabSlow: s.active === 'slow', tabNew: s.active === 'new', tabFile: isFileTab, fileLines, fileCrumb: 'payments-api › ' + filePath.split('/').join(' › '), fileBranch: 'job/kai-healthz', fileState: filePath === 'handlers/health_test.go' ? 'added' : 'modified', fileStateCls: filePath === 'handlers/health_test.go' ? 'ok' : 'wa', fileBy,
+      newSession: () => this.setState((x) => ({ view: 'chat', active: 'new', tabs: x.tabs.includes('new') ? x.tabs : x.tabs.concat(['new']) })), openHealthz: openTab('healthz'), tokensNow: (s.reviewDone ? '34.2k' : '18.9k'),
+      spaces, team, needsCount: needs, hasNeeds: needs > 0, jumpNeeds: set({ pTab: 'goal' }), newChat: () => this.setState({ log: [{ k: 'welcome' }, { k: 'sources' }], proposal: false, started: false, editsDone: false, approval: null, testsDone: false, reviewDone: false, noteState: 'open', fixDone: false, merged: false, cost: false, agentForm: false, diffOpen: false, typing: null }),
+      threadTitle: s.proposal ? 'Add /healthz to payments-api' : 'New chat', hasGoal: s.proposal, noGoal: !s.proposal, goalStatus: goalState[0], goalCls: goalState[1], goalSpin: goalState[2], goalPct: goalState[3],
+      inThread, panelOpen: s.panelOpen, panelLabel: s.panelOpen ? 'Hide details' : 'Details', togglePanel: set({ panelOpen: !s.panelOpen }),
+      msgs, typing: !!s.typing, typingWho: typingWho ? typingWho.name : '', typingVerb: s.typing ? s.typing.verb : '', typingLetter: typingWho ? typingWho.name.charAt(0) : '', typingColor: typingWho ? typingWho.color : 'var(--sf2)',
+      checks, planJobs, jobs, proposalOpen: s.proposal && !s.started, proposalStarted: s.started, startedAt: '09:30', start: () => { this.push([U('Start')]); start(); }, editPlan: () => this.push([U('Can Vale add extra edge-case tests too?'), { k: 'ack' }]),
+      apPending: s.approval === 'pending', apDone: s.approval === 'approved' || s.approval === 'denied', apCls: s.approval === 'approved' ? 'ok' : 'er', apText, approve, deny,
+      reviewDone: s.reviewDone, noteOpen: s.noteState === 'open', fix: () => fix(), skipNote,
+      finalChecks, mergeOpen: !s.merged, merge, diffOpen: s.diffOpen, showDiff: set({ diffOpen: !s.diffOpen }), diff,
+      costKpis, costBars,
+      newName: s.newName, newRole: s.newRole, newInitial: (s.newName || 'V').charAt(0).toUpperCase(), onNewName: (e) => this.setState({ newName: e.target.value }), onNewRole: (e) => this.setState({ newRole: e.target.value }), engines, engineNote: ENG[s.newEngine][1], skills, created: s.created, createAgent, createLabel: s.created ? 'Created ✓' : 'Create ' + (s.newName || 'agent'),
+      sources, memory, memCount: 14, pTabs, pGoal: true, pSpace: false, pSignals: true, signals, split, engineRows, budget: (goalDone || s.merged ? '34.2k' : '18.9k') + ' of 80k tokens',
+      suggest, draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }), onKey: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, send: () => send(),
+      toWho: s.started && !s.merged ? 'everyone in thread' : 'Rhea',
+      rail, isChat: s.view === 'chat', isAgents: s.view === 'agents', isMetrics: s.view === 'metrics', goAgents: set({ view: 'agents' }), goMetrics: set({ view: 'metrics' }), goChat: set({ view: 'chat' }),
+      agentCards, workingCount: team.filter((t) => t.spin).length, newAgentFromAgents: () => { this.setState((x) => ({ view: 'chat', active: 'healthz', tabs: x.tabs.includes('healthz') ? x.tabs : x.tabs.concat(['healthz']) })); askAgent(); }, mKpis, mBars, hops, mAgents, waitedNow: s.approval === 'pending' ? '38 s' : '41 s'
+    };
+  }
+}
+</script>
+</body>
+</html>

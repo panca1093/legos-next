@@ -1,0 +1,1080 @@
+openapi: 3.1.0
+info:
+  title: Legos daemon API
+  version: 0.2.0
+  description: |
+    REST contract for the Legos (Workspace Agents Studio) daemon. Conventions, message/card model,
+    WebSocket stream, factory MCP tools and ACP mapping are in docs/03-api-spec.md.
+servers:
+  - url: http://127.0.0.1:7420/api/v1
+security:
+  - deviceToken: []
+tags:
+  - name: system
+  - name: engines
+  - name: agents
+  - name: spaces
+  - name: worktrees
+  - name: sessions
+  - name: goals
+  - name: permissions
+  - name: memory
+  - name: observability
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      security: []
+      operationId: getHealth
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, required: [status, version], properties: {status: {type: string, enum: [ok, draining]}, version: {type: string}}}}}
+  /node:
+    get:
+      tags: [system]
+      operationId: getNode
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Node"}}}}
+  /pair:
+    post:
+      tags: [system]
+      security: []
+      operationId: pairDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, device_name, platform]
+              properties:
+                code: {type: string}
+                device_name: {type: string, maxLength: 64}
+                platform: {type: string, enum: [macos, windows, android, ios, cli]}
+      responses:
+        "201":
+          description: Paired; token shown once
+          content: {application/json: {schema: {type: object, required: [device, token], properties: {device: {$ref: "#/components/schemas/Device"}, token: {type: string}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+  /devices:
+    get:
+      tags: [system]
+      operationId: listDevices
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/DevicePage"}}}}
+  /devices/{device_id}:
+    parameters: [{$ref: "#/components/parameters/DeviceId"}]
+    delete:
+      tags: [system]
+      operationId: revokeDevice
+      responses:
+        "204": {description: Revoked}
+
+  /engines:
+    get:
+      tags: [engines]
+      operationId: listEngines
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Engine"}}}}}}}
+    post:
+      tags: [engines]
+      operationId: createEngine
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EngineInput"}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    get:
+      tags: [engines]
+      operationId: getEngine
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [engines]
+      operationId: updateEngine
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EngineInput"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
+        "412": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [engines]
+      operationId: deleteEngine
+      responses:
+        "204": {description: Deleted}
+        "409": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/test:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: testEngine
+      responses:
+        "200":
+          description: Spawned, initialized, killed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, protocol_version, timings_ms]
+                properties:
+                  ok: {type: boolean}
+                  protocol_version: {type: integer}
+                  agent_capabilities: {type: object, additionalProperties: true}
+                  timings_ms: {type: object, properties: {spawn: {type: number}, initialize: {type: number}}}
+                  mcp_http: {type: boolean, description: Engine advertised MCP-over-HTTP support}
+                  stderr_tail: {type: string}
+        "502": {$ref: "#/components/responses/Problem"}
+
+  /agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Agent"}}}}}}}
+    post:
+      tags: [agents]
+      operationId: createAgent
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AgentInput"}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgent
+      responses:
+        "200": {description: OK, headers: {ETag: {schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [agents]
+      operationId: updateAgent
+      description: Changing engine_id keeps the agent's memory and skills.
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AgentInput"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "412": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [agents]
+      operationId: deleteAgent
+      responses:
+        "204": {description: Deleted}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/stats:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgentStats
+      responses:
+        "200":
+          description: Last 7 days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs: {type: integer}
+                  success_rate: {type: number}
+                  ttft_p50_ms: {type: number}
+                  ttft_p95_ms: {type: number}
+                  turn_p95_ms: {type: number}
+                  waited_on_you_p95_ms: {type: number}
+                  errors: {type: integer}
+
+  /spaces:
+    get:
+      tags: [spaces]
+      operationId: listSpaces
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Space"}}}}}}}
+    post:
+      tags: [spaces]
+      operationId: createSpace
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SpaceInput"}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Space"}}}}
+  /spaces/{space_id}:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [spaces]
+      operationId: getSpace
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Space"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [spaces]
+      operationId: updateSpace
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SpaceInput"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Space"}}}}
+    delete:
+      tags: [spaces]
+      operationId: archiveSpace
+      responses:
+        "204": {description: Archived}
+  /spaces/{space_id}/tree:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [spaces]
+      operationId: getSpaceTree
+      responses:
+        "200": {description: Sidebar tree, content: {application/json: {schema: {$ref: "#/components/schemas/SpaceTree"}}}}
+  /spaces/{space_id}/sources:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [spaces]
+      operationId: listSources
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Source"}}}}}}}
+    post:
+      tags: [spaces]
+      operationId: attachSource
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SourceInput"}}}}
+      responses:
+        "201": {description: Attached, content: {application/json: {schema: {$ref: "#/components/schemas/Source"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /sources/{source_id}:
+    parameters: [{$ref: "#/components/parameters/SourceId"}]
+    delete:
+      tags: [spaces]
+      operationId: detachSource
+      responses:
+        "204": {description: Detached}
+        "409": {$ref: "#/components/responses/Problem"}
+  /sources/{source_id}/worktrees:
+    parameters: [{$ref: "#/components/parameters/SourceId"}]
+    get:
+      tags: [worktrees]
+      operationId: listWorktrees
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Worktree"}}}}}}}
+    post:
+      tags: [worktrees]
+      operationId: createWorktree
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [branch], properties: {branch: {type: string, examples: [job/kai-healthz]}, from: {type: string, description: Base ref, default is the source base branch}}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Worktree"}}}}
+        "422": {$ref: "#/components/responses/Problem"}
+  /worktrees/{worktree_id}:
+    parameters: [{$ref: "#/components/parameters/WorktreeId"}]
+    get:
+      tags: [worktrees]
+      operationId: getWorktree
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Worktree"}}}}
+    delete:
+      tags: [worktrees]
+      operationId: removeWorktree
+      responses:
+        "204": {description: Removed}
+        "409": {$ref: "#/components/responses/Problem"}
+  /worktrees/{worktree_id}/files:
+    parameters: [{$ref: "#/components/parameters/WorktreeId"}]
+    get:
+      tags: [worktrees]
+      operationId: listFiles
+      parameters: [{name: path, in: query, schema: {type: string, default: ""}}]
+      responses:
+        "200":
+          description: One directory level
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: {type: string}
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, kind]
+                      properties:
+                        name: {type: string}
+                        kind: {type: string, enum: [file, dir]}
+                        change: {type: [string, "null"], enum: [A, M, D, R, null]}
+  /worktrees/{worktree_id}/file:
+    parameters: [{$ref: "#/components/parameters/WorktreeId"}]
+    get:
+      tags: [worktrees]
+      operationId: readFile
+      parameters: [{name: path, in: query, required: true, schema: {type: string}}]
+      responses:
+        "200":
+          description: Content (max 1 MiB) with git gutter ranges
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, content]
+                properties:
+                  path: {type: string}
+                  language: {type: string, examples: [go]}
+                  content: {type: string}
+                  change: {type: [string, "null"]}
+                  gutter:
+                    type: array
+                    items: {type: object, properties: {kind: {type: string, enum: [added, modified, deleted]}, from_line: {type: integer}, to_line: {type: integer}}}
+                  last_edited_by: {type: [string, "null"], description: agent_id or "user"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /worktrees/{worktree_id}/diff:
+    parameters: [{$ref: "#/components/parameters/WorktreeId"}]
+    get:
+      tags: [worktrees]
+      operationId: getDiff
+      responses:
+        "200":
+          description: Unified diff vs base
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  base: {type: string}
+                  added: {type: integer}
+                  removed: {type: integer}
+                  files:
+                    type: array
+                    items: {type: object, properties: {path: {type: string}, change: {type: string}, added: {type: integer}, removed: {type: integer}, patch: {type: string}}}
+
+  /spaces/{space_id}/sessions:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      parameters: [{name: worktree_id, in: query, schema: {type: string}}, {$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
+    post:
+      tags: [sessions]
+      operationId: createSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: {type: string, enum: [branch, read_only, none], description: "branch = new worktree on a new branch; read_only = base branch checkout; none = no repo"}
+                source_id: {type: string}
+                branch: {type: string}
+                title: {type: string}
+                lead_agent_id: {type: string}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+        "422": {$ref: "#/components/responses/Problem"}
+  /sessions/{session_id}:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    get:
+      tags: [sessions]
+      operationId: getSession
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+    patch:
+      tags: [sessions]
+      operationId: updateSession
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {title: {type: string}, lead_agent_id: {type: string}}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+  /sessions/{session_id}/messages:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    get:
+      tags: [sessions]
+      operationId: listMessages
+      parameters: [{name: after_seq, in: query, schema: {type: integer}}, {$ref: "#/components/parameters/Limit"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Message"}}, next_cursor: {type: [string, "null"]}}}}}}
+    post:
+      tags: [sessions]
+      operationId: sendMessage
+      description: "Mentions (@Kai) and slash commands (/agent, /goal, /memory, /cost) are parsed server-side. A text may answer exactly one open card."
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, maxLength: 20000}}}}}
+      responses:
+        "202":
+          description: Accepted; agent replies arrive on the stream
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {$ref: "#/components/schemas/Message"}
+                  routed_to: {type: array, items: {type: string}, description: agent ids}
+                  answered_card: {type: [string, "null"], description: ref of a card this text answered}
+  /sessions/{session_id}/stop:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    post:
+      tags: [sessions]
+      operationId: stopSession
+      responses:
+        "202": {description: Stopping}
+  /history:
+    get:
+      tags: [sessions]
+      operationId: searchHistory
+      parameters:
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: worktree_id, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
+
+  /spaces/{space_id}/goals:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [goals]
+      operationId: listGoals
+      parameters: [{name: state, in: query, schema: {type: array, items: {$ref: "#/components/schemas/GoalState"}}, explode: true}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Goal"}}}}}}}
+  /goals/{goal_id}:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    get:
+      tags: [goals]
+      operationId: getGoal
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+    patch:
+      tags: [goals]
+      operationId: editProposal
+      description: Only while state is proposed.
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/GoalPlan"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/start:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post: {tags: [goals], operationId: startGoal, responses: {"202": {description: Started}, "409": {$ref: "#/components/responses/Problem"}}}
+  /goals/{goal_id}/decline:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post: {tags: [goals], operationId: declineGoal, responses: {"200": {description: Declined}, "409": {$ref: "#/components/responses/Problem"}}}
+  /goals/{goal_id}/cancel:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post: {tags: [goals], operationId: cancelGoal, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
+  /goals/{goal_id}/limits:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: extendLimits
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Limits"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Goal"}}}}
+  /goals/{goal_id}/review-notes/{note_id}/resolve:
+    parameters: [{$ref: "#/components/parameters/GoalId"}, {name: note_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: resolveReviewNote
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [fix, accept]}, agent_id: {type: string, description: "Who fixes; default is the job's author"}}}}}
+      responses:
+        "200":
+          description: Resolved
+          content: {application/json: {schema: {type: object, properties: {job: {oneOf: [{$ref: "#/components/schemas/Job"}, {type: "null"}]}}}}}
+  /goals/{goal_id}/merge:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    post:
+      tags: [goals]
+      operationId: mergeGoal
+      description: Local merge in P0. The pr strategy and pr_url response field are reserved for P1.
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [strategy], properties: {strategy: {type: string, enum: [squash, merge, pr]}, message: {type: string}}}}}
+      responses:
+        "200":
+          description: Merged (or PR opened)
+          content: {application/json: {schema: {type: object, properties: {goal: {$ref: "#/components/schemas/Goal"}, commit: {type: [string, "null"]}, pr_url: {type: [string, "null"]}, memory_saved: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /goals/{goal_id}/cost:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    get:
+      tags: [observability]
+      operationId: getGoalCost
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/GoalCost"}}}}
+  /goals/{goal_id}/timeline:
+    parameters: [{$ref: "#/components/parameters/GoalId"}]
+    get:
+      tags: [observability]
+      operationId: getGoalTimeline
+      responses:
+        "200": {description: Flat span list ordered by start, content: {application/json: {schema: {type: object, properties: {spans: {type: array, items: {$ref: "#/components/schemas/Span"}}}}}}}
+  /checks/{check_id}/rerun:
+    parameters: [{name: check_id, in: path, required: true, schema: {type: string, pattern: "^chk_"}}]
+    post: {tags: [goals], operationId: rerunCheck, responses: {"202": {description: Running}}}
+  /jobs/{job_id}:
+    parameters: [{$ref: "#/components/parameters/JobId"}]
+    get:
+      tags: [goals]
+      operationId: getJob
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}}
+  /jobs/{job_id}/cancel:
+    parameters: [{$ref: "#/components/parameters/JobId"}]
+    post: {tags: [goals], operationId: cancelJob, responses: {"202": {description: Cancelling}, "409": {$ref: "#/components/responses/Problem"}}}
+  /jobs/{job_id}/retry:
+    parameters: [{$ref: "#/components/parameters/JobId"}]
+    post: {tags: [goals], operationId: retryJob, responses: {"202": {description: Queued}, "409": {$ref: "#/components/responses/Problem"}}}
+  /jobs/{job_id}/frames:
+    parameters: [{$ref: "#/components/parameters/JobId"}]
+    get:
+      tags: [observability]
+      operationId: listJobFrames
+      description: P1 raw ACP frame access. P0 collects frame metadata for metrics.
+      parameters: [{name: include_payload, in: query, schema: {type: boolean, default: false}}, {$ref: "#/components/parameters/Limit"}, {$ref: "#/components/parameters/Cursor"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Frame"}}, next_cursor: {type: [string, "null"]}}}}}}
+
+  /permissions:
+    get:
+      tags: [permissions]
+      operationId: listPermissions
+      parameters: [{name: state, in: query, schema: {type: string, enum: [pending, resolved], default: pending}}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/PermissionRequest"}}}}}}}
+  /permissions/{permission_id}/answer:
+    parameters: [{name: permission_id, in: path, required: true, schema: {type: string, pattern: "^prm_"}}]
+    post:
+      tags: [permissions]
+      operationId: answerPermission
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [option_id], properties: {option_id: {type: string}, remember: {type: boolean, default: false, description: Store an always-allow rule for this agent and command pattern}}}}}
+      responses:
+        "200": {description: Resolved, content: {application/json: {schema: {$ref: "#/components/schemas/PermissionRequest"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /permission-rules:
+    get:
+      tags: [permissions]
+      operationId: listPermissionRules
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/PermissionRule"}}}}}}}
+  /permission-rules/{rule_id}:
+    parameters: [{name: rule_id, in: path, required: true, schema: {type: string, pattern: "^rul_"}}]
+    delete: {tags: [permissions], operationId: deletePermissionRule, responses: {"204": {description: Deleted}}}
+
+  /memory:
+    get:
+      tags: [memory]
+      operationId: listMemory
+      parameters:
+        - {name: scope, in: query, schema: {$ref: "#/components/schemas/MemoryScope"}}
+        - {name: scope_id, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}, description: Semantic search (sqlite-vec)}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}}
+    post:
+      tags: [memory]
+      operationId: addMemory
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryInput"}}}}
+      responses:
+        "201": {description: Saved, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+  /memory/{note_id}:
+    parameters: [{name: note_id, in: path, required: true, schema: {type: string, pattern: "^mem_"}}]
+    get:
+      tags: [memory]
+      operationId: getMemory
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+    patch:
+      tags: [memory]
+      operationId: editMemory
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryInput"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+    delete:
+      tags: [memory]
+      operationId: deleteMemory
+      responses:
+        "204": {description: Deleted}
+
+  /metrics/summary:
+    get:
+      tags: [observability]
+      operationId: getMetricsSummary
+      parameters: [{$ref: "#/components/parameters/Range"}]
+      responses:
+        "200":
+          description: KPIs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals_met: {type: integer}
+                  jobs: {type: integer}
+                  ttft_p95_ms: {type: number}
+                  waited_on_you_p95_ms: {type: number}
+                  fanout_p95_ms: {type: number}
+                  tokens: {type: integer}
+                  hops:
+                    type: array
+                    description: p95 per latency hop
+                    items: {type: object, properties: {hop: {type: string, enum: [device_to_daemon, daemon_to_stdin, ttft, ingest, fanout]}, p95_ms: {type: number}}}
+  /metrics/latency:
+    get:
+      tags: [observability]
+      operationId: getLatencySeries
+      parameters:
+        - {name: metric, in: query, required: true, schema: {$ref: "#/components/schemas/LatencyMetric"}}
+        - {name: agent_id, in: query, schema: {type: array, items: {type: string}}, explode: true}
+        - {name: engine_id, in: query, schema: {type: array, items: {type: string}}, explode: true}
+        - {$ref: "#/components/parameters/Range"}
+        - {name: bucket, in: query, schema: {type: string, enum: [1m, 5m, 1h, 1d], default: 1h}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/LatencySeries"}}}}
+  /metrics/agents:
+    get:
+      tags: [observability]
+      operationId: getAgentMetrics
+      parameters: [{$ref: "#/components/parameters/Range"}]
+      responses:
+        "200":
+          description: Per-agent table
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        agent_id: {type: string}
+                        engine_id: {type: string}
+                        jobs: {type: integer}
+                        success_rate: {type: number}
+                        ttft_p50_ms: {type: number}
+                        ttft_p95_ms: {type: number}
+                        turn_p95_ms: {type: number}
+                        waited_on_you_p95_ms: {type: number}
+                        errors: {type: integer}
+                        health: {type: string, enum: [healthy, degraded, down]}
+  /spans:
+    get:
+      tags: [observability]
+      operationId: querySpans
+      parameters:
+        - {name: goal_id, in: query, schema: {type: string}}
+        - {name: name, in: query, schema: {type: string}}
+        - {name: min_duration_ms, in: query, schema: {type: number}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Span"}}, next_cursor: {type: [string, "null"]}}}}}}
+
+components:
+  securitySchemes:
+    deviceToken: {type: http, scheme: bearer}
+
+  parameters:
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    Cursor: {name: cursor, in: query, schema: {type: string}}
+    Range: {name: range, in: query, schema: {type: string, enum: [1h, 24h, 7d, 30d], default: 7d}}
+    IfMatch: {name: If-Match, in: header, required: true, schema: {type: string}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 128}}
+    DeviceId: {name: device_id, in: path, required: true, schema: {type: string, pattern: "^dev_"}}
+    EngineId: {name: engine_id, in: path, required: true, schema: {type: string, pattern: "^eng_"}}
+    AgentId: {name: agent_id, in: path, required: true, schema: {type: string, pattern: "^agt_"}}
+    SpaceId: {name: space_id, in: path, required: true, schema: {type: string, pattern: "^spc_"}}
+    SourceId: {name: source_id, in: path, required: true, schema: {type: string, pattern: "^src_"}}
+    WorktreeId: {name: worktree_id, in: path, required: true, schema: {type: string, pattern: "^wt_"}}
+    SessionId: {name: session_id, in: path, required: true, schema: {type: string, pattern: "^ses_"}}
+    GoalId: {name: goal_id, in: path, required: true, schema: {type: string, pattern: "^gol_"}}
+    JobId: {name: job_id, in: path, required: true, schema: {type: string, pattern: "^job_"}}
+
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        code: {type: string, enum: [validation_failed, unauthenticated, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, rate_limited, engine_error, shutting_down]}
+        detail: {type: string}
+        errors: {type: array, items: {type: object, properties: {field: {type: string}, code: {type: string}, message: {type: string}}}}
+
+    Node:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        version: {type: string}
+        acp_protocol_version: {type: integer, const: 1}
+        engines_ready: {type: integer}
+        counts: {type: object, properties: {spaces: {type: integer}, agents: {type: integer}, active_goals: {type: integer}, worktrees: {type: integer}}}
+    Device:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        platform: {type: string}
+        last_seen_at: {type: [string, "null"], format: date-time}
+        revoked_at: {type: [string, "null"], format: date-time}
+    DevicePage:
+      type: object
+      properties: {items: {type: array, items: {$ref: "#/components/schemas/Device"}}}
+
+    EngineInput:
+      type: object
+      required: [key, name, driver, command]
+      properties:
+        key: {type: string, examples: [claude, codex, antigravity, pi]}
+        name: {type: string}
+        driver: {type: string, enum: [acp, shim]}
+        command: {type: string, examples: [claude-agent-acp]}
+        args: {type: array, items: {type: string}}
+        env: {type: object, additionalProperties: {oneOf: [{type: string}, {type: object, required: [ref], properties: {ref: {type: string}}}]}}
+        max_processes: {type: integer, default: 2}
+    Engine:
+      allOf:
+        - {$ref: "#/components/schemas/EngineInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            status: {type: string, enum: [ready, degraded, missing, unsupported]}
+            status_note: {type: string, examples: ["No permission prompts yet"]}
+            installed: {type: boolean}
+
+    Access: {type: string, enum: [edits, commands, none], description: "Ask me before edits / commands / nothing"}
+    AgentInput:
+      type: object
+      required: [name, role, engine_id]
+      properties:
+        name: {type: string, maxLength: 32}
+        role: {type: string, maxLength: 48}
+        soul: {type: string, maxLength: 4000}
+        skills: {type: array, items: {type: string}}
+        memory_on: {type: boolean, default: true}
+        access: {$ref: "#/components/schemas/Access"}
+        engine_id: {type: string}
+        can_lead: {type: boolean, default: false}
+        space_ids: {type: array, items: {type: string}}
+        color: {type: string, examples: ["#0fa3a8"]}
+    Agent:
+      allOf:
+        - {$ref: "#/components/schemas/AgentInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            status: {type: string, enum: [idle, working, needs_you, stopped]}
+            doing: {type: string, examples: ["Running go test ./..."]}
+            created_at: {type: string, format: date-time}
+
+    SpaceInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        icon: {type: string}
+        agent_ids: {type: array, items: {type: string}}
+    Space:
+      allOf:
+        - {$ref: "#/components/schemas/SpaceInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            sources_summary: {type: string, examples: ["2 repos · runbook · Grafana"]}
+            memory_notes: {type: integer}
+    SourceInput:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: {type: string, enum: [repo, folder, doc, link]}
+        name: {type: string}
+        path: {type: string, description: "repo, folder, doc"}
+        url: {type: string, description: "link (or repo clone URL, P1)"}
+        base_branch: {type: string, default: main}
+    Source:
+      allOf:
+        - {$ref: "#/components/schemas/SourceInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            space_id: {type: string}
+    Worktree:
+      type: object
+      properties:
+        id: {type: string}
+        source_id: {type: string}
+        branch: {type: string}
+        path: {type: string}
+        state: {type: string, enum: [active, merged, removed]}
+        changed_files: {type: integer}
+        badge: {type: [string, "null"], enum: [needs_you, active, merged, null]}
+    SpaceTree:
+      type: object
+      properties:
+        space: {$ref: "#/components/schemas/Space"}
+        repos:
+          type: array
+          items:
+            type: object
+            properties:
+              source: {$ref: "#/components/schemas/Source"}
+              worktrees:
+                type: array
+                items:
+                  allOf:
+                    - {$ref: "#/components/schemas/Worktree"}
+                    - type: object
+                      properties: {sessions: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}}
+        loose_sessions: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}
+        other_sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+
+    SessionSummary:
+      type: object
+      properties:
+        id: {type: string}
+        title: {type: string}
+        lead_agent_id: {type: string}
+        excerpt: {type: string, description: "Last agent line, for history cards"}
+        messages: {type: integer}
+        updated_at: {type: string, format: date-time}
+        busy: {type: boolean}
+    Session:
+      allOf:
+        - {$ref: "#/components/schemas/SessionSummary"}
+        - type: object
+          properties:
+            space_id: {type: string}
+            mode: {type: string, enum: [branch, read_only, none]}
+            worktree_id: {type: [string, "null"]}
+            participants: {type: array, items: {type: string}}
+            goal_id: {type: [string, "null"]}
+    SessionPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}
+        next_cursor: {type: [string, "null"]}
+    MessagePart:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [text, thought, tool, card]}
+        text: {type: string}
+        duration_ms: {type: number}
+        tool_call_id: {type: string}
+        kind: {type: string, description: "ACP tool kind: read, edit, execute, search, fetch, think, other; plus memory"}
+        title: {type: string}
+        status: {type: string, enum: [pending, in_progress, completed, failed]}
+        extra: {type: string, examples: ["+22"]}
+        output: {type: string}
+        card: {type: string, enum: [goal_proposal, permission, review, goal_met, cost, agent_form, question, sources]}
+        ref: {type: string}
+    Message:
+      type: object
+      required: [id, session_id, seq, author, parts]
+      properties:
+        id: {type: string}
+        session_id: {type: string}
+        seq: {type: integer}
+        author:
+          type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [user, agent, system]}
+            agent_id: {type: string}
+            device_id: {type: string}
+        parts: {type: array, items: {$ref: "#/components/schemas/MessagePart"}}
+        created_at: {type: string, format: date-time}
+
+    GoalState: {type: string, enum: [proposed, declined, active, checking, blocked, met, merged, cancelled]}
+    Limits:
+      type: object
+      properties:
+        minutes: {type: integer}
+        tokens: {type: integer}
+        max_parallel: {type: integer, default: 2}
+    CheckSpec:
+      type: object
+      required: [kind, spec]
+      properties:
+        kind: {type: string, enum: [command, http, review]}
+        spec:
+          type: object
+          description: "command: {run, source}; http: {method, url, expect_status}; review: {agent}"
+          additionalProperties: true
+        title: {type: string}
+    JobPlan:
+      type: object
+      required: [key, agent_id, title]
+      properties:
+        key: {type: string}
+        agent_id: {type: string}
+        source_id: {type: [string, "null"], description: "Repo to work in; null = read-only/no repo"}
+        title: {type: string}
+        brief: {type: string}
+        needs: {type: array, items: {type: string}}
+    GoalPlan:
+      type: object
+      required: [title, checks, jobs]
+      properties:
+        title: {type: string}
+        checks: {type: array, items: {$ref: "#/components/schemas/CheckSpec"}}
+        jobs: {type: array, items: {$ref: "#/components/schemas/JobPlan"}}
+        limits: {$ref: "#/components/schemas/Limits"}
+    Check:
+      allOf:
+        - {$ref: "#/components/schemas/CheckSpec"}
+        - type: object
+          properties:
+            id: {type: string}
+            state: {type: string, enum: [pending, running, passed, failed]}
+            evidence: {type: string, examples: ["Kai · 3.2 s"]}
+    JobState: {type: string, enum: [pending, queued, starting, running, awaiting_permission, cancelling, done, failed, cancelled]}
+    Job:
+      type: object
+      properties:
+        id: {type: string}
+        goal_id: {type: string}
+        key: {type: string}
+        agent_id: {type: string}
+        title: {type: string}
+        brief: {type: string}
+        needs: {type: array, items: {type: string}}
+        worktree_id: {type: [string, "null"]}
+        state: {$ref: "#/components/schemas/JobState"}
+        attempt: {type: integer}
+        report: {type: [object, "null"], additionalProperties: true}
+        review_notes:
+          type: array
+          items: {type: object, properties: {id: {type: string}, file: {type: string}, line: {type: integer}, text: {type: string}, state: {type: string, enum: [open, fix, accepted]}}}
+    Goal:
+      type: object
+      properties:
+        id: {type: string}
+        space_id: {type: string}
+        session_id: {type: string}
+        title: {type: string}
+        state: {$ref: "#/components/schemas/GoalState"}
+        proposed_by: {type: string}
+        checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
+        jobs: {type: array, items: {$ref: "#/components/schemas/Job"}}
+        limits: {$ref: "#/components/schemas/Limits"}
+        used: {type: object, properties: {minutes: {type: number}, tokens: {type: integer}}}
+        progress: {type: number, minimum: 0, maximum: 1}
+        started_at: {type: [string, "null"], format: date-time}
+        merged_at: {type: [string, "null"], format: date-time}
+    GoalCost:
+      type: object
+      properties:
+        wall_ms: {type: number}
+        split: {type: object, properties: {agents_ms: {type: number}, waiting_on_you_ms: {type: number}, tools_ms: {type: number}}}
+        tokens: {type: integer}
+        jobs: {type: integer}
+        by_agent:
+          type: array
+          items: {type: object, properties: {agent_id: {type: string}, engine_id: {type: string}, ttft_ms: {type: number}, ttft_p95_week_ms: {type: number}, tokens: {type: integer}}}
+
+    PermissionRequest:
+      type: object
+      properties:
+        id: {type: string}
+        session_id: {type: string}
+        job_id: {type: [string, "null"]}
+        agent_id: {type: string}
+        tool_call: {type: object, additionalProperties: true, description: Verbatim ACP ToolCallUpdate}
+        options: {type: array, items: {type: object, properties: {optionId: {type: string}, name: {type: string}, kind: {type: string, enum: [allow_once, allow_always, reject_once, reject_always]}}}}
+        state: {type: string, enum: [pending, resolved]}
+        outcome: {type: [string, "null"], enum: [selected, cancelled, timed_out, null]}
+        answered_by: {type: [string, "null"]}
+        selected_option_id: {type: string, description: ACP option ID when the outcome is selected}
+        requested_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+    PermissionRule:
+      type: object
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        space_id: {type: [string, "null"]}
+        pattern: {type: string, examples: ["execute:go test*"]}
+        created_at: {type: string, format: date-time}
+
+    MemoryScope: {type: string, enum: [space, user, agent]}
+    MemoryInput:
+      type: object
+      required: [title, body, scope]
+      properties:
+        title: {type: string, maxLength: 120}
+        body: {type: string, maxLength: 4000}
+        scope: {$ref: "#/components/schemas/MemoryScope"}
+        scope_id: {type: string}
+        pinned: {type: boolean, default: false}
+    MemoryNote:
+      allOf:
+        - {$ref: "#/components/schemas/MemoryInput"}
+        - type: object
+          properties:
+            id: {type: string}
+            path: {type: string, examples: [memory/payments-platform/health-503.md]}
+            saved_by: {type: string, description: "agent_id or user"}
+            state: {type: string, enum: [pending, saved]}
+            uses: {type: integer}
+            goal_id: {type: [string, "null"]}
+            created_at: {type: string, format: date-time}
+
+    Frame:
+      type: object
+      properties:
+        id: {type: integer}
+        dir: {type: string, enum: [in, out]}
+        method: {type: [string, "null"]}
+        rpc_id: {type: [string, "null"]}
+        bytes: {type: integer}
+        ts: {type: string, format: date-time}
+        ingest_us: {type: integer}
+        rtt_ms: {type: [number, "null"]}
+        payload: {type: [object, "null"], additionalProperties: true}
+    Span:
+      type: object
+      properties:
+        id: {type: string}
+        trace_id: {type: string, description: goal id}
+        parent_id: {type: [string, "null"]}
+        name: {type: string, enum: [goal, plan, job, spawn, initialize, session_new, turn, tool_call, permission_wait, check, merge]}
+        status: {type: string, enum: [ok, error, unset]}
+        start: {type: string, format: date-time}
+        end: {type: [string, "null"], format: date-time}
+        duration_ms: {type: [number, "null"]}
+        attrs: {type: object, additionalProperties: true}
+    LatencyMetric: {type: string, enum: [ttft, turn, tool_call, permission_wait, rpc_rtt, ingest, fanout, device_to_daemon]}
+    LatencySeries:
+      type: object
+      properties:
+        metric: {$ref: "#/components/schemas/LatencyMetric"}
+        series:
+          type: array
+          items:
+            type: object
+            properties:
+              agent_id: {type: string}
+              engine_id: {type: string}
+              points: {type: array, items: {type: object, properties: {t: {type: string, format: date-time}, count: {type: integer}, p50: {type: number}, p95: {type: number}, p99: {type: number}}}}
