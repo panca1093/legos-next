@@ -54,7 +54,7 @@ func Run(ctx context.Context, args []string) error {
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	data := flags.String("data", ".factory", "daemon data directory")
+	data := flags.String("data", "", "daemon data directory (default ./.factory if present, else ~/.legos)")
 	port := flags.Int("port", 7420, "loopback HTTP port")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -62,8 +62,13 @@ func Run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected command arguments")
 	}
-	root, err := filepath.Abs(*data)
+	explicit := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	root, err := resolveDataDir(*data, ".factory")
 	if err != nil {
+		return err
+	}
+	if *port, err = configPort(root, *port, explicit["port"]); err != nil {
 		return err
 	}
 	db, err := store.Open(filepath.Join(root, "legos.db"))

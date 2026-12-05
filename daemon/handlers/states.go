@@ -17,7 +17,6 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 				change[key] = v[key]
 			}
 		}
-		d.recordActivity(stringValue(v["space_id"]), actorOf(actor), goalAction(to, v["outcome"]), "goal", id, object{"from": from, "to": to, "outcome": v["outcome"]})
 		if err := emit(tx, "goal:"+id, "goal.state_changed", change); err != nil {
 			return err
 		}
@@ -26,8 +25,11 @@ func (d *Server) moveGoal(id string, from, to goal.GoalState, mutate func(object
 		}
 		return emit(tx, "session:"+stringValue(v["session_id"]), "goal.state_changed", change)
 	})
-	if err == nil && (to == goal.Met || to == goal.Cancelled) {
-		d.settleMemory(id, to == goal.Met)
+	if err == nil {
+		d.recordActivity(stringValue(g["space_id"]), actorOf(actor), goalAction(to, g["outcome"]), "goal", id, object{"from": from, "to": to, "outcome": g["outcome"]})
+		if to == goal.Met || to == goal.Cancelled {
+			d.settleMemory(id, to == goal.Met)
+		}
 	}
 	return g, err
 }
@@ -66,7 +68,7 @@ func runState(state goal.IssueState) string {
 }
 
 func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(object), actor ...string) (object, error) {
-	return d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
+	issue, err := d.move("issues", id, string(from), string(to), goal.CheckIssue(from, to), func(v object) {
 		if mutate != nil {
 			mutate(v)
 		}
@@ -112,7 +114,6 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 			return nil
 		}
 		change := object{"issue_id": id, "from": fromStatus, "to": toStatus, "attempt": v["attempt"]}
-		d.recordActivity(stringValue(v["space_id"]), actorOf(actor), "issue.state_changed", "issue", id, object{"from": fromStatus, "to": toStatus, "goal_id": v["goal_id"]})
 		for _, topic := range []string{issueTopic, goalTopic, spaceTopic} {
 			if err := emit(tx, topic, "issue.state_changed", change); err != nil {
 				return err
@@ -120,6 +121,13 @@ func (d *Server) moveIssue(id string, from, to goal.IssueState, mutate func(obje
 		}
 		return nil
 	})
+	if err == nil {
+		fromStatus, toStatus := issueStatus(string(from), stringValue(issue["kind"])), issueStatus(string(to), stringValue(issue["kind"]))
+		if fromStatus != toStatus {
+			d.recordActivity(stringValue(issue["space_id"]), actorOf(actor), "issue.state_changed", "issue", id, object{"from": fromStatus, "to": toStatus, "goal_id": issue["goal_id"]})
+		}
+	}
+	return issue, err
 }
 
 func (d *Server) move(table, id, from, to string, allowed error, mutate func(object), publish func(*sql.Tx, object) error) (object, error) {

@@ -2,6 +2,8 @@ package commands
 
 import (
 	"context"
+	"crypto/sha256"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"factory/internal/store"
 	"factory/testdata/fakeengine"
 )
 
@@ -129,4 +132,100 @@ func TestInitRefusesNonLoopbackBind(t *testing.T) {
 			t.Fatalf("bind %s wrote config", bind)
 		}
 	}
+}
+
+func TestInitThenServeResolveSameDataDir(t *testing.T) {
+	fakePath(t, map[string]string{"claude-agent-acp": ""})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(t.TempDir())
+	port := freePort(t)
+
+	out := captureStdout(t, func() {
+		if err := runInit(context.Background(), []string{"-port", strconv.Itoa(port)}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	code := strings.TrimSpace(out[strings.LastIndex(out, ": ")+2:])
+
+	data, err := resolveDataDir("", ".factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mustEval(t, data) != mustEval(t, filepath.Join(home, ".legos")) {
+		t.Fatalf("resolved %s, want ~/.legos", data)
+	}
+	if got, err := configPort(data, 7420, false); err != nil || got != port {
+		t.Fatalf("port from config: %d %v", got, err)
+	}
+	if got, _ := configPort(data, 9999, true); got != 9999 {
+		t.Fatalf("explicit -port must win, got %d", got)
+	}
+	db, err := store.Open(filepath.Join(data, "legos.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	digest := sha256.Sum256([]byte(code))
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM pairing_codes WHERE digest=?", digest[:]).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("pairing code from init not in resolved db: %d %v", n, err)
+	}
+}
+
+func TestExplicitDataWinsAndLocalFactoryBeatsHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".legos"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".legos", "config.toml"), []byte("port = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	if err := os.Mkdir(".factory", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	explicit := t.TempDir()
+	if got, _ := resolveDataDir(explicit, ".factory"); got != explicit {
+		t.Fatalf("explicit -data lost: %s", got)
+	}
+	if got, _ := resolveDataDir("", ".factory"); mustEval(t, got) != mustEval(t, filepath.Join(cwd, ".factory")) {
+		t.Fatalf("./.factory should win over ~/.legos: %s", got)
+	}
+}
+
+func TestConfigRefusesNonLoopbackBind(t *testing.T) {
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, "config.toml"), []byte("port = 7420\nbind = \"lan\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := configPort(data, 7420, false); err == nil {
+		t.Fatal("non-loopback bind accepted")
+	}
+}
+
+func mustEval(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	fn()
+	os.Stdout = old
+	w.Close()
+	b, _ := io.ReadAll(r)
+	return string(b)
 }
