@@ -334,7 +334,7 @@ func agentChatPrompt(agent object, e acp.Engine, history []object, tools bool) s
 }
 
 // agentTurn runs one prompt in the agent's read-only engine session; there is never a worktree and permission requests are denied.
-func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object) error {
+func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, intro ...string) error {
 	chatID, agentID := stringValue(ch["id"]), stringValue(agent["id"])
 	cwd := filepath.Join(d.root, "agent-chats", chatID)
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
@@ -372,8 +372,8 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object) 
 		}
 	}()
 	prompt := chat.Latest(history)
-	if !reused {
-		prompt = agentChatPrompt(agent, e, history, e.ReadOnly)
+	if !reused || len(intro) > 0 {
+		prompt = agentChatPrompt(agent, e, history, e.ReadOnly) + strings.Join(intro, "\n")
 	}
 	message := chatMessage(chatID, agentID, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
 	var text strings.Builder

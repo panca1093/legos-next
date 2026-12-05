@@ -67,10 +67,20 @@ func runScripted() {
 	prompts, cwd := 0, ""
 	cwd, _ = os.Getwd()
 	for msg, ok := read(); ok; msg, ok = read() {
+		if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {
+			if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				fmt.Fprintln(f, msg.Method)
+				f.Close()
+			}
+		}
 		switch msg.Method {
 		case "initialize":
 			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
 		case "session/new", "session/load":
+			if reason := os.Getenv("LEGOS_FAKE_FAIL_NEW"); reason != "" {
+				write(acp.Message{ID: msg.ID, Error: &acp.RPCError{Code: -32000, Message: reason}})
+				continue
+			}
 			var params struct {
 				MCPServers []struct {
 					URL     string                         `json:"url"`

@@ -141,7 +141,7 @@ func (p *Peer) Call(ctx context.Context, method string, params any, incoming fun
 				}
 			} else if string(msg.ID) == id {
 				if msg.Error != nil {
-					return nil, fmt.Errorf("%s rejected by engine (ACP %d)", method, msg.Error.Code)
+					return nil, fmt.Errorf("%s rejected by engine (ACP %d): %s", method, msg.Error.Code, msg.Error.Message)
 				}
 				return msg.Result, nil
 			}
@@ -194,9 +194,22 @@ func (p *Peer) Initialize(ctx context.Context) (map[string]any, error) {
 	return result, nil
 }
 
-func Probe(ctx context.Context, e Engine) (map[string]any, error) {
+func Probe(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, false) }
+
+// TestSession is Probe plus session/new in a temp dir; it never sends a prompt.
+func TestSession(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, true) }
+
+func probe(ctx context.Context, e Engine, newSession bool) (map[string]any, error) {
 	start := time.Now()
-	p, err := Spawn(ctx, e, "", func(string, Message, int) {})
+	dir := ""
+	if newSession {
+		var err error
+		if dir, err = os.MkdirTemp("", "legos-probe-"); err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(dir)
+	}
+	p, err := Spawn(ctx, e, dir, func(string, Message, int) {})
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +219,14 @@ func Probe(ctx context.Context, e Engine) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	initialized := time.Now()
+	if newSession {
+		sessionCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		if _, err := p.Call(sessionCtx, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, p.Reject); err != nil {
+			return nil, err
+		}
+	}
 	mcpHTTP := false
 	if agentCaps, ok := caps["agentCapabilities"].(map[string]any); ok {
 		if mcp, ok := agentCaps["mcpCapabilities"].(map[string]any); ok {
@@ -213,5 +234,5 @@ func Probe(ctx context.Context, e Engine) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"ok": true, "protocol_version": 1, "agent_capabilities": caps["agentCapabilities"], "mcp_http": mcpHTTP,
-		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": time.Since(spawned).Milliseconds()}}, nil
+		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": initialized.Sub(spawned).Milliseconds()}}, nil
 }
