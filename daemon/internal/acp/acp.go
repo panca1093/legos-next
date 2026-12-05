@@ -221,12 +221,33 @@ func (p *Peer) Initialize(ctx context.Context) (map[string]any, error) {
 	return result, nil
 }
 
-func Probe(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, false) }
+func Probe(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, false, nil) }
 
-// TestSession is Probe plus session/new in a temp dir; it never sends a prompt.
-func TestSession(ctx context.Context, e Engine) (map[string]any, error) { return probe(ctx, e, true) }
+// TestSession is Probe plus session/new in a temp dir; it never sends a prompt. With skillDirs it passes them as
+// additionalDirectories and reports the command names the engine lists in available_commands_update.
+func TestSession(ctx context.Context, e Engine, skillDirs []string) (map[string]any, error) {
+	return probe(ctx, e, true, skillDirs)
+}
 
-func probe(ctx context.Context, e Engine, newSession bool) (map[string]any, error) {
+func commandNames(m Message) (names []string, ok bool) {
+	var u struct {
+		Update struct {
+			Kind     string `json:"sessionUpdate"`
+			Commands []struct {
+				Name string `json:"name"`
+			} `json:"availableCommands"`
+		} `json:"update"`
+	}
+	if m.Method != "session/update" || json.Unmarshal(m.Params, &u) != nil || u.Update.Kind != "available_commands_update" {
+		return nil, false
+	}
+	for _, c := range u.Update.Commands {
+		names = append(names, c.Name)
+	}
+	return names, true
+}
+
+func probe(ctx context.Context, e Engine, newSession bool, skillDirs []string) (map[string]any, error) {
 	start := time.Now()
 	dir := ""
 	if newSession {
@@ -247,11 +268,37 @@ func probe(ctx context.Context, e Engine, newSession bool) (map[string]any, erro
 		return nil, err
 	}
 	initialized := time.Now()
+	var commands []string
 	if newSession {
 		sessionCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
-		if _, err := p.Call(sessionCtx, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, p.Reject); err != nil {
+		params := map[string]any{"cwd": dir, "mcpServers": []any{}}
+		if len(skillDirs) > 0 {
+			params["additionalDirectories"] = skillDirs
+		}
+		listed := false
+		collect := func(m Message) error {
+			if names, ok := commandNames(m); ok {
+				listed, commands = true, append(commands, names...)
+			}
+			return p.Reject(m)
+		}
+		if _, err := p.Call(sessionCtx, "session/new", params, collect); err != nil {
 			return nil, err
+		}
+		for wait := time.After(3 * time.Second); len(skillDirs) > 0 && !listed; {
+			select {
+			case m, ok := <-p.replies:
+				if !ok {
+					listed = true
+					break
+				}
+				_ = collect(m)
+			case <-wait:
+				listed = true
+			case <-sessionCtx.Done():
+				listed = true
+			}
 		}
 	}
 	mcpHTTP := false
@@ -260,6 +307,6 @@ func probe(ctx context.Context, e Engine, newSession bool) (map[string]any, erro
 			mcpHTTP = mcp["http"] == true
 		}
 	}
-	return map[string]any{"ok": true, "protocol_version": 1, "agent_capabilities": caps["agentCapabilities"], "mcp_http": mcpHTTP,
+	return map[string]any{"ok": true, "protocol_version": 1, "agent_capabilities": caps["agentCapabilities"], "mcp_http": mcpHTTP, "available_commands": commands,
 		"timings_ms": map[string]any{"spawn": spawned.Sub(start).Milliseconds(), "initialize": initialized.Sub(spawned).Milliseconds()}}, nil
 }

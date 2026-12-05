@@ -215,6 +215,7 @@ type liveEngine struct {
 	release     func()
 	releaseSlot func()
 	cost        float64
+	skills      []object
 }
 
 func (l *liveEngine) close() {
@@ -339,6 +340,21 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	}
 	d.span(id, agentID, "initialize", init)
 	params := object{"cwd": cwd, "mcpServers": []object{}}
+	var skills []object
+	refs, err := d.agentSkills(agentID)
+	if err != nil {
+		return nil, false, err
+	}
+	var delivered []skillRef
+	for _, ref := range refs {
+		if ref.delivered() {
+			delivered = append(delivered, ref)
+			skills = append(skills, object{"slug": ref.Slug, "hash": ref.Hash})
+		}
+	}
+	if len(delivered) > 0 {
+		params["additionalDirectories"] = d.skillDirs(delivered)
+	}
 	if e.Key == "claude" {
 		rules := object{"ask": []string{"Bash", "PowerShell"}}
 		if readOnly {
@@ -383,7 +399,7 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	if stored != "" {
 		params["sessionId"] = stored
 		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
-			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot}, true, nil
+			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, true, nil
 		}
 		delete(params, "sessionId")
 	}
@@ -401,5 +417,5 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
-	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot}, false, nil
+	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
 }
