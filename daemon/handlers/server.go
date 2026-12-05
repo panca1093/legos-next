@@ -51,6 +51,7 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 	d.initGoals()
 	d.initIssues()
 	d.initChecks()
+	d.initAgentChat()
 	for _, preset := range engines {
 		d.engines[preset.ID()] = preset
 	}
