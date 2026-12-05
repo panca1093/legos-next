@@ -46,9 +46,13 @@ type Execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// Index replaces any vector already stored for rowid, which SQLite may have reused after a delete.
 func Index(db Execer, rowid int64, scopeKey string, v []float32) error {
 	blob, err := vec.SerializeFloat32(v)
 	if err != nil {
+		return err
+	}
+	if err = Unindex(db, rowid); err != nil {
 		return err
 	}
 	_, err = db.Exec("INSERT INTO memory_vec(note_id,scope_key,embedding) VALUES(?,?,?)", rowid, scopeKey, blob)

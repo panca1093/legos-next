@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -32,9 +34,41 @@ func TestDownloadFetchesMissingFilesAndRejectsTruncation(t *testing.T) {
 
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("x")) }))
 	defer ok.Close()
-	l = &Local{Dir: t.TempDir(), URL: ok.URL + "/"}
+	xSum := "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+	sums := map[string]string{}
+	for _, f := range modelFiles {
+		sums[f] = xSum
+	}
+	l = &Local{Dir: t.TempDir(), URL: ok.URL + "/", SHA256: sums}
 	if err := l.download(context.Background()); err != nil || !l.Installed() {
 		t.Fatalf("download: %v installed=%v", err, l.Installed())
+	}
+}
+
+func TestDownloadRejectsChecksumMismatchAndOversize(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("tampered")) }))
+	defer srv.Close()
+	l := &Local{Dir: t.TempDir(), URL: srv.URL + "/", SHA256: map[string]string{}}
+	if err := l.download(context.Background()); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("mismatch accepted: %v", err)
+	}
+	if entries, _ := os.ReadDir(l.Dir); len(entries) != 0 {
+		t.Fatalf("files left behind: %v", entries)
+	}
+	path := filepath.Join(t.TempDir(), "f")
+	if err := fetch(context.Background(), srv.URL, path, "", 4); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("oversize accepted: %v", err)
+	}
+	if _, err := os.Stat(path + ".part"); err == nil {
+		t.Fatal("part file left behind")
+	}
+}
+
+func TestEmbedAfterCloseFails(t *testing.T) {
+	l := NewLocal(t.TempDir())
+	l.Close()
+	if _, err := l.Embed(context.Background(), "x"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

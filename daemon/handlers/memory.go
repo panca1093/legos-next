@@ -40,39 +40,51 @@ func (d *Server) closeMemory() {
 	}
 }
 
-// reindexMemory embeds notes saved while the model was still loading.
+// reindexMemory embeds saved notes that were written while the model was still loading.
 func (d *Server) reindexMemory() {
-	rows, err := d.db.Query("SELECT rowid,parent,data FROM memory_notes WHERE rowid NOT IN (SELECT note_id FROM memory_vec)")
+	rows, err := d.db.Query("SELECT id FROM memory_notes WHERE state='saved' AND rowid NOT IN (SELECT note_id FROM memory_vec)")
 	if err != nil {
 		d.log.Warn("memory reindex", "err", err)
 		return
 	}
-	type pending struct {
-		rowid       int64
-		scope, text string
-	}
-	var todo []pending
+	var ids []string
 	for rows.Next() {
-		var p pending
-		var raw string
-		if rows.Scan(&p.rowid, &p.scope, &raw) == nil {
-			var note object
-			if json.Unmarshal([]byte(raw), &note) == nil {
-				p.text = stringValue(note["title"]) + "\n" + stringValue(note["body"])
-				todo = append(todo, p)
-			}
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
 		}
 	}
 	rows.Close()
-	for _, p := range todo {
-		v, err := d.memory.embed.Embed(d.ctx, p.text)
-		if err != nil {
+	for _, id := range ids {
+		if err := d.indexNote(id); err != nil {
+			d.log.Warn("memory reindex", "err", err)
 			return
 		}
-		if err := d.transaction(func(tx *sql.Tx) error { return memory.Index(tx, p.rowid, p.scope, v) }); err != nil {
-			d.log.Warn("memory reindex", "err", err)
-		}
 	}
+}
+
+// indexNote embeds a saved note and indexes it, skipping notes deleted or demoted meanwhile.
+func (d *Server) indexNote(id string) error {
+	_, note, err := d.readNote(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	vector, err := d.memory.embed.Embed(d.ctx, stringValue(note["title"])+"\n"+stringValue(note["body"]))
+	if err != nil {
+		return err
+	}
+	return d.transaction(func(tx *sql.Tx) error {
+		var rowid int64
+		err := tx.QueryRow("SELECT rowid FROM memory_notes WHERE id=? AND state='saved'", id).Scan(&rowid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		return memory.Index(tx, rowid, stringValue(note["scope_key"]), vector)
+	})
 }
 
 func (d *Server) registerMemory(handle func(string, bool, endpoint)) {
@@ -144,7 +156,7 @@ func (d *Server) memoryScopeKey(scope, id string) (string, error) {
 
 type noteInput struct {
 	scopeKey, title, body, actor, goalID string
-	pinned                               bool
+	pinned, goalMet                      bool
 }
 
 func (d *Server) saveNote(in noteInput) (object, error) {
@@ -153,29 +165,19 @@ func (d *Server) saveNote(in noteInput) (object, error) {
 		return nil, bad("title is required (at most 128 bytes) and body at most 4000 bytes")
 	}
 	state := "saved"
-	if in.goalID != "" {
+	if in.goalID != "" && !in.goalMet {
 		state = "pending"
 	}
 	scope, _, _ := strings.Cut(in.scopeKey, ":")
 	note := object{"id": newID("mem"), "scope": scope, "scope_key": in.scopeKey, "title": title, "body": in.body, "pinned": in.pinned,
 		"uses": 0, "saved_by": in.actor, "state": state, "created_at": timestamp()}
-	if in.goalID != "" {
+	if in.goalID != "" && !in.goalMet {
 		note["goal_id"] = in.goalID
 	}
-	vector, _ := d.memory.embed.Embed(d.ctx, title+"\n"+in.body)
 	err := d.transaction(func(tx *sql.Tx) error {
-		res, err := tx.Exec("INSERT INTO memory_notes(id,parent,state,data) VALUES(?,?,?,?)", note["id"], in.scopeKey, state, encode(note))
+		_, err := tx.Exec("INSERT INTO memory_notes(id,parent,state,data) VALUES(?,?,?,?)", note["id"], in.scopeKey, state, encode(note))
 		if err != nil {
 			return err
-		}
-		if vector != nil {
-			rowid, err := res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			if err := memory.Index(tx, rowid, in.scopeKey, vector); err != nil {
-				return err
-			}
 		}
 		if state == "saved" {
 			return emit(tx, memoryTopic(note), "memory.saved", note)
@@ -183,6 +185,11 @@ func (d *Server) saveNote(in noteInput) (object, error) {
 		return nil
 	})
 	if err == nil {
+		if state == "saved" {
+			if ierr := d.indexNote(stringValue(note["id"])); ierr != nil {
+				d.log.Debug("memory index deferred", "err", ierr)
+			}
+		}
 		d.recordActivity(memorySpace(in.scopeKey), in.actor, "memory.saved", "memory", stringValue(note["id"]), object{"title": title, "state": state})
 	}
 	return note, err
@@ -281,7 +288,7 @@ func (d *Server) patchMemory(w http.ResponseWriter, r *http.Request, _ string) e
 	}
 	var vector []float32
 	reindex := patch["title"] != nil || patch["body"] != nil
-	if reindex {
+	if reindex && note["state"] == "saved" {
 		vector, _ = d.memory.embed.Embed(d.ctx, title+"\n"+text)
 	}
 	err = d.transaction(func(tx *sql.Tx) error {
@@ -385,6 +392,13 @@ func (d *Server) settleMemory(goalID string, met bool) {
 			}
 			return nil
 		})
+		if err == nil {
+			for _, note := range notes {
+				if ierr := d.indexNote(stringValue(note["id"])); ierr != nil {
+					d.log.Debug("memory index deferred", "err", ierr)
+				}
+			}
+		}
 	}
 	if err != nil {
 		d.log.Error("settle memory", "goal", goalID, "error", err)
@@ -441,7 +455,20 @@ func (d *Server) memorySave(_ context.Context, s mcp.Session, args json.RawMessa
 		}
 		goalID = stringValue(issue["goal_id"])
 	}
-	note, err := d.saveNote(noteInput{scopeKey: key, title: in.Title, body: in.Body, actor: "agent:" + s.AgentID, goalID: goalID})
+	goalMet := false
+	if goalID != "" {
+		g, err := d.db.Get("goals", goalID)
+		if err != nil {
+			return nil, err
+		}
+		switch g["state"] {
+		case "cancelled":
+			return nil, &mcp.ToolError{Code: "goal_closed", Message: "the goal was cancelled, so this note cannot be saved"}
+		case "met":
+			goalMet = true
+		}
+	}
+	note, err := d.saveNote(noteInput{scopeKey: key, title: in.Title, body: in.Body, actor: "agent:" + s.AgentID, goalID: goalID, goalMet: goalMet})
 	var p problem
 	if errors.As(err, &p) {
 		return nil, &mcp.ToolError{Code: p.code, Message: p.detail}
