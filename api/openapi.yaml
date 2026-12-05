@@ -967,6 +967,8 @@ components:
         access: {$ref: "#/components/schemas/Access"}
         engine_id: {type: string}
         can_lead: {type: boolean, default: false}
+        can_delegate: {type: boolean, description: "May create sub-issues with issue_create. Omitted: on for the goal's lead, off for others"}
+        can_receive: {type: boolean, default: true, description: "May be assigned sub-issues by other agents"}
         space_ids: {type: array, items: {type: string}}
         color: {type: string, examples: ["#0fa3a8"]}
     Agent:
@@ -1195,7 +1197,8 @@ components:
         kind: {type: string, enum: [edit, review, read]}
         title: {type: string}
         brief: {type: string}
-        blocked_by: {type: array, items: {type: string}}
+        blocked_by: {type: array, items: {type: string}, description: "Issue keys; a delegating issue gains its sub-issue keys"}
+        parent_id: {type: [string, "null"], description: "The delegating issue, for sub-issues created with issue_create"}
         source_id: {type: [string, "null"]}
         worktree_id: {type: [string, "null"], description: "Candidate (edit) or review checkout"}
         status: {$ref: "#/components/schemas/IssueStatus"}

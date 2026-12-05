@@ -89,6 +89,7 @@ type CheckSpec struct {
 
 type IssueSpec struct {
 	Wake   string   `json:"-"`
+	Parent string   `json:"-"` // issue ID of the delegating issue (sub-issues)
 	Key    string   `json:"key"`
 	Agent  string   `json:"agent"` // agent name; resolved to an ID when stored
 	Kind   string   `json:"kind"`  // edit | review | read

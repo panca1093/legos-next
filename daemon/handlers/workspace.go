@@ -223,9 +223,15 @@ func (d *Server) agentInput(input object) (object, error) {
 	}
 	canLead, _ := input["can_lead"].(bool)
 	memory, ok := input["memory_on"].(bool)
-	return object{"name": name, "role": role, "soul": soul, "engine_id": id, "access": access,
+	agent := object{"name": name, "role": role, "soul": soul, "engine_id": id, "access": access,
 		"space_ids": append([]string{}, spaces...), "skills": append([]string{}, skills...), "can_lead": canLead,
-		"memory_on": !ok || memory, "color": stringValue(input["color"])}, nil
+		"memory_on": !ok || memory, "color": stringValue(input["color"])}
+	for _, key := range []string{"can_delegate", "can_receive"} {
+		if v, ok := input[key].(bool); ok {
+			agent[key] = v
+		}
+	}
+	return agent, nil
 }
 
 func (d *Server) patchSpace(w http.ResponseWriter, r *http.Request, _ string) error {

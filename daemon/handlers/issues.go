@@ -52,6 +52,7 @@ type issueRun struct {
 func (d *Server) initIssues() {
 	x := &executor{d: d, runs: map[string]*goalRun{}, live: map[string]*issueRun{}}
 	d.exec, d.reporter = x, x
+	x.initDelegation()
 	d.mcp.Handle("issue_report", "End your issue: report done or blocked.",
 		`{"type":"object","required":["status"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},"reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},"notes":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}`,
 		func(ctx context.Context, s mcp.Session, args json.RawMessage) (any, error) {
@@ -286,6 +287,9 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
 	if spec.Wake != "" {
 		issue["wake_reason"] = spec.Wake
+	}
+	if spec.Parent != "" {
+		issue["parent_id"] = spec.Parent
 	}
 	if _, err := d.db.Exec("INSERT INTO issues(id,parent,state,data) VALUES(?,?,'pending',?)", id, goalID, encode(issue)); err != nil {
 		return "", err

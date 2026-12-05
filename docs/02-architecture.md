@@ -327,7 +327,7 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `goal_propose {title, checks[], issues[], limits}` | lead agent | Validated → proposal card |
 | `issue_report {status, summary, verdict?, notes?}` | issue assignee | Moves the issue (done / blocked); review verdicts feed checks |
 | `issue_comment {issue_id, body}` | assignee, reviewer, lead | Adds to the thread; wakes the assignee if the author is someone else |
-| `issue_create {title, brief, assignee, kind}` (P1) | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it; depth ≤ 2 |
+| `issue_create {title, brief, assignee, kind}` | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it (back to `todo`, wakes `unblocked`); depth ≤ 2 |
 | `agent_goal_propose {space_id, session_id, …goal_propose}` | agent in its own 1:1 chat, `can_lead` | Same validation as `goal_propose`, but the proposal lands in the named session's chat; the goal records `origin.agent_chat_message_id` |
 | `memory_search {query, k}` | any (memory on) | Returns notes in scope, k ≤ 8 |
 | `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merged or accepted), discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
@@ -421,7 +421,7 @@ erDiagram
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
 | `goals` | `space_id`, `session_id`, `title`, `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
 | `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
-| `issues` | `goal_id`, `parent_id?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
+| `issues` | `goal_id`, `parent_id?` (delegating issue), `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |
