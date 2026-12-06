@@ -15,6 +15,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.minutes
 
 // Walks every screen against a real daemon. Run with LEGOS_E2E_ADDRESS, LEGOS_E2E_CODE, LEGOS_E2E_REPO and LEGOS_E2E_SHOTS set.
 @OptIn(ExperimentalTestApi::class)
@@ -26,7 +27,7 @@ class LiveFlowTest {
     fun walksEveryScreenAgainstARealDaemon() {
         if (address.isBlank()) return
         shots.mkdirs()
-        runDesktopComposeUiTest(1440, 900) {
+        runDesktopComposeUiTest(1440, 900, testTimeout = 30.minutes) {
             setContent { Studio(DesktopTransport(), null, {}, "macos") }
             shot("00-pair")
             onNodeWithContentDescription("Daemon address").performTextReplacement(address)
