@@ -46,7 +46,7 @@ internal fun Editor(state: StudioState, tab: StudioTab, openTab: (StudioTab) -> 
         }
     }
     val text = if (diff) patch.value else contents.value?.text("content")
-    val lang = contents.value?.text("language").orEmpty()
+    val lang = contents.value?.text("language").orEmpty().ifBlank { languageOf(tab.path) }
     val rows = remember(text, diff) {
         when {
             text == null -> emptyList()
@@ -193,8 +193,6 @@ private fun CodeViewport(
                         CodeGutter(row.new, c.muted)
                         Box(Modifier.padding(start = 9.dp, end = 12.dp)) {
                             val color = when (row.marker) {
-                                '+' -> c.ok
-                                '-' -> c.err
                                 '@' -> c.accent
                                 '\u0000' -> c.muted
                                 else -> null
@@ -215,9 +213,65 @@ private fun CodeGutter(number: String, color: Color) {
         style = TextStyle(color = color, fontFamily = mono, fontSize = 11.sp, textAlign = TextAlign.End))
 }
 
-private val shellTokens = Regex("""(#[^\n]*$)|("(?:\\.|[^"\\])*"|'[^']*')|\b(if|then|else|elif|fi|case|esac|for|while|do|done|function|in|exit|return|export|set|exec)\b|(\${'$'}\{[^}]+}|\${'$'}[a-zA-Z_][a-zA-Z_0-9]*)""")
-private val codeTokens = Regex("""(//[^\n]*$)|("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`)|\b(package|import|func|return|if|else|nil|null|true|false|type|interface|struct|const|let|var|module|go|require|class|def|async|await)\b|\b(error|err|string|int|int64|bool|Context|HandlerFunc|ResponseWriter|Request)\b""")
-private val configTokens = Regex("""(#[^\n]*$)|("(?:\\.|[^"\\])*"|'[^']*')|\b(true|false|null)\b|\b\d+(?:\.\d+)?\b""")
+internal enum class Token { Comment, Text, Keyword, Number, Name }
+
+private class Syntax(comment: String, keywords: String, name: String = """[A-Z]\w*|[a-zA-Z_]\w*(?=\()""", ignoreCase: Boolean = false) {
+    val regex = Regex("""($comment)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)|\b($keywords)\b|\b(\d[\w.]*)|($name)""",
+        if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
+}
+
+private const val braceKeywords = "abstract|as|async|await|break|case|catch|chan|class|const|continue|data|def|default|defer|do|else|enum|" +
+    "export|extends|fallthrough|false|final|finally|fn|for|from|fun|func|function|go|goto|if|impl|implements|import|in|interface|" +
+    "internal|is|let|map|match|mod|mut|new|nil|null|object|open|override|package|private|protected|pub|public|range|return|select|" +
+    "self|sealed|static|struct|super|switch|this|throw|throws|trait|true|try|type|typealias|typeof|val|var|void|when|where|while|yield"
+private val braces = Syntax("""//.*|/\*.*?\*/""", braceKeywords,
+    """[A-Z]\w*|[a-zA-Z_]\w*(?=\()|\b(?:string|error|int|int64|uint|bool|byte|rune|any|float64|double|char|usize|str)\b""")
+private val python = Syntax("#.*", "and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|" +
+    "if|import|in|is|lambda|None|nonlocal|not|or|pass|raise|return|self|True|try|while|with|yield")
+private val ruby = Syntax("#.*", "begin|class|def|do|else|elsif|end|ensure|false|if|module|nil|require|rescue|return|self|then|true|unless|until|when|while|yield")
+private val shell = Syntax("#.*", "case|do|done|elif|else|esac|exec|exit|export|fi|for|function|if|in|local|return|set|then|while",
+    """\${'$'}\{[^}]+}|\${'$'}[a-zA-Z_]\w*""")
+private val config = Syntax("#.*|//.*", "true|false|null|yes|no", """[\w.-]+(?=\s*[:=])""")
+private val sql = Syntax("--.*", "add|all|alter|and|as|asc|begin|by|case|commit|create|delete|desc|distinct|drop|else|end|exists|foreign|from|" +
+    "group|having|if|in|index|inner|insert|into|is|join|key|left|limit|not|null|offset|on|or|order|outer|primary|references|right|select|" +
+    "set|table|then|union|update|values|when|where|with", """[a-zA-Z_]\w*(?=\()""", ignoreCase = true)
+private val css = Syntax("""/\*.*?\*/""", "important", """[\w-]+(?=\s*:)|[.#][\w-]+""")
+private val markup = Syntax("<!--.*?-->", "DOCTYPE", """(?<=</?)[\w:-]+|[\w:-]+(?==)""")
+
+private fun syntaxFor(language: String) = when (language.lowercase()) {
+    "go", "mod", "js", "mjs", "cjs", "jsx", "ts", "tsx", "javascript", "typescript", "java", "kt", "kts", "kotlin", "swift",
+    "rs", "rust", "c", "h", "cc", "cpp", "hpp", "cs", "dart", "scala", "groovy", "gradle", "php", "proto" -> braces
+    "py", "python" -> python
+    "rb", "ruby" -> ruby
+    "sh", "bash", "zsh", "shell", "fish", "makefile", "dockerfile", "env" -> shell
+    "yaml", "yml", "json", "toml", "ini", "cfg", "conf", "properties" -> config
+    "sql" -> sql
+    "css", "scss", "less" -> css
+    "html", "htm", "xml", "svg", "vue" -> markup
+    else -> null
+}
+
+// Spans of one source line; a pure function so it can be tested without composition.
+internal fun syntaxSpans(line: String, language: String): List<Pair<IntRange, Token>> =
+    syntaxFor(language)?.regex?.findAll(line)?.map { token ->
+        token.range to when {
+            token.groups[1] != null -> Token.Comment
+            token.groups[2] != null -> Token.Text
+            token.groups[3] != null -> Token.Keyword
+            token.groups[4] != null -> Token.Number
+            else -> Token.Name
+        }
+    }?.toList().orEmpty()
+
+internal fun languageOf(path: String): String {
+    val name = path.substringAfterLast('/')
+    return when {
+        name.equals("Makefile", ignoreCase = true) -> "makefile"
+        name.startsWith("Dockerfile") -> "dockerfile"
+        name.startsWith(".env") -> "env"
+        else -> name.substringAfterLast('.', "")
+    }
+}
 
 @Composable
 internal fun SourceText(line: String, language: String, size: Int, height: Int, overrideColor: Color? = null) {
@@ -231,23 +285,17 @@ internal fun SourceText(line: String, language: String, size: Int, height: Int, 
                 language in setOf("md", "markdown") && clean.trimStart().startsWith('#') ->
                     withStyle(SpanStyle(color = c.accent)) { append(clean) }
                 else -> {
-                    val syntax = when (language) {
-                        "sh", "bash", "zsh", "shell" -> shellTokens
-                        "yaml", "yml", "json", "toml" -> configTokens
-                        "go", "mod", "js", "ts", "tsx", "jsx", "java", "kt", "kts", "rs" -> codeTokens
-                        else -> null
-                    }
                     var offset = 0
-                    syntax?.findAll(clean)?.forEach { token ->
-                        append(clean.substring(offset, token.range.first))
-                        val color = when {
-                            token.groups[1] != null -> c.comment
-                            token.groups[2] != null -> c.string
-                            token.groups[3] != null -> c.accent
-                            else -> c.codeType
+                    syntaxSpans(clean, language).forEach { (range, token) ->
+                        append(clean.substring(offset, range.first))
+                        val color = when (token) {
+                            Token.Comment -> c.comment
+                            Token.Text, Token.Number -> c.string
+                            Token.Keyword -> c.accent
+                            Token.Name -> c.codeType
                         }
-                        withStyle(SpanStyle(color = color)) { append(token.value) }
-                        offset = token.range.last + 1
+                        withStyle(SpanStyle(color = color)) { append(clean.substring(range)) }
+                        offset = range.last + 1
                     }
                     append(clean.substring(offset))
                 }
