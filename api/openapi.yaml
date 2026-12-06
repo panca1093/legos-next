@@ -253,6 +253,97 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {slug: {type: string}, latest: {$ref: "#/components/schemas/SkillVersion"}, versions: {type: array, items: {$ref: "#/components/schemas/SkillVersion"}}}}}}}
         "404": {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [skills]
+      operationId: editSkill
+      description: "Stores `files` (path to text, the skill's complete tree; SKILL.md name must make this slug) as a new version. Same validation and trust derivation as import; paths must stay inside the skill. Identical content is `200` and becomes the latest version."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [files], properties: {files: {type: object, additionalProperties: {type: string}}}}}}}
+      responses:
+        "201": {description: New version, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "200": {description: Identical content already stored, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/versions/{hash}/files:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: hash, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [skills]
+      operationId: getSkillFiles
+      description: "The version's text files as a path to text map, ready to send back to PUT /skills/{slug}. Binary or over-128 KB files are listed in skipped and are not editable."
+      responses:
+        "200": {description: Files, content: {application/json: {schema: {type: object, required: [slug, hash, files, skipped], properties: {slug: {type: string}, hash: {type: string}, files: {type: object, additionalProperties: {type: string}}, skipped: {type: array, items: {type: string}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/versions/{hash}/restore:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: hash, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [skills]
+      operationId: restoreSkill
+      description: Makes this stored version the latest again. Files and the row's content never change; only its position in the version order moves. Already latest is a no-op.
+      responses:
+        "200": {description: The restored version, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/inputs:
+    parameters: [{name: slug, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [skills]
+      operationId: listSkillInputs
+      responses:
+        "200": {description: Saved test inputs, oldest first, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/SkillInput"}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [skills]
+      operationId: createSkillInput
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, text], properties: {name: {type: string, maxLength: 200}, text: {type: string, maxLength: 20000}}}}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/SkillInput"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/inputs/{input_id}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: input_id, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [skills]
+      operationId: updateSkillInput
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, text], properties: {name: {type: string}, text: {type: string}}}}}}
+      responses:
+        "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/SkillInput"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [skills]
+      operationId: deleteSkillInput
+      responses:
+        "204": {description: Deleted}
+        "404": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/test:
+    parameters: [{name: slug, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [skills]
+      operationId: testSkill
+      description: "Runs one prompt (`input_id` or `text`) as `agent_id` in a throwaway empty folder (never a space or repo) in the engine's read-only mode; permission requests are rejected. Only the chosen version (`hash`, default latest) is delivered, and an `exec` version only if confirmed for that agent (`delivered`). Records a run row (wake_reason skill_test). `422` if the engine has no read-only mode."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [agent_id], properties: {agent_id: {type: string}, input_id: {type: string}, text: {type: string}, hash: {type: string}}}}}}
+      responses:
+        "200": {description: Result, content: {application/json: {schema: {$ref: "#/components/schemas/SkillTestResult"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/compare:
+    parameters: [{name: slug, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [skills]
+      operationId: compareSkill
+      description: Runs the same input against versions `a` and `b` (hashes), one after the other, each in its own scratch session.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [agent_id, a, b], properties: {agent_id: {type: string}, input_id: {type: string}, text: {type: string}, a: {type: string}, b: {type: string}}}}}}
+      responses:
+        "200": {description: Both results, content: {application/json: {schema: {type: object, properties: {a: {$ref: "#/components/schemas/SkillTestResult"}, b: {$ref: "#/components/schemas/SkillTestResult"}}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
   /skills/{slug}/versions/{hash}:
     parameters:
       - {name: slug, in: path, required: true, schema: {type: string}}
@@ -1324,6 +1415,19 @@ components:
         stderr_tail: {type: [string, "null"]}
         elapsed_ms: {type: [number, "null"]}
         created_at: {type: string, format: date-time}
+    SkillInput:
+      type: object
+      properties: {id: {type: string}, slug: {type: string}, name: {type: string}, text: {type: string}, created_at: {type: string}, updated_at: {type: string}}
+    SkillTestResult:
+      type: object
+      properties:
+        slug: {type: string}
+        hash: {type: string}
+        delivered: {type: boolean, description: "false when the version is exec and not confirmed for the agent"}
+        text: {type: string}
+        stop_reason: {type: string}
+        usage: {type: [object, "null"], additionalProperties: true}
+        run_id: {type: string}
     SkillVersion:
       type: object
       properties:
@@ -1332,7 +1436,7 @@ components:
         name: {type: string}
         description: {type: string}
         trust: {type: string, enum: [text, exec], description: "text only if every file is markdown; exec if there is scripts/, an executable file or any non-markdown file"}
-        source: {type: object, additionalProperties: true, description: "{kind: folder, path} or {kind: git, url, commit}"}
+        source: {type: object, additionalProperties: true, description: "{kind: folder, path}, {kind: git, url, commit} or {kind: edit}"}
         created_at: {type: string, format: date-time}
     AgentSkill:
       type: object

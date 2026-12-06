@@ -32,6 +32,7 @@ func (d *Server) registerSkills(handle func(string, bool, endpoint)) {
 	handle("GET /skills", true, d.listSkills)
 	handle("POST /skills/import", true, d.importSkill)
 	handle("GET /skills/{slug}", true, d.getSkill)
+	d.registerSkillStudio(handle)
 	handle("GET /skills/{slug}/versions/{hash}", true, d.getSkillVersion)
 	handle("GET /agents/{agent_id}/skills", true, d.agentSkillList)
 	handle("POST /agents/{agent_id}/skills/{slug}/confirm", true, d.confirmSkill)
@@ -152,7 +153,7 @@ func (d *Server) addSkill(ctx context.Context, src string, source object) (objec
 		return nil, false, bad("SKILL.md is required")
 	}
 	name, description := skillMeta(string(meta))
-	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	slug := slugOf(name)
 	if slug == "" || description == "" {
 		return nil, false, bad("SKILL.md needs frontmatter with name and description")
 	}
@@ -186,8 +187,16 @@ func (d *Server) addSkill(ctx context.Context, src string, source object) (objec
 		}
 		return items[0], false, nil
 	}
-	d.recordActivity("", "you", "skill.imported", "skill", slug+"@"+hash, object{"trust": trust})
+	action := "skill.imported"
+	if source["kind"] == "edit" {
+		action = "skill.edited"
+	}
+	d.recordActivity("", "you", action, "skill", slug+"@"+hash, object{"trust": trust})
 	return version, true, nil
+}
+
+func slugOf(name string) string {
+	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
 }
 
 func dirExists(path string) bool {

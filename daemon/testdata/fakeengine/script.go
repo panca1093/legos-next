@@ -18,7 +18,7 @@ import (
 
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}. The Nth prompt runs the Nth turn; the last repeats.
 // LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
-// Steps: {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
+// Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
 //	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} {"stop":"end_turn"} {"usage":{"totalTokens":N}}
 type step struct {
@@ -29,6 +29,7 @@ type step struct {
 	MCP        string                          `json:"mcp"`
 	Args       any                             `json:"args"`
 	Stop       string                          `json:"stop"`
+	Skills     bool                            `json:"skills"`
 	Absent     string                          `json:"absent"`
 	Usage      map[string]any                  `json:"usage"`
 	Cost       float64                         `json:"cost"`
@@ -65,6 +66,7 @@ func runScripted() {
 		os.Exit(2)
 	}
 	var mcpURL, mcpAuth string
+	var skillDirs []string
 	var turns [][]step
 	prompts, cwd, cumulative := 0, "", 0.0
 	cwd, _ = os.Getwd()
@@ -91,6 +93,7 @@ func runScripted() {
 				} `json:"mcpServers"`
 			}
 			_ = json.Unmarshal(msg.Params, &params)
+			skillDirs = params.AdditionalDirectories
 			if len(params.MCPServers) > 0 {
 				mcpURL = params.MCPServers[0].URL
 				for _, h := range params.MCPServers[0].Headers {
@@ -176,6 +179,8 @@ func runScripted() {
 					}
 				case s.MCP != "":
 					update(callMCP(mcpURL, mcpAuth, s.MCP, s.Args))
+				case s.Skills:
+					update("skills:" + strings.Join(skillDirs, ","))
 				case s.Absent != "":
 					if _, err := os.Stat(filepath.Join(cwd, s.Absent)); err == nil {
 						os.Exit(2)

@@ -309,7 +309,15 @@ func (d *Server) acquireEngineSlot(ctx context.Context) (func(), error) {
 }
 
 // startEngine spawns an engine session; a non-nil mcpSession gets the factory MCP when the engine supports it. readOnly asks the engine to refuse edits and shell.
-func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session, readOnly bool) (live *liveEngine, resumed bool, err error) {
+func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session, readOnly bool) (*liveEngine, bool, error) {
+	refs, err := d.agentSkills(agentID)
+	if err != nil {
+		return nil, false, err
+	}
+	return d.startEngineWith(ctx, e, cwd, id, agentID, mcpSession, readOnly, refs)
+}
+
+func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, agentID string, mcpSession *mcp.Session, readOnly bool, refs []skillRef) (live *liveEngine, resumed bool, err error) {
 	releaseSlot, err := d.acquireEngineSlot(ctx)
 	if err != nil {
 		return nil, false, err
@@ -341,10 +349,6 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	d.span(id, agentID, "initialize", init)
 	params := object{"cwd": cwd, "mcpServers": []object{}}
 	var skills []object
-	refs, err := d.agentSkills(agentID)
-	if err != nil {
-		return nil, false, err
-	}
 	var delivered []skillRef
 	for _, ref := range refs {
 		if ref.delivered() {
@@ -412,6 +416,9 @@ func (d *Server) startEngine(ctx context.Context, e acp.Engine, cwd, id, agentID
 	}
 	if err := json.Unmarshal(result, &created); err != nil || created.SessionID == "" {
 		return nil, false, errors.New("engine did not return a session ID")
+	}
+	if strings.HasPrefix(id, "skt_") {
+		return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
 	}
 	if _, err := d.db.Exec("INSERT INTO "+sessionsTable+"(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
 		id, sessionKey, created.SessionID); err != nil {

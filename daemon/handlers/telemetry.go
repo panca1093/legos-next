@@ -326,16 +326,31 @@ func (d *Server) endRun(runID string, t *turnStats, live *liveEngine, g, wake ob
 }
 
 // recordTurn writes the turn_runs row for a session or agent-chat turn.
-func (d *Server) recordTurn(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) {
+func (d *Server) turnRow(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) (id, raw string) {
 	run := t.fields(live, result, err)
-	id := newID("run")
+	id = newID("run")
 	run["id"], run["session_id"], run["space_id"], run["agent_id"], run["wake_reason"], run["created_at"] = id, sessionID, spaceID, agentID, wake, timestamp()
-	raw := encode(run)
+	return id, encode(run)
+}
+
+// saveTurn stores the run row before returning its id, for callers that hand the id to a client.
+func (d *Server) saveTurn(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) (string, error) {
+	id, raw := d.turnRow(t, live, spaceID, sessionID, agentID, wake, result, err)
+	if _, err := d.db.Exec("INSERT INTO turn_runs(id,data) VALUES(?,?)", id, raw); err != nil {
+		return "", err
+	}
+	d.tick()
+	return id, nil
+}
+
+func (d *Server) recordTurn(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) string {
+	id, raw := d.turnRow(t, live, spaceID, sessionID, agentID, wake, result, err)
 	d.writer.Try(func(tx *sql.Tx) error {
 		_, err := tx.Exec("INSERT INTO turn_runs(id,data) VALUES(?,?)", id, raw)
 		return err
 	})
 	d.tick()
+	return id
 }
 
 func percentile(values []float64, p float64) any {

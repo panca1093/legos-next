@@ -66,7 +66,9 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 }
 
 func (d *Server) Close() {
+	d.mu.Lock()
 	d.stop()
+	d.mu.Unlock()
 	d.workers.Wait()
 	d.closeMemory()
 	d.mu.Lock()
