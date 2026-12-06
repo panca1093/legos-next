@@ -427,6 +427,7 @@ erDiagram
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |
 | `skill_versions` (P1) | `slug`, `hash`, `name`, `description`, `trust` (text/exec), `source` (folder/git+commit), `created_at`; files at `<data>/skills/<slug>/<hash>/` |
+| `skill_inputs` (P2) | `id`, `slug`, `name`, `text`, `created_at`, `updated_at`: Skill Studio saved test inputs. Edit stores a new `skill_versions` row; restore moves an existing row's `seq` to the newest; test turns run in a temp dir and write only a `turn_runs` row |
 | `skill_confirmations` (P1) | `agent_id`, `slug`, `hash` (exec only); the selection itself is `agents.skills` (`slug` or `slug@hash`) |
 | `acp_sessions` | `engine_process_id`, `acp_session_id`, `agent_id`, `issue_id?`, `session_id?`, `cwd` |
 | `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `outcome`, `selected_option_id`, `answered_by` |

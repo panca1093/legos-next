@@ -49,6 +49,12 @@ Skills: `Agent.skills` entries are library references, `slug` (latest version) o
 | GET | `/skills` | Latest version of each skill |
 | POST | `/skills/import` | `{path}` (absolute folder) or `{git_url, commit}` (40-hex SHA). `201` new version, `200` identical content already stored, `400` for a missing `SKILL.md` name/description or a symlink leaving the folder |
 | GET | `/skills/{slug}`, `/skills/{slug}/versions/{hash}` | Versions, newest first / one version |
+| PUT | `/skills/{slug}` | Skill Studio edit: `{files:{path:text}}` is the complete tree; the `SKILL.md` name must make the slug. `201` new version, `200` identical content (it becomes the latest), `400` for a missing `SKILL.md`, a path outside the skill or non-text content. Activity `skill.edited` |
+| POST | `/skills/{slug}/versions/{hash}/restore` | Makes an older version the latest again (`200`, `404` unknown hash). The version row, files and hash are untouched; only its position in the version order moves, so the version list shows it first and agents on `slug` resolve to it. Activity `skill.restored` |
+| GET / POST | `/skills/{slug}/inputs` | Saved test inputs `{id: sin_…, slug, name, text, created_at, updated_at}`; `404` for an unknown skill, `400` for an empty name or text |
+| PUT / DELETE | `/skills/{slug}/inputs/{input_id}` | Update (`200`) / delete (`204`) |
+| POST | `/skills/{slug}/test` | `{agent_id, input_id or text, hash?}` runs one turn in a throwaway empty folder (not a space, no sources, removed afterwards) in the engine's read-only mode with permission requests rejected; only that version is delivered (an `exec` version only when confirmed for that agent). `200` `{slug, hash, delivered, text, stop_reason, usage, run_id}`; the run row has wake `skill_test` and `skills:[{slug, hash}]`. `422` when the engine has no read-only mode |
+| POST | `/skills/{slug}/compare` | `{agent_id, input_id or text, a, b}` (version hashes) runs the same input against both, one after the other in separate scratch sessions: `200` `{a:{…}, b:{…}}` with the test result shape |
 | GET | `/agents/{agent_id}/skills` | The agent's resolved skills `{slug, hash, name, trust, confirmed, delivered}` |
 | POST | `/agents/{agent_id}/skills/{slug}/confirm` | Confirm the current version for this agent |
 
