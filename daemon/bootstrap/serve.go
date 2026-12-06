@@ -15,8 +15,8 @@ import (
 	"factory/routes"
 )
 
-func Serve(ctx context.Context, db *store.Store, root string, port int) error {
-	d := handlers.New(ctx, db, root, acp.Presets)
+func Serve(ctx context.Context, db *store.Store, root string, port int, engines []acp.Engine) error {
+	d := handlers.New(ctx, db, root, engines)
 	defer d.Close()
 	if err := d.RecoverPermissions(); err != nil {
 		return err

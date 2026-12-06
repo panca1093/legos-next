@@ -199,19 +199,24 @@ func TestCommandEnvTimeoutAndNonLoopback(t *testing.T) {
 	env := chk("command", object{"run": "echo \"[$LEGOS_SECRET]\""})
 	slow := chk("command", object{"run": "sleep 20", "timeout_s": 1})
 	remote := chk("http", object{"method": "GET", "url": "http://example.com/", "expect_status": 200})
+	empty := chk("command", object{"cmd": "go test ./..."})
 	id, _ := f.newGoal("checking", true, env)
 	f.d.checker.RunAll(t.Context(), id)
 	if ev := stringValue(f.get("checks", stringValue(env["id"]))["evidence"]); !strings.Contains(ev, "[]") || strings.Contains(ev, "hunter2") {
 		t.Fatalf("secret leaked into the check environment: %q", ev)
 	}
-	for _, c := range []object{slow, remote} {
+	for _, c := range []object{slow, remote, empty} {
 		id, _ := f.newGoal("checking", true, c)
 		f.d.checker.RunAll(t.Context(), id)
 		got := f.get("checks", stringValue(c["id"]))
 		if got["state"] != "failed" {
 			t.Fatalf("want failed: %v", got)
 		}
-		if want := map[string]string{"command": "timed out", "http": "loopback"}[stringValue(c["kind"])]; !strings.Contains(stringValue(got["evidence"]), want) {
+		want := map[string]string{"command": "timed out", "http": "loopback"}[stringValue(c["kind"])]
+		if c["id"] == empty["id"] {
+			want = "no command"
+		}
+		if !strings.Contains(stringValue(got["evidence"]), want) {
 			t.Fatalf("evidence %q lacks %q", got["evidence"], want)
 		}
 	}
@@ -387,4 +392,18 @@ func TestReopenLimitsRerun(t *testing.T) {
 	eventually(t, func() bool {
 		return f.goalState(met) == "met" && f.get("checks", stringValue(probe["id"]))["state"] == "passed"
 	})
+}
+
+func TestRecoverKeepsResumingAfterAGoalCannotStart(t *testing.T) {
+	f := newCfix(t)
+	stuck, _ := f.newGoal("active", false)
+	resumable, _ := f.newGoal("active", true, chk("command", object{"run": "true"}))
+	f.d.exec = f.real
+	if err := f.d.exec.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get("goals", stuck); got["state"] != "blocked" || !strings.Contains(stringValue(got["reason"]), "repo") {
+		t.Fatalf("stuck goal = %v %v", got["state"], got["reason"])
+	}
+	eventually(t, func() bool { return f.goalState(resumable) != "active" })
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"factory/internal/git"
 	"factory/internal/goal"
@@ -200,6 +201,7 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		}
 		d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "running" })
 		spec, ok, evidence := sub(c, "spec"), false, ""
+		checkStarted := time.Now()
 		switch {
 		case cand == nil:
 			evidence = "a goal without a candidate cannot run " + stringValue(c["kind"]) + " checks"
@@ -208,6 +210,11 @@ func (d *Server) runChecks(ctx context.Context, goalID, only string) {
 		default:
 			ok, evidence = d.runCommand(ctx, stringValue(source["path"]), sha, spec)
 		}
+		spanStatus := "error"
+		if ok {
+			spanStatus = "ok"
+		}
+		d.recordSpan(stringValue(g["session_id"]), goalID, "", "", "check", spanStatus, checkStarted)
 		if ctx.Err() != nil {
 			d.setCheck(stringValue(c["id"]), func(v object) { v["state"] = "cancelled" })
 			return
@@ -516,7 +523,7 @@ func (d *Server) extendLimits(w http.ResponseWriter, r *http.Request, _ string) 
 		return err
 	}
 	id := r.PathValue("goal_id")
-	g, err := d.moveGoal(id, goal.Blocked, goal.Active, func(v object) {
+	_, err = d.moveGoal(id, goal.Blocked, goal.Active, func(v object) {
 		limits := sub(v, "limits")
 		if limits == nil {
 			limits = map[string]any{}
@@ -534,8 +541,7 @@ func (d *Server) extendLimits(w http.ResponseWriter, r *http.Request, _ string) 
 	if err := d.exec.Start(d.ctx, id); err != nil {
 		return err
 	}
-	reply(w, 200, g)
-	return nil
+	return d.replyGoal(w, 200, id)
 }
 
 func (d *Server) rerun(w http.ResponseWriter, r *http.Request, _ string) error {

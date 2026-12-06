@@ -163,8 +163,18 @@ func (x *executor) ensure(goalID string) {
 }
 
 func (x *executor) Start(ctx context.Context, goalID string) error {
-	if err := x.candidate(ctx, goalID); err != nil {
-		return err
+	err := x.candidate(ctx, goalID)
+	if err != nil {
+		if ctx.Err() != nil || x.d.ctx.Err() != nil {
+			return err
+		}
+		// The goal would otherwise wait forever for a loop that never starts; the caller sees it blocked with the reason.
+		g, getErr := x.d.db.Get("goals", goalID)
+		if getErr != nil {
+			return getErr
+		}
+		_, moveErr := x.d.moveGoal(goalID, goal.GoalState(stringValue(g["state"])), goal.Blocked, func(v object) { v["reason"] = err.Error() })
+		return moveErr
 	}
 	x.ensure(goalID)
 	return nil
@@ -186,6 +196,9 @@ func (x *executor) candidate(ctx context.Context, goalID string) error {
 	i := slices.IndexFunc(issues, func(j object) bool { return j["kind"] == "edit" })
 	if i < 0 {
 		return nil
+	}
+	if issues[i]["source_id"] == nil {
+		return bad("An editing issue needs a repo source")
 	}
 	source, err := x.d.db.Get("sources", stringValue(issues[i]["source_id"]))
 	if err != nil {
@@ -284,7 +297,7 @@ func (x *executor) AddIssue(ctx context.Context, goalID string, spec goal.IssueS
 	}
 	issue := object{"id": id, "goal_id": goalID, "space_id": g["space_id"], "key": spec.Key, "agent_id": agents[i]["id"], "kind": spec.Kind,
 		"title": spec.Title, "brief": spec.Brief, "blocked_by": needs, "source_id": sourceID, "worktree_id": nil, "state": "pending",
-		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}}
+		"reason": nil, "attempt": 0, "report": nil, "review_notes": []object{}, "created_at": timestamp()}
 	if spec.Wake != "" {
 		issue["wake_reason"] = spec.Wake
 	}
@@ -417,13 +430,13 @@ func (x *executor) retry(id, answer string) (object, error) {
 	if g["state"] != "blocked" && g["state"] != "active" {
 		return nil, conflict("The goal is " + stringValue(g["state"]))
 	}
-	issue, err = d.moveIssue(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
+	issue, err = d.moveIssueWithAnswer(id, goal.IssueState(stringValue(issue["state"])), goal.IssueQueued, func(v object) {
 		v["attempt"] = v["attempt"].(float64) + 1
 		v["reason"], v["report"], v["wake_reason"], v["escalation"] = nil, nil, "answered", nil
 		if answer != "" {
 			v["brief"] = stringValue(v["brief"]) + "\n\nAnswer: " + answer
 		}
-	}, "you")
+	}, answer, "you")
 	if err != nil {
 		return nil, err
 	}
@@ -503,14 +516,7 @@ func (x *executor) Recover(ctx context.Context) error {
 	}
 	for _, id := range ids {
 		if err := x.Start(ctx, id); err != nil {
-			current, readErr := d.db.Get("goals", id)
-			if readErr != nil {
-				return readErr
-			}
-			state := goal.GoalState(stringValue(current["state"]))
-			if _, moveErr := d.moveGoal(id, state, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
-				return moveErr
-			}
+			return err
 		}
 	}
 	return nil

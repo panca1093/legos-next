@@ -16,7 +16,9 @@
 | M2.2 real-engine smoke | Passed 2026-12-06 (`e2e/live_goal.py`): Claude lead and reviewer with Codex builder, and with Antigravity builder. Each goal reached `met` with both checks passed and tokens recorded per turn (Codex and Antigravity report no cost) |
 | M2.6 onboarding headless (2.6.1–2.6.3) | Built on `feat/m2-6-onboarding-rows-8-10` |
 | Rows 8, 9, 10 memory, stream resume, telemetry | Built on `feat/m2-6-onboarding-rows-8-10` |
-| Rows 11–13 | Not started |
+| Row 11 | macOS workbench built from prototype v2. Pairing, streamed welcome, repo sessions, and the file viewer passed a native smoke test with the scripted engine. Android and the live-engine client gate are open. |
+| Row 12 | macOS Agents, Issue Board, Metrics, Activity, Runs, and Settings use the daemon APIs. Device-to-device acceptance is open. |
+| Row 13 | Not started |
 
 ## 2. Milestones
 

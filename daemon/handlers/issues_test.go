@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -128,6 +129,8 @@ func (f *issueFixture) data(table, id string) object {
 func report(args object) []object { return []object{{"mcp": "issue_report", "args": args}} }
 
 func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
+	prompts := filepath.Join(t.TempDir(), "prompts.log")
+	t.Setenv("LEGOS_FAKE_PROMPT_LOG", prompts)
 	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{
 		{"write": object{"path": "a.txt", "content": "hi"}}, {"permission": object{"kind": "execute", "title": "go test"}}, report(object{"status": "done", "summary": "ok"})[0]}}}, "Kai")
 	goalID := f.goal("active")
@@ -153,6 +156,9 @@ func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 		t.Fatalf("needs topic has %d permission events: %v", needs, err)
 	}
 	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("issues", issueID) == "done" })
+	if data, _ := os.ReadFile(prompts); !bytes.Contains(data, []byte("call issue_report")) {
+		t.Fatalf("issue prompt does not ask for issue_report: %s", data)
+	}
 	eventually(t, func() bool { n, _ := f.checker.calls(); return n == 1 })
 	eventually(t, func() bool {
 		var total, agentSpans int
@@ -302,6 +308,26 @@ func TestIssueBlockedThenRetryWithAnswer(t *testing.T) {
 	f.call("GET", "/issues/"+issueID, nil, 200)
 }
 
+func TestIssueRetryWithoutAnswerClosesPendingQuestion(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{
+		report(object{"status": "blocked", "reason": "which database?"}),
+		report(object{"status": "done"}),
+	}}, "Kai")
+	goalID := f.goal("active")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("issues", issueID) == "blocked" })
+	if _, err := f.d.askUser(t.Context(), mcp.Session{SessionID: f.session, SpaceID: f.space, AgentID: f.agents["Kai"], IssueID: issueID}, json.RawMessage(`{"question":"Which database?"}`)); err != nil {
+		t.Fatal(err)
+	}
+	f.call("POST", "/issues/"+issueID+"/retry", nil, 200)
+	var state string
+	if err := f.d.db.QueryRow("SELECT state FROM questions WHERE issue_id=?", issueID).Scan(&state); err != nil || state != "closed" {
+		t.Fatalf("question state %q, error %v", state, err)
+	}
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" })
+}
+
 func TestEndTurnWithoutIssueReportFailsOnMCPEngine(t *testing.T) {
 	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"text": "all done"}}}}, "Kai")
 	goalID := f.goal("active")
@@ -416,5 +442,18 @@ func TestGoalBlocksWhenTokenLimitReached(t *testing.T) {
 	eventually(t, func() bool { return f.state("goals", goalID) == "blocked" })
 	if f.data("goals", goalID)["reason"] != "limit" {
 		t.Fatalf("goal %v", f.data("goals", goalID))
+	}
+}
+
+func TestGoalTokensDiscountCacheReads(t *testing.T) {
+	usage := map[string]any{"totalTokens": 169669.0, "cachedReadTokens": 137515.0, "cachedWriteTokens": 31448.0}
+	if got := goalTokens(usage); got != 169669-137515+13751 {
+		t.Fatalf("goalTokens = %d", got)
+	}
+	if got := goalTokens(map[string]any{"inputTokens": 10.0, "outputTokens": 5.0}); got != 15 {
+		t.Fatalf("without cache fields goalTokens = %d", got)
+	}
+	if got := goalTokens(map[string]any{"inputTokens": 100.0, "outputTokens": 200.0, "cachedReadTokens": 10000.0}); got != 1300 {
+		t.Fatalf("without total goalTokens = %d", got)
 	}
 }

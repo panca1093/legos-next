@@ -3,7 +3,9 @@ package handlers
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"net/http"
@@ -120,14 +122,27 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 		value["url"] = link.String()
 	case "repo", "folder", "doc":
 		path := stringValue(input["path"])
+		if kind == "repo" && (path == "~" || strings.HasPrefix(path, "~/")) {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
+		}
 		if !filepath.IsAbs(path) {
 			return bad("path must be absolute")
 		}
 		real, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, fs.ErrPermission) {
+			return problem{403, "source_unreadable", "The daemon does not have permission to read this folder"}
+		}
 		if err != nil {
 			return bad("source path does not exist")
 		}
 		info, err := os.Stat(real)
+		if errors.Is(err, fs.ErrPermission) {
+			return problem{403, "source_unreadable", "The daemon does not have permission to read this folder"}
+		}
 		if err != nil || (kind != "doc" && !info.IsDir()) || (kind == "doc" && !info.Mode().IsRegular()) {
 			return bad("source path has the wrong type")
 		}
@@ -140,6 +155,12 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 			root, err := git.Run(r.Context(), real, "rev-parse", "--show-toplevel")
 			if err != nil || root != real {
 				return bad("source must be the root of a Git checkout")
+			}
+			if base == "HEAD" {
+				base, err = git.Run(r.Context(), real, "symbolic-ref", "--quiet", "--short", "HEAD")
+				if err != nil {
+					return bad("Check out a local branch before adding this repository")
+				}
 			}
 			if _, err := git.Run(r.Context(), real, "rev-parse", "--verify", "refs/heads/"+base+"^{commit}"); err != nil {
 				return bad("base_branch must be a local branch")
@@ -156,9 +177,11 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 	return err
 }
 func etag(value object) string {
-	if _, ok := value["ready"]; ok {
+	if _, ok := value["engine_id"]; ok {
 		value = maps.Clone(value)
 		delete(value, "ready")
+		delete(value, "status")
+		delete(value, "doing")
 	}
 	return fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(encode(value))))
 }
@@ -228,7 +251,7 @@ func (d *Server) agentInput(input object) (object, error) {
 	if name == "" || role == "" || len(name) > 32 || len(role) > 48 || len(soul) > 4000 {
 		return nil, bad("name and role are required and all agent fields must fit their size limits")
 	}
-	if _, ok := d.engines[id]; !ok {
+	if _, ok := d.engine(id); !ok {
 		return nil, bad("engine_id must identify a registered M1 engine")
 	}
 	access := stringValue(input["access"])

@@ -22,6 +22,8 @@ type Server struct {
 	started time.Time
 	engines map[string]acp.Engine
 
+	agentMu          sync.Mutex
+	agentWork        map[string]map[string]agentWork
 	mu               sync.Mutex
 	turns            map[string]context.CancelFunc
 	active           map[string]int
@@ -50,10 +52,12 @@ func New(ctx context.Context, db *store.Store, root string, engines []acp.Engine
 	ctx, cancel := context.WithCancel(ctx)
 	d := &Server{db: db, log: slog.Default(), ctx: ctx, stop: cancel, root: root, started: time.Now(),
 		engines: map[string]acp.Engine{}, turns: map[string]context.CancelFunc{}, active: map[string]int{}, permissions: map[string]*approval{}, hub: stream.New(db.DB), writer: store.NewWriter(db.DB, slog.Default()), live: map[string]*liveEngine{},
-		engineSlots: make(chan struct{}, 8), engineIdleNotice: make(chan struct{}, 1)}
+		agentWork: map[string]map[string]agentWork{}, engineSlots: make(chan struct{}, 8), engineIdleNotice: make(chan struct{}, 1)}
 	d.mcp, d.exec, d.reporter, d.checker = mcp.New(), goal.Nop{}, goal.Nop{}, goal.Nop{}
 	go d.hub.Retain(ctx)
 	d.initGoals()
+	d.mcp.Handle("ask_user", "Ask a question in the current session. End the turn and wait for the user's answer.",
+		`{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`, d.askUser)
 	d.initIssues()
 	d.initChecks()
 	d.initAgentChat()

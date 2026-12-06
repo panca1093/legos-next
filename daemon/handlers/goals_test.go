@@ -196,3 +196,21 @@ func TestGoalRESTLifecycle(t *testing.T) {
 		t.Fatalf("unknown agent: got %d", status)
 	}
 }
+
+func TestGoalStartBlocksWhenTheCandidateCannotBeCreated(t *testing.T) {
+	d, call := newAPI(t)
+	space := call("POST", "/spaces", object{"name": "s"}, 201)
+	spaceID := stringValue(space["id"])
+	rhea := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
+	call("POST", "/agents", object{"name": "Kai", "role": "Builder", "engine_id": "eng_fake"}, 201)
+	session := call("POST", "/spaces/"+spaceID+"/sessions", object{"mode": "none", "lead_agent_id": rhea["id"]}, 201)
+	raw, _ := json.Marshal(goodPlan("no repo"))
+	out, err := d.proposeGoal(t.Context(), mcp.Session{SessionID: stringValue(session["id"]), SpaceID: spaceID, AgentID: stringValue(rhea["id"]), CanLead: true}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := out.(object)["goal_id"].(string)
+	if got := call("POST", "/goals/"+id+"/start", nil, 202); got["state"] != "blocked" || !strings.Contains(stringValue(got["reason"]), "repo") {
+		t.Fatalf("want blocked with a repo reason, got %v %v", got["state"], got["reason"])
+	}
+}

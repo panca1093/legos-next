@@ -35,11 +35,13 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 ### 2.2 Engines (harnesses)
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/engines` | List (presets included) / register |
-| GET / PATCH / DELETE | `/engines/{engine_id}` | Detail / update / remove (409 if an agent uses it) |
+| GET | `/engines` | List built-in and host-configured engines |
+| GET | `/engines/{engine_id}` | Engine details |
 | POST | `/engines/{engine_id}/test` | Spawn → `initialize` → `session/new` in a temp dir → kill. Optional body `{agent_id?, space_id?}`. The pass/fail result is stored per engine and drives `ready` on agents |
 
 `200` body: `{ok, protocol_version, agent_capabilities, mcp_http, available_commands, skills:[{slug, hash, delivered, listed}], timings_ms:{spawn, initialize}, welcome_started}`. With `agent_id`, the probe passes the agent's delivered skill directories in `session/new.additionalDirectories` and waits up to 3 s for `available_commands_update`; `listed` is true when a command name equals the skill's slug or name. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
+
+Manage custom engines on the daemon host with `factory serve -engines /path/to/engines.json`. Entries support `{key, name, command, args?}`. The command is an absolute executable path. Built-in keys are reserved. Device tokens can list, select, and probe configured engines. Custom engines are available for normal sessions and edit issues. Read-only agent chat and review require a supported preset. Previous preview database engine entries are ignored.
 
 ### 2.3 Agents
 Skills: `Agent.skills` entries are library references, `slug` (latest version) or `slug@hash` (pinned). Each turn passes the directories of the delivered versions in `session/new.additionalDirectories` and the run row records `skills:[{slug, hash}]`. A `text` skill is delivered at once; an `exec` skill (has `scripts/`, an executable file or any non-markdown file) only after `POST /agents/{agent_id}/skills/{slug}/confirm` for the current hash. A running engine session keeps the skills it started with.
@@ -64,10 +66,11 @@ Skills: `Agent.skills` entries are library references, `slug` (latest version) o
 | GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, budget) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
-| GET | `/agents/{agent_id}/chat/messages` | History, oldest first: `?after_seq` (default 0), `?limit` (1–200, default 50) → `{items, next_cursor: null}` |
+| GET | `/agents/{agent_id}/chat/messages` | History with `after_seq`, `limit`, and `latest=true` (see §2.5) → `{items, next_cursor: null}` |
+| GET | `/agents/{agent_id}/stats` | Seven-day issues, success rate, TTFT p50/p95, elapsed p95, and approval waits |
 | POST | `/agents/{agent_id}/chat/messages` | Send `{text}` (≤ 20,000 chars) with `Idempotency-Key`. `202 {message, routed_to, answered_card: null}`; the reply streams on topic `agent:<id>` |
 
-Every agent object carries a computed `ready: boolean`: the agent's engine has a stored **passing** `POST /engines/{id}/test`. A failed or never-run test means `false`. Clients show an agent as usable only when `ready` is `true`.
+Every agent object carries a computed `ready: boolean`: the agent's engine has a stored **passing** `POST /engines/{id}/test`. A failed or never-run test means `false`. The agent also reports `status: idle|working|waiting` with `doing` describing its current turn or approval. Clients show an agent as usable only when `ready` is `true`.
 
 **Agent chat** is read-only: the turn runs in the engine's read-only mode in a scratch folder (never a worktree) and every permission request is rejected. Messages use `chat_id` (not `session_id`): `{id: msg_…, chat_id, agent_id, seq, created_at, author:{kind: user|agent|system, device_id?|agent_id?}, parts}`. Events on topic `agent:<agent_id>`: `message.created`, `message.delta` (`{message_id, part_index, append}`), `message.completed`. Slash commands are answered by a `system` message and never reach the engine: `/soul`, `/skills`, `/memory` (the agent's own saved notes), `/engine [engine_id]` (show or swap the engine; `409` while a turn runs). Any other `/word` replies with the command list.
 
@@ -83,33 +86,36 @@ Every agent object carries a computed `ready: boolean`: the agent's engine has a
 | 503 | `shutting_down` | Daemon is stopping |
 
 The chat also exposes the MCP tool `agent_goal_propose` (§5).
-| GET | `/agents/{agent_id}/stats` | 7-day issues, success rate, TTFT p50/p95, waited on you |
 
 ### 2.4 Spaces, sources, worktrees, files
 | Method | Path | Description |
 |---|---|---|
 | GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget) |
 | GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive |
-| GET | `/spaces/{space_id}/tree` | Sidebar tree: sources → worktrees → sessions, with badges |
-| GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`) |
+| GET | `/spaces/{space_id}/tree` | Sidebar snapshot `{space, repos:[{source, worktrees}], loose_sessions, other_sources}`. Worktrees include sessions. Session summaries include message counts, pending approvals and the latest goal state |
+| GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`). Repo paths are absolute or start with `~/` on the daemon host. |
 | DELETE | `/sources/{source_id}` | Detach (409 if a worktree is active) |
 | GET / POST | `/spaces/{space_id}/routines` | List / create a routine: `{agent_id, title, brief?, cron, enabled?}`; `cron` is a 5-field expression in the daemon's local time (`*`, lists, ranges, `/step`); invalid cron is `400` |
 | GET / PATCH / DELETE | `/routines/{routine_id}` | Detail / update (`If-Match`) / delete. Each cron minute the daemon creates one `read` issue for `agent_id` with wake reason `schedule` in a new goal; minutes missed while the daemon was down are not replayed |
 | GET / POST | `/sources/{source_id}/worktrees` | List / create on a new branch |
 | GET / DELETE | `/worktrees/{worktree_id}` | Detail (kind, lease, candidate sha) / remove (409 while a goal or session holds it) |
-| GET | `/worktrees/{worktree_id}/files` | Explorer tree with change markers (`?path=` to expand) |
-| GET | `/worktrees/{worktree_id}/file` | File content (`?path=`), language, git gutter ranges |
-| GET | `/worktrees/{worktree_id}/diff` | Unified diff vs base, per file |
+| GET | `/worktrees/{worktree_id}/files` | One directory level of tracked and unignored paths. Optional `path` defaults to the worktree root → `{path, entries:[{name, kind: dir\|file}]}` |
+| GET | `/worktrees/{worktree_id}/file` | Required relative `path` → `{path, language, content}` for regular UTF-8 text files up to 1 MiB |
+| GET | `/worktrees/{worktree_id}/diff` | Changes against `base_sha` including non-ignored untracked files → `{base, added, removed, files:[{path, change, added, removed, patch}]}`. Combined patches are limited to 1 MiB |
+
+Worktree previews return `400 validation_failed` for an invalid relative path, `404 not_found` for an unknown worktree or path, and `409 invalid_transition` for an inactive worktree. File preview returns `422 file_unavailable` for a path that cannot be opened as a regular file inside the worktree. File and diff previews return `422 unsupported_preview` when the preview exceeds its size limit or a file is binary or invalid UTF-8.
 
 ### 2.5 Sessions & messages
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/spaces/{space_id}/sessions` | List / create (`mode`: `branch` \| `read_only` \| `none`, `source_id?`, `lead_agent_id?`) |
-| GET / PATCH | `/sessions/{session_id}` | Detail / rename, change lead |
-| GET | `/sessions/{session_id}/messages` | History (`?after_seq`) |
-| POST | `/sessions/{session_id}/messages` | Send `{text}`; mentions and slash commands are parsed server-side |
+| GET / POST | `/spaces/{space_id}/sessions` | List / create (`mode`: `branch` \| `none`, `source_id?`, `lead_agent_id?`). The reserved `read_only` mode returns 400 |
+| GET / PATCH | `/sessions/{session_id}` | Detail / rename or change lead. The supplied lead must belong to the space. Changing lead is blocked while a turn is running |
+| GET | `/sessions/{session_id}/messages` | History with `after_seq`, `limit`, and `latest=true` → `{items, next_cursor: null}` |
+| POST | `/sessions/{session_id}/messages` | Send `{text}` with `Idempotency-Key`. Supports agent mentions and answers to pending cards |
 | POST | `/sessions/{session_id}/stop` | Stop all in-flight agent turns in this session |
-| GET | `/history` | Session history: `?space_id`, `?worktree_id`, `?q` (search) |
+| GET | `/history` | Search titles and message text. Filters `space_id`, `worktree_id`, `q`, `limit` → `{items, next_cursor: null}`. Archived spaces are excluded |
+
+Both message-history routes accept `after_seq` (exclusive, default 0) and `limit` (1–200, default 50). Results are returned oldest first. With `latest=true`, the daemon selects the newest `limit` messages that match the cutoff, then returns them in chronological order. Invalid sequence or limit values return `400 validation_failed`.
 
 ### 2.6 Goals, checks, issues
 | Method | Path | Description |
@@ -117,13 +123,13 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | GET | `/spaces/{space_id}/goals` | List |
 | GET / PATCH | `/goals/{goal_id}` | Detail / edit a proposal (title, checks, issues, limits) |
 | POST | `/goals/{goal_id}/start` · `/decline` · `/cancel` | Transitions |
-| POST | `/goals/{goal_id}/limits` | Extend limits for a blocked goal |
+| POST | `/goals/{goal_id}/limits` | Extend limits for a blocked goal. `limits.tokens` counts each turn's tokens with cache reads at 10% |
 | POST | `/goals/{goal_id}/reopen` | From `met`: back to `active` with your follow-up as a new issue brief |
 | POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates a issue |
 | POST | `/goals/{goal_id}/merge` | `{strategy: "squash" \| "merge" \| "pr", candidate_sha}`: merges exactly that sha; 409 if it is not the sha every check passed on (local merge in P0, `pr` reserved for P1) |
 | POST | `/goals/{goal_id}/accept` | Close a met goal that has no candidate (no code). 409 if it has one |
-| GET | `/goals/{goal_id}/cost` | Wall time, time split, tokens, TTFT per agent |
-| GET | `/goals/{goal_id}/timeline` | Span tree |
+| GET | `/goals/{goal_id}/cost` | Wall time, time split, reported cost and tokens, and TTFT and turn durations per agent. Timing spans are recorded for new executions |
+| GET | `/goals/{goal_id}/timeline` | Chronological goal spans as `{spans}` |
 | POST | `/checks/{check_id}/rerun` | Re-run one check |
 | GET | `/spaces/{space_id}/issues` | Issue status across goals in the space |
 | GET | `/issues/{issue_id}/runs` | Individual turn states, newest last |
@@ -132,12 +138,16 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | POST | `/issues/{issue_id}/cancel` · `/retry` | Transitions; `retry` takes `{answer?}` for blocked issues |
 | GET | `/issues/{issue_id}/frames` | Raw ACP frames (P1) |
 
-### 2.7 Permissions
+### 2.7 Permissions and user questions
 | Method | Path | Description |
 |---|---|---|
 | GET | `/permissions` | Pending (default) or resolved |
-| POST | `/permissions/{permission_id}/answer` | `{option_id, remember?: true}`; `remember` stores a rule |
-| GET / DELETE | `/permission-rules`, `/permission-rules/{rule_id}` | List / delete "always allow" rules |
+| POST | `/permissions/{permission_id}/answer` | `{option_id, remember?: true}`; `remember` on an allow option saves the exact structured command and adapter input in the context of the same agent, engine revision, space, and repo. Unsupported inputs return 400 |
+| GET / DELETE | `/permission-rules`, `/permission-rules/{rule_id}` | List / revoke exact-command rules. An unknown rule returns 404 |
+
+| GET | `/questions` | Pending `ask_user` cards. Optional `session_id` filter → `{items}` |
+
+A pending session question is answered by the next message that does not resolve another card. The response targets the agent who asked. An issue question blocks the issue at turn end and is resolved by retrying with `{answer}`.
 
 ### 2.8 Memory
 | Method | Path | Description |
@@ -150,6 +160,7 @@ Note: `{id: mem_…, scope: space|user|agent, scope_key, title, body, pinned, us
 ### 2.9 Observability
 | Method | Path | Description |
 |---|---|---|
+| GET | `/spans` | Completed spans, newest first. Filters `goal_id`, `name`, `min_duration_ms`, `limit`, `cursor` → `{items, next_cursor}` |
 | GET | `/activity` | Mutation log, oldest first. Filters `space_id`, `actor`, `entity`, `entity_id`; `?after_seq` (exclusive) and `?limit` (1–200, default 50). Returns `{items, next_after_seq}`; pass `next_after_seq` back as `after_seq` to page (it equals the request's `after_seq` when `items` is empty) |
 | GET | `/runs` | One row per agent turn (issue runs and session/agent-chat turns), newest first. Filters `space_id`, `agent_id`, `issue_id`; `?limit` (1–200, default 50). `{items}` |
 | GET | `/runs/{run_id}` | One run (`404` if unknown) |
@@ -242,7 +253,9 @@ Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>
 | `memory.saved` / `memory.deleted` | `space:<id>` for space-scoped notes, `node` for user and agent notes | MemoryNote / `{note_id}`. Emitted only for `saved` notes (a pending note emits `memory.saved` when its goal is done) and also on every edit |
 | `worktree.updated` | `space:<id>` | `{worktree_id, state, changed_files}` |
 | `agent.status` | `node` | `{agent_id, status, doing}` |
-| `span.ended` | `goal:<id>` | Span (goal, issue, turn, tool_call, permission_wait, check) |
+| `span.ended` | `goal:<id>` or `node` | Completed span with start, end, and duration. Goal spans are also available through REST |
+| `question.requested` / `question.resolved` | `needs` | Question card state. Session message events carry the current card |
+| `session.created` / `session.updated` | `space:<id>` | Session created, renamed, or assigned a new lead. Updates also reach `session:<id>` |
 | `metrics.tick` | `node` | `{active_goals, needs, ttft_p95_ms, fanout_p95_ms, tokens_today}`; at most one per 5 s, sent after new activity or a finished run |
 
 ## 5. Factory MCP tools (agent → daemon)
@@ -268,6 +281,8 @@ ask_user:     {"question":"string","options":["string"]}
 **Escalation (L4).** When a sub-issue ends with `issue_report(blocked)`, the daemon adds one `read` issue for the goal's lead (`escalates` = the sub-issue, wake reason `escalated`) instead of blocking the goal. If the lead reports done, the sub-issue restarts with the lead's summary appended to its brief. If the lead reports blocked (or fails), the goal blocks with the lead's reason: the one question for the user. `POST /issues/{id}/retry` with an answer on the escalation issue restarts the sub-issue and cancels the escalation. A sub-issue escalates once; a second block goes straight to the user, as does a block when the lead is the assignee or cannot receive.
 
 **`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat.
+
+**`ask_user`** creates a question card in the current space session. It returns the question ID immediately. The agent ends its turn while the user answers. Agent chats do not use this tool.
 
 Validation errors return MCP tool errors with the same `code`s as REST (`plan_invalid`, `outside_space`). `plan_invalid` covers: unknown agent, agent not allowed in the space, a lead/review/memory role on an engine without MCP, editing issues in more than one repo, cycles in `blocked_by`, and a review issue that does not need every editing issue.
 
@@ -309,7 +324,9 @@ websocat -H "$H" ws://localhost:7420/api/v1/stream   # {"op":"subscribe","topics
 
 ## 8. Client coverage map (rows 11-12)
 
-Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `RightInspector`, `CodeViewer`, `AgentsView`, `MetricsView`, `SettingsView`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts`) checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits. `built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet` means present only in the main checkout's working tree and not on `main`: `GET /worktrees/{id}/files|file|diff` (`worktree_files.go`), `?latest=true` on both message-history routes, and a HEAD-base fix in `workspace.go`.
+Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `RightInspector`, `CodeViewer`, `AgentsView`, `MetricsView`, `SettingsView`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts`) checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits.
+
+Status describes daemon coverage.
 
 ### 8.1 Screen to endpoint map
 
@@ -317,35 +334,35 @@ Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSe
 |---|---|---|---|
 | Connect, onboarding wizard, Settings > General (daemon host, devices) | Pair, node health, engines ready, install check, revoke devices | `POST /pair`, `POST /pairing-codes`, `GET/DELETE /devices`, `GET /node`, `GET /health`, `GET /engines`, `POST /engines/{id}/test` | built |
 | Stream and sync (all screens) | Snapshot + live updates, resume, resync | `GET /stream`, `X-Event-Seq` on REST snapshots; topics `node`, `needs`, `space:`, `session:`, `goal:`, `issue:`, `agent:` | built |
-| Engines list in onboarding and Settings | Add, edit, remove a custom engine | `POST /engines`, `PATCH/DELETE /engines/{id}`; only `GET` list/detail and `test` exist, the 3 presets are fixed | missing: documented |
+| Engines list in onboarding and Settings | List and probe engines | `GET /engines`, `POST /engines/{id}/test`. Manage custom engines on the daemon host. | built |
 | NavRail needs badge, Home "Needs approval" | Pending permissions and questions across spaces, jump to one | `GET /permissions`, `POST /permissions/{id}/answer`; `permission.requested/resolved` on `needs` | built |
-| Workspace sidebar, space switcher, Add space / repo | Spaces, sources, worktrees, per-session badges; create space, attach repo/folder/doc/link, archive | `GET/POST /spaces`, `PATCH/DELETE /spaces/{id}`, `GET/POST /spaces/{id}/sources`, `DELETE /sources/{id}`, `GET/POST /sources/{id}/worktrees`, `GET/DELETE /worktrees/{id}`, `GET /spaces/{id}/sessions`; `worktree.updated`, `goal.*` on `space:` | built (client stitches the tree from 4 list calls) |
-| Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | missing: documented |
+| Workspace sidebar, space switcher, Add space / repo | Spaces, sources, worktrees, per-session badges; create space, attach repo/folder/doc/link, archive | `GET/POST /spaces`, `PATCH/DELETE /spaces/{id}`, `GET/POST /spaces/{id}/sources`, `DELETE /sources/{id}`, `GET/POST /sources/{id}/worktrees`, `GET/DELETE /worktrees/{id}`, `GET /spaces/{id}/sessions`; `worktree.updated`, `goal.*` on `space:` | built |
+| Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | built |
 | New session view | Space, repo, new/existing branch, lead agent, first prompt | `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages`. `mode: read_only` is rejected today ("headless slice supports branch and none") | built for `branch`/`none`; `read_only`: missing: documented |
-| Tabs, session rename, change lead | Tab titles, rename, lead swap | `GET /sessions/{id}`, `PATCH /sessions/{id}` | `GET` built; `PATCH` missing: documented |
-| Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet) |
+| Tabs, session rename, change lead | Tab titles, rename, lead swap | `GET /sessions/{id}`, `PATCH /sessions/{id}` | built |
+| Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: built) |
 | Composer `@agent` mention | Routes the turn to a participant | `POST /sessions/{id}/messages` (server parses the mention) | built |
 | Composer slash commands `/cost`, `/diff`, `/agent new`, `/reset` | Prototype menu | Session sends parse only `@mention`; slash commands exist only in agent chat (`/soul /skills /memory /engine`) | missing: not documented for session chat (07-spec lists `/goal /memory /cost /agent`) |
 | Card: goal proposal | Start, decline, edit checks/issues/limits; text "go" starts it | `GET/PATCH /goals/{id}`, `POST /goals/{id}/start`, `/decline`, `/cancel`, `/limits`; text answer via the card answerer; `goal.proposed`, `goal.state_changed` | built |
-| Card: permission (ask, allow once, "Always allow tests for Kai") | Renders from `PermissionRequest` | `GET /permissions`, `POST /permissions/{id}/answer`. `remember: true` returns 400 ("Persistent rules are unavailable in this slice") | answer built; "always allow": missing: documented |
+| Card: permission (ask, allow once, "Always allow tests for Kai") | Renders from `PermissionRequest` | `GET /permissions`, `POST /permissions/{id}/answer`. `remember: true` stores an exact scoped rule | built |
 | Card: review (fix / accept note) | Review notes on an issue | `GET /issues/{id}`, `POST /goals/{id}/review-notes/{note_id}/resolve` | built |
-| Card: goal met (merge, PR, diff, reopen, accept) | Candidate sha, merge strategy | `POST /goals/{id}/merge`, `/accept`, `/reopen`; diff: `GET /worktrees/{id}/diff` | merge/accept/reopen built; diff built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet; `pr` strategy P1/out of scope |
-| Card: cost ("What did this cost?") | Wall time, time split, tokens, TTFT per agent | `GET /goals/{id}/cost` | missing: documented |
+| Card: goal met (merge, PR, diff, reopen, accept) | Candidate sha, merge strategy | `POST /goals/{id}/merge`, `/accept`, `/reopen`; diff: `GET /worktrees/{id}/diff` | merge/accept/reopen built; diff built; `pr` strategy P1/out of scope |
+| Card: cost ("What did this cost?") | Wall time, time split, reported cost and tokens, and TTFT and turn durations per agent. Timing spans are recorded for new executions | `GET /goals/{id}/cost` | built |
 | Card: agent form (`/agent new`) | Create agent inline | `POST /agents` | built |
-| Card: question (`ask_user`) | Agent asks, user answers by text | MCP `ask_user` is documented in §5 but not registered. Registered: `goal_propose`, `agent_goal_propose`, `issue_comment`, `issue_report`, `memory_search`, `memory_save`, plus a test `echo` | missing: documented |
+| Card: question (`ask_user`) | Agent asks, user answers by text | MCP `ask_user`, `GET /questions`, session messages, issue retry with an answer | built |
 | Card: sources | Sources of the session's space | `GET /spaces/{id}/sources` | built |
-| Right inspector > Explorer | File tree with change markers, expand a folder | `GET /worktrees/{id}/files?path=` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
-| Code viewer and editor tabs (read-only) | File content, language, change gutter, diff vs base, review-note line | `GET /worktrees/{id}/file?path=`, `GET /worktrees/{id}/diff` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
-| Right inspector > Goal | Title, "Done when" checks, issues, signals (first token, waited on you, fan-out p95, tokens), rerun check | `GET /goals/{id}`, `POST /checks/{id}/rerun`, `GET /spaces/{id}/issues`, `GET /issues/{id}`, `GET /issues/{id}/runs`; `check.updated`, `issue.state_changed`, `run.state_changed`; per-goal signals from `GET /goals/{id}/cost` | built, except per-goal signals: missing: documented (space-wide stand-in: `GET /metrics/summary`) |
+| Right inspector > Explorer | Tracked and unignored files, expand a folder | `GET /worktrees/{id}/files?path=` | built |
+| Code viewer and editor tabs (read-only) | File content, language, diff vs base, review-note line | `GET /worktrees/{id}/file?path=`, `GET /worktrees/{id}/diff` | built |
+| Right inspector > Goal | Title, "Done when" checks, issues, signals (first token, waited on you, fan-out p95, tokens), rerun check | `GET /goals/{id}`, `POST /checks/{id}/rerun`, `GET /spaces/{id}/issues`, `GET /issues/{id}`, `GET /issues/{id}/runs`; `check.updated`, `issue.state_changed`, `run.state_changed`; per-goal signals from `GET /goals/{id}/cost` | built |
 | Right inspector > Memory | List, add, edit (`If-Match`), pin, delete (10 s client undo) | `GET/POST /memory`, `GET/PATCH/DELETE /memory/{id}`; `memory.saved/deleted` | built |
-| Right inspector > History, Command palette sessions | Past sessions by space/worktree, search | `GET /history?space_id&worktree_id&q` | missing: documented |
-| Command palette files | Open a file by name | `GET /worktrees/{id}/files` | built on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet |
+| Right inspector > History, Command palette sessions | Past sessions by space/worktree, search | `GET /history?space_id&worktree_id&q` | built |
+| Command palette files | Open a file by name | `GET /worktrees/{id}/files` | built |
 | Issue board and issue thread (row 12) | Status across goals, comments, cancel, retry | `GET /spaces/{id}/issues`, `GET /issues/{id}`, `GET/POST /issues/{id}/comments`, `POST /issues/{id}/cancel`, `/retry`; `issue.state_changed`, `issue.comment_added` | built |
-| Timeline / span tree | Per-goal timeline | `GET /goals/{id}/timeline`, `GET /spans`; `span.ended` (documented in §4, never emitted) | missing: documented |
+| Timeline / span tree | Per-goal timeline | `GET /goals/{id}/timeline`, `GET /spans`; `span.ended` | built for recorded timings |
 | Raw ACP frames | Frame viewer | `GET /issues/{id}/frames` | P1/out of scope |
 | Agents page: list, hire, edit, delete, engine swap, soul, skills, spaces | Cards and drawer | `GET/POST /agents`, `GET/PATCH/DELETE /agents/{id}` (computed `ready`; `access` accepts only `commands`) | built |
-| Agents page: 1:1 agent chat ("Message") | Standing read-only chat | `GET /agents/{id}/chat`, `GET/POST /agents/{id}/chat/messages`; `agent:<id>` events | built (`?latest=true`: on branch `codex/prototype-v2-macos-workbench` (`e282935`), not on `main` yet) |
-| Agents page: live status and "doing", 7-day stats | Status dot, jobs 7d, success, first token | `agent.status` (documented, never emitted), `GET /agents/{id}/stats`. Stand-in: `GET /metrics/agents` has `issues, success, turn_p95_ms, waited_ms, health`, no TTFT | missing: documented |
+| Agents page: 1:1 agent chat ("Message") | Standing read-only chat | `GET /agents/{id}/chat`, `GET/POST /agents/{id}/chat/messages`; `agent:<id>` events | built (`?latest=true`: built) |
+| Agents page: live status and "doing", 7-day stats | Status dot, jobs 7d, success, first token | `agent.status`, `GET /agents/{id}/stats` | built |
 | Metrics page | Summary tiles, TTFT by agent, time breakdown, per-agent table, range 1h/24h/7d | `GET /metrics/summary`, `GET /metrics/latency?metric=ttft\|turn\|permission_wait`, `GET /metrics/agents`; `metrics.tick`. No time-range parameter on any of them (summary is fixed at 90 days) | built; range filter: missing: not documented |
 | Activity and Runs views (row 12) | Mutation log, one row per turn | `GET /activity` (paged by `after_seq`), `GET /runs`, `GET /runs/{id}` | built |
 | Home: activity table, active agents, needs | Recent runs, filters by status and space | `GET /runs`, `GET /activity`, `GET /permissions`, `GET /metrics/agents`. Status labels (Completed, Needs approval, In Progress, Reviewed) are derived client-side from run `state` and `stop_reason` | built (derived) |
@@ -353,26 +370,12 @@ Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSe
 | Settings > MCP servers, Skills | Add, test, toggle MCP servers; skill library | See 8.3 | skills: P1/out of scope (plan 5.4); MCP list: missing: not documented |
 | Light/dark | Theme class and tokens | Client-only ([05-design-system.md](05-design-system.md)) | built (no backend) |
 
-### 8.2 Missing for rows 11-12
+### 8.2 Remaining client gaps
 
-Ordered by how much each blocks the client. Counts: 11 documented and unbuilt, 2 not documented, 1 P1, plus items 15-16 (landing and doc fixes).
-
-1. `GET /spaces/{space_id}/tree` (row 11; the sidebar can stitch `sources`, `worktrees` and `sessions` meanwhile at N+1 calls). Shape: `{sources:[{id, name, kind, worktrees:[{id, branch, state, changed_files, sessions:[{id, title, lead_agent_id, needs, goal_state}]}]}], sessions_without_worktree:[...]}`.
-2. `PATCH /sessions/{session_id}` (row 11, tabs): `{title?, lead_agent_id?}`.
-3. `GET /history` (row 11, history tab and palette): `?space_id&worktree_id&q&limit` returning `{items:[{session_id, title, space_id, worktree_id, last_message_at, snippet}]}`.
-4. "Always allow" (row 11 permission card): `POST /permissions/{id}/answer {option_id, remember:true}` stores a rule; `GET /permission-rules` and `DELETE /permission-rules/{rule_id}` (row 12, Settings) with `{id, agent_id?, space_id?, tool_kind, pattern, created_at}`.
-5. `GET /goals/{goal_id}/cost` (row 11 cost card and Goal tab; row 12): `{wall_ms, split:{waiting_ms, tools_ms, agents_ms, idle_ms}, tokens:{input, output, total}|null, per_agent:[{agent_id, ttft_ms, turn_ms, tokens}]}`.
-6. Register MCP `ask_user` (row 11 `question` card): input `{question, options[]}`; the answer arrives as a session message or `POST /issues/{id}/retry {answer}`.
-7. `GET /agents/{agent_id}/stats` (row 12, Agents drawer): `{window_days:7, issues, success_rate|null, ttft_p50_ms, ttft_p95_ms, waited_ms}`.
-8. `agent.status` event (row 12, live "doing"): topic `node`, `{agent_id, status: idle|working|waiting, doing}`; also add `status` and `doing` to the agent object for first paint.
-9. `POST /engines`, `PATCH/DELETE /engines/{id}` (row 11 onboarding, row 12 Settings): `{name, command, args[], env?}`; delete is 409 while an agent uses it.
-10. `GET /goals/{goal_id}/timeline`, `GET /spans` (only in `api/openapi.yaml`, not in §2) and the `span.ended` event (row 12): `[{id, parent_id, kind: goal|issue|turn|tool_call|permission_wait|check, agent_id?, started_at, ended_at, state}]`.
-11. `mode: read_only` on `POST /spaces/{id}/sessions` (row 11, New session): currently 400; documented in §2.5.
-12. Session slash commands (row 11 composer; not documented in §2.5): only `/agent` and `/goal` need the daemon, since `/cost` and `/diff` can be client shortcuts to items 5 and `GET /worktrees/{id}/diff`. Fallback is a client-only menu.
-13. `?since=<RFC 3339>` (or `range=1h|24h|7d`) on `GET /metrics/summary`, `/metrics/latency`, `/metrics/agents` (row 12, range control; not documented).
-14. `GET /issues/{id}/frames` (P1; not needed for rows 11-12).
-15. Merge the server work on `codex/prototype-v2-macos-workbench` into `main` before client work starts: `GET /worktrees/{id}/files|file|diff` (blocks explorer, editor, diff card, palette files) and `?latest=true` on both message-history routes (blocks opening at the newest message).
-16. §2.3 lists `GET / POST /engines` and `GET / PATCH / DELETE /engines/{id}`, but only list, detail and `test` are coded; the `/agents/{id}/stats` row also sits outside the §2.3 table. Fix when item 7 or 9 lands.
+1. Repo-backed `read_only` session creation remains reserved. Repo sessions use a new branch or run without a worktree.
+2. Session slash commands are partial. The client has a `/cost` shortcut. The prototype's `/diff`, `/agent new` and `/reset` commands remain open.
+3. Metrics use the daemon's default reporting window. A selectable time range is still open.
+4. Raw ACP frame viewing remains P1.
 
 ### 8.3 Prototype concepts with no backend yet
 
@@ -384,7 +387,7 @@ Ordered by how much each blocks the client. Counts: 11 documented and unbuilt, 2
 | Heartbeat cadence per agent | Spec D4: "heartbeat" is only the timer wake | Plan 5.3 (routines, cron `schedule` wake); not a per-agent setting |
 | MCP connections list, test, toggle (Settings > MCP) | The daemon serves its own factory MCP at `/mcp`; no user-configured external MCP servers | Not planned (agents use the engine's own MCP config). Add a plan row if wanted |
 | Skills library (category, trigger, requires approval, per-agent assignment) | Agent `skills` is a text list | Plan 5.4 (import, versions, trust, delivery); P2 Skill Studio (07-spec D7) |
-| Approval policy (`ask`, `allow-tests`, `read-only`), "remembers per space" | `access` accepts only `commands`; no rules store | `allow-tests` needs the permission rules of 8.2 item 4; `read-only` maps to the engine read-only mode. No plan row assigned |
+| Approval policy (`ask`, `allow-tests`, `read-only`), "remembers per space" | `access` accepts only `commands`; supports scoped rules for exact structured commands | `allow-tests` can be set per exact command with a saved permission rule; `read-only` maps to the engine read-only mode. No plan row assigned |
 | Settings `autoMemory`, `autoCleanWorktrees`, `tokenBudget`, `monthlySpendLimitUsd` | `memory_on` per agent only; worktree cleanup is manual; retention is fixed | Not planned (budgets: plan 5.5) |
 | `gemini` engine id (`EngineId`) | Presets are `claude`, `codex`, `antigravity`; the PRD names `pi-acp` but it is not a preset in code | Not planned. Map the client `EngineId` to the daemon's engine ids and drop `gemini` |
 | Engine `latencyMs`, `statusNote`, `beta` | `POST /engines/{id}/test` returns `timings_ms`; engine object has `status`, `installed` | Covered by the test endpoint; `beta` is client-only |

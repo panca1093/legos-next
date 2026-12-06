@@ -67,9 +67,5 @@ func (d *Server) frame(session, direction string, frame acp.Message, size int) {
 }
 
 func (d *Server) span(session, agent, name string, start time.Time) {
-	id, ms := newID("spn"), time.Since(start).Milliseconds()
-	d.writer.Try(func(tx *sql.Tx) error {
-		_, err := tx.Exec("INSERT INTO spans(id,session_id,agent_id,name,duration_ms) VALUES(?,?,?,?,?)", id, session, agent, name, ms)
-		return err
-	})
+	d.recordSpan(session, "", "", agent, name, "unset", start)
 }

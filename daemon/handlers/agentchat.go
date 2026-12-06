@@ -120,7 +120,7 @@ func (d *Server) agentChatMessages(w http.ResponseWriter, r *http.Request, _ str
 	if limit < 1 || limit > 200 {
 		return bad("limit must be between 1 and 200")
 	}
-	items, err := d.chatHistory(stringValue(ch["id"]), after, limit, false)
+	items, err := d.chatHistory(stringValue(ch["id"]), after, limit, r.URL.Query().Get("latest") == "true")
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func (d *Server) agentCommand(chatID string, agent object, text string) (string,
 		if len(fields) == 1 {
 			return d.engineLine(current), nil, nil
 		}
-		next, ok := d.engines[fields[1]]
+		next, ok := d.engine(fields[1])
 		if !ok {
 			return "Unknown engine " + fields[1] + ".", nil, nil
 		}
@@ -188,7 +188,7 @@ func (d *Server) agentCommand(chatID string, agent object, text string) (string,
 }
 
 func (d *Server) engineLine(id string) string {
-	e, ok := d.engines[id]
+	e, ok := d.engine(id)
 	if !ok {
 		return id + " (not registered)"
 	}
@@ -264,7 +264,7 @@ func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, de
 	if _, ok := d.turns[chatID]; ok {
 		return conflict("A turn is already running in this chat")
 	}
-	e, ok := d.engines[stringValue(agent["engine_id"])]
+	e, ok := d.engine(stringValue(agent["engine_id"]))
 	if !ok {
 		return problem{502, "engine_error", "The agent's engine is not registered"}
 	}
@@ -349,9 +349,10 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 	}
 	start := time.Now()
 	defer d.span(chatID, agentID, "turn", start)
+	defer d.trackAgent(agentID, chatID, "working", "Responding in agent chat")()
 	key := agentLiveKey(agentID)
 	live := d.takeLive(key)
-	if live != nil && live.engineID != e.ID() {
+	if live != nil && !live.matches(e) {
 		live.close()
 		live = nil
 	}

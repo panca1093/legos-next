@@ -96,7 +96,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 		return fail(err)
 	}
 	agentID := stringValue(agent["id"])
-	e, ok := d.engines[stringValue(agent["engine_id"])]
+	e, ok := d.engine(stringValue(agent["engine_id"]))
 	if !ok {
 		return fail(errors.New("engine is not available"))
 	}
@@ -119,11 +119,13 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	for _, c := range checks {
 		prompt += fmt.Sprintf("- %v: %s\n", c["kind"], encode(c["spec"]))
 	}
+	prompt += "\nBefore you end your turn, call issue_report: status done with a short summary, or status blocked with the reason. The issue fails if you end without it.\n"
 	start := time.Now()
-	defer d.span(sessionID, agentID, "issue", start)
+	defer d.recordSpan(sessionID, stringValue(g["id"]), issueID, agentID, "issue", "unset", start)
+	defer d.trackAgent(agentID, issueID, "working", stringValue(issue["title"]))()
 	key := issueEngineKey(issueID, agentID)
 	live := d.takeLive(key)
-	if live != nil && live.engineID != e.ID() {
+	if live != nil && !live.matches(e) {
 		live.close()
 		d.forgetIssueSession(sessionID, key)
 		live = nil
@@ -155,6 +157,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	var text strings.Builder
 	created := false
 	tools := map[string]object{}
+	toolStarted := map[string]time.Time{}
 	permissionCtx, cancelPermissions := context.WithCancel(ctx)
 	defer cancelPermissions()
 	var permissions sync.WaitGroup
@@ -196,6 +199,19 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 				if key == "" {
 					return nil
 				}
+				status := stringValue(u["status"])
+				if status == "completed" || status == "failed" {
+					if started, ok := toolStarted[key]; ok {
+						spanStatus := "ok"
+						if status == "failed" {
+							spanStatus = "error"
+						}
+						d.recordSpan(sessionID, stringValue(g["id"]), issueID, agentID, "tool_call", spanStatus, started)
+						delete(toolStarted, key)
+					}
+				} else if _, active := toolStarted[key]; !active {
+					toolStarted[key] = time.Now()
+				}
 				return d.transaction(func(tx *sql.Tx) error {
 					message, exists := tools[key]
 					if !exists {
@@ -224,7 +240,9 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 			permissions.Add(1)
 			go func() {
 				defer permissions.Done()
-				result := stats.timed(func() object { return x.permission(permissionCtx, issueID, sessionID, agentID, native, msg.Params) })
+				result := stats.timed(func() object {
+					return d.requestPermission(permissionCtx, issueID, sessionID, agentID, live.engineID, live.revision, native, msg.Params)
+				})
 				if permissionCtx.Err() == nil {
 					_ = p.Write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
 				}
@@ -269,7 +287,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 					return err
 				}
 			}
-			if tokens := usageTokens(outcome.Usage); tokens > 0 {
+			if tokens := goalTokens(outcome.Usage); tokens > 0 {
 				if _, err := tx.Exec("UPDATE issues SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), issueID); err != nil {
 					return err
 				}
@@ -287,6 +305,13 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	jr.commentCursor = cursor
 	if live.revoke == nil {
 		return from, goal.IssueDone, ""
+	}
+	var waiting bool
+	if err := d.db.QueryRow("SELECT EXISTS(SELECT 1 FROM questions WHERE issue_id=? AND state='pending')", issueID).Scan(&waiting); err != nil {
+		return fail(err)
+	}
+	if waiting {
+		return from, goal.IssueBlocked, "Waiting for a user answer"
 	}
 	current, err := d.db.Get("issues", issueID)
 	if err != nil {
@@ -397,86 +422,13 @@ func readOnlyReject(readOnly bool, params json.RawMessage) (object, bool) {
 	return object{"outcome": object{"outcome": "cancelled"}}, true
 }
 
-// permission is requestPermission with the issue id on the stored request and the issue moved to awaiting_permission meanwhile.
-func (x *executor) permission(ctx context.Context, issueID, session, agent, native string, params json.RawMessage) object {
-	d := x.d
-	cancelled := object{"outcome": object{"outcome": "cancelled"}}
-	var request struct {
-		SessionID string          `json:"sessionId"`
-		ToolCall  json.RawMessage `json:"toolCall"`
-		Options   []struct {
-			ID   string `json:"optionId"`
-			Name string `json:"name"`
-			Kind string `json:"kind"`
-		} `json:"options"`
+// goalTokens is what a turn costs against a goal's token limit: cache reads count at 10%, their price ratio.
+func goalTokens(usage map[string]any) int64 {
+	cached, _ := usage["cachedReadTokens"].(float64)
+	if total, _ := usage["totalTokens"].(float64); total > 0 {
+		return max(int64(total)-int64(cached)+int64(cached/10), 0)
 	}
-	if err := json.Unmarshal(params, &request); err != nil || request.SessionID != native || ctx.Err() != nil {
-		return cancelled
-	}
-	pending := &approval{options: map[string]bool{}, kinds: map[string]string{}, done: make(chan object, 1)}
-	for _, option := range request.Options {
-		if option.ID == "" || pending.options[option.ID] {
-			return cancelled
-		}
-		pending.options[option.ID], pending.kinds[option.ID] = true, option.Kind
-	}
-	var toolCall object
-	if len(pending.options) == 0 || json.Unmarshal(request.ToolCall, &toolCall) != nil {
-		return cancelled
-	}
-	start := time.Now()
-	defer d.span(session, agent, "permission_wait", start)
-	id := newID("prm")
-	value := object{"id": id, "session_id": session, "agent_id": agent, "issue_id": issueID, "tool_call": toolCall, "options": request.Options,
-		"state": "pending", "outcome": nil, "answered_by": nil, "requested_at": timestamp(), "expires_at": start.Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)}
-	d.mu.Lock()
-	err := d.transaction(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'pending',?)", id, session, encode(value)); err != nil {
-			return err
-		}
-		if err := emit(tx, "needs", "permission.requested", value); err != nil {
-			return err
-		}
-		if err := emit(tx, "session:"+session, "permission.requested", value); err != nil {
-			return err
-		}
-		return addMessage(tx, newMessage(session, object{"kind": "system"}, object{"type": "card", "card": "permission", "ref": id}))
-	})
-	if err == nil {
-		d.permissions[id] = pending
-	}
-	d.mu.Unlock()
-	if err != nil {
-		d.log.Error("record permission", "error", err)
-		return cancelled
-	}
-	d.permissionActivity(value, "agent:"+agent, "permission.requested", nil)
-	_, _ = d.moveIssue(issueID, goal.IssueRunning, goal.IssueAwaitingPermission, nil, "agent:"+agent)
-	defer func() {
-		_, _ = d.moveIssue(issueID, goal.IssueAwaitingPermission, goal.IssueRunning, nil, "agent:"+agent)
-	}()
-	timer := time.NewTimer(time.Until(start.Add(5 * time.Minute)))
-	defer timer.Stop()
-	outcome := "cancelled"
-	select {
-	case result := <-pending.done:
-		return result
-	case <-ctx.Done():
-	case <-timer.C:
-		outcome = "timed_out"
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if _, ok := d.permissions[id]; !ok {
-		return <-pending.done
-	}
-	delete(d.permissions, id)
-	if err := d.transaction(func(tx *sql.Tx) error { return resolvePermission(tx, value, outcome, "", "") }); err != nil {
-		d.log.Error("resolve expired permission", "error", err)
-	} else {
-		d.permissionActivity(value, "daemon", "permission.resolved", object{"outcome": outcome})
-	}
-	return cancelled
+	return usageTokens(usage) + int64(cached/10)
 }
 
 func usageTokens(usage map[string]any) int64 {

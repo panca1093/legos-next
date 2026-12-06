@@ -36,6 +36,10 @@ const (
 func (d *Server) initTelemetry() { d.telemetry = &telemetryState{} }
 
 func (d *Server) registerTelemetry(handle func(string, bool, endpoint)) {
+	handle("GET /goals/{goal_id}/cost", true, d.goalCost)
+	handle("GET /goals/{goal_id}/timeline", true, d.goalTimeline)
+	handle("GET /spans", true, d.listSpans)
+	handle("GET /agents/{agent_id}/stats", true, d.agentStats)
 	handle("GET /activity", true, d.listActivity)
 	handle("GET /runs", true, d.listRuns)
 	handle("GET /runs/{run_id}", true, d.getRun)

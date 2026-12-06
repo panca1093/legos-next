@@ -33,6 +33,8 @@ func TestValidatePlan(t *testing.T) {
 			p.Issues = []IssueSpec{edit, {Key: "mid", Agent: "Kai", Kind: "read", Needs: []string{"impl"}}, {Key: "rev", Agent: "Kai", Kind: "review", Needs: []string{"mid"}}}
 		}},
 		{"bad check kind", "plan_invalid", "check kind", func(p *Plan) { p.Checks[0].Kind = "magic" }},
+		{"command check without run", "plan_invalid", "spec.run", func(p *Plan) { p.Checks[0].Spec = map[string]any{"cmd": "go test"} }},
+		{"http check without url", "plan_invalid", "spec.url", func(p *Plan) { p.Checks[0] = CheckSpec{Kind: "http", Spec: map[string]any{}} }},
 		{"bad issue kind", "plan_invalid", "unknown kind", func(p *Plan) { p.Issues[0].Kind = "x" }},
 		{"duplicate key", "plan_invalid", "unique", func(p *Plan) { p.Issues[1].Key = "impl" }},
 		{"limits too high", "plan_invalid", "out of range", func(p *Plan) { p.Limits.Minutes = 99999 }},
@@ -41,7 +43,7 @@ func TestValidatePlan(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := &Plan{Title: "g", Checks: []CheckSpec{{Kind: "command"}}, Issues: []IssueSpec{edit, review}}
+			p := &Plan{Title: "g", Checks: []CheckSpec{{Kind: "command", Spec: map[string]any{"run": "go test ./..."}}}, Issues: []IssueSpec{edit, review}}
 			if c.mut != nil {
 				c.mut(p)
 			}
@@ -57,5 +59,18 @@ func TestValidatePlan(t *testing.T) {
 				t.Fatalf("got %v, want %s containing %q", err, c.code, c.want)
 			}
 		})
+	}
+}
+
+func TestValidatePlanDefaultsEditSourceToTheOnlyRepo(t *testing.T) {
+	p := &Plan{Title: "g", Issues: []IssueSpec{{Key: "impl", Agent: "Kai", Kind: "edit"}}}
+	env := Env{Agents: map[string]AgentInfo{"Kai": {ID: "a1", Allowed: true}}, Repos: map[string]string{"api": "s1"}}
+	if err := ValidatePlan(p, env); err != nil || p.Issues[0].Source != "api" {
+		t.Fatalf("got %v, source %q", err, p.Issues[0].Source)
+	}
+	env.Repos["web"] = "s2"
+	p.Issues[0].Source = ""
+	if err := ValidatePlan(p, env); err != nil || p.Issues[0].Source != "" {
+		t.Fatalf("two repos must not pick one: %v, source %q", err, p.Issues[0].Source)
 	}
 }

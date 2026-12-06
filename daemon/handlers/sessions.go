@@ -105,8 +105,10 @@ func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string)
 				return err
 			}
 		}
-		_, err := tx.Exec("INSERT INTO sessions(id,parent,data) VALUES(?,?,?)", id, spaceID, encode(value))
-		return err
+		if _, err := tx.Exec("INSERT INTO sessions(id,parent,data) VALUES(?,?,?)", id, spaceID, encode(value)); err != nil {
+			return err
+		}
+		return emit(tx, "space:"+spaceID, "session.created", value)
 	})
 	if err != nil {
 		if worktree != nil {
@@ -136,7 +138,7 @@ func (d *Server) messages(w http.ResponseWriter, r *http.Request, _ string) erro
 	if limit < 1 || limit > 200 {
 		return bad("limit must be between 1 and 200")
 	}
-	items, err := d.messageHistory(id, after, limit, false)
+	items, err := d.messageHistory(id, after, limit, r.URL.Query().Get("latest") == "true")
 	if err != nil {
 		return err
 	}
@@ -196,8 +198,14 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	if err != nil {
 		return err
 	}
+	var questionID string
 	record := func(message, response object) error {
 		return d.transaction(func(tx *sql.Tx) error {
+			if questionID != "" {
+				if err := resolveQuestion(tx, "id", questionID, "answered", text); err != nil {
+					return err
+				}
+			}
 			if err := addMessage(tx, message); err != nil {
 				return err
 			}
@@ -233,11 +241,19 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	if space["archived_at"] != nil {
 		return conflict("Space is archived")
 	}
-	agent, err := d.db.Get("agents", stringValue(session["lead_agent_id"]))
+	leadID := stringValue(session["lead_agent_id"])
+	var askedBy string
+	err = d.db.QueryRow("SELECT id,json_extract(data,'$.agent_id') FROM questions WHERE session_id=? AND issue_id='' AND state='pending'", id).Scan(&questionID, &askedBy)
+	if err == nil {
+		leadID = askedBy
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	agent, err := d.db.Get("agents", leadID)
 	if err != nil {
 		return err
 	}
-	if name := chat.Mention(text); name != "" {
+	if name := chat.Mention(text); name != "" && questionID == "" {
 		ids, _ := parseList(session["participants"])
 		var matched object
 		for _, agentID := range ids {
@@ -260,7 +276,10 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	if !agentAllowed(space, agent) {
 		return problem{422, "outside_space", "The selected agent is no longer available in this space"}
 	}
-	e := d.engines[stringValue(agent["engine_id"])]
+	e, registered := d.engine(stringValue(agent["engine_id"]))
+	if !registered {
+		return problem{502, "engine_error", "The selected engine is no longer registered"}
+	}
 	if d.active[e.ID()] >= 2 {
 		return problem{429, "rate_limited", "All slots for this engine are busy"}
 	}
@@ -272,6 +291,9 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	}
 	message := newMessage(id, object{"kind": "user", "device_id": device}, object{"type": "text", "text": text})
 	response := object{"message": message, "routed_to": []string{stringValue(agent["id"])}, "answered_card": nil}
+	if questionID != "" {
+		response["answered_card"] = questionID
+	}
 	if err := record(message, response); err != nil {
 		return err
 	}

@@ -71,3 +71,19 @@ python3 -B ../e2e/live_approval.py ./factory
 - Run `go test -race ./...` to verify the headless flow with the scripted ACP subprocess. The fixture checks pairing, worktree creation, message idempotency, streamed responses, approval delivery, duplicate answer rejection, durable replay and telemetry.
 
 See the [M1 checks](../docs/04-skeleton.md#m1-headless-verification) and [M0 evidence](../spikes/README.md).
+
+## Custom ACP engines
+
+Keep the definitions outside repositories and worktrees. Create a JSON file on the daemon host and pass it explicitly when starting the daemon.
+
+```json
+[
+  {"key":"example","name":"Example ACP","command":"/path/to/adapter","args":["acp"]}
+]
+```
+
+```sh
+factory serve -engines /path/to/engines.json
+```
+
+Restart the daemon after adding, changing, or removing an entry. Probe a new or changed engine before use. Custom engines run with the daemon account's process privileges and inherit its environment. They are available for normal sessions and edit issues. Choose a built-in engine with read-only support for onboarding, direct agent chat, and reviews. To keep using an agent from an earlier preview, recreate a trusted engine definition with the same key or change the engine on the Agents page.

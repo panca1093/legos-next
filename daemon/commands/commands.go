@@ -56,6 +56,10 @@ func Run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	data := flags.String("data", "", "daemon data directory (default ./.factory if present, else ~/.legos)")
 	port := flags.Int("port", 7420, "loopback HTTP port")
+	var enginePath string
+	if args[0] == "serve" {
+		flags.StringVar(&enginePath, "engines", "", "path to a host-managed custom engine JSON file")
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -92,5 +96,9 @@ func Run(ctx context.Context, args []string) error {
 		fmt.Println("M1 schema ready, sqlite-vec", vecVersion)
 		return nil
 	}
-	return bootstrap.Serve(ctx, db, root, *port)
+	engines, err := acp.LoadEngines(enginePath)
+	if err != nil {
+		return fmt.Errorf("load engines: %w", err)
+	}
+	return bootstrap.Serve(ctx, db, root, *port, engines)
 }
