@@ -26,10 +26,10 @@ func (d *Server) worktreeFiles(ctx context.Context, id, prefix string) (string, 
 	if err != nil {
 		return "", nil, err
 	}
-	if tree["state"] != "active" {
-		return "", nil, conflict("The worktree is no longer available")
+	dir, err := worktreeDirectory(ctx, tree)
+	if err != nil {
+		return "", nil, err
 	}
-	dir := stringValue(tree["path"])
 	args := []string{"--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
 	if prefix != "" {
 		args = append(args, prefix)
@@ -143,10 +143,11 @@ func (d *Server) readWorktreeDiff(w http.ResponseWriter, r *http.Request, _ stri
 	if err != nil {
 		return err
 	}
-	if tree["state"] != "active" {
-		return conflict("The worktree is no longer available")
+	dir, err := worktreeDirectory(ctx, tree)
+	if err != nil {
+		return err
 	}
-	dir, base := stringValue(tree["path"]), stringValue(tree["base_sha"])
+	base := stringValue(tree["base_sha"])
 	prefix := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}
 	stats, err := git.RunRaw(ctx, dir, append(slices.Clone(prefix), "--numstat", "-z", base, "--")...)
 	if err != nil {

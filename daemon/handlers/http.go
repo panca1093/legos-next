@@ -49,9 +49,20 @@ func (d *Server) failure(w http.ResponseWriter, err error) {
 }
 
 func body(w http.ResponseWriter, r *http.Request) (object, error) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	return bodyWithLimit(w, r, 128<<10)
+}
+
+func bodyWithLimit(w http.ResponseWriter, r *http.Request, limit int64) (object, error) {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	var input object
-	if err := decoder.Decode(&input); err != nil || input == nil {
+	if err := decoder.Decode(&input); err != nil {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			return nil, problem{413, "payload_too_large", "The request is too large"}
+		}
+		return nil, bad("Expected a JSON object")
+	}
+	if input == nil {
 		return nil, bad("Expected a JSON object")
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -112,6 +123,7 @@ func (d *Server) Register(router *routing.Router) {
 	handle("POST /spaces/{space_id}/sources", true, d.attachSource)
 	handle("DELETE /sources/{source_id}", true, d.detachSource)
 	handle("GET /sources/{source_id}/worktrees", true, d.listRecords("worktrees", "source_id"))
+	handle("GET /sources/{source_id}/branches", true, d.listBranches)
 	handle("POST /sources/{source_id}/worktrees", true, d.createWorktree)
 	handle("DELETE /worktrees/{worktree_id}", true, d.removeWorktree)
 	handle("GET /worktrees/{worktree_id}", true, d.getRecord("worktrees", "worktree_id"))
@@ -126,6 +138,8 @@ func (d *Server) Register(router *routing.Router) {
 	handle("GET /sessions/{session_id}/messages", true, d.messages)
 	handle("POST /sessions/{session_id}/messages", true, d.sendMessage)
 	handle("POST /sessions/{session_id}/stop", true, d.stopSession)
+	handle("GET /sessions/{session_id}/model", true, d.chatModel)
+	handle("POST /sessions/{session_id}/model", true, d.chatModel)
 	handle("GET /questions", true, d.listQuestions)
 	handle("GET /permission-rules", true, d.listPermissionRules)
 	handle("DELETE /permission-rules/{rule_id}", true, d.deletePermissionRule)

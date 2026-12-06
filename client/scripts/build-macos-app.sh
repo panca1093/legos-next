@@ -16,6 +16,7 @@ JAR="$(ls build/compose/jars/*.jar | head -1)"
 
 rm -rf "$OUT" && mkdir -p "$OUT/input" "$OUT/Legos.iconset"
 cp "$JAR" "$OUT/input/"
+cp -p "$(bash scripts/macos-mermaid.sh)" "$OUT/input/mmdr"
 for size in 16 32 128 256 512; do
   sips -z $size $size desktopApp/icons/icon.png --out "$OUT/Legos.iconset/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) desktopApp/icons/icon.png --out "$OUT/Legos.iconset/icon_${size}x${size}@2x.png" >/dev/null
