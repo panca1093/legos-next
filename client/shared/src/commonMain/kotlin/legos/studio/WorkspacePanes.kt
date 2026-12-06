@@ -308,10 +308,7 @@ private fun InspectorGoal(state: StudioState, goal: JsonObject) {
     if (checks.isNotEmpty()) {
         StudioLabel("Done when", 12, c.muted)
         checks.forEach { check ->
-            val kind = check.text("kind")
-            val label = check.text("name").ifBlank {
-                if (kind == "command") check.value("spec").text("run") else kind.human()
-            }
+            val label = checkLabel(check)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val passed = check.text("state") == "passed"
                 LineIcon(if (passed) Glyph.Check else Glyph.Pending, if (passed) c.ok else c.muted, 13)
@@ -678,6 +675,18 @@ private fun PermissionReceipt(state: StudioState, permission: JsonObject) {
 
 private fun agentName(state: StudioState, id: String) = state.agents.find { it.id() == id }?.text("name") ?: "Agent"
 private fun permissionTitle(approval: JsonObject) = approval.value("tool_call").text("title").ifBlank { "Open approval" }
+internal fun checkLabel(check: JsonObject): String {
+    val spec = check.value("spec")
+    return check.text("name").ifBlank {
+        when (check.text("kind")) {
+            "command" -> spec.text("run")
+            "http" -> spec.text("url")
+            "review" -> "Review" + spec.text("agent").takeIf { it.isNotBlank() }?.let { " by $it" }.orEmpty()
+            else -> ""
+        }.ifBlank { check.text("kind").human() }
+    }
+}
+
 internal fun String.human() = replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -747,7 +756,10 @@ private fun GoalCard(state: StudioState, tab: StudioTab, goal: JsonObject, card:
     Card(goal.text("title")) {
         StudioLabel(goal.text("outcome").ifBlank { status }.human(), 12, c.accent)
         goal.rows("checks").forEach { check ->
-            StudioLabel("${check.text("name").ifBlank { check.text("kind").human() }} · ${check.text("state").human()}", 12, c.body)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioLabel(checkLabel(check), 12, c.body, code = check.text("name").isBlank(), lines = 1, modifier = Modifier.weight(1f, fill = false))
+                StudioLabel("· ${check.text("state").human()}", 12, if (check.text("state") == "passed") c.ok else c.muted)
+            }
         }
         goal.rows("issues").forEach { issue ->
             StudioLabel(issue.text("title"), 12, c.ink, bold = true)

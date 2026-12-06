@@ -1335,7 +1335,7 @@ components:
         kind: {type: string, enum: [command, http, review]}
         spec:
           type: object
-          description: "command: {run, source}; http: {method, url, expect_status}; review: {agent}"
+          description: "command: {run (required), timeout_s, source}; http: {url (required), method, expect_status}; review: {agent}"
           additionalProperties: true
         title: {type: string}
     IssuePlan:

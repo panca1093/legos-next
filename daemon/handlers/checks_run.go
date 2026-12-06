@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"factory/internal/git"
@@ -33,6 +34,9 @@ func tail(b []byte, n int) string {
 }
 
 func (d *Server) runCommand(ctx context.Context, repo, sha string, spec map[string]any) (bool, string) {
+	if strings.TrimSpace(stringValue(spec["run"])) == "" {
+		return false, "no command: spec.run is empty"
+	}
 	dir := filepath.Join(d.root, "worktrees", newID("chk"))
 	if _, err := git.Run(ctx, repo, "worktree", "add", "--detach", dir, sha); err != nil {
 		return false, err.Error()

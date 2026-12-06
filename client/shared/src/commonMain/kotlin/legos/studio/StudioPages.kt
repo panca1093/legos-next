@@ -7,7 +7,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -326,12 +329,20 @@ private fun SettingsPage(state: StudioState) {
         }
         if (rules.value.orEmpty().isEmpty()) item { DataState(rules, "No saved rules.") }
         items(rules.value.orEmpty(), key = { it.id() }) { rule ->
+            var expanded by remember(rule.id()) { mutableStateOf(false) }
+            val lines = rule.text("pattern").trim().lines()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    StudioLabel(rule.text("pattern"), 12, code = true)
+                Column(Modifier.weight(1f).clip(studioControl).clickable(enabled = lines.size > 1, role = Role.Button) { expanded = !expanded },
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (expanded) StudioLabel(lines.joinToString("\n"), 12, code = true)
+                    else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StudioLabel(lines.first(), 12, code = true, lines = 1, modifier = Modifier.weight(1f, fill = false))
+                        if (lines.size > 1) StudioLabel("+${lines.size - 1} lines", 11, c.muted)
+                    }
                     val agent = state.agents.firstOrNull { it.id() == rule.text("agent_id") }?.text("name").orEmpty()
                     val space = state.spaces.firstOrNull { it.id() == rule.text("space_id") }?.text("name").orEmpty()
-                    StudioLabel(listOf(agent, space, rule.text("engine_id")).filter { it.isNotBlank() }.joinToString(" · "), 11, c.muted)
+                    val engine = state.engines.firstOrNull { it.id() == rule.text("engine_id") }?.text("name") ?: rule.text("engine_id")
+                    StudioLabel(listOf(agent, space, engine).filter { it.isNotBlank() }.joinToString(" · "), 11, c.muted)
                 }
                 Action("Revoke", !state.busy) {
                     state.action { state.api.delete("/permission-rules/${rule.id()}"); state.invalidatePages() }

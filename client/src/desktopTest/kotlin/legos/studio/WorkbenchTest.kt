@@ -107,6 +107,26 @@ class WorkbenchTest {
         }
     }
 
+    @Test
+    fun settingsCollapsesMultilineRulesAndChecksShowTheirCommand() {
+        assertTrue(checkLabel(fields("kind" to "command", "state" to "passed").let {
+            JsonObject(it + ("spec" to fields("run" to "go vet ./...")))
+        }) == "go vet ./...")
+        assertTrue(checkLabel(fields("kind" to "http")) == "Http")
+        runComposeUiTest {
+            setContent {
+                Studio(FixtureTransport(), NodeConnection("http://localhost", "fixture"), {}, "macos")
+            }
+            onNodeWithContentDescription("Settings").performClick()
+            onNodeWithText("cat > main.go <<'EOF'").assertIsDisplayed()
+            onNodeWithText("+2 lines").assertIsDisplayed()
+            onNodeWithText("Rhea · Build studio · Claude Code").assertIsDisplayed()
+            onNodeWithText("cat > main.go <<'EOF'").performClick()
+            onNodeWithText("+2 lines").assertDoesNotExist()
+            onNodeWithText("cat > main.go <<'EOF'\npackage main\nEOF").assertIsDisplayed()
+        }
+    }
+
     private class FixtureTransport(private val withWorktree: Boolean = false) : DaemonTransport {
         var repository = obj()
             private set
@@ -118,6 +138,9 @@ class WorkbenchTest {
         override suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String, method: String): DaemonReply {
             val value = when (path.substringBefore('?')) {
                 "/spaces" -> rows(fields("id" to "spc_fixture", "name" to "Build studio"))
+                "/engines" -> rows(fields("id" to "eng_claude", "name" to "Claude Code", "command" to "claude-agent-acp", "status" to "ready"))
+                "/permission-rules" -> rows(fields("id" to "rul_1", "agent_id" to "agt_fixture", "space_id" to "spc_fixture",
+                    "engine_id" to "eng_claude", "pattern" to "cat > main.go <<'EOF'\npackage main\nEOF"))
                 "/agents" -> rows(obj("id" to JsonPrimitive("agt_fixture"), "name" to JsonPrimitive("Rhea"), "ready" to JsonPrimitive(true), "can_lead" to JsonPrimitive(true)))
                 "/spaces/spc_fixture/sources" -> {
                     check(method == "POST")

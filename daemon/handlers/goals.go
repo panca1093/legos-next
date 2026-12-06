@@ -15,7 +15,7 @@ import (
 )
 
 const proposeSchema = `{"type":"object","required":["title","checks","issues"],"properties":{"title":{"type":"string"},` +
-	`"checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},"spec":{"type":"object"}}}},` +
+	`"checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},"spec":{"type":"object","description":"command: {run (required), timeout_s, source}; http: {url (required), method, expect_status}; review: {agent}"}}}},` +
 	`"issues":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},` +
 	`"kind":{"enum":["edit","review","read"]},"source":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},"blocked_by":{"type":"array","items":{"type":"string"}}}}},` +
 	`"limits":{"type":"object","properties":{"minutes":{"type":"integer"},"tokens":{"type":"integer"}}}}}`
