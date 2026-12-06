@@ -298,7 +298,7 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier)
     LaunchedEffect(tab.id, messages.size, messages.lastOrNull()) {
         val origin = messages.indexOfFirst { it.id() == state.originMessage }
         if (origin >= 0) list.scrollToItem(origin)
-        else if (messages.isNotEmpty() && wasAtEnd) list.scrollToItem(messages.lastIndex)
+        else if (messages.isNotEmpty() && wasAtEnd) list.requestScrollToItem(messages.lastIndex)
     }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 10.dp),
