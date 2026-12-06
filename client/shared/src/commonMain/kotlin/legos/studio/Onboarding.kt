@@ -2,12 +2,15 @@ package legos.studio
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -163,41 +166,115 @@ internal fun StudioModal(title: String, onClose: () -> Unit, body: @Composable C
 }
 
 @Composable
-internal fun NewSessionDialog(state: StudioState, onClose: () -> Unit, openTab: (StudioTab) -> Unit) {
+internal fun NewSessionView(
+    state: StudioState, addSpace: () -> Unit, addRepository: () -> Unit, onClose: () -> Unit, openTab: (StudioTab) -> Unit,
+) {
     val c = StudioTheme.current
-    var title by remember { mutableStateOf("") }
-    var source by remember(state.selectedSpace) { mutableStateOf("") }
     val space = state.selectedSpace
     val tree = state.trees[space]
+    var title by remember { mutableStateOf("") }
+    var prompt by remember { mutableStateOf("") }
+    var source by remember(space) { mutableStateOf("") }
+    var branch by remember(source) { mutableStateOf("") }
     var lead by remember(space) { mutableStateOf("") }
     val leads = state.agents.filter { agent ->
         val spaces = agent.list("space_ids")
         agent.flag("can_lead") && (spaces.isEmpty() || JsonPrimitive(space) in spaces)
     }
-    LaunchedEffect(leads) { if (lead.isEmpty()) lead = leads.firstOrNull()?.id().orEmpty() }
-    StudioModal("New session", onClose) {
-        StudioLabel("Space", 12, c.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            state.spaces.forEach { item ->
-                Action(item.text("name"), filled = item.id() == space) { state.selectSpace(item.id()) }
+    val repos = tree?.sources.orEmpty().filter { it.text("kind") == "repo" }
+    LaunchedEffect(leads) { if (leads.none { it.id() == lead }) lead = leads.firstOrNull()?.id().orEmpty() }
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 742.dp).fillMaxWidth().padding(horizontal = 30.dp, vertical = 34.dp),
+            verticalArrangement = Arrangement.spacedBy(19.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    StudioLabel("Start a new session", 24, bold = true, modifier = Modifier.weight(1f))
+                    IconButton(Glyph.Close, "Close new session", action = onClose)
+                }
+                StudioLabel("Choose a repository for an isolated worktree or start a research session.", 14, c.body)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Action("Add space", onClick = addSpace)
+                    Action("Connect repo", space.isNotEmpty(), onClick = addRepository)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioLabel("Space", 12, c.muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.spaces.forEach { item ->
+                        Action(item.text("name"), filled = item.id() == space) { state.selectSpace(item.id()) }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                StudioLabel("Repository or space", 12, c.muted)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val cardWidth = if (maxWidth >= 480.dp) (maxWidth - 8.dp) / 2 else maxWidth
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repos.forEach { repo ->
+                            SessionTarget(repo.text("name"), "Base ${repo.text("base_branch")}", Glyph.Repo,
+                                source == repo.id(), Modifier.width(cardWidth)) { source = repo.id() }
+                        }
+                        SessionTarget("No worktree", "Research in this space", Glyph.Chat, source.isEmpty(), Modifier.width(cardWidth)) { source = "" }
+                    }
+                }
+            }
+            if (source.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().background(c.header, studioFrame).border(1.dp, c.line, studioFrame).padding(15.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LineIcon(Glyph.Branch, c.accent, 15)
+                        StudioLabel("New isolated worktree", 13, bold = true)
+                    }
+                    Input(branch, "Branch name (optional)", { branch = it })
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                StudioLabel("Lead agent", 12, c.muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    leads.forEach { agent ->
+                        Row(Modifier.clip(studioControl).background(if (lead == agent.id()) c.selected else c.surface)
+                            .border(1.dp, if (lead == agent.id()) c.accent else c.line, studioControl)
+                            .clickable(role = Role.Button) { lead = agent.id() }.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            AgentMark(agent, 16)
+                            StudioLabel(agent.text("name"), 12, if (lead == agent.id()) c.accent else c.body)
+                        }
+                    }
+                }
+                if (leads.isEmpty()) StudioLabel("This space has no available lead agent.", 12, c.warn)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioLabel("What should the team accomplish?", 12, c.muted)
+                Input(title, "Session title (optional)", { title = it })
+                Input(prompt, "Describe a goal, bug, or question…", { prompt = it }, multiline = true)
+            }
+            if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Action("Start session", lead.isNotEmpty() && space.isNotEmpty() && !state.busy, filled = true, darkPrimary = true) {
+                    state.action {
+                        val tab = state.newSession(space, source, lead, title.trim(), branch.trim())
+                        openTab(tab)
+                        if (prompt.isNotBlank()) {
+                            state.edit(tab, prompt)
+                            state.submitDraft(tab)
+                        }
+                    }
+                }
             }
         }
-        StudioLabel("Repository", 12, c.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Action("No worktree", filled = source.isBlank()) { source = "" }
-            tree?.sources.orEmpty().filter { it.text("kind") == "repo" }.forEach {
-                Action(it.text("name"), filled = source == it.id()) { source = it.id() }
-            }
-        }
-        StudioLabel("Lead agent", 12, c.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            leads.forEach { agent -> Action(agent.text("name"), filled = lead == agent.id()) { lead = agent.id() } }
-        }
-        if (leads.isEmpty()) StudioLabel("This space has no available lead agent.", 12, c.warn)
-        Input(title, "Session title (optional)", { title = it })
-        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
-        Action("Start session", lead.isNotEmpty() && space.isNotEmpty() && !state.busy, filled = true) {
-            state.action { openTab(state.newSession(space, source, lead, title.trim())) }
+    }
+}
+
+@Composable
+private fun SessionTarget(title: String, details: String, glyph: Glyph, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = StudioTheme.current
+    Row(modifier.heightIn(min = 60.dp).clip(studioFrame).background(if (selected) c.selected else c.surface)
+        .border(1.dp, if (selected) c.accent else c.line, studioFrame).clickable(role = Role.Button, onClick = onClick)
+        .padding(12.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        LineIcon(glyph, if (selected) c.accent else c.muted)
+        Column {
+            StudioLabel(title, 13, bold = true)
+            StudioLabel(details, 12, c.muted)
         }
     }
 }

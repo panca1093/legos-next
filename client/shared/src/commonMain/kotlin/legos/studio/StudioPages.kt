@@ -16,8 +16,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 internal enum class StudioPage(val label: String, val glyph: Glyph) {
-    Home("Home", Glyph.Home), Sessions("Sessions", Glyph.Chat), Agents("Agents", Glyph.Agent),
-    Issues("Issue board", Glyph.Goal), Metrics("Metrics", Glyph.History), Settings("Settings", Glyph.Panel),
+    Home("Home", Glyph.Home), Sessions("Sessions", Glyph.Chat), Agents("Agents", Glyph.Network),
+    Issues("Issue board", Glyph.Goal), Metrics("Metrics", Glyph.Metrics), Settings("Settings", Glyph.Settings),
 }
 
 internal data class ApiData<T>(val value: T? = null, val problem: String = "")
@@ -44,11 +44,13 @@ internal fun DataState(data: ApiData<*>, empty: String) {
 }
 
 @Composable
-internal fun StudioPageContent(state: StudioState, page: StudioPage, openTab: (StudioTab) -> Unit) {
+internal fun StudioPageContent(
+    state: StudioState, page: StudioPage, openTab: (StudioTab) -> Unit, goToPage: (StudioPage) -> Unit,
+) {
     when (page) {
         StudioPage.Agents -> AgentsPage(state, openTab)
         StudioPage.Issues -> IssueBoard(state)
-        StudioPage.Metrics -> MetricsPage(state)
+        StudioPage.Metrics -> MetricsPage(state) { goToPage(StudioPage.Issues) }
         StudioPage.Settings -> SettingsPage(state)
         else -> Unit
     }
@@ -205,7 +207,7 @@ private fun IssueBoard(state: StudioState) {
 }
 
 @Composable
-private fun MetricsPage(state: StudioState) {
+private fun MetricsPage(state: StudioState, openIssues: () -> Unit) {
     val c = StudioTheme.current
     var view by remember { mutableStateOf("Metrics") }
     var runId by remember { mutableStateOf("") }
@@ -223,7 +225,7 @@ private fun MetricsPage(state: StudioState) {
     }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
         item {
-            PageHeading(view)
+            PageHeading(view) { Action("Issue board", onClick = openIssues) }
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf("Metrics", "Activity", "Runs").forEach { name -> Action(name, filled = view == name) { view = name } }
@@ -369,7 +371,7 @@ private fun Stat(label: String, value: String) {
     }
 }
 
-private fun duration(raw: String): String {
+internal fun duration(raw: String): String {
     val ms = raw.toDoubleOrNull()?.toLong() ?: return ""
     return when {
         ms >= 60_000 -> "${ms / 60_000}m ${ms % 60_000 / 1000}s"

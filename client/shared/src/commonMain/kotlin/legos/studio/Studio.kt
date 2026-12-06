@@ -1,10 +1,11 @@
 package legos.studio
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -15,11 +16,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -28,7 +28,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.unit.sp
 import legos.studio.resources.Res
 import legos.studio.resources.dm_sans
@@ -40,16 +47,19 @@ internal data class StudioColors(
     val canvas: Color, val surface: Color, val header: Color, val hover: Color,
     val line: Color, val strong: Color, val ink: Color, val body: Color, val muted: Color,
     val accent: Color, val selected: Color, val ok: Color, val warn: Color, val warnSurface: Color,
+    val primary: Color, val onPrimary: Color, val warnBorder: Color,
 ) {
     companion object {
         fun of(dark: Boolean) = if (dark) StudioColors(
             Color(0xff0b0f14), Color(0xff111720), Color(0xff161e29), Color(0xff1c2635),
             Color(0xff222d3d), Color(0xff324156), Color(0xfff1f5f9), Color(0xffcbd5e1), Color(0xff94a3b8),
-            Color(0xff2dd4bf), Color(0xff13332f), Color(0xff4ade80), Color(0xfffbbf24), Color(0xff312816),
+            Color(0xff14b8a6), Color(0xff14b8a6).copy(alpha = 0.12f), Color(0xff4ade80), Color(0xfffbbf24), Color(0xff28251e),
+            Color(0xff14b8a6), Color(0xff020617), Color(0xff854d0e),
         ) else StudioColors(
             Color(0xfff4f6f8), Color.White, Color(0xfff8fafb), Color(0xfff1f5f7),
             Color(0xffe2e8ee), Color(0xffcbd5df), Color(0xff0f172a), Color(0xff475569), Color(0xff64748b),
             Color(0xff0f766e), Color(0xfff0fdfa), Color(0xff15803d), Color(0xffb45309), Color(0xfffffbeb),
+            Color(0xff0f172a), Color.White, Color(0xfffcd34d),
         )
     }
 }
@@ -77,28 +87,28 @@ internal fun StudioLabel(
 
 @Composable
 internal fun Action(
-    label: String, enabled: Boolean = true, filled: Boolean = false, modifier: Modifier = Modifier,
+    label: String, enabled: Boolean = true, filled: Boolean = false, modifier: Modifier = Modifier, darkPrimary: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = StudioTheme.current
-    Box(modifier.clip(studioControl).background(if (filled && enabled) c.accent else c.surface)
+    Box(modifier.clip(studioControl).background(if (filled && enabled) (if (darkPrimary) c.primary else c.accent) else c.surface)
         .border(1.dp, if (enabled) c.line else Color.Transparent, studioControl)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .heightIn(min = 34.dp).padding(horizontal = 11.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        StudioLabel(label, 12, if (!enabled) c.muted else if (filled) c.surface else c.ink, bold = filled)
+        StudioLabel(label, 12, if (!enabled) c.muted else if (darkPrimary && filled) c.onPrimary else if (filled) c.surface else c.ink, bold = filled)
     }
 }
 
 @Composable
 internal fun Input(
     value: String, hint: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
-    multiline: Boolean = false, editable: Boolean = true,
+    multiline: Boolean = false, editable: Boolean = true, framed: Boolean = true,
 ) {
     val c = StudioTheme.current
-    BasicTextField(value, onChange, modifier.fillMaxWidth().clip(studioControl)
-        .border(1.dp, c.strong, studioControl).background(c.surface)
+    BasicTextField(value, onChange, modifier.fillMaxWidth()
+        .then(if (framed) Modifier.clip(studioControl).border(1.dp, c.strong, studioControl).background(c.surface) else Modifier)
         .semantics { contentDescription = hint }
-        .padding(horizontal = 12.dp, vertical = 9.dp),
+        .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
         enabled = editable, singleLine = !multiline, minLines = if (multiline) 2 else 1,
         maxLines = if (multiline) 6 else 1, cursorBrush = SolidColor(c.accent),
         textStyle = TextStyle(color = c.ink, fontFamily = StudioTypography.current.prose, fontSize = 14.sp, lineHeight = 21.sp),
@@ -110,47 +120,40 @@ internal fun Input(
     }
 }
 
-internal enum class Glyph { Home, Chat, Tree, Panel, Search, Sun, Moon, Plus, Close, Left, Right, File, Goal, Memory, History, Send, Agent }
-
 @Composable
-internal fun IconButton(glyph: Glyph, label: String, selected: Boolean = false, enabled: Boolean = true, size: Int = 32, action: () -> Unit) {
+internal fun IconButton(
+    glyph: Glyph, label: String, selected: Boolean = false, enabled: Boolean = true, size: Int = 28,
+    primary: Boolean = false, badge: Int = 0, round: Boolean = false, action: () -> Unit,
+) {
     val c = StudioTheme.current
-    Box(Modifier.size(size.dp).clip(if (size >= 36) CircleShape else studioControl)
-        .background(if (selected) c.selected else Color.Transparent)
-        .semantics { contentDescription = label }
-        .clickable(enabled = enabled, role = Role.Button, onClick = action), contentAlignment = Alignment.Center) {
-        LineIcon(glyph, if (selected) c.accent else if (enabled) c.body else c.line)
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val shape = if (round || size >= 36) CircleShape else RoundedCornerShape(6.dp)
+    val background = when {
+        primary && selected -> if (enabled) c.primary else c.primary.copy(alpha = 0.35f)
+        selected -> c.selected
+        enabled && hovered -> c.hover
+        else -> Color.Transparent
     }
-}
-
-@Composable
-internal fun LineIcon(glyph: Glyph, color: Color = StudioTheme.current.muted) {
-    Canvas(Modifier.size(17.dp)) {
-        val unit = size.width / 20
-        fun pt(x: Int, y: Int) = Offset(unit * x, unit * y)
-        fun line(x: Int, y: Int, a: Int, b: Int) = drawLine(color, pt(x, y), pt(a, b), 1.5.dp.toPx())
-        fun box(x: Int, y: Int, w: Int, h: Int) =
-            drawRect(color, pt(x, y), Size(w * unit, h * unit), style = Stroke(1.4.dp.toPx()))
-        fun circle(x: Int, y: Int, radius: Int) =
-            drawCircle(color, radius * unit, pt(x, y), style = Stroke(1.4.dp.toPx()))
-        when (glyph) {
-            Glyph.Home -> for (x in listOf(3, 11)) for (y in listOf(3, 11)) box(x, y, 5, 5)
-            Glyph.Chat -> { box(3, 3, 14, 11); line(6, 14, 6, 18); line(6, 18, 10, 14); line(6, 8, 14, 8) }
-            Glyph.Tree -> { box(3, 4, 14, 12); line(3, 7, 17, 7); line(8, 7, 8, 16) }
-            Glyph.Panel -> { box(3, 4, 14, 12); line(13, 4, 13, 16) }
-            Glyph.Search -> { circle(8, 8, 5); line(12, 12, 17, 17) }
-            Glyph.Sun -> { circle(10, 10, 4); line(10, 1, 10, 4); line(10, 16, 10, 19); line(1, 10, 4, 10); line(16, 10, 19, 10) }
-            Glyph.Moon -> { drawArc(color, 10f, 277f, false, pt(3, 3), Size(14 * unit, 14 * unit), style = Stroke(1.4.dp.toPx())); line(12, 3, 10, 8); line(10, 8, 12, 12); line(12, 12, 17, 12) }
-            Glyph.Plus -> { line(10, 4, 10, 16); line(4, 10, 16, 10) }
-            Glyph.Close -> { line(5, 5, 15, 15); line(15, 5, 5, 15) }
-            Glyph.Left -> { line(5, 10, 16, 10); line(5, 10, 10, 5); line(5, 10, 10, 15) }
-            Glyph.Right -> { line(4, 10, 15, 10); line(15, 10, 10, 5); line(15, 10, 10, 15) }
-            Glyph.File -> { box(5, 2, 10, 16); line(7, 8, 13, 8); line(7, 12, 13, 12) }
-            Glyph.Goal -> { circle(10, 10, 8); circle(10, 10, 4) }
-            Glyph.Memory -> { box(4, 3, 12, 14); line(8, 3, 8, 17); line(10, 7, 14, 7) }
-            Glyph.History -> { circle(10, 10, 7); line(10, 5, 10, 10); line(10, 10, 14, 12) }
-            Glyph.Send -> { line(10, 4, 10, 17); line(10, 4, 4, 10); line(10, 4, 16, 10) }
-            Glyph.Agent -> { circle(10, 10, 7); line(7, 13, 13, 7); line(7, 13, 9, 8); line(9, 8, 13, 7) }
+    val foreground = when {
+        primary && selected -> c.onPrimary
+        !enabled -> c.muted.copy(alpha = 0.4f)
+        selected -> c.accent
+        hovered -> c.ink
+        else -> c.muted
+    }
+    Box(Modifier.size(size.dp).clip(shape).background(background)
+        .semantics { contentDescription = label }
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = action),
+        contentAlignment = Alignment.Center,
+    ) {
+        LineIcon(glyph, foreground, if (size >= 36) 18 else if (size <= 24) 13 else 15)
+        if (badge > 0) {
+            Box(Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = 2.dp)
+                .sizeIn(minWidth = 14.dp, minHeight = 14.dp).background(Color(0xffd97706), CircleShape).padding(horizontal = 3.dp),
+                contentAlignment = Alignment.Center) {
+                StudioLabel(badge.coerceAtMost(99).toString(), 8, Color.White, code = true, lines = 1)
+            }
         }
     }
 }
@@ -191,7 +194,7 @@ internal fun Studio(
     }
 }
 
-private enum class StudioDialog { NewSession, EditSession, AddSpace, AddRepository, Search }
+private enum class StudioDialog { EditSession, AddSpace, AddRepository, Search }
 
 @Composable
 private fun Workbench(
@@ -203,7 +206,8 @@ private fun Workbench(
     var compactPanel by remember { mutableStateOf("") }
     var inspector by remember { mutableStateOf(InspectorPage.Goal) }
     var dialog by remember { mutableStateOf<StudioDialog?>(null) }
-    var page by remember { mutableStateOf(StudioPage.Sessions) }
+    var newSession by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(StudioPage.Home) }
     val home = page == StudioPage.Home
     val dataPage = page != StudioPage.Sessions && !home
     val goToPage: (StudioPage) -> Unit = { page = it; compactPanel = "" }
@@ -242,12 +246,12 @@ private fun Workbench(
         val collapsesLeft = maxWidth < 760.dp
         val left = !collapsesLeft && showLeft
         val right = !narrow && showRight
-        val openChat: (StudioTab) -> Unit = { state.open(it); compactPanel = ""; page = StudioPage.Sessions }
+        val openChat: (StudioTab) -> Unit = { state.open(it); compactPanel = ""; newSession = false; page = StudioPage.Sessions }
         LaunchedEffect(active?.id) {
             compactPanel = ""
             if (active != null) page = StudioPage.Sessions
         }
-        val addSession = { dialog = StudioDialog.NewSession }
+        val addSession = { newSession = true; page = StudioPage.Sessions; compactPanel = "" }
         val addSpace = { dialog = StudioDialog.AddSpace }
         val addRepository = { dialog = StudioDialog.AddRepository }
         Column(Modifier.fillMaxSize()
@@ -261,49 +265,79 @@ private fun Workbench(
                 }
             }) {
             Row(Modifier.weight(1f)) {
-                if (!phone) Rail(dark, page, toggleTheme, goToPage, { dialog = StudioDialog.Search })
-                Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (phone) 7.dp else 0.dp, top = 9.dp, end = 9.dp, bottom = 9.dp)
-                    .clip(studioFrame).background(c.surface).border(1.dp, c.line, studioFrame)) {
-                    if (!dataPage) Row(Modifier.fillMaxWidth().height(44.dp).background(c.header), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.then(if (left) Modifier.width(280.dp) else Modifier).padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (!phone) StudioLabel("Legos", 14, bold = true, modifier = Modifier.padding(start = 4.dp, end = 4.dp))
-                            IconButton(Glyph.Tree, "Spaces and agents", left || compactPanel == "spaces") {
+                if (!phone) Rail(
+                    dark, page, state.needs.size, state.api.connection.address, state.connected, toggleTheme, goToPage,
+                ) { dialog = StudioDialog.Search }
+                Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (phone) 7.dp else 0.dp, top = 10.dp, end = 10.dp, bottom = 10.dp)
+                    .then(if (home) Modifier else Modifier.clip(studioFrame).background(c.surface).border(1.dp, c.line, studioFrame))) {
+                    if (!dataPage && !home) Row(Modifier.fillMaxWidth().height(44.dp).background(c.header), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.then(if (left) Modifier.width(280.dp) else Modifier).padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (!phone) StudioLabel("Legos", 14, bold = true, modifier = Modifier.padding(start = 4.dp, end = 6.dp))
+                            IconButton(Glyph.LeftPanel, "Spaces and agents", left || compactPanel == "spaces") {
                                 if (collapsesLeft) compactPanel = if (compactPanel == "spaces") "" else "spaces" else showLeft = !showLeft
                             }
                             if (!phone) {
                                 if (left) Spacer(Modifier.weight(1f))
-                                IconButton(Glyph.Left, "Previous tab", enabled = state.canGoBack) { state.go(-1); page = StudioPage.Sessions }
-                                IconButton(Glyph.Right, "Next tab", enabled = state.canGoForward) { state.go(1); page = StudioPage.Sessions }
+                                IconButton(Glyph.Left, "Previous tab", enabled = state.canGoBack, size = 24) { state.go(-1); page = StudioPage.Sessions }
+                                IconButton(Glyph.Right, "Next tab", enabled = state.canGoForward, size = 24) { state.go(1); page = StudioPage.Sessions }
                             }
                         }
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                        Rule(vertical = true)
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             state.tabs.forEach { tab ->
-                                Row(Modifier.widthIn(max = 220.dp).clip(studioControl)
-                                    .background(if (tab == active && !home) c.selected else c.header)
-                                    .border(1.dp, if (tab == active && !home) c.line else Color.Transparent, studioControl),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Row(Modifier.weight(1f, fill = false).clickable(role = Role.Tab) { openChat(tab) }
-                                        .padding(start = 7.dp, top = 6.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        LineIcon(if (tab.kind.isChat) Glyph.Agent else Glyph.File)
-                                        StudioLabel(tab.title, 12, bold = tab == active, lines = 1)
+                                val selected = tab == active && !newSession
+                                Row(Modifier.widthIn(max = 208.dp).height(32.dp).clip(studioControl)
+                                    .background(if (selected) c.surface else Color.Transparent)
+                                    .border(1.dp, if (selected) c.strong else Color.Transparent, studioControl)
+                                    .padding(start = 9.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.weight(1f, fill = false).fillMaxHeight().clickable(role = Role.Tab) { openChat(tab) },
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (tab.kind.isChat) AgentMark(state.tabAgent(tab), 16) else LineIcon(Glyph.File, c.accent, 14)
+                                        StudioLabel(tab.title, 12, if (selected) c.ink else c.muted, bold = selected, lines = 1)
                                     }
-                                    IconButton(Glyph.Close, "Close ${tab.title}", size = 26) { state.close(tab) }
+                                    IconButton(Glyph.Close, "Close ${tab.title}", size = 22) { state.close(tab) }
+                                }
+                            }
+                            if (newSession) {
+                                Row(Modifier.height(32.dp).background(c.surface, studioControl).border(1.dp, c.strong, studioControl)
+                                    .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    LineIcon(Glyph.Plus, c.accent, 14)
+                                    StudioLabel("New session", 12, bold = true)
+                                    IconButton(Glyph.Close, "Close draft tab", size = 22) { newSession = false }
+                                }
+                            }
+                            Box {
+                                var newTab by remember { mutableStateOf(false) }
+                                IconButton(Glyph.Plus, "New agent tab", selected = newTab) { newTab = true }
+                                if (newTab) StudioPopover(Alignment.BottomStart, { newTab = false }) {
+                                    StudioLabel("Open a conversation", 11, c.muted, modifier = Modifier.padding(horizontal = 8.dp))
+                                    state.agents.forEach { agent ->
+                                        TreeItem(Glyph.Agent, agent.text("name"), agent.text("role"), agent = agent) {
+                                            openChat(agent.agentTab())
+                                            newTab = false
+                                        }
+                                    }
+                                    Action("New session") { newTab = false; addSession() }
                                 }
                             }
                         }
-                        if (active?.kind == TabKind.Session && !home) {
-                            IconButton(Glyph.File, "Edit session", size = 28) { dialog = StudioDialog.EditSession }
-                        }
-                        IconButton(Glyph.Plus, "New session", action = addSession)
-                        if (right && !home) InspectorTabs(inspector) { inspector = it }
-                        IconButton(Glyph.Panel, "Inspector", right || compactPanel == "inspector") {
-                            if (narrow) compactPanel = if (compactPanel == "inspector") "" else "inspector" else showRight = !showRight
+                        if (right && !home) Rule(vertical = true)
+                        Row(Modifier.then(if (right && !home) Modifier.width(320.dp) else Modifier).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (right && !home) {
+                                InspectorTabs(inspector, state.needs.any { it.text("session_id") == active?.id }) { inspector = it }
+                                Spacer(Modifier.weight(1f))
+                            }
+                            IconButton(Glyph.Panel, "Inspector", right || compactPanel == "inspector",
+                                badge = if (!right) state.needs.size else 0) {
+                                if (narrow) compactPanel = if (compactPanel == "inspector") "" else "inspector" else showRight = !showRight
+                            }
                         }
                     }
-                    Rule()
+                    if (!home) Rule()
                     if (state.problem.isNotBlank()) {
                         Row(Modifier.fillMaxWidth().background(c.warnSurface).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             StudioLabel(state.problem, 12, c.warn, modifier = Modifier.weight(1f))
@@ -317,17 +351,20 @@ private fun Workbench(
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             when {
-                                dataPage -> StudioPageContent(state, page, openChat)
+                                dataPage -> StudioPageContent(state, page, openChat, goToPage)
                                 compactPanel == "spaces" -> WorkspaceTree(state, addSpace, addRepository, addSession, openChat, Modifier.fillMaxSize()) { dialog = StudioDialog.Search }
                                 compactPanel == "inspector" -> Column(Modifier.fillMaxSize()) {
                                     InspectorTabs(inspector) { inspector = it }
                                     Rule()
                                     Inspector(state, active, inspector, Modifier.weight(1f), openChat)
                                 }
-                                home -> WorkspaceHome(state, { state.selectSpace(it); page = StudioPage.Sessions }, addSession, addSpace)
-                                active == null -> WorkspaceHome(state, { state.selectSpace(it); addSession() }, addSession, addSpace)
+                                home -> WorkspaceHome(state, { state.selectSpace(it); page = StudioPage.Sessions }, addSession, addSpace, addRepository)
+                                newSession -> NewSessionView(state, addSpace, addRepository, { newSession = false }, openChat)
+                                active == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Action("New session", filled = true, darkPrimary = true, onClick = addSession)
+                                }
                                 !active.kind.isChat -> Editor(state, active)
-                                else -> SessionPane(state, active, Modifier.fillMaxSize())
+                                else -> SessionPane(state, active, Modifier.fillMaxSize()) { dialog = StudioDialog.EditSession }
                             }
                         }
                         if (right && !home && !dataPage) {
@@ -349,7 +386,6 @@ private fun Workbench(
             }
         }
         when (dialog) {
-            StudioDialog.NewSession -> NewSessionDialog(state, { dialog = null }, { openChat(it); dialog = null })
             StudioDialog.EditSession -> active?.let { EditSessionDialog(state, it) { dialog = null } }
             StudioDialog.AddSpace -> AddSpaceDialog(state, pickRepository) { dialog = null }
             StudioDialog.AddRepository -> AddRepositoryDialog(state, space, pickRepository) { dialog = null }
@@ -360,27 +396,70 @@ private fun Workbench(
 }
 
 @Composable
-private fun Rail(dark: Boolean, page: StudioPage, toggleTheme: () -> Unit, goToPage: (StudioPage) -> Unit, search: () -> Unit) {
+internal fun StudioPopover(
+    alignment: Alignment, dismiss: () -> Unit, offset: IntOffset = IntOffset.Zero, content: @Composable ColumnScope.() -> Unit,
+) {
     val c = StudioTheme.current
-    Column(Modifier.width(72.dp).fillMaxHeight().padding(vertical = 13.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    val position = remember(alignment, offset) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val alignEnd = alignment == Alignment.BottomEnd
+                val x = (if (alignEnd) anchorBounds.right - popupContentSize.width else anchorBounds.left) + offset.x
+                val below = anchorBounds.bottom + 6
+                val above = anchorBounds.top - popupContentSize.height - 6
+                val y = if (alignment == Alignment.TopStart || below + popupContentSize.height > windowSize.height) above else below
+                return IntOffset(
+                    x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                    (y + offset.y).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+                )
+            }
+        }
+    }
+    Popup(popupPositionProvider = position, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
+        Column(Modifier.width(240.dp).shadow(9.dp, studioControl).background(c.surface, studioControl)
+            .border(1.dp, c.strong, studioControl).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+@Composable
+private fun Rail(
+    dark: Boolean, page: StudioPage, pending: Int, address: String, connected: Boolean,
+    toggleTheme: () -> Unit, goToPage: (StudioPage) -> Unit, search: () -> Unit,
+) {
+    val c = StudioTheme.current
+    val group = Modifier.clip(CircleShape).background(c.surface).border(1.dp, c.line, CircleShape).padding(6.dp)
+    var account by remember { mutableStateOf(false) }
+    Column(Modifier.width(72.dp).fillMaxHeight().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(c.accent)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(44.dp).clip(studioFrame)
+                .background(Brush.linearGradient(listOf(Color(0xff0f766e), Color(0xff00b7a8))))
+                .semantics { contentDescription = "Legos home" }
                 .clickable(role = Role.Button) { goToPage(StudioPage.Home) }, contentAlignment = Alignment.Center) {
-                StudioLabel("L", 18, c.surface, bold = true)
+                StudioLabel("L", 16, Color.White, bold = true)
             }
-            Column(Modifier.clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(24.dp)).padding(4.dp)) {
-                IconButton(Glyph.Sun, "Light theme", !dark, size = 34) { if (dark) toggleTheme() }
-                IconButton(Glyph.Moon, "Dark theme", dark, size = 34) { if (!dark) toggleTheme() }
-            }
-        }
-        Column(Modifier.clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(24.dp)).padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            StudioPage.entries.forEach { target ->
-                IconButton(target.glyph, target.label, page == target, size = 40) { goToPage(target) }
+            Column(group, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(Glyph.Sun, "Light theme", !dark, size = 32, primary = true, round = true) { if (dark) toggleTheme() }
+                IconButton(Glyph.Moon, "Dark theme", dark, size = 32, primary = true, round = true) { if (!dark) toggleTheme() }
             }
         }
-        IconButton(Glyph.Search, "Search", size = 40, action = search)
+        Column(group, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioPage.entries.filter { it != StudioPage.Issues }.forEach { target ->
+                IconButton(target.glyph, target.label, page == target || (page == StudioPage.Issues && target == StudioPage.Metrics),
+                    size = 40, primary = true, badge = if (target == StudioPage.Sessions) pending else 0) { goToPage(target) }
+            }
+        }
+        Box {
+            Column(group, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(Glyph.Search, "Search", size = 36, action = search)
+                IconButton(Glyph.Account, "Connection menu", selected = true, size = 36) { account = true }
+            }
+            if (account) StudioPopover(Alignment.BottomStart, { account = false }, IntOffset(54, -8)) {
+                StudioLabel(if (connected) "Connected to Legos" else "Reconnecting to Legos…", 13, bold = true)
+                StudioLabel(address, 11, c.muted, code = true)
+                Action("Settings") { account = false; goToPage(StudioPage.Settings) }
+            }
+        }
     }
 }
 

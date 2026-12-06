@@ -54,6 +54,7 @@ internal data class StudioTab(
     val tree: String = "",
     val path: String = "",
     val line: Int? = null,
+    val lead: String = "",
 ) {
     val topic get() = if (kind == TabKind.Agent) "agent:$id" else "session:$id"
     val endpoint get() = if (kind == TabKind.Agent) "/agents/$id/chat/messages" else "/sessions/$id/messages"
@@ -64,7 +65,7 @@ internal enum class TabKind {
     val isChat get() = this == Agent || this == Session
 }
 
-internal fun JsonObject.sessionTab() = StudioTab(id(), text("title"), TabKind.Session, text("space_id"), text("worktree_id"))
+internal fun JsonObject.sessionTab() = StudioTab(id(), text("title"), TabKind.Session, text("space_id"), text("worktree_id"), lead = text("lead_agent_id"))
 internal fun JsonObject.agentTab() = StudioTab(id(), text("name"), TabKind.Agent)
 internal fun isCompact(width: Int) = width < 1000
 

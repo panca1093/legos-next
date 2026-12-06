@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ class WorkbenchTest {
                     Studio(FixtureTransport(), NodeConnection("http://localhost", "fixture"), {}, "macos")
                 }
             }
+            onNodeWithContentDescription("Sessions").performClick()
             val spaces = onNodeWithContentDescription("Spaces and agents")
             spaces.performClick()
             onNodeWithText("Research brief").performClick()
@@ -56,7 +58,8 @@ class WorkbenchTest {
             setContent {
                 Studio(transport, NodeConnection("http://localhost", "fixture"), {}, "macos", pickRepository = { path })
             }
-            onNodeWithText("Add repository").performClick()
+            onNodeWithContentDescription("Sessions").performClick()
+            onNodeWithContentDescription("Add repository").performClick()
             onNodeWithText("Browse…").performClick()
             onNodeWithText("Connect repository").performClick()
             waitUntil(timeoutMillis = 5_000) {
@@ -64,24 +67,45 @@ class WorkbenchTest {
             }
             onNodeWithText("payments-api").assertIsDisplayed()
             onAllNodesWithContentDescription("New session")[0].performClick()
-            onAllNodesWithText("payments-api")[1].assertIsDisplayed()
+            onAllNodesWithText("payments-api")[1].performClick()
+            onNodeWithContentDescription("Branch name (optional)").performTextInput("job/local-repo")
+            onNodeWithContentDescription("Session title (optional)").performTextInput("Local build")
+            onNodeWithContentDescription("Describe a goal, bug, or question…").performTextInput("Inspect the repository")
+            onNodeWithText("Start session").performScrollTo().performClick()
+            onNodeWithContentDescription("Ask anything, @ to mention agents…").assertIsDisplayed()
         }
         assertTrue(transport.repository.text("id") == "src_fixture")
         assertTrue(transport.repository.text("path") == path)
+        assertTrue(transport.session.text("source_id") == "src_fixture")
+        assertTrue(transport.session.text("branch") == "job/local-repo")
+        assertTrue(transport.firstPrompt == "Inspect the repository")
     }
 
     private class FixtureTransport : DaemonTransport {
         var repository = obj()
             private set
+        var session = obj()
+            private set
+        var firstPrompt = ""
+            private set
 
         override suspend fun request(node: String, token: String, path: String, body: JsonObject?, key: String, method: String): DaemonReply {
             val value = when (path.substringBefore('?')) {
                 "/spaces" -> rows(fields("id" to "spc_fixture", "name" to "Build studio"))
-                "/agents" -> rows(obj("id" to JsonPrimitive("agt_fixture"), "name" to JsonPrimitive("Rhea"), "ready" to JsonPrimitive(true)))
+                "/agents" -> rows(obj("id" to JsonPrimitive("agt_fixture"), "name" to JsonPrimitive("Rhea"), "ready" to JsonPrimitive(true), "can_lead" to JsonPrimitive(true)))
                 "/spaces/spc_fixture/sources" -> {
                     check(method == "POST")
                     repository = JsonObject(checkNotNull(body) + ("id" to JsonPrimitive("src_fixture")))
                     repository
+                }
+                "/spaces/spc_fixture/sessions" -> {
+                    check(method == "POST")
+                    session = checkNotNull(body)
+                    JsonObject(session + ("id" to JsonPrimitive("ses_new")) + ("space_id" to JsonPrimitive("spc_fixture")))
+                }
+                "/sessions/ses_new/messages" -> {
+                    if (method == "POST") firstPrompt = checkNotNull(body).text("text")
+                    rows()
                 }
                 "/spaces/spc_fixture/tree" -> obj("repos" to JsonArray(
                     if (repository.isEmpty()) emptyList() else listOf(obj("source" to repository)),

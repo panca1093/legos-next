@@ -138,6 +138,8 @@ internal class StudioState(
         refresh(tab)
     }
 
+    fun tabAgent(tab: StudioTab): JsonObject? = agents.firstOrNull { it.id() == if (tab.kind == TabKind.Agent) tab.id else tab.lead }
+
     fun invalidatePages() { liveRevision++ }
 
     fun selectSpace(space: String) {
@@ -187,9 +189,11 @@ internal class StudioState(
         drafts = drafts.editDraft(tab.id, value)
     }
 
-    fun send(tab: StudioTab, destination: StudioTab? = null) = action {
-        val draft = drafts[tab.id] ?: return@action
-        if (draft.text.isBlank()) return@action
+    fun send(tab: StudioTab, destination: StudioTab? = null) = action { submitDraft(tab, destination) }
+
+    suspend fun submitDraft(tab: StudioTab, destination: StudioTab? = null) {
+        val draft = drafts[tab.id] ?: return
+        if (draft.text.isBlank()) return
         val suffix = destination?.let {
             "\n\nPropose this goal into the selected session chat \"${it.title}\" (space_id=${it.space}, session_id=${it.id})."
         }.orEmpty()
@@ -307,10 +311,10 @@ internal class StudioState(
             "engine_id" to JsonPrimitive(engine), "can_lead" to JsonPrimitive(true),
         )).value
 
-    suspend fun newSession(space: String, source: String, lead: String, title: String): StudioTab {
+    suspend fun newSession(space: String, source: String, lead: String, title: String, branch: String): StudioTab {
         val mode = if (source.isBlank()) "none" else "branch"
         val result = api.post("/spaces/$space/sessions", fields(
-            "mode" to mode, "source_id" to source, "lead_agent_id" to lead, "title" to title,
+            "mode" to mode, "source_id" to source, "lead_agent_id" to lead, "title" to title, "branch" to branch,
         )).value.sessionTab()
         loadTree(space)
         return result
