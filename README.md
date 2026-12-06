@@ -23,4 +23,4 @@ Chat with a team of agents you shape. Each agent has a role, skills and memory, 
 
 ### Run the macOS client
 
-Start the daemon with `go run . serve` from `daemon`. From `client`, run `gradle run` with JDK 25 or newer and Gradle 9.3. Enter the one-time code printed by the daemon to pair the app. Run `gradle packageUberJarForCurrentOS` to build a runnable JAR in `client/build/compose/jars`.
+Start the daemon with `go run . serve` from `daemon`. From `client`, run `gradle run` with JDK 25 or newer and Gradle 9.3. Enter the one-time code printed by the daemon to pair the app. Run `gradle packageUberJarForCurrentOS` to build a runnable JAR in `client/build/compose/jars`. Run `client/scripts/build-macos-app.sh` to build `client/build/macos/Legos Studio.app`, ad-hoc signed for this Mac.

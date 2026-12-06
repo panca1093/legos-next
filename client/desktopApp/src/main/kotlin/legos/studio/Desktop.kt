@@ -27,7 +27,7 @@ fun main(args: Array<String>) {
     application {
         Window(
             onCloseRequest = ::exitApplication,
-            title = "Legos",
+            title = "Legos Studio",
             state = rememberWindowState(width = 1440.dp, height = 900.dp),
         ) {
             Studio(
