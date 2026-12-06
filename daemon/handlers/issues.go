@@ -164,6 +164,10 @@ func (x *executor) ensure(goalID string) {
 
 func (x *executor) Start(ctx context.Context, goalID string) error {
 	if err := x.candidate(ctx, goalID); err != nil {
+		// The goal is already active; without this it would wait forever for a loop that never starts.
+		if _, moveErr := x.d.moveGoal(goalID, goal.Active, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
+			x.d.log.Error("block goal", "goal", goalID, "error", moveErr)
+		}
 		return err
 	}
 	x.ensure(goalID)
@@ -186,6 +190,9 @@ func (x *executor) candidate(ctx context.Context, goalID string) error {
 	i := slices.IndexFunc(issues, func(j object) bool { return j["kind"] == "edit" })
 	if i < 0 {
 		return nil
+	}
+	if issues[i]["source_id"] == nil {
+		return bad("An editing issue needs a repo source")
 	}
 	source, err := x.d.db.Get("sources", stringValue(issues[i]["source_id"]))
 	if err != nil {

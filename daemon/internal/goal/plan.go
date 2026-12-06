@@ -74,6 +74,11 @@ func ValidatePlan(p *Plan, env Env) error {
 		if err := checkAgent(env, j.Agent, j.Kind == "review"); err != nil {
 			return err
 		}
+		if j.Kind == "edit" && j.Source == "" && len(env.Repos) == 1 {
+			for name := range env.Repos {
+				j.Source = name
+			}
+		}
 		if _, ok := env.Repos[j.Source]; j.Source != "" && !ok {
 			return &PlanError{"outside_space", fmt.Sprintf("issue %s: %q is not a repo source in this space", j.Key, j.Source)}
 		}

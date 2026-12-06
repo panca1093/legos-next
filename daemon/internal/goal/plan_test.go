@@ -59,3 +59,16 @@ func TestValidatePlan(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatePlanDefaultsEditSourceToTheOnlyRepo(t *testing.T) {
+	p := &Plan{Title: "g", Issues: []IssueSpec{{Key: "impl", Agent: "Kai", Kind: "edit"}}}
+	env := Env{Agents: map[string]AgentInfo{"Kai": {ID: "a1", Allowed: true}}, Repos: map[string]string{"api": "s1"}}
+	if err := ValidatePlan(p, env); err != nil || p.Issues[0].Source != "api" {
+		t.Fatalf("got %v, source %q", err, p.Issues[0].Source)
+	}
+	env.Repos["web"] = "s2"
+	p.Issues[0].Source = ""
+	if err := ValidatePlan(p, env); err != nil || p.Issues[0].Source != "" {
+		t.Fatalf("two repos must not pick one: %v, source %q", err, p.Issues[0].Source)
+	}
+}
