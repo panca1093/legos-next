@@ -5,18 +5,21 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"factory/internal/acp"
 )
 
 func (d *Server) registerSkillStudio(handle func(string, bool, endpoint)) {
 	handle("PUT /skills/{slug}", true, d.editSkill)
+	handle("GET /skills/{slug}/versions/{hash}/files", true, d.skillFiles)
 	handle("POST /skills/{slug}/versions/{hash}/restore", true, d.restoreSkill)
 	handle("GET /skills/{slug}/inputs", true, d.listSkillInputs)
 	handle("POST /skills/{slug}/inputs", true, d.saveSkillInput)
@@ -44,8 +47,8 @@ func (d *Server) editSkill(w http.ResponseWriter, r *http.Request, _ string) err
 	defer os.RemoveAll(stage)
 	for rel, content := range files {
 		text, ok := content.(string)
-		if !ok || !filepath.IsLocal(rel) {
-			return bad("files must map relative paths inside the skill to text: " + rel)
+		if !ok || !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Clean(rel)) != rel {
+			return bad("files must map canonical relative paths inside the skill to text: " + rel)
 		}
 		mode := os.FileMode(0o600)
 		if strings.HasPrefix(filepath.ToSlash(rel), "scripts/") {
@@ -300,7 +303,10 @@ func (t skillTest) run(ctx context.Context, d *Server, ref skillRef) (object, er
 	prompt := "Agent: " + stringValue(t.agent["name"]) + " (" + stringValue(t.agent["role"]) + ")\n" + stringValue(t.agent["soul"]) +
 		"\nThis is a skill test in an empty scratch folder. Do not edit files or run commands.\n\n" + t.text
 	result, err := live.peer.Call(ctx, "session/prompt", object{"sessionId": live.native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
-	runID := d.recordTurn(stats, live, "", id, agentID, "skill_test", result, err)
+	runID, saveErr := d.saveTurn(stats, live, "", id, agentID, "skill_test", result, err)
+	if saveErr != nil {
+		return nil, saveErr
+	}
 	if err != nil {
 		return nil, problem{502, "engine_error", "The test turn failed: " + err.Error()}
 	}
@@ -329,7 +335,10 @@ func (d *Server) testSkill(w http.ResponseWriter, r *http.Request, _ string) err
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	ctx, cancel, err := d.scratchContext(r.Context(), 15*time.Minute)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 	out, err := test.run(ctx, d, ref)
 	if err != nil {
@@ -359,7 +368,10 @@ func (d *Server) compareSkill(w http.ResponseWriter, r *http.Request, _ string) 
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	ctx, cancel, err := d.scratchContext(r.Context(), 30*time.Minute)
+	if err != nil {
+		return err
+	}
 	defer cancel()
 	out := object{}
 	for _, key := range []string{"a", "b"} {
@@ -368,5 +380,50 @@ func (d *Server) compareSkill(w http.ResponseWriter, r *http.Request, _ string) 
 		}
 	}
 	reply(w, 200, out)
+	return nil
+}
+
+// scratchContext ends with the request or the daemon; the returned cancel also releases the worker slot Close waits on.
+func (d *Server) scratchContext(parent context.Context, limit time.Duration) (context.Context, func(), error) {
+	d.mu.Lock()
+	if d.ctx.Err() != nil {
+		d.mu.Unlock()
+		return nil, nil, problem{503, "unavailable", "The daemon is shutting down"}
+	}
+	d.workers.Add(1)
+	d.mu.Unlock()
+	ctx, cancel := context.WithTimeout(parent, limit)
+	stop := context.AfterFunc(d.ctx, cancel)
+	return ctx, func() { stop(); cancel(); d.workers.Done() }, nil
+}
+
+const skillFileLimit = 128 << 10
+
+// skillFiles returns a stored version's text files so a client can edit it; others are listed in skipped.
+func (d *Server) skillFiles(w http.ResponseWriter, r *http.Request, _ string) error {
+	slug, hash := r.PathValue("slug"), r.PathValue("hash")
+	if err := d.db.QueryRow("SELECT 1 FROM skill_versions WHERE slug=? AND hash=?", slug, hash).Scan(new(int)); err != nil {
+		return err
+	}
+	root := filepath.Join(d.root, "skills", slug, hash)
+	files, skipped := object{}, []string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil || !entry.Type().IsRegular() || len(data) > skillFileLimit || !utf8.Valid(data) {
+			skipped = append(skipped, rel)
+			return nil
+		}
+		files[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	reply(w, 200, object{"slug": slug, "hash": hash, "files": files, "skipped": skipped})
 	return nil
 }

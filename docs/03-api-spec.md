@@ -50,6 +50,7 @@ Skills: `Agent.skills` entries are library references, `slug` (latest version) o
 | POST | `/skills/import` | `{path}` (absolute folder) or `{git_url, commit}` (40-hex SHA). `201` new version, `200` identical content already stored, `400` for a missing `SKILL.md` name/description or a symlink leaving the folder |
 | GET | `/skills/{slug}`, `/skills/{slug}/versions/{hash}` | Versions, newest first / one version |
 | PUT | `/skills/{slug}` | Skill Studio edit: `{files:{path:text}}` is the complete tree; the `SKILL.md` name must make the slug. `201` new version, `200` identical content (it becomes the latest), `400` for a missing `SKILL.md`, a path outside the skill or non-text content. Activity `skill.edited` |
+| GET | `/skills/{slug}/versions/{hash}/files` | The version's text files `{files:{path:text}, skipped:[…]}`, the shape `PUT /skills/{slug}` takes; binary or over-128 KB files are only listed in `skipped`. `PUT` paths must be canonical (no `.`, `..` or `//`) |
 | POST | `/skills/{slug}/versions/{hash}/restore` | Makes an older version the latest again (`200`, `404` unknown hash). The version row, files and hash are untouched; only its position in the version order moves, so the version list shows it first and agents on `slug` resolve to it. Activity `skill.restored` |
 | GET / POST | `/skills/{slug}/inputs` | Saved test inputs `{id: sin_…, slug, name, text, created_at, updated_at}`; `404` for an unknown skill, `400` for an empty name or text |
 | PUT / DELETE | `/skills/{slug}/inputs/{input_id}` | Update (`200`) / delete (`204`) |

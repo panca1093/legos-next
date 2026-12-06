@@ -262,6 +262,17 @@ paths:
         "201": {description: New version, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
         "200": {description: Identical content already stored, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
         "400": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/versions/{hash}/files:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: hash, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [skills]
+      operationId: getSkillFiles
+      description: "The version's text files as a path to text map, ready to send back to PUT /skills/{slug}. Binary or over-128 KB files are listed in skipped and are not editable."
+      responses:
+        "200": {description: Files, content: {application/json: {schema: {type: object, required: [slug, hash, files, skipped], properties: {slug: {type: string}, hash: {type: string}, files: {type: object, additionalProperties: {type: string}}, skipped: {type: array, items: {type: string}}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /skills/{slug}/versions/{hash}/restore:
     parameters:
       - {name: slug, in: path, required: true, schema: {type: string}}

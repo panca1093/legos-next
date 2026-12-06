@@ -132,3 +132,44 @@ func TestSkillTestDoesNotDeliverExecBeforeConfirm(t *testing.T) {
 		t.Fatalf("exec not delivered after confirm: %v", got)
 	}
 }
+
+func TestSkillFilesRoundTripToEdit(t *testing.T) {
+	_, call := newAPI(t)
+	v1 := call("PUT", "/skills/notes", skillFiles("Notes", "one", object{"references/a.md": "a", "scripts/run.sh": "#!/bin/sh\n"}), 201)
+	got := call("GET", "/skills/notes/versions/"+stringValue(v1["hash"])+"/files", nil, 200)
+	files, _ := got["files"].(map[string]any)
+	if len(files) != 3 || files["references/a.md"] != "a" {
+		t.Fatalf("files = %v", got)
+	}
+	if again := call("PUT", "/skills/notes", object{"files": files}, 200); again["hash"] != v1["hash"] {
+		t.Fatalf("round trip changed the hash: %v", again)
+	}
+	call("GET", "/skills/notes/versions/ffffffffffffffff/files", nil, 404)
+}
+
+func TestSkillEditRejectsNonCanonicalPaths(t *testing.T) {
+	_, call := newAPI(t)
+	for _, path := range []string{"references/./a.md", "references//a.md", "references/../a.md", "./a.md"} {
+		call("PUT", "/skills/notes", skillFiles("Notes", "x", object{"references/a.md": "a", path: "b"}), 400)
+	}
+}
+
+func TestSkillTestFailsWhenRunCannotBeStored(t *testing.T) {
+	fakeScript(t, map[string]any{"Kai": [][]object{{{"skills": true}}}})
+	d, call := newAPI(t)
+	v := call("PUT", "/skills/notes", skillFiles("Notes", "one", nil), 201)
+	agentID := newSkillAgent(t, call)
+	if _, err := d.db.Exec("DROP TABLE turn_runs"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/skills/notes/test", object{"agent_id": agentID, "text": "hi", "hash": v["hash"]}, 500)
+}
+
+func TestSkillTestRefusedWhileShuttingDown(t *testing.T) {
+	fakeScript(t, map[string]any{"Kai": [][]object{{{"skills": true}}}})
+	d, call := newAPI(t)
+	call("PUT", "/skills/notes", skillFiles("Notes", "one", nil), 201)
+	agentID := newSkillAgent(t, call)
+	d.stop()
+	call("POST", "/skills/notes/test", object{"agent_id": agentID, "text": "hi"}, 503)
+}
