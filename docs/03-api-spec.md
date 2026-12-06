@@ -39,12 +39,22 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 | GET / PATCH / DELETE | `/engines/{engine_id}` | Detail / update / remove (409 if an agent uses it) |
 | POST | `/engines/{engine_id}/test` | Spawn → `initialize` → `session/new` in a temp dir → kill. Optional body `{agent_id?, space_id?}`. The pass/fail result is stored per engine and drives `ready` on agents |
 
-`200` body: `{ok, protocol_version, agent_capabilities, mcp_http, timings_ms:{spawn, initialize}, welcome_started}`. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
+`200` body: `{ok, protocol_version, agent_capabilities, mcp_http, available_commands, skills:[{slug, hash, delivered, listed}], timings_ms:{spawn, initialize}, welcome_started}`. With `agent_id`, the probe passes the agent's delivered skill directories in `session/new.additionalDirectories` and waits up to 3 s for `available_commands_update`; `listed` is true when a command name equals the skill's slug or name. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
 
 ### 2.3 Agents
+Skills: `Agent.skills` entries are library references, `slug` (latest version) or `slug@hash` (pinned). Each turn passes the directories of the delivered versions in `session/new.additionalDirectories` and the run row records `skills:[{slug, hash}]`. A `text` skill is delivered at once; an `exec` skill (has `scripts/`, an executable file or any non-markdown file) only after `POST /agents/{agent_id}/skills/{slug}/confirm` for the current hash. A running engine session keeps the skills it started with.
+
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids) |
+| GET | `/skills` | Latest version of each skill |
+| POST | `/skills/import` | `{path}` (absolute folder) or `{git_url, commit}` (40-hex SHA). `201` new version, `200` identical content already stored, `400` for a missing `SKILL.md` name/description or a symlink leaving the folder |
+| GET | `/skills/{slug}`, `/skills/{slug}/versions/{hash}` | Versions, newest first / one version |
+| GET | `/agents/{agent_id}/skills` | The agent's resolved skills `{slug, hash, name, trust, confirmed, delivered}` |
+| POST | `/agents/{agent_id}/skills/{slug}/confirm` | Confirm the current version for this agent |
+
+| Method | Path | Description |
+|---|---|---|
+| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, budget) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
 | GET | `/agents/{agent_id}/chat/messages` | History, oldest first: `?after_seq` (default 0), `?limit` (1–200, default 50) → `{items, next_cursor: null}` |
@@ -71,11 +81,13 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 ### 2.4 Spaces, sources, worktrees, files
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/spaces` | List with tree summary / create |
+| GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget) |
 | GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive |
 | GET | `/spaces/{space_id}/tree` | Sidebar tree: sources → worktrees → sessions, with badges |
 | GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`) |
 | DELETE | `/sources/{source_id}` | Detach (409 if a worktree is active) |
+| GET / POST | `/spaces/{space_id}/routines` | List / create a routine: `{agent_id, title, brief?, cron, enabled?}`; `cron` is a 5-field expression in the daemon's local time (`*`, lists, ranges, `/step`); invalid cron is `400` |
+| GET / PATCH / DELETE | `/routines/{routine_id}` | Detail / update (`If-Match`) / delete. Each cron minute the daemon creates one `read` issue for `agent_id` with wake reason `schedule` in a new goal; minutes missed while the daemon was down are not replayed |
 | GET / POST | `/sources/{source_id}/worktrees` | List / create on a new branch |
 | GET / DELETE | `/worktrees/{worktree_id}` | Detail (kind, lease, candidate sha) / remove (409 while a goal or session holds it) |
 | GET | `/worktrees/{worktree_id}/files` | Explorer tree with change markers (`?path=` to expand) |
@@ -236,12 +248,17 @@ goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{
                "limits":{"minutes":30,"tokens":80000}}
 issue_comment: {"issue_id":"…","body":"…"}
 issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
+issue_create: {"title":"string","brief":"string?","assignee":"agent name or id","kind":"read|edit?"}   // returns {issue_id}; kind defaults to read
 agent_goal_propose: goal_propose's input plus {"space_id":"string","session_id":"string"}   // agent chat only
 memory_search:{"query":"string","k":8}                      // k clamped to 1–8; returns {items:[{id,title,body,scope}]}
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}   // returns {id,state}; default scope space
 ask_user:     {"question":"string","options":["string"]}
 ```
 `memory_save` inside a goal returns a note in `pending` state; it becomes `saved` when the goal is done (merged or accepted, so it cannot be reopened) and is discarded on cancel. A `met` goal can still be reopened, so its notes stay pending; a goal that is already `done` saves directly. If the goal is already `cancelled` the call fails with `goal_closed`. With `memory_on` false both memory tools return `forbidden`. Retrieval into prompts is pinned notes plus the nearest saved notes in the user, space and agent scopes.
+
+**`issue_create`** (L2 delegation) makes a sub-issue under the caller's running issue and appends its key to the caller's `blocked_by`. The caller's turn can end without `issue_report`: the issue returns to `todo` and wakes with reason `unblocked` when the sub-issue is done; its wake block lists `parent_chain` (goal → issue → sub-issue) and `sub_issues` with status and summary. Sub-issues carry `parent_id`, share the goal's limits and candidate, and are `edit` or `read` only. Errors: `forbidden` (caller's `can_delegate` is off, or the assignee's `can_receive` is off), `depth_exceeded` (the caller is itself a sub-issue), `self_assign`, `outside_space` (unknown agent or an agent not allowed in the space), `limit_reached` (goal not active or over its limits), `invalid_transition` (caller's issue is not running). `can_delegate` omitted means on for the goal's lead (`proposed_by`) and off for others; `can_receive` omitted means on. An `@mention` in a comment never wakes anyone.
+
+**Escalation (L4).** When a sub-issue ends with `issue_report(blocked)`, the daemon adds one `read` issue for the goal's lead (`escalates` = the sub-issue, wake reason `escalated`) instead of blocking the goal. If the lead reports done, the sub-issue restarts with the lead's summary appended to its brief. If the lead reports blocked (or fails), the goal blocks with the lead's reason: the one question for the user. `POST /issues/{id}/retry` with an answer on the escalation issue restarts the sub-issue and cancels the escalation. A sub-issue escalates once; a second block goes straight to the user, as does a block when the lead is the assignee or cannot receive.
 
 **`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat.
 

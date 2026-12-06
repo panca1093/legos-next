@@ -183,7 +183,7 @@ func (d *Server) listActivity(w http.ResponseWriter, r *http.Request, _ string) 
 }
 
 func runView(run object) object {
-	for _, key := range []string{"issue_id", "space_id", "wake_reason", "engine", "stop_reason", "cost", "ttft_ms", "permission_wait_ms", "stderr_tail", "elapsed_ms"} {
+	for _, key := range []string{"issue_id", "space_id", "wake_reason", "engine", "stop_reason", "cost", "ttft_ms", "permission_wait_ms", "skills", "stderr_tail", "elapsed_ms"} {
 		if _, ok := run[key]; !ok {
 			run[key] = nil
 		}
@@ -307,7 +307,7 @@ func (t *turnStats) fields(live *liveEngine, result json.RawMessage, err error) 
 		ttft = t.ttft
 	}
 	return object{"engine": live.engineID, "stop_reason": reason, "usage": usage, "cost": cost, "ttft_ms": ttft,
-		"permission_wait_ms": t.waited.Milliseconds(), "stderr_tail": live.peer.StderrTail(), "elapsed_ms": time.Since(t.start).Milliseconds()}
+		"permission_wait_ms": t.waited.Milliseconds(), "skills": live.skills, "stderr_tail": live.peer.StderrTail(), "elapsed_ms": time.Since(t.start).Milliseconds()}
 }
 
 // endRun completes the runs row an issue turn was queued under.

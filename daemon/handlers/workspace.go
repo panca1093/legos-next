@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"factory/internal/git"
@@ -19,7 +21,7 @@ func (d *Server) getRecord(table, id string) endpoint {
 	return func(w http.ResponseWriter, r *http.Request, _ string) error {
 		value, err := d.db.Get(table, r.PathValue(id))
 		if err == nil {
-			if table == "agents" || table == "spaces" {
+			if table == "agents" || table == "spaces" || table == "routines" {
 				w.Header().Set("ETag", etag(value))
 			}
 			if table == "sessions" {
@@ -189,7 +191,35 @@ func (d *Server) spaceInput(input object) (object, error) {
 			return nil, err
 		}
 	}
-	return object{"name": name, "icon": stringValue(input["icon"]), "agent_ids": append([]string{}, agents...)}, nil
+	out := object{"name": name, "icon": stringValue(input["icon"]), "agent_ids": append([]string{}, agents...)}
+	return out, budgetInput(out, input["budget"])
+}
+
+func budgetInput(out object, raw any) error {
+	if raw == nil {
+		return nil
+	}
+	in, ok := raw.(map[string]any)
+	if !ok {
+		return bad("budget must be an object")
+	}
+	budget := object{}
+	for key, limit := range map[string]float64{"daily_tokens": 1e12, "daily_cost": 1e6} {
+		if v, set := in[key]; set && v != nil {
+			n, ok := v.(float64)
+			if !ok || n < 0 || n > limit || key == "daily_tokens" && n != math.Trunc(n) {
+				return bad("budget." + key + " must be a non-negative number up to " + strconv.FormatFloat(limit, 'f', -1, 64))
+			}
+			budget[key] = n
+		}
+	}
+	for key := range in {
+		if key != "daily_tokens" && key != "daily_cost" {
+			return bad("budget accepts only daily_tokens and daily_cost")
+		}
+	}
+	out["budget"] = budget
+	return nil
 }
 
 func (d *Server) agentInput(input object) (object, error) {
@@ -223,9 +253,15 @@ func (d *Server) agentInput(input object) (object, error) {
 	}
 	canLead, _ := input["can_lead"].(bool)
 	memory, ok := input["memory_on"].(bool)
-	return object{"name": name, "role": role, "soul": soul, "engine_id": id, "access": access,
+	out := object{"name": name, "role": role, "soul": soul, "engine_id": id, "access": access,
 		"space_ids": append([]string{}, spaces...), "skills": append([]string{}, skills...), "can_lead": canLead,
-		"memory_on": !ok || memory, "color": stringValue(input["color"])}, nil
+		"memory_on": !ok || memory, "color": stringValue(input["color"])}
+	for _, key := range []string{"can_delegate", "can_receive"} {
+		if v, ok := input[key].(bool); ok {
+			out[key] = v
+		}
+	}
+	return out, budgetInput(out, input["budget"])
 }
 
 func (d *Server) patchSpace(w http.ResponseWriter, r *http.Request, _ string) error {

@@ -175,7 +175,20 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 			return err
 		}
 	}
-	result, err := acp.TestSession(r.Context(), e)
+	var refs []skillRef
+	if agentID != "" {
+		var err error
+		if refs, err = d.agentSkills(agentID); err != nil {
+			return err
+		}
+	}
+	var delivered []skillRef
+	for _, ref := range refs {
+		if ref.delivered() {
+			delivered = append(delivered, ref)
+		}
+	}
+	result, err := acp.TestSession(r.Context(), e, d.skillDirs(delivered))
 	if r.Context().Err() == nil {
 		if _, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed",
 			r.PathValue("engine_id"), err == nil); writeErr != nil {
@@ -189,6 +202,7 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 		return nil
 	}
 	result["welcome_started"] = false
+	result["skills"] = skillListing(refs, result["available_commands"])
 	if agentID != "" {
 		started, err := d.welcome(agentID, spaceID, e.ID())
 		if err != nil {

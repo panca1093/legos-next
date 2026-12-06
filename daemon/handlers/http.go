@@ -126,8 +126,10 @@ func (d *Server) Register(router *routing.Router) {
 	router.Handle("POST /mcp", d.mcp)
 	d.registerGoals(handle)
 	d.registerIssues(handle)
+	d.registerRoutines(handle)
 	d.registerChecks(handle)
 	d.registerAgentChat(handle)
 	d.registerMemory(handle)
 	d.registerTelemetry(handle)
+	d.registerSkills(handle)
 }

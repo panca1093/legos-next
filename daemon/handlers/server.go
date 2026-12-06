@@ -40,6 +40,7 @@ type Server struct {
 	checker  goal.Checker
 
 	cardAnswerers []cardAnswerer
+	budgetCards   sync.Map
 
 	memory    *memoryState
 	telemetry *telemetryState

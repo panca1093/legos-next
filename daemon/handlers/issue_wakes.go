@@ -22,6 +22,42 @@ type admissionRefused string
 
 func (e admissionRefused) Error() string { return string(e) }
 
+// budgetNow is the gate's clock; the day boundary is local midnight on the node.
+var budgetNow = time.Now
+
+type budgetRefused struct {
+	admissionRefused
+	scopeID, key string
+}
+
+func (e budgetRefused) Unwrap() error { return e.admissionRefused }
+
+func budgetReached(tx *sql.Tx, kind, id string, rec object) (budgetRefused, error) {
+	b := sub(rec, "budget")
+	maxTokens, _ := b["daily_tokens"].(float64)
+	maxCost, _ := b["daily_cost"].(float64)
+	if maxTokens <= 0 && maxCost <= 0 {
+		return budgetRefused{}, nil
+	}
+	now := budgetNow()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	var tokens, cost float64
+	if err := tx.QueryRow("SELECT coalesce(sum("+sqlTokens+"),0), coalesce(sum(json_extract(data,'$.cost')),0) FROM all_runs WHERE json_extract(data,'$.created_at')>=? AND json_extract(data,?)=?",
+		midnight.UTC().Format(timeLayout), "$."+kind+"_id", id).Scan(&tokens, &cost); err != nil {
+		return budgetRefused{}, err
+	}
+	what := ""
+	if maxTokens > 0 && tokens >= maxTokens {
+		what = "token"
+	} else if maxCost > 0 && cost >= maxCost {
+		what = "cost"
+	}
+	if what == "" {
+		return budgetRefused{}, nil
+	}
+	return budgetRefused{admissionRefused("daily " + what + " budget reached for the " + kind), id, id + "|" + midnight.Format("2006-01-02") + "|" + encode(b)}, nil
+}
+
 func (d *Server) registerIssueComments(handle func(pattern string, auth bool, next endpoint)) {
 	handle("GET /issues/{issue_id}/comments", true, d.issueComments)
 	handle("POST /issues/{issue_id}/comments", true, func(w http.ResponseWriter, r *http.Request, _ string) error {
@@ -185,7 +221,12 @@ func (d *Server) issueWake(issueID string) (object, int64, error) {
 		}
 	}
 	dependencies, _ := parseList(issue["blocked_by"])
-	return object{"reason": reason, "issue_id": issueID, "comments": comments, "unblocked_dependencies": dependencies}, seen, nil
+	chain, subs, err := d.delegationWake(issue)
+	if err != nil {
+		return nil, 0, err
+	}
+	return object{"reason": reason, "issue_id": issueID, "comments": comments, "unblocked_dependencies": dependencies,
+		"parent_chain": chain, "sub_issues": subs}, seen, nil
 }
 
 func limitReached(g object) bool {
@@ -227,6 +268,22 @@ func admitIssue(tx *sql.Tx, issue object) error {
 	}
 	if failed {
 		return admissionRefused("the engine's last test failed")
+	}
+	space, err := store.ReadObject(tx.QueryRow("SELECT data FROM spaces WHERE id=?", issue["space_id"]))
+	if err != nil {
+		return err
+	}
+	if refused, err := budgetReached(tx, "space", stringValue(issue["space_id"]), space); err != nil || refused.key != "" {
+		if err != nil {
+			return err
+		}
+		return refused
+	}
+	if refused, err := budgetReached(tx, "agent", stringValue(issue["agent_id"]), agent); err != nil || refused.key != "" {
+		if err != nil {
+			return err
+		}
+		return refused
 	}
 	var busy bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM issues WHERE id<>? AND json_extract(data,'$.agent_id')=?
