@@ -326,7 +326,7 @@ func (d *Server) endRun(runID string, t *turnStats, live *liveEngine, g, wake ob
 }
 
 // recordTurn writes the turn_runs row for a session or agent-chat turn.
-func (d *Server) recordTurn(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) {
+func (d *Server) recordTurn(t *turnStats, live *liveEngine, spaceID, sessionID, agentID, wake string, result json.RawMessage, err error) string {
 	run := t.fields(live, result, err)
 	id := newID("run")
 	run["id"], run["session_id"], run["space_id"], run["agent_id"], run["wake_reason"], run["created_at"] = id, sessionID, spaceID, agentID, wake, timestamp()
@@ -336,6 +336,7 @@ func (d *Server) recordTurn(t *turnStats, live *liveEngine, spaceID, sessionID, 
 		return err
 	})
 	d.tick()
+	return id
 }
 
 func percentile(values []float64, p float64) any {
