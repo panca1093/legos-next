@@ -5,12 +5,173 @@ import (
 	"database/sql"
 
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"factory/internal/git"
 	"factory/internal/mcp"
 )
+
+func TestActiveCheckoutModelAndAttachments(t *testing.T) {
+	d, call := newAPI(t)
+	repo := fixtureRepo(t, "git")
+	if _, err := git.Run(t.Context(), repo, "switch", "-c", "feature"); err != nil {
+		t.Fatal(err)
+	}
+	space := call("POST", "/spaces", object{"name": "Active checkout"}, 201)
+	base := "/spaces/" + stringValue(space["id"])
+	lead := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
+	source := call("POST", base+"/sources", object{"kind": "repo", "name": "repo", "path": repo}, 201)
+	sourcePath := "/sources/" + stringValue(source["id"])
+	if branches := call("GET", sourcePath+"/branches", nil, 200); branches["current_branch"] != "feature" {
+		t.Fatalf("wrong active branch: %v", branches)
+	}
+	input := object{"mode": "checkout", "source_id": source["id"], "branch": "feature", "lead_agent_id": lead["id"]}
+	first := call("POST", base+"/sessions", input, 201)
+	second := call("POST", base+"/sessions", input, 201)
+	if first["id"] == second["id"] || first["worktree_id"] != second["worktree_id"] {
+		t.Fatalf("wanted separate sessions on one checkout: %v %v", first, second)
+	}
+	listed, err := git.Run(t.Context(), repo, "worktree", "list", "--porcelain")
+	if err != nil || strings.Count(listed, "worktree ") != 1 {
+		t.Fatalf("expected no additional Git worktree: %q, %v", listed, err)
+	}
+	route := "/sessions/" + stringValue(first["id"])
+	if models := call("GET", route+"/model", nil, 200); models["current_model_id"] != "small" {
+		t.Fatalf("model options not read from ACP: %v", models)
+	}
+	if models := call("POST", route+"/model", object{"model_id": "large"}, 200); models["current_model_id"] != "large" {
+		t.Fatalf("ACP model change not applied: %v", models)
+	}
+	client := d.takeLive(stringValue(first["id"]) + "/" + stringValue(lead["id"]))
+	client.close()
+	if models := call("GET", route+"/model", nil, 200); models["current_model_id"] != "large" {
+		t.Fatalf("model choice lost when ACP engine restarted: %v", models)
+	}
+	file := attachmentInput{Name: "notes", Kind: "folder", Files: []attachmentFile{{"nested/note.txt", []byte("sample context")}}}
+	result := call("POST", route+"/messages", object{"attachments": []attachmentInput{file}}, 202)
+	message := result["message"].(map[string]any)
+	msgID := stringValue(message["id"])
+	path := filepath.Join(d.root, "attachments", msgID, "0", "notes", "nested", "note.txt")
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "sample context" {
+		t.Fatalf("folder attachment was not retained: %q, %v", data, err)
+	}
+	parts := message["parts"].([]any)
+	if part := parts[1].(map[string]any); part["name"] != "notes" || part["type"] != "attachment" {
+		t.Fatalf("attachment missing from message: %v", message)
+	}
+	file.Files[0].Path = "../note.txt"
+	call("POST", route+"/messages", object{"attachments": []attachmentInput{file}}, 400)
+	call("POST", route+"/stop", nil, 202)
+	eventually(t, func() bool { return call("GET", route, nil, 200)["busy"] == false })
+	if _, err := git.Run(t.Context(), repo, "switch", "main"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", base+"/sessions", input, 409)
+	call("GET", "/worktrees/"+stringValue(first["worktree_id"])+"/files", nil, 409)
+	call("POST", route+"/messages", object{"text": "Do not run on the wrong branch"}, 409)
+}
+
+func TestToolFailureDetailsAndMessageOrder(t *testing.T) {
+	fakeScript(t, map[string]any{"Rhea": [][]object{{
+		{"text": "Checking workspace."},
+		{"tool": object{"sessionUpdate": "tool_call", "toolCallId": "tool-1", "title": "cat missing.txt", "kind": "execute", "status": "in_progress"}},
+		{"tool": object{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "_meta": object{"terminal_output_delta": object{"data": "cat: missing.txt: No such file or directory\n"}}}},
+		{"tool": object{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": "failed", "rawOutput": object{"exit_code": 1}}},
+		{"text": "The file was absent."},
+	}}})
+	_, call := newAPI(t)
+	space := call("POST", "/spaces", object{"name": "Tool failure fixture"}, 201)
+	agent := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
+	session := call("POST", "/spaces/"+stringValue(space["id"])+"/sessions", object{"mode": "none", "lead_agent_id": agent["id"]}, 201)
+	route := "/sessions/" + stringValue(session["id"])
+	call("POST", route+"/messages", object{"text": "Check the file"}, 202)
+	eventually(t, func() bool { return call("GET", route, nil, 200)["busy"] == false })
+	items := call("GET", route+"/messages", nil, 200)["items"].([]any)
+	if len(items) != 4 {
+		t.Fatalf("expected user then commentary, failed tool and reply: %v", items)
+	}
+	part := func(index int) map[string]any {
+		return items[index].(map[string]any)["parts"].([]any)[0].(map[string]any)
+	}
+	if part(1)["text"] != "Checking workspace." || part(3)["text"] != "The file was absent." {
+		t.Fatalf("text segments are out of order: %v", items)
+	}
+	tool := part(2)
+	if tool["status"] != "failed" || tool["exit_code"] != float64(1) || tool["output"] != "cat: missing.txt: No such file or directory" {
+		t.Fatalf("missing tool failure details: %v", tool)
+	}
+}
+
+func TestSessionBranchSelectionReuseAndAutomaticTitle(t *testing.T) {
+	_, call := newAPI(t)
+	repo := fixtureRepo(t, "git")
+	main, err := git.Run(t.Context(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"switch", "-c", "feature"},
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Feature"},
+	} {
+		if _, err := git.Run(t.Context(), repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	space := call("POST", "/spaces", object{"name": "Branch selection"}, 201)
+	base := "/spaces/" + stringValue(space["id"])
+	lead := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
+	source := call("POST", base+"/sources", object{"kind": "repo", "name": "repo", "path": repo, "base_branch": "HEAD"}, 201)
+	sourcePath := "/sources/" + stringValue(source["id"])
+	create := object{"mode": "branch", "source_id": source["id"], "lead_agent_id": lead["id"], "branch": "session/from-main", "from_branch": "main"}
+	session := call("POST", base+"/sessions", create, 201)
+	treeID := stringValue(session["worktree_id"])
+	tree := call("GET", "/worktrees/"+treeID, nil, 200)
+	if tree["base_sha"] != main {
+		t.Fatalf("new checkout should start from main: %v", tree)
+	}
+	branches := map[string]string{}
+	for _, item := range call("GET", sourcePath+"/branches", nil, 200)["items"].([]any) {
+		row := item.(map[string]any)
+		branches[stringValue(row["name"])] = stringValue(row["worktree_id"])
+	}
+	if len(branches) != 3 || branches["session/from-main"] != treeID {
+		t.Fatalf("expected local branches and reusable worktree: %v", branches)
+	}
+	reused := call("POST", base+"/sessions", object{"mode": "reuse", "source_id": source["id"], "worktree_id": treeID, "lead_agent_id": lead["id"]}, 201)
+	trees := call("GET", sourcePath+"/worktrees", nil, 200)["items"].([]any)
+	if reused["worktree_id"] != treeID || reused["id"] == session["id"] || len(trees) != 1 {
+		t.Fatalf("expected distinct session on the same worktree: %v, %v", reused, trees)
+	}
+	if current, err := git.Run(t.Context(), repo, "branch", "--show-current"); err != nil || current != "feature" {
+		t.Fatalf("source checkout changed: %q, %v", current, err)
+	}
+	url := "/sessions/" + stringValue(reused["id"])
+	call("POST", url+"/messages", object{"text": "  Review   repayment flow\nStart with the integration tests."}, 202)
+	assertTitle := func(want string) {
+		t.Helper()
+		if got := call("GET", url, nil, 200)["title"]; got != want {
+			t.Fatalf("title = %q, want %q", got, want)
+		}
+	}
+	assertTitle("Review repayment flow")
+	var approval string
+	eventually(t, func() bool {
+		items := call("GET", "/permissions", nil, 200)["items"].([]any)
+		if len(items) == 1 {
+			approval = stringValue(items[0].(map[string]any)["id"])
+		}
+		return approval != ""
+	})
+	call("POST", "/permissions/"+approval+"/answer", object{"option_id": "yes"}, 200)
+	eventually(t, func() bool { return call("GET", url, nil, 200)["busy"] == false })
+	call("POST", url+"/messages", object{"text": "Check the timeline too."}, 202)
+	assertTitle("Review repayment flow")
+}
 
 func TestClientWorkspaceTreeHistoryAndSessionPatch(t *testing.T) {
 	d, call := newAPI(t)

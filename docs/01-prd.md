@@ -62,7 +62,7 @@ One headless daemon runs next to your code (laptop, VPS, home server). Native ap
 ### Goals (prototype)
 - G1. **Chat-first work:** ask in a session chat, get a proposed goal with checks and issues, start it with one word or click.
 - G2. **User-made agents** on any of the supported engines, swappable without losing memory or skills.
-- G3. **Isolation:** agents edit only the goal's candidate worktree, never your checkout; merging the exact checked commit is an explicit decision.
+- G3. **Isolation:** goal execution edits the candidate worktree and merging the exact checked commit is an explicit decision. An exploration session can edit the attached checkout directly when the user explicitly selects it.
 - G4. **Human-in-the-loop** permission requests answered inline from any device.
 - G5. **Done means verified:** a goal is met only when the daemon has verified every check on the current candidate commit.
 - G6. **Memory** that agents write and read per space, visible and editable by you.

@@ -190,24 +190,29 @@ func (d *Server) updateSession(w http.ResponseWriter, r *http.Request, _ string)
 	}
 	if setTitle {
 		session["title"] = title
+		delete(session, "auto_title_pending")
 	}
 	session["updated_at"] = timestamp()
-	delete(session, "busy")
 	_, busy := d.turns[id]
 	if err := d.transaction(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("UPDATE sessions SET data=? WHERE id=?", encode(session), id); err != nil {
-			return err
-		}
-		for _, topic := range []string{"space:" + spaceID, "session:" + id} {
-			if err := emit(tx, topic, "session.updated", session); err != nil {
-				return err
-			}
-		}
-		return nil
+		return persistSessionUpdate(tx, session)
 	}); err != nil {
 		return err
 	}
 	session["busy"] = busy
 	reply(w, 200, session)
+	return nil
+}
+
+func persistSessionUpdate(tx *sql.Tx, session object) error {
+	delete(session, "busy")
+	if _, err := tx.Exec("UPDATE sessions SET data=? WHERE id=?", encode(session), session["id"]); err != nil {
+		return err
+	}
+	for _, topic := range []string{"space:" + stringValue(session["space_id"]), "session:" + stringValue(session["id"])} {
+		if err := emit(tx, topic, "session.updated", session); err != nil {
+			return err
+		}
+	}
 	return nil
 }

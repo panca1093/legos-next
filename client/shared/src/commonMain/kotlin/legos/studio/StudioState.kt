@@ -16,6 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -193,11 +194,38 @@ internal class StudioState(
         drafts = drafts.editDraft(tab.id, value)
     }
 
+    fun attachDraft(tab: StudioTab, item: JsonObject) {
+        val draft = drafts[tab.id] ?: ComposerDraft("")
+        val attachments = draft.attachments + item
+        require(attachments.size <= 6) { "Attach up to six files or folders" }
+        require(attachments.sumOf { it.text("size").toLongOrNull() ?: 0 } <= 8L * 1024 * 1024) { "Attachments are limited to 8 MiB per message" }
+        drafts += tab.id to ComposerDraft(draft.text, attachments = attachments)
+    }
+
+    fun removeDraftAttachment(tab: StudioTab, index: Int) {
+        val draft = drafts[tab.id] ?: return
+        val attachments = draft.attachments.toMutableList().apply { removeAt(index) }
+        drafts += tab.id to ComposerDraft(draft.text, attachments = attachments)
+    }
+
     fun send(tab: StudioTab, destination: StudioTab? = null) = action { submitDraft(tab, destination) }
+
+    fun stop(tab: StudioTab) {
+        problem = ""
+        scope.launch {
+            try {
+                api.post("/sessions/${tab.id}/stop")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                report(failure)
+            }
+        }
+    }
 
     suspend fun submitDraft(tab: StudioTab, destination: StudioTab? = null) {
         val draft = drafts[tab.id] ?: return
-        if (draft.text.isBlank()) return
+        if (draft.text.isBlank() && draft.attachments.isEmpty()) return
         val suffix = destination?.let {
             "\n\nPropose this goal into the selected session chat \"${it.title}\" (space_id=${it.space}, session_id=${it.id})."
         }.orEmpty()
@@ -205,7 +233,9 @@ internal class StudioState(
         val key = draft.requestKey?.takeIf { draft.requestBody == text } ?: api.requestId()
         val sending = draft.copy(requestKey = key, requestBody = text)
         drafts += tab.id to sending
-        api.post(tab.endpoint, fields("text" to text), key)
+        val message = if (draft.attachments.isEmpty()) fields("text" to text)
+        else obj("text" to JsonPrimitive(text), "attachments" to JsonArray(draft.attachments))
+        api.post(tab.endpoint, message, key)
         if (drafts[tab.id] == sending) drafts -= tab.id
         refresh(tab)
     }
@@ -255,6 +285,11 @@ internal class StudioState(
             try {
                 typing = typing.filterTo(mutableSetOf()) { "session:$it" in topics }
                 val since = refresh(tab)
+                if (tab?.kind == TabKind.Session) {
+                    val session = api.get("/sessions/${tab.id}").value
+                    typing = if (session.flag("busy")) typing + tab.id else typing - tab.id
+                    if (session.text("title").isNotEmpty() && session.text("title") != tab.title) loadTree(tab.space)
+                }
                 api.events(topics, since).buffer(256).takeWhile { it.text("op") != "resync_required" }.collect { event ->
                     if (event.text("op") == "welcome") {
                         connected = true
@@ -320,10 +355,10 @@ internal class StudioState(
             "engine_id" to JsonPrimitive(engine), "can_lead" to JsonPrimitive(true),
         )).value
 
-    suspend fun newSession(space: String, source: String, lead: String, title: String, branch: String): StudioTab {
-        val mode = if (source.isBlank()) "none" else "branch"
+    suspend fun newSession(space: String, source: String, lead: String, mode: String, branch: String, base: String, worktree: String): StudioTab {
         val result = api.post("/spaces/$space/sessions", fields(
-            "mode" to mode, "source_id" to source, "lead_agent_id" to lead, "title" to title, "branch" to branch,
+            "mode" to mode, "source_id" to source, "lead_agent_id" to lead, "branch" to branch,
+            "from_branch" to base, "worktree_id" to worktree,
         )).value.sessionTab()
         loadTree(space)
         return result

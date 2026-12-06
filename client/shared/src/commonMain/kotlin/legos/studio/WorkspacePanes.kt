@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -20,9 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -386,7 +390,9 @@ private fun Signal(label: String, value: String, modifier: Modifier, color: Colo
 }
 
 @Composable
-internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier, edit: () -> Unit) {
+internal fun SessionPane(
+    state: StudioState, tab: StudioTab, modifier: Modifier, pickAttachment: (suspend (Boolean) -> JsonObject?)?, edit: () -> Unit,
+) {
     val c = StudioTheme.current
     val thread = state.thread.takeIf { it.tabId == tab.id }
     val messages = thread?.messages.orEmpty()
@@ -394,14 +400,16 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
     val goals = thread?.goals.orEmpty()
     val list = rememberLazyListState()
     var handoff by remember(tab.id) { mutableStateOf(false) }
-    var context by remember(tab.id) { mutableStateOf(false) }
     var guardrail by remember(tab.id) { mutableStateOf(false) }
+    var writing by remember(tab.id) { mutableStateOf(false) }
     var costGoal by remember(tab.id) { mutableStateOf<String?>(null) }
     val draft = state.drafts[tab.id]?.text.orEmpty()
+    val attachments = state.drafts[tab.id]?.attachments.orEmpty()
     val direct = tab.kind == TabKind.Agent
-    val readyToSend = draft.isNotBlank() && !state.busy
+    val readyToSend = (draft.isNotBlank() || attachments.isNotEmpty()) && !state.busy
+    val running = !direct && tab.id in state.typing
     val send = {
-        if (draft.trim() == "/cost" && goals.isNotEmpty()) {
+        if (draft.trim() == "/cost" && goals.isNotEmpty() && attachments.isEmpty()) {
             costGoal = goals.last().id()
             state.edit(tab, "")
         } else state.send(tab)
@@ -450,16 +458,19 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
                     if (direct) "Ask about this agent’s skills, memory, or engine."
                     else "Ask a question or describe what you want done.", 13, c.muted, modifier = Modifier.padding(22.dp))
             }
-            LazyColumn(Modifier.widthIn(max = 816.dp).fillMaxHeight().fillMaxWidth(), state = list,
-                verticalArrangement = Arrangement.spacedBy(21.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Conversation history" }, state = list,
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(21.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp)) {
                 items(turns, key = { it.first().id() }) { turn ->
                     val id = turn.first().id()
-                    Box(Modifier.rise(id !in seen)) { ThreadMessage(state, tab, turn, goals) }
+                    Box(Modifier.widthIn(max = 768.dp).fillMaxWidth().rise(id !in seen)) { ThreadMessage(state, tab, turn, goals) }
                     SideEffect { seen += id }
                 }
                 if (tab.id in state.typing) item(key = "typing") {
-                    Row(Modifier.rise(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.widthIn(max = 768.dp).fillMaxWidth().rise(),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AgentMark(agent, 28)
+                        StudioLabel(agent?.text("name").orEmpty().ifBlank { "Agent" }, 13, c.ink, bold = true)
                         Spinner()
                         StudioLabel("Working…", 12, c.muted, code = true)
                     }
@@ -467,46 +478,54 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
             }
         }
         Rule()
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 816.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Column(Modifier.fillMaxWidth().background(c.header, studioFrame).border(1.dp, c.strong, studioFrame).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val narrow = maxWidth < 480.dp
+            val propose = direct && draft.isNotBlank()
+            Column(Modifier.widthIn(max = 816.dp).fillMaxWidth()
+                .padding(horizontal = if (narrow) 12.dp else 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().clip(studioFrame).background(c.surface)
+                    .border(1.dp, if (writing) c.accent else c.strong, studioFrame)) {
                     Input(draft, if (direct) "Ask ${tab.title} directly…" else "Ask anything, @ to mention agents…",
-                        { state.edit(tab, it) }, Modifier.heightIn(min = 59.dp).onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown || event.key != Key.Enter || event.isShiftPressed) false
-                            else { if (readyToSend) send(); true }
-                        }, multiline = true, framed = false)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(Glyph.Clip, "Attached context", selected = context, size = 30) { context = true }
-                                if (sources.isNotEmpty()) StudioLabel(sources.size.toString(), 10, c.muted, code = true)
-                            }
-                            if (context) StudioPopover(Alignment.TopStart, { context = false }) {
-                                StudioLabel("Session context", 12, bold = true)
-                                if (sources.isEmpty()) StudioLabel("No repository or source attached.", 12, c.muted)
-                                sources.forEach { source ->
-                                    StudioLabel(source.text("name"), 12, c.body)
-                                }
+                        { state.edit(tab, it) }, Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
+                            .onFocusChanged { writing = it.hasFocus }.onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown || event.key != Key.Enter || event.isShiftPressed) false
+                                else { if (readyToSend && (!running || approvalPending && attachments.isEmpty())) send(); true }
+                            }, multiline = true, framed = false, minLines = if (narrow) 2 else 3)
+                    if (attachments.isNotEmpty()) {
+                        FlowRow(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            attachments.forEachIndexed { index, attachment ->
+                                AttachmentLabel(attachment) { state.removeDraftAttachment(tab, index) }
                             }
                         }
+                    }
+                    Rule()
+                    if (propose && narrow) {
+                        Box(Modifier.fillMaxWidth().background(c.header).padding(start = 8.dp, end = 8.dp, top = 4.dp),
+                            contentAlignment = Alignment.CenterEnd) {
+                            Action("Propose into session", !state.busy) { handoff = true }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ComposerAttachments(state, tab, sources, pickAttachment)
                         Box {
-                            IconButton(Glyph.Review, "Approval policy", selected = guardrail, size = 30) { guardrail = true }
+                            IconButton(Glyph.Review, "Approval policy", selected = guardrail, size = 36) { guardrail = true }
                             if (guardrail) StudioPopover(Alignment.TopStart, { guardrail = false }) {
                                 StudioLabel(if (direct) "Read-only agent chat" else "Command approvals", 12, bold = true)
                                 StudioLabel(if (direct) "This chat uses the engine’s read-only mode."
                                     else "The engine can request approval before running commands. Saved rules are managed in Settings.", 12, c.muted)
                             }
                         }
-                        if (!direct) IconButton(Glyph.Stop, "Stop turn", enabled = !state.busy, size = 28) {
-                            state.action { state.api.post("/sessions/${tab.id}/stop"); state.refresh(tab) }
+                        if (propose && !narrow) Action("Propose into session", !state.busy) { handoff = true }
+                        if (engine.isNotEmpty()) SessionModelPicker(state, tab, engine, running, Modifier.weight(1f))
+                        else Spacer(Modifier.weight(1f))
+                        if (running && !(approvalPending && readyToSend && attachments.isEmpty())) {
+                            IconButton(Glyph.Stop, "Stop turn", selected = true, size = 40, primary = true) { state.stop(tab) }
+                        } else {
+                            IconButton(Glyph.Send, "Send message", selected = true, enabled = readyToSend, size = 40, primary = true, action = send)
                         }
-                        Spacer(Modifier.weight(1f))
-                        if (direct && draft.isNotBlank()) Action("Propose into session", !state.busy) { handoff = true }
-                        if (agent != null) AgentMark(agent, 16)
-                        if (engine.isNotEmpty()) StudioLabel(engine, 11, c.muted, code = true, lines = 1)
-                        IconButton(Glyph.Send, "Send message", selected = true, enabled = readyToSend, size = 32, primary = true, round = true, action = send)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -520,6 +539,7 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
                         StudioLabel(repo.text("name"), 11, c.muted, code = true, lines = 1)
                         LineIcon(Glyph.Branch, c.accent, 13)
                         StudioLabel(worktree?.text("branch").orEmpty(), 11, c.muted, code = true, lines = 1)
+                        if (worktree?.flag("external") == true) StudioLabel("Active checkout", 11, c.muted, lines = 1)
                     }
                 }
             }
@@ -531,6 +551,76 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
     if (handoff) HandoffDialog(state, { handoff = false }) { destination ->
         handoff = false
         state.send(tab, destination)
+    }
+}
+
+@Composable
+private fun ComposerAttachments(
+    state: StudioState, tab: StudioTab, sources: List<JsonObject>, pickAttachment: (suspend (Boolean) -> JsonObject?)?,
+) {
+    val c = StudioTheme.current
+    var open by remember(tab.id) { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    Box {
+        Row(Modifier.clip(studioControl).background(if (open) c.selected else if (hovered) c.surface else Color.Transparent)
+            .then(if (focused) Modifier.border(2.dp, c.accent, studioControl) else Modifier)
+            .semantics { contentDescription = if (pickAttachment == null) "Session context" else "Add attachments" }
+            .clickable(interactionSource = interactions, indication = null, role = Role.Button) { open = true }
+            .heightIn(min = 44.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LineIcon(Glyph.Clip, c.accent, 16)
+            StudioLabel(if (pickAttachment == null) "Context" else "Attach", 13, c.ink, bold = true, lines = 1)
+            Chevron(true, c.muted, 10)
+        }
+        if (open) StudioPopover(Alignment.TopStart, { open = false }) {
+            if (pickAttachment != null) {
+                AttachmentMenuRow(Glyph.File, "Add file", "Images, PDFs, and documents", !state.busy) {
+                    open = false
+                    state.action { pickAttachment(false)?.let { state.attachDraft(tab, it) } }
+                }
+                AttachmentMenuRow(Glyph.Folder, "Add folder", "Include a folder’s contents", !state.busy) {
+                    open = false
+                    state.action { pickAttachment(true)?.let { state.attachDraft(tab, it) } }
+                }
+            }
+            if (pickAttachment == null || sources.isNotEmpty()) {
+                if (pickAttachment != null) Rule()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StudioLabel("Session context", 12, c.muted, bold = true)
+                    if (sources.isEmpty()) StudioLabel("No repository or source attached.", 12, c.muted)
+                    sources.forEach { source ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LineIcon(if (source.text("kind") == "repo") Glyph.Repo else Glyph.File, c.muted, 13)
+                            StudioLabel(source.text("name"), 12, c.ink, lines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentMenuRow(glyph: Glyph, label: String, detail: String, enabled: Boolean, select: () -> Unit) {
+    val c = StudioTheme.current
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    Row(Modifier.fillMaxWidth().clip(studioControl).background(if (hovered && enabled) c.hover else c.surface)
+        .then(if (focused) Modifier.border(2.dp, c.accent, studioControl) else Modifier)
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = select)
+        .heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(30.dp).background(c.selected, studioControl), contentAlignment = Alignment.Center) {
+            LineIcon(glyph, if (enabled) c.accent else c.muted, 15)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            StudioLabel(label, 13, if (enabled) c.ink else c.muted, bold = true)
+            StudioLabel(detail, 12, c.muted)
+        }
     }
 }
 
@@ -549,6 +639,78 @@ private fun conversationGroups(messages: List<JsonObject>): List<List<JsonObject
         }
     }
     return groups
+}
+
+@Composable
+private fun AttachmentLabel(attachment: JsonObject, remove: (() -> Unit)? = null) {
+    val c = StudioTheme.current
+    val name = attachment.text("name")
+    Row(Modifier.widthIn(max = 220.dp).heightIn(min = 32.dp).background(c.header, studioControl).border(1.dp, c.line, studioControl)
+        .padding(start = 8.dp, end = if (remove == null) 8.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LineIcon(if (attachment.text("kind") == "folder") Glyph.Folder else Glyph.File, c.accent, 14)
+        StudioLabel(name, 12, c.ink, lines = 1, modifier = Modifier.weight(1f, fill = false))
+        if (remove != null) IconButton(Glyph.Close, "Remove $name", size = 28, action = remove)
+    }
+}
+
+@Composable
+private fun SessionModelPicker(state: StudioState, tab: StudioTab, engine: String, running: Boolean, modifier: Modifier) {
+    val c = StudioTheme.current
+    var open by remember(tab.id, tab.lead, engine) { mutableStateOf(false) }
+    var models by remember(tab.id, tab.lead, engine) { mutableStateOf<JsonObject?>(null) }
+    var error by remember(tab.id, tab.lead, engine) { mutableStateOf("") }
+    val selected = models?.text("current_model_id").orEmpty()
+    val items = models?.rows("items").orEmpty()
+    val label = items.firstOrNull { it.id() == selected }?.text("name").orEmpty().ifBlank { engine }
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val hovered by interactions.collectIsHoveredAsState()
+    val enabled = !running && !state.busy
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+        Box {
+            Row(Modifier.widthIn(max = 126.dp).clip(studioControl)
+                .background(if (open) c.selected else if (hovered && enabled) c.surface else Color.Transparent)
+                .then(if (focused) Modifier.border(2.dp, c.accent, studioControl) else Modifier)
+                .semantics { contentDescription = "Change model" }
+                .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button) { open = true }
+                .heightIn(min = 44.dp).padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                StudioLabel(label, 12, c.muted, lines = 1, modifier = Modifier.weight(1f, fill = false))
+                Chevron(true, c.muted, 10)
+            }
+            if (open) StudioPopover(Alignment.TopStart, { open = false }) {
+                LaunchedEffect(tab.id, tab.lead) {
+                    error = ""
+                    try {
+                        models = state.api.get(tab.modelEndpoint).value
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "Could not load models"
+                    }
+                }
+                StudioLabel("Model for this chat", 12, bold = true)
+                when {
+                    error.isNotEmpty() -> StudioLabel(error, 12, c.warn)
+                    models == null -> StudioLabel("Loading models…", 12, c.muted)
+                    items.isEmpty() -> StudioLabel("This engine doesn't offer model switching.", 12, c.muted)
+                    else -> Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items.forEach { item ->
+                            Action(item.text("name").ifBlank { item.id() }, !state.busy,
+                                selected = selected == item.id(), modifier = Modifier.fillMaxWidth()) {
+                                state.action {
+                                    models = state.api.post(tab.modelEndpoint, fields("model_id" to item.id())).value
+                                    open = false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -575,38 +737,44 @@ private fun ThreadMessage(state: StudioState, tab: StudioTab, turn: List<JsonObj
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val bubble = maxWidth * 0.78f
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.spacedBy(12.dp)) {
-            if (!user) {
-                val actor = author.text("agent_id").ifBlank { permission?.text("agent_id").orEmpty() }
-                val profile = state.agents.firstOrNull { it.id() == actor } ?: state.tabAgent(tab)
-                AgentMark(profile, 28)
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
             Column(Modifier.then(if (user) Modifier.widthIn(max = bubble).clip(studioFrame).background(c.header)
-                .border(1.dp, c.line, studioFrame).padding(horizontal = 15.dp, vertical = 8.dp) else Modifier.weight(1f)),
+                .border(1.dp, c.line, studioFrame).padding(horizontal = 15.dp, vertical = 8.dp) else Modifier.fillMaxWidth()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!user) {
-                    StudioLabel(message.text("created_at").substringAfter('T', "").take(5), 10, c.muted,
-                        code = true, modifier = Modifier.align(Alignment.End))
+                    val actor = author.text("agent_id").ifBlank { permission?.text("agent_id").orEmpty() }
+                    val profile = state.agents.firstOrNull { it.id() == actor } ?: state.tabAgent(tab).takeIf { actor.isEmpty() }
+                    val time = message.text("created_at").substringAfter('T', "").take(5)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AgentMark(profile, 28)
+                        StudioLabel(profile?.text("name").orEmpty().ifBlank { author.text("name").ifBlank { "Agent" } },
+                            13, c.ink, bold = true, lines = 1, modifier = Modifier.weight(1f))
+                        if (time.isNotEmpty()) StudioLabel(time, 11, c.muted, code = true)
+                    }
                 }
-                val steps = parts.filter { it.text("type") in setOf("tool", "thought") }
-                if (steps.isNotEmpty()) ToolSteps(steps)
-                parts.forEach { part ->
-                    when (part.text("type")) {
-                        "text" -> SelectionContainer {
-                            if (user) StudioLabel(part.text("text"), 14, c.ink)
-                            else ConversationText(part.text("text"))
-                        }
-                        "card" -> {
-                            val ref = part.text("ref")
-                            when (part.text("card")) {
-                                "permission" -> state.permissions[ref]?.let { PermissionCard(state, tab, it) }
-                                "goal_proposal", "goal_met" -> goals.find { it.id() == ref }?.let { GoalCard(state, tab, it, part.text("card")) }
-                                "review" -> goals.firstOrNull { goal -> goal.rows("issues").any { it.id() == ref } }?.let { goal ->
-                                    val issue = goal.rows("issues").first { it.id() == ref }
-                                    ReviewCard(state, tab, goal, issue)
+                Column(if (user) Modifier else Modifier.fillMaxWidth().padding(start = 38.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val steps = parts.filter { it.text("type") in setOf("tool", "thought") }
+                    if (steps.isNotEmpty()) ToolSteps(steps)
+                    parts.forEach { part ->
+                        when (part.text("type")) {
+                            "text" -> if (part.text("text").isNotBlank()) SelectionContainer {
+                                if (user) StudioLabel(part.text("text"), 14, c.ink) else ConversationText(part.text("text"))
+                            }
+                            "attachment" -> AttachmentLabel(part)
+                            "card" -> {
+                                val ref = part.text("ref")
+                                when (part.text("card")) {
+                                    "permission" -> state.permissions[ref]?.let { PermissionCard(state, tab, it) }
+                                    "goal_proposal", "goal_met" -> goals.find { it.id() == ref }?.let { GoalCard(state, tab, it, part.text("card")) }
+                                    "review" -> goals.firstOrNull { goal -> goal.rows("issues").any { it.id() == ref } }?.let { goal ->
+                                        val issue = goal.rows("issues").first { it.id() == ref }
+                                        ReviewCard(state, tab, goal, issue)
+                                    }
+                                    "cost" -> goals.find { it.id() == ref }?.let { GoalDiagnostics(state, it.id()) }
+                                    "question" -> QuestionCard(state, tab, part, goals)
                                 }
-                                "cost" -> goals.find { it.id() == ref }?.let { GoalDiagnostics(state, it.id()) }
-                                "question" -> QuestionCard(state, tab, part, goals)
                             }
                         }
                     }
@@ -621,27 +789,52 @@ private fun ToolSteps(steps: List<JsonObject>) {
     val c = StudioTheme.current
     var expanded by remember { mutableStateOf(false) }
     val working = steps.any { it.text("status") in setOf("pending", "in_progress") }
-    val failed = steps.any { it.text("status") == "failed" }
-    val color = if (failed) c.err else if (working) c.accent else c.ok
+    val failures = steps.count { it.text("status") == "failed" }
+    val color = if (failures > 0) c.err else if (working) c.accent else c.ok
     Row(Modifier.clip(studioControl).clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (working && !failed) Spinner(color) else LineIcon(if (failed) Glyph.Warning else Glyph.Check, color, 12)
+        if (working && failures == 0) Spinner(color) else LineIcon(if (failures > 0) Glyph.Warning else Glyph.Check, color, 12)
         StudioLabel(if (working) "Working · ${steps.size} steps" else "Ran ${steps.size} step${if (steps.size == 1) "" else "s"}",
             11, c.muted, code = true)
+        if (failures > 0) StudioLabel("$failures failed", 11, c.err, bold = true)
         Chevron(expanded, c.muted, 12)
     }
     if (expanded) {
-        Column(Modifier.fillMaxWidth().background(c.header, studioControl).border(1.dp, c.line, studioControl),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            steps.forEach { part ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LineIcon(if (part.text("type") == "tool") Glyph.Terminal else Glyph.Memory, c.muted, 14)
-                    StudioLabel(part.text("title").ifBlank { part.text("text").ifBlank { part.text("kind").human().ifBlank { "Tool call" } } },
-                        12, c.ink, code = part.text("type") == "tool", modifier = Modifier.weight(1f))
-                    StudioLabel(part.text("status").human(), 11, c.muted)
-                }
+        Column(Modifier.fillMaxWidth().clip(studioControl).background(c.header).border(1.dp, c.line, studioControl)) {
+            steps.forEachIndexed { index, part ->
+                if (index > 0) Rule()
+                ToolStep(part)
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolStep(part: JsonObject) {
+    val c = StudioTheme.current
+    val kind = part.text("kind")
+    val thought = part.text("type") == "thought"
+    val status = part.text("status")
+    val failed = status == "failed"
+    val output = part.text("output")
+    val title = part.text("title").ifBlank { part.text("text") }
+    val code = part.text("exit_code")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            LineIcon(if (thought) Glyph.Memory else Glyph.Terminal, c.muted, 14)
+            StudioLabel(if (thought) "Thought" else if (kind == "execute") "Command" else kind.human().ifBlank { "Tool call" },
+                12, c.ink, bold = true, modifier = Modifier.weight(1f))
+            if (status.isNotEmpty()) {
+                val label = if (failed && code.isNotEmpty()) "Failed · exit $code" else status.human()
+                StudioLabel(label, 11, if (failed) c.err else c.muted, bold = failed)
+            }
+        }
+        if (title.isNotEmpty()) SelectionContainer {
+            if (kind == "execute") CodeLines(title, "sh") else StudioLabel(title, 12, c.body)
+        }
+        if (output.isNotEmpty()) {
+            Rule()
+            SelectionContainer { CodeLines(output, "") }
         }
     }
 }
