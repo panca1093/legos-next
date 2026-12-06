@@ -179,11 +179,13 @@ internal class StudioState(
         if (tab.space.isNotEmpty()) selectSpace(tab.space)
     }
 
+    private fun currentSession() = active?.let { if (it.kind == TabKind.Session) it.id else it.parentSession }.orEmpty()
+
     fun file(tree: String, space: String, path: String, line: Int? = null) =
-        open(StudioTab("file:$tree:$path", path.substringAfterLast('/'), TabKind.File, space, tree, path, line))
+        open(StudioTab("file:$tree:$path", path.substringAfterLast('/'), TabKind.File, space, tree, path, line, parentSession = currentSession()))
 
     fun diff(tree: String, space: String) =
-        open(StudioTab("diff:$tree", "Changes", TabKind.Diff, space, tree))
+        open(StudioTab("diff:$tree", "Changes", TabKind.Diff, space, tree, parentSession = currentSession()))
 
     fun edit(tab: StudioTab, value: String) {
         drafts = drafts.editDraft(tab.id, value)

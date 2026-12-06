@@ -47,25 +47,25 @@ internal data class StudioColors(
     val canvas: Color, val surface: Color, val header: Color, val hover: Color,
     val line: Color, val strong: Color, val ink: Color, val body: Color, val muted: Color,
     val accent: Color, val selected: Color, val ok: Color, val warn: Color, val warnSurface: Color,
-    val primary: Color, val onPrimary: Color, val warnBorder: Color,
+    val primary: Color, val onPrimary: Color, val warnBorder: Color, val err: Color, val codeType: Color,
 ) {
     companion object {
         fun of(dark: Boolean) = if (dark) StudioColors(
             Color(0xff0b0f14), Color(0xff111720), Color(0xff161e29), Color(0xff1c2635),
             Color(0xff222d3d), Color(0xff324156), Color(0xfff1f5f9), Color(0xffcbd5e1), Color(0xff94a3b8),
             Color(0xff14b8a6), Color(0xff14b8a6).copy(alpha = 0.12f), Color(0xff4ade80), Color(0xfffbbf24), Color(0xff28251e),
-            Color(0xff14b8a6), Color(0xff020617), Color(0xff854d0e),
+            Color(0xff14b8a6), Color(0xff020617), Color(0xff854d0e), Color(0xfff87171), Color(0xff60a5fa),
         ) else StudioColors(
             Color(0xfff4f6f8), Color.White, Color(0xfff8fafb), Color(0xfff1f5f7),
             Color(0xffe2e8ee), Color(0xffcbd5df), Color(0xff0f172a), Color(0xff475569), Color(0xff64748b),
             Color(0xff0f766e), Color(0xfff0fdfa), Color(0xff15803d), Color(0xffb45309), Color(0xfffffbeb),
-            Color(0xff0f172a), Color.White, Color(0xfffcd34d),
+            Color(0xff0f172a), Color.White, Color(0xfffcd34d), Color(0xffb91c1c), Color(0xff2563eb),
         )
     }
 }
 internal val StudioTheme = staticCompositionLocalOf { StudioColors.of(false) }
-private data class StudioType(val prose: FontFamily, val display: FontFamily, val mono: FontFamily)
-private val StudioTypography = staticCompositionLocalOf {
+internal data class StudioType(val prose: FontFamily, val display: FontFamily, val mono: FontFamily)
+internal val StudioTypography = staticCompositionLocalOf {
     StudioType(FontFamily.SansSerif, FontFamily.SansSerif, FontFamily.Monospace)
 }
 internal val studioFrame = RoundedCornerShape(16.dp)
@@ -363,7 +363,7 @@ private fun Workbench(
                                 active == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Action("New session", filled = true, darkPrimary = true, onClick = addSession)
                                 }
-                                !active.kind.isChat -> Editor(state, active)
+                                !active.kind.isChat -> Editor(state, active, openChat)
                                 else -> SessionPane(state, active, Modifier.fillMaxSize()) { dialog = StudioDialog.EditSession }
                             }
                         }

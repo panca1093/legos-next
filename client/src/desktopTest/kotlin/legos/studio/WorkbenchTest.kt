@@ -81,7 +81,33 @@ class WorkbenchTest {
         assertTrue(transport.firstPrompt == "Inspect the repository")
     }
 
-    private class FixtureTransport : DaemonTransport {
+    @Test
+    fun rendersMarkdownAndOpensNestedSourceAndDiffFromTheExplorer() {
+        runComposeUiTest {
+            setContent {
+                Studio(FixtureTransport(withWorktree = true), NodeConnection("http://localhost", "fixture"), {}, "macos")
+            }
+            onNodeWithContentDescription("Sessions").performClick()
+            onNodeWithText("Repository session").performClick()
+            onNodeWithText("Architecture").assertIsDisplayed()
+            onNodeWithText("Core").assertIsDisplayed()
+            onNodeWithText("cmd/server").assertIsDisplayed()
+            onNodeWithText("Ran 2 steps").assertIsDisplayed()
+            onNodeWithContentDescription("Explorer").performClick()
+            onNodeWithText("scripts").performClick()
+            onNodeWithText("probe.sh").performClick()
+            onNodeWithText("# A shell comment").assertIsDisplayed()
+            onNodeWithText("UTF-8 · Read only").assertIsDisplayed()
+            onNodeWithText("Unified diff").performClick()
+            onNodeWithText("+echo ready").assertIsDisplayed()
+            onNodeWithText("Source").performClick()
+            onNodeWithText("# A shell comment").assertIsDisplayed()
+            onNodeWithText("Back to session thread").performClick()
+            onNodeWithText("Architecture").assertIsDisplayed()
+        }
+    }
+
+    private class FixtureTransport(private val withWorktree: Boolean = false) : DaemonTransport {
         var repository = obj()
             private set
         var session = obj()
@@ -107,7 +133,35 @@ class WorkbenchTest {
                     if (method == "POST") firstPrompt = checkNotNull(body).text("text")
                     rows()
                 }
-                "/spaces/spc_fixture/tree" -> obj("repos" to JsonArray(
+                "/worktrees/wt_fixture/files" -> obj("entries" to JsonArray(
+                    if (path.endsWith("path=scripts")) listOf(fields("name" to "probe.sh", "kind" to "file"))
+                    else listOf(fields("name" to "scripts", "kind" to "dir"), fields("name" to "README.md", "kind" to "file")),
+                ))
+                "/worktrees/wt_fixture/file" -> fields("language" to "sh", "content" to "# A shell comment\necho ready\n")
+                "/worktrees/wt_fixture/diff" -> obj("files" to JsonArray(listOf(fields(
+                    "path" to "scripts/probe.sh", "patch" to "@@ -1,1 +1,2 @@\n # A shell comment\n+echo ready\n",
+                ))))
+                "/sessions/ses_worktree/messages" -> {
+                    val author = fields("kind" to "agent", "agent_id" to "agt_fixture")
+                    fun message(id: String, part: JsonObject) =
+                        obj("id" to JsonPrimitive(id), "author" to author, "parts" to JsonArray(listOf(part)))
+                    rows(
+                        message("msg_tool_1", fields("type" to "tool", "title" to "Read source", "status" to "completed")),
+                        message("msg_tool_2", fields("type" to "tool", "title" to "Read test", "status" to "completed")),
+                        message("msg_text", fields("type" to "text", "text" to
+                            "### Architecture\n\n| Piece | Path |\n| --- | --- |\n| **Core** | `cmd/server` |")),
+                    )
+                }
+                "/spaces/spc_fixture/tree" -> if (withWorktree) obj("repos" to JsonArray(listOf(obj(
+                    "source" to fields("id" to "src_repo", "kind" to "repo", "name" to "Local repo", "base_branch" to "main"),
+                    "worktrees" to JsonArray(listOf(obj(
+                        "id" to JsonPrimitive("wt_fixture"),
+                        "source_id" to JsonPrimitive("src_repo"),
+                        "branch" to JsonPrimitive("session/local"),
+                        "sessions" to JsonArray(listOf(fields("id" to "ses_worktree", "space_id" to "spc_fixture",
+                            "worktree_id" to "wt_fixture", "title" to "Repository session", "lead_agent_id" to "agt_fixture"))),
+                    ))),
+                )))) else obj("repos" to JsonArray(
                     if (repository.isEmpty()) emptyList() else listOf(obj("source" to repository)),
                 ), "loose_sessions" to JsonArray(listOf(
                     fields("id" to "ses_research", "space_id" to "spc_fixture", "title" to "Research brief"),

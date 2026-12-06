@@ -13,6 +13,7 @@ kotlin {
                 implementation("org.jetbrains.compose.foundation:foundation:1.10.3")
                 implementation("org.jetbrains.compose.components:components-resources:1.10.3")
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+                implementation("org.jetbrains:markdown:0.7.17")
             }
         }
         commonTest.dependencies {

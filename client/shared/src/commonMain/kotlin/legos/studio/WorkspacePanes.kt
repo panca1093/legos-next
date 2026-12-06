@@ -221,20 +221,14 @@ internal fun InspectorTabs(page: InspectorPage, needsApproval: Boolean = false, 
 @Composable
 internal fun Inspector(state: StudioState, tab: StudioTab?, page: InspectorPage, modifier: Modifier, openTab: (StudioTab) -> Unit) {
     val c = StudioTheme.current
-    val worktree = tab?.tree.orEmpty()
     val space = tab?.space?.ifBlank { state.selectedSpace } ?: state.selectedSpace
     val currentGoals = state.thread.goals.takeIf { state.thread.tabId == tab?.id }.orEmpty()
-    var directory by remember(worktree) { mutableStateOf("") }
-    var files by remember(worktree, directory) { mutableStateOf<List<JsonObject>?>(null) }
     var notes by remember(space) { mutableStateOf<List<JsonObject>?>(null) }
-    var loadError by remember(page, space, worktree, directory) { mutableStateOf("") }
-    LaunchedEffect(page, space, worktree, directory) {
+    var loadError by remember(page, space) { mutableStateOf("") }
+    LaunchedEffect(page, space) {
         try {
-            when {
-                page == InspectorPage.Explorer && worktree.isNotBlank() ->
-                    files = state.api.get("/worktrees/$worktree/files?path=${state.api.path(directory)}").value.rows("entries")
-                page == InspectorPage.Memory && space.isNotBlank() ->
-                    notes = state.api.items("/memory?scope=space&scope_id=$space")
+            if (page == InspectorPage.Memory && space.isNotBlank()) {
+                notes = state.api.items("/memory?scope=space&scope_id=$space")
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -246,9 +240,13 @@ internal fun Inspector(state: StudioState, tab: StudioTab?, page: InspectorPage,
         Row(Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
             StudioLabel(if (page == InspectorPage.Goal) "Goal & Signals" else page.label, 13, bold = true, modifier = Modifier.weight(1f))
             val needs = state.needs.count { it.text("session_id") == tab?.id }
-            if (needs > 0) StudioLabel("$needs approval${if (needs == 1) "" else "s"}", 11, c.warn)
+            if (page == InspectorPage.Goal && needs > 0) StudioLabel("$needs approval${if (needs == 1) "" else "s"}", 11, c.warn)
         }
         Rule()
+        if (page == InspectorPage.Explorer) {
+            WorktreeExplorer(state, tab, space, Modifier.weight(1f))
+            return@Column
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (loadError.isNotBlank()) {
@@ -261,22 +259,7 @@ internal fun Inspector(state: StudioState, tab: StudioTab?, page: InspectorPage,
                     if (goal == null) StudioLabel("Goals proposed in this session appear here.", 12, c.muted)
                     else InspectorGoal(state, goal)
                 }
-                InspectorPage.Explorer -> {
-                    if (worktree.isBlank()) StudioLabel("Open a session with a worktree to browse files.", 12, c.muted)
-                    else if (files == null) StudioLabel("Loading files…", 12, c.muted)
-                    else {
-                        if (directory.isNotEmpty()) TreeItem(Glyph.Left, directory, "Parent directory") { directory = directory.substringBeforeLast('/', "") }
-                        files.orEmpty().forEach { entry ->
-                            val name = entry.text("name")
-                            val child = if (directory.isEmpty()) name else "$directory/$name"
-                            val folder = entry.text("kind") == "dir"
-                            TreeItem(if (folder) Glyph.Tree else Glyph.File, name) {
-                                if (folder) directory = child else if (tab != null) state.file(worktree, space, child)
-                            }
-                        }
-                        if (files.orEmpty().isEmpty()) StudioLabel("This directory has no files.", 12, c.muted)
-                    }
-                }
+                InspectorPage.Explorer -> Unit
                 InspectorPage.History -> {
                     val recent = apiData(space, state.liveRevision) { state.searchHistory(space = space) }
                     recent.value.orEmpty().forEach { saved ->
@@ -401,64 +384,11 @@ private fun Signal(label: String, value: String, modifier: Modifier, color: Colo
 }
 
 @Composable
-internal fun Editor(state: StudioState, tab: StudioTab) {
-    val c = StudioTheme.current
-    var content by remember(tab) { mutableStateOf<String?>(null) }
-    var error by remember(tab) { mutableStateOf("") }
-    LaunchedEffect(tab) {
-        try {
-            if (tab.kind == TabKind.Diff) {
-                val reply = state.api.get("/worktrees/${tab.tree}/diff").value
-                content = reply.rows("files").joinToString("\n") { it.text("patch") }.ifEmpty { "No changes from the base." }
-            } else {
-                content = state.api.get("/worktrees/${tab.tree}/file?path=${state.api.path(tab.path)}").value.text("content")
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            error = failure.message ?: "Could not read the file"
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().background(c.header).padding(vertical = 9.dp, horizontal = 15.dp)) {
-            StudioLabel(tab.path.ifBlank { tab.title }, 13, bold = true, code = true)
-            StudioLabel("Read only", 11, c.muted)
-        }
-        Rule()
-        if (error.isNotBlank()) StudioLabel(error, color = c.warn, modifier = Modifier.padding(16.dp))
-        val lines = remember(content) { content?.lines().orEmpty() }
-        if (content == null && error.isBlank()) StudioLabel("Loading file…", color = c.muted, modifier = Modifier.padding(16.dp))
-        val scroll = rememberLazyListState()
-        LaunchedEffect(tab, lines.size) {
-            tab.line?.takeIf { it in 1..lines.size }?.let { scroll.scrollToItem(it - 1) }
-        }
-        SelectionContainer {
-            LazyColumn(Modifier.fillMaxSize().padding(12.dp), state = scroll) {
-                items(lines.size) { index ->
-                    val text = lines[index]
-                    val color = when {
-                        tab.kind != TabKind.Diff -> c.ink
-                        text.startsWith('+') -> c.ok
-                        text.startsWith('-') -> c.warn
-                        text.startsWith("@@") -> c.accent
-                        else -> c.ink
-                    }
-                    Row(Modifier.fillMaxWidth().background(if (tab.line == index + 1) c.selected else c.surface),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        if (tab.kind == TabKind.File) StudioLabel((index + 1).toString(), 11, c.muted, code = true, modifier = Modifier.width(40.dp))
-                        StudioLabel(text, 12, color, code = true)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier, edit: () -> Unit) {
     val c = StudioTheme.current
     val thread = state.thread.takeIf { it.tabId == tab.id }
     val messages = thread?.messages.orEmpty()
+    val turns = remember(messages) { conversationGroups(messages) }
     val goals = thread?.goals.orEmpty()
     val list = rememberLazyListState()
     var handoff by remember(tab.id) { mutableStateOf(false) }
@@ -487,21 +417,24 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
             if (scrolling || end) wasAtEnd = end
         }
     }
-    LaunchedEffect(tab.id, messages.size, messages.lastOrNull()) {
-        val origin = messages.indexOfFirst { it.id() == state.originMessage }
+    LaunchedEffect(tab.id, turns.size, turns.lastOrNull()) {
+        val origin = turns.indexOfFirst { turn -> turn.any { it.id() == state.originMessage } }
         if (origin >= 0) list.requestScrollToItem(origin)
-        else if (messages.isNotEmpty() && wasAtEnd) list.requestScrollToItem(messages.lastIndex)
+        else if (turns.isNotEmpty() && wasAtEnd) list.requestScrollToItem(turns.lastIndex)
     }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 19.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioLabel(tab.title, 15, bold = true, lines = 1, modifier = Modifier.weight(1f, fill = false))
-                if (approvalPending || direct) {
-                    StudioLabel("/", 13, c.strong)
-                    StudioLabel(if (approvalPending) "Waiting on your approval" else "Direct · Read only",
-                        12, if (approvalPending) c.warn else c.muted, lines = 1, modifier = Modifier.weight(1f, fill = false))
+                val status = when {
+                    approvalPending -> "Waiting on your approval"
+                    direct -> "Direct · Read only"
+                    goals.isNotEmpty() -> "Goal · ${goals.last().text("title")}"
+                    else -> "Exploration · no goal"
                 }
+                StudioLabel("/", 13, c.strong)
+                StudioLabel(status, 12, if (approvalPending) c.warn else c.muted, lines = 1, modifier = Modifier.weight(1f, fill = false))
             }
             if (!direct) IconButton(Glyph.Pencil, "Edit session", size = 26, action = edit)
             if (agent != null) AgentMark(agent)
@@ -514,9 +447,9 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
                     else "Ask a question or describe what you want done.", 13, c.muted, modifier = Modifier.padding(22.dp))
             }
             LazyColumn(Modifier.widthIn(max = 816.dp).fillMaxHeight().fillMaxWidth(), state = list,
-                verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 19.dp)) {
-                items(messages, key = { it.id() }) { message ->
-                    ThreadMessage(state, tab, message, goals)
+                verticalArrangement = Arrangement.spacedBy(21.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp)) {
+                items(turns, key = { it.first().id() }) { turn ->
+                    ThreadMessage(state, tab, turn, goals)
                 }
             }
         }
@@ -588,60 +521,141 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
     }
 }
 
+private fun conversationGroups(messages: List<JsonObject>): List<List<JsonObject>> {
+    val groups = mutableListOf<MutableList<JsonObject>>()
+    for (message in messages) {
+        val last = groups.lastOrNull()
+        val author = message.value("author")
+        val toolOnly = message.rows("parts").all { it.text("type") in setOf("tool", "thought") }
+        val prior = last?.lastOrNull()
+        if (last != null && prior != null && toolOnly && author.text("kind") == "agent" && prior.value("author") == author &&
+            prior.rows("parts").all { it.text("type") in setOf("tool", "thought") }) {
+            last.add(message)
+        } else {
+            groups.add(mutableListOf(message))
+        }
+    }
+    return groups
+}
+
 @Composable
-private fun ThreadMessage(state: StudioState, tab: StudioTab, message: JsonObject, goals: List<JsonObject>) {
+private fun ThreadMessage(state: StudioState, tab: StudioTab, turn: List<JsonObject>, goals: List<JsonObject>) {
     val c = StudioTheme.current
+    val message = turn.first()
     val author = message.value("author")
     val user = author.text("kind") == "user"
-    val agent = author.text("kind") == "agent"
-    val parts = message.rows("parts")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.spacedBy(12.dp)) {
-        if (!user) {
-            val profile = if (agent) state.agents.firstOrNull { it.id() == author.text("agent_id") }
-                else state.tabAgent(tab)
-            AgentMark(profile, 28)
+    val system = author.text("kind") == "system"
+    val parts = turn.flatMap { it.rows("parts") }
+    val permission = parts.firstOrNull { it.text("card") == "permission" }?.let { state.permissions[it.text("ref")] }
+    if (permission != null && permission.text("state") != "pending") {
+        PermissionReceipt(state, permission)
+        return
+    }
+    if (system && parts.isNotEmpty() && parts.all { it.text("type") == "text" }) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Spacer(Modifier.height(1.dp).weight(1f).background(c.line))
+            StudioLabel(parts.joinToString(" · ") { it.text("text") }, 12, c.muted, modifier = Modifier.weight(4f, fill = false))
+            Spacer(Modifier.height(1.dp).weight(1f).background(c.line))
         }
-        Column(Modifier.then(if (user) Modifier.widthIn(max = 480.dp).clip(studioFrame).background(c.header)
-            .border(1.dp, c.line, studioFrame).padding(horizontal = 14.dp, vertical = 10.dp) else Modifier.weight(1f)),
-            verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(Modifier.then(if (user) Modifier else Modifier.fillMaxWidth()),
-                horizontalArrangement = if (user) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                StudioLabel(if (user) "You" else if (agent) agentName(state, author.text("agent_id")) else "Legos", 11, c.muted)
-                StudioLabel(message.text("created_at").substringAfter('T', "").take(5), 10, c.muted, code = true)
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val bubble = maxWidth * 0.78f
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.spacedBy(12.dp)) {
+            if (!user) {
+                val actor = author.text("agent_id").ifBlank { permission?.text("agent_id").orEmpty() }
+                val profile = state.agents.firstOrNull { it.id() == actor } ?: state.tabAgent(tab)
+                AgentMark(profile, 28)
             }
-            val steps = parts.filter { it.text("type") in setOf("tool", "thought") }
-            if (steps.isNotEmpty()) {
-                var stepsOpen by remember(message.id()) { mutableStateOf(false) }
-                Row(Modifier.clip(studioControl).clickable(role = Role.Button) { stepsOpen = !stepsOpen }.padding(vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineIcon(Glyph.Check, c.ok, 12)
-                    StudioLabel(if (stepsOpen) "Hide steps" else "Ran ${steps.size} step${if (steps.size == 1) "" else "s"}", 11, c.muted, code = true)
-                    LineIcon(if (stepsOpen) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 12)
+            Column(Modifier.then(if (user) Modifier.widthIn(max = bubble).clip(studioFrame).background(c.header)
+                .border(1.dp, c.line, studioFrame).padding(horizontal = 15.dp, vertical = 8.dp) else Modifier.weight(1f)),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!user) {
+                    StudioLabel(message.text("created_at").substringAfter('T', "").take(5), 10, c.muted,
+                        code = true, modifier = Modifier.align(Alignment.End))
                 }
-                if (stepsOpen) steps.forEach { part ->
-                    StudioLabel(part.text("title").ifBlank { part.text("text") }, 12, c.muted, code = part.text("type") == "tool")
-                }
-            }
-            parts.forEach { part ->
-                when (part.text("type")) {
-                    "text" -> SelectionContainer { StudioLabel(part.text("text"), 14, c.body) }
-                    "card" -> {
-                        val ref = part.text("ref")
-                        when (part.text("card")) {
-                            "permission" -> state.permissions[ref]?.let { PermissionCard(state, tab, it) }
-                            "goal_proposal", "goal_met" -> goals.find { it.id() == ref }?.let { GoalCard(state, tab, it, part.text("card")) }
-                            "review" -> goals.firstOrNull { goal -> goal.rows("issues").any { it.id() == ref } }?.let { goal ->
-                                val issue = goal.rows("issues").first { it.id() == ref }
-                                ReviewCard(state, tab, goal, issue)
+                val steps = parts.filter { it.text("type") in setOf("tool", "thought") }
+                if (steps.isNotEmpty()) ToolSteps(steps)
+                parts.forEach { part ->
+                    when (part.text("type")) {
+                        "text" -> SelectionContainer {
+                            if (user) StudioLabel(part.text("text"), 14, c.ink)
+                            else ConversationText(part.text("text"))
+                        }
+                        "card" -> {
+                            val ref = part.text("ref")
+                            when (part.text("card")) {
+                                "permission" -> state.permissions[ref]?.let { PermissionCard(state, tab, it) }
+                                "goal_proposal", "goal_met" -> goals.find { it.id() == ref }?.let { GoalCard(state, tab, it, part.text("card")) }
+                                "review" -> goals.firstOrNull { goal -> goal.rows("issues").any { it.id() == ref } }?.let { goal ->
+                                    val issue = goal.rows("issues").first { it.id() == ref }
+                                    ReviewCard(state, tab, goal, issue)
+                                }
+                                "cost" -> goals.find { it.id() == ref }?.let { GoalDiagnostics(state, it.id()) }
+                                "question" -> QuestionCard(state, tab, part, goals)
                             }
-                            "cost" -> goals.find { it.id() == ref }?.let { GoalDiagnostics(state, it.id()) }
-                            "question" -> QuestionCard(state, tab, part, goals)
-
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolSteps(steps: List<JsonObject>) {
+    val c = StudioTheme.current
+    var expanded by remember { mutableStateOf(false) }
+    val working = steps.any { it.text("status") in setOf("pending", "in_progress") }
+    val failed = steps.any { it.text("status") == "failed" }
+    val color = if (failed) c.err else if (working) c.accent else c.ok
+    Row(Modifier.clip(studioControl).clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LineIcon(if (failed) Glyph.Warning else if (working) Glyph.Pending else Glyph.Check, color, 12)
+        StudioLabel(if (working) "Working · ${steps.size} steps" else "Ran ${steps.size} step${if (steps.size == 1) "" else "s"}",
+            11, c.muted, code = true)
+        LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 12)
+    }
+    if (expanded) {
+        Column(Modifier.fillMaxWidth().background(c.header, studioControl).border(1.dp, c.line, studioControl),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            steps.forEach { part ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LineIcon(if (part.text("type") == "tool") Glyph.Terminal else Glyph.Memory, c.muted, 14)
+                    StudioLabel(part.text("title").ifBlank { part.text("text").ifBlank { part.text("kind").human().ifBlank { "Tool call" } } },
+                        12, c.ink, code = part.text("type") == "tool", modifier = Modifier.weight(1f))
+                    StudioLabel(part.text("status").human(), 11, c.muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionReceipt(state: StudioState, permission: JsonObject) {
+    val c = StudioTheme.current
+    val option = permission.rows("options").find { it.text("optionId") == permission.text("selected_option_id") }
+    val kind = option?.text("kind").orEmpty()
+    val allowed = kind.startsWith("allow")
+    val label = when {
+        permission.text("rule_id").isNotEmpty() -> "Allowed by saved rule"
+        allowed -> "Command approved"
+        kind.startsWith("reject") -> "Command denied"
+        else -> "Approval ${permission.text("outcome").replace('_', ' ')}"
+    }
+    var expanded by remember(permission.id()) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(start = 40.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.clip(studioControl).clickable(role = Role.Button) { expanded = !expanded }.padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LineIcon(if (allowed) Glyph.Check else Glyph.Review, if (allowed) c.ok else c.muted, 13)
+            StudioLabel("$label · ${agentName(state, permission.text("agent_id"))}", 11, c.muted)
+            LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 12)
+        }
+        if (expanded) {
+            val command = permission.value("tool_call").value("rawInput").text("command")
+            StudioLabel(command.ifBlank { permissionTitle(permission) }, 12, c.body, code = true)
         }
     }
 }
@@ -670,7 +684,7 @@ private fun PermissionCard(state: StudioState, tab: StudioTab, permission: JsonO
     val c = StudioTheme.current
     val pending = permission.text("state") == "pending"
     val title = when {
-        pending -> "Allow ${agentName(state, permission.text("agent_id"))} to continue?"
+        pending -> "Allow ${agentName(state, permission.text("agent_id"))} to ${if (permission.value("tool_call").text("kind") == "execute") "run a command" else "continue"}?"
         permission.text("rule_id").isNotBlank() -> "Allowed by saved rule"
         else -> permission.text("outcome").human()
     }

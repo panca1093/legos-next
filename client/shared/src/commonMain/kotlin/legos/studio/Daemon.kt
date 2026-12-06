@@ -55,6 +55,7 @@ internal data class StudioTab(
     val path: String = "",
     val line: Int? = null,
     val lead: String = "",
+    val parentSession: String = "",
 ) {
     val topic get() = if (kind == TabKind.Agent) "agent:$id" else "session:$id"
     val endpoint get() = if (kind == TabKind.Agent) "/agents/$id/chat/messages" else "/sessions/$id/messages"
