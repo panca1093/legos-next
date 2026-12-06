@@ -80,7 +80,6 @@ internal fun FirstWorkspace(state: StudioState) {
     var name by remember { mutableStateOf(existing?.text("name").orEmpty()) }
     var agent by remember { mutableStateOf(existing) }
     val available = state.engines.filter { it.flag("installed") && it.value("capabilities").flag("read_only_mode") }
-    var registering by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf(existing?.text("engine_id") ?: available.firstOrNull()?.id().orEmpty()) }
     CenterCard {
         StudioLabel("Legos", 23, bold = true)
@@ -116,7 +115,6 @@ internal fun FirstWorkspace(state: StudioState) {
                     }
                 }
                 if (available.isEmpty()) StudioLabel("Install an engine that supports read-only agent chat, then refresh this list.", color = c.warn)
-                Action("Register engine", agent == null && !state.busy) { registering = true }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (agent == null) Action("Back", !state.busy) { step = 2 }
                     Action("Refresh engines", !state.busy) {
@@ -141,7 +139,6 @@ internal fun FirstWorkspace(state: StudioState) {
         }
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
     }
-    if (registering) EngineDialog(state, obj(), { registering = false })
 }
 
 @Composable

@@ -91,14 +91,6 @@ paths:
       operationId: listEngines
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Engine"}}}}}}}
-    post:
-      tags: [engines]
-      operationId: createEngine
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EngineInput"}}}}
-      responses:
-        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
-        "400": {$ref: "#/components/responses/Problem"}
-        "409": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     get:
@@ -107,21 +99,6 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
         "404": {$ref: "#/components/responses/Problem"}
-    patch:
-      tags: [engines]
-      operationId: updateEngine
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EnginePatch"}}}}
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
-        "400": {$ref: "#/components/responses/Problem"}
-        "404": {$ref: "#/components/responses/Problem"}
-        "409": {$ref: "#/components/responses/Problem"}
-    delete:
-      tags: [engines]
-      operationId: deleteEngine
-      responses:
-        "204": {description: Deleted}
-        "409": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}/test:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     post:
@@ -559,7 +536,7 @@ paths:
       operationId: getDiff
       responses:
         "200":
-          description: Unified diff of tracked worktree changes from base (max 1 MiB)
+          description: Unified diff against the base including non-ignored untracked files (max 1 MiB)
           content:
             application/json:
               schema:
@@ -1137,42 +1114,26 @@ components:
       type: object
       properties: {items: {type: array, items: {$ref: "#/components/schemas/Device"}}}
 
-    EnginePatch:
+    Engine:
       type: object
       properties:
+        id: {type: string}
+        key: {type: string}
         name: {type: string}
         driver: {type: string, const: acp}
-        command: {type: string, description: Executable on the daemon host}
+        command: {type: string, description: Executable configured on the daemon host}
         args: {type: array, items: {type: string}}
-        read_only: {type: boolean, default: false, description: The adapter supports read-only session mode}
-        env:
+        custom: {type: boolean, description: Loaded from daemon host configuration}
+        max_processes: {type: integer}
+        status: {type: string, enum: [ready, degraded, missing, unsupported]}
+        status_note: {type: string, examples: ["Needs an API key in its profile"]}
+        installed: {type: boolean}
+        capabilities:
           type: object
-          writeOnly: true
-          additionalProperties: {oneOf: [{type: string}, {type: object, required: [ref], properties: {ref: {type: string, description: Daemon environment variable name}}}]}
-    EngineInput:
-      allOf:
-        - {$ref: "#/components/schemas/EnginePatch"}
-        - type: object
-          required: [name, command]
-          properties: {key: {type: string, description: Stable optional key generated when omitted}}
-    Engine:
-      allOf:
-        - {$ref: "#/components/schemas/EnginePatch"}
-        - type: object
           properties:
-            id: {type: string}
-            key: {type: string}
-            custom: {type: boolean}
-            max_processes: {type: integer}
-            status: {type: string, enum: [ready, degraded, missing, unsupported]}
-            status_note: {type: string, examples: ["Needs an API key in its profile"]}
-            installed: {type: boolean}
-            capabilities:
-              type: object
-              properties:
-                mcp_http: {type: boolean, description: "Can receive the factory MCP server; false → no lead, review or memory tools"}
-                read_only_mode: {type: boolean, description: "Can host read-only sessions and review issues"}
-                load_session: {type: boolean}
+            mcp_http: {type: boolean, description: "Can receive the factory MCP server; false → no lead, review or memory tools"}
+            read_only_mode: {type: boolean, description: "Can host read-only sessions and review issues. False for custom engines."}
+            load_session: {type: boolean}
 
     Budget:
       type: object

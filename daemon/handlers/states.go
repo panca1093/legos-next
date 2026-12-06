@@ -92,7 +92,7 @@ func (d *Server) moveIssueWithAnswer(id string, from, to goal.IssueState, mutate
 			}
 		}
 		if to == goal.IssueStarting {
-			if err := admitIssue(tx, v); err != nil {
+			if err := d.admitIssue(tx, v); err != nil {
 				return err
 			}
 		}

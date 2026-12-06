@@ -289,7 +289,6 @@ private fun MetricsPage(state: StudioState) {
 @Composable
 private fun SettingsPage(state: StudioState) {
     val c = StudioTheme.current
-    var engine by remember { mutableStateOf<JsonObject?>(null) }
     val rules = apiData(state.liveRevision) { state.api.items("/permission-rules") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { PageHeading("Settings"); StudioLabel("Engine registry", 16, bold = true) }
@@ -299,17 +298,11 @@ private fun SettingsPage(state: StudioState) {
                     StudioLabel(row.text("name"), 14, bold = true)
                     StudioLabel(row.text("command"), 12, c.muted, code = true)
                 }
-                if (row.flag("custom")) {
-                    Action("Edit", !state.busy) { engine = row }
-                    Action("Remove", !state.busy) {
-                        state.action { state.api.delete("/engines/${row.id()}"); state.load() }
-                    }
-                }
             }
             Rule()
         }
         item {
-            Action("Register engine", !state.busy, filled = true) { engine = obj() }
+            StudioLabel("Manage custom engines on the daemon host.", 12, c.muted)
             Spacer(Modifier.height(16.dp))
             StudioLabel("Permission rules", 16, bold = true)
         }
@@ -327,32 +320,6 @@ private fun SettingsPage(state: StudioState) {
                 }
             }
             Rule()
-        }
-    }
-    engine?.let { editing -> EngineDialog(state, editing, { engine = null }) }
-}
-
-@Composable
-internal fun EngineDialog(state: StudioState, engine: JsonObject, close: () -> Unit) {
-    var name by remember(engine.id()) { mutableStateOf(engine.text("name")) }
-    var command by remember(engine.id()) { mutableStateOf(engine.text("command")) }
-    var args by remember(engine.id()) { mutableStateOf(engine.list("args").filterIsInstance<JsonPrimitive>().joinToString("\n") { it.content }) }
-    var readOnly by remember(engine.id()) { mutableStateOf(engine.value("capabilities").flag("read_only_mode")) }
-    StudioModal(if (engine.id().isBlank()) "Register engine" else "Edit engine", close) {
-        Input(name, "Name", { name = it })
-        Input(command, "Executable on the daemon", { command = it })
-        Input(args, "Arguments, one per line", { args = it }, multiline = true)
-        Action(if (readOnly) "Read-only mode supported" else "Read-only mode unavailable", filled = readOnly) { readOnly = !readOnly }
-        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = StudioTheme.current.warn)
-        Action("Save engine", name.isNotBlank() && command.isNotBlank() && !state.busy, filled = true) {
-            state.action {
-                val input = obj("name" to JsonPrimitive(name.trim()), "command" to JsonPrimitive(command.trim()),
-                    "args" to JsonArray(args.lines().filter { it.isNotBlank() }.map(::JsonPrimitive)), "read_only" to JsonPrimitive(readOnly))
-                if (engine.id().isBlank()) state.api.post("/engines", input)
-                else state.api.patch("/engines/${engine.id()}", input)
-                state.load()
-                close()
-            }
         }
     }
 }

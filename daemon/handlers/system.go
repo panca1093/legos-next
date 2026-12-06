@@ -124,11 +124,7 @@ func (d *Server) node(w http.ResponseWriter, _ *http.Request, _ string) error {
 		counts[table] = count
 	}
 	ready := 0
-	engines, err := d.engineList()
-	if err != nil {
-		return err
-	}
-	for _, engine := range engines {
+	for _, engine := range d.engineList() {
 		if engine["installed"] == true {
 			ready++
 		}
@@ -138,11 +134,7 @@ func (d *Server) node(w http.ResponseWriter, _ *http.Request, _ string) error {
 }
 
 func (d *Server) listEngines(w http.ResponseWriter, _ *http.Request, _ string) error {
-	engines, err := d.engineList()
-	if err != nil {
-		return err
-	}
-	reply(w, 200, object{"items": engines})
+	reply(w, 200, object{"items": d.engineList()})
 	return nil
 }
 
@@ -188,14 +180,7 @@ func (d *Server) testEngine(w http.ResponseWriter, r *http.Request, _ string) er
 	}
 	result, err := acp.TestSession(r.Context(), e, d.skillDirs(delivered))
 	if r.Context().Err() == nil {
-		d.mu.Lock()
-		current, exists := d.engine(e.ID())
-		if !exists || e.Revision != current.Revision {
-			d.mu.Unlock()
-			return conflict("The engine changed during its test")
-		}
-		_, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed", e.ID(), err == nil)
-		d.mu.Unlock()
+		_, writeErr := d.db.Exec("INSERT INTO engine_tests(id,passed) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET passed=excluded.passed", e.ProbeKey(), err == nil)
 		if writeErr != nil {
 			return writeErr
 		}

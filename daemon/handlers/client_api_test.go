@@ -27,6 +27,22 @@ func TestClientWorkspaceTreeHistoryAndSessionPatch(t *testing.T) {
 	if patch["lead_agent_id"] != next["id"] {
 		t.Fatalf("unexpected lead: %v", patch)
 	}
+	if _, err := d.db.Exec("UPDATE sessions SET data=json_set(data,'$.busy',json('true')) WHERE id=?", sessionID); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.turns[sessionID] = func() {}
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		delete(d.turns, sessionID)
+		d.mu.Unlock()
+	}()
+	patch = call("PATCH", "/sessions/"+sessionID, object{"title": "Release review"}, 200)
+	persisted, err := d.db.Get("sessions", sessionID)
+	if err != nil || patch["busy"] != true || persisted["busy"] != nil {
+		t.Fatalf("busy must be live-only: response=%v persisted=%v error=%v", patch, persisted, err)
+	}
 	tree := call("GET", base+"/tree", nil, 200)
 	repos := tree["repos"].([]any)
 	loose := tree["loose_sessions"].([]any)
@@ -100,6 +116,19 @@ func TestPermissionRulesRequireExactStructuredCommand(t *testing.T) {
 	if (<-start("go test ./..."))["outcome"].(object)["optionId"] != "allow" {
 		t.Fatal("identical command was not approved")
 	}
+	messages := call("GET", "/sessions/"+sessionID+"/messages?latest=true&limit=1", nil, 200)["items"].([]any)
+	card := messages[0].(map[string]any)["parts"].([]any)[0].(map[string]any)
+	var auto map[string]any
+	for _, item := range call("GET", "/permissions?state=resolved", nil, 200)["items"].([]any) {
+		record := item.(map[string]any)
+		if record["id"] == card["ref"] {
+			auto = record
+			break
+		}
+	}
+	if card["card"] != "permission" || auto["rule_id"] != rules[0].(map[string]any)["id"] || auto["state"] != "resolved" {
+		t.Fatalf("automatic approval must appear as a resolved card: %v %v", card, auto)
+	}
 	different := start("go test ./internal/...")
 	id = waitForApproval()
 	call("POST", "/permissions/"+id+"/answer", object{"option_id": "reject"}, 200)
@@ -115,21 +144,29 @@ func TestPermissionRulesRequireExactStructuredCommand(t *testing.T) {
 	}
 }
 
-func TestCustomEngineLifecycleAndQuestionAnswer(t *testing.T) {
+func TestDeviceCannotManageOrRunLegacyEngines(t *testing.T) {
+	fakeScript(t, object{})
 	d, call := newAPI(t)
-	engine := call("POST", "/engines", object{"key": "fixture-engine", "name": "Fixture", "command": d.engines["eng_fake"].Command,
-		"args": d.engines["eng_fake"].Args, "read_only": true, "env": object{"TEST_FLAG": "hidden"}}, 201)
-	id := stringValue(engine["id"])
-	if engine["env"] != nil || engine["custom"] != true {
-		t.Fatalf("unexpected engine response: %v", engine)
+	legacy := object{"id": "eng_legacy", "key": "legacy", "name": "Legacy", "command": d.engines["eng_fake"].Command, "read_only": true}
+	if _, err := d.db.Insert("custom_engines", "", legacy); err != nil {
+		t.Fatal(err)
 	}
-	updated := call("PATCH", "/engines/"+id, object{"name": "Renamed fixture"}, 200)
-	if updated["name"] != "Renamed fixture" {
-		t.Fatalf("engine rename not saved: %v", updated)
+	call("POST", "/engines", legacy, 405)
+	call("PATCH", "/engines/eng_legacy", object{"name": "Changed"}, 405)
+	call("DELETE", "/engines/eng_legacy", nil, 405)
+	call("GET", "/engines/eng_legacy", nil, 404)
+	call("POST", "/engines/eng_legacy/test", nil, 404)
+	items := call("GET", "/engines", nil, 200)["items"].([]any)
+	if len(items) != len(d.engines) {
+		t.Fatalf("the registry included a database-supplied engine: %v", items)
 	}
+	call("POST", "/engines/eng_fake/test", nil, 200)
+}
+
+func TestQuestionAnswer(t *testing.T) {
+	d, call := newAPI(t)
 	space := call("POST", "/spaces", object{"name": "Question fixture"}, 201)
-	agent := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": id, "can_lead": true}, 201)
-	call("DELETE", "/engines/"+id, nil, 409)
+	agent := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
 	session := call("POST", "/spaces/"+stringValue(space["id"])+"/sessions", object{"mode": "none", "lead_agent_id": agent["id"]}, 201)
 	sessionID := stringValue(session["id"])
 	fakeScript(t, map[string]any{"Rhea": [][]object{{{"text": "Thanks for the answer."}}}})
@@ -149,10 +186,7 @@ func TestCustomEngineLifecycleAndQuestionAnswer(t *testing.T) {
 	eventually(t, func() bool {
 		return strings.Contains(encode(call("GET", "/sessions/"+sessionID+"/messages", nil, 200)), "Thanks for the answer.")
 	})
-	other := call("POST", "/engines", object{"name": "Unused", "command": "unused"}, 201)
-	otherID := stringValue(other["id"])
-	call("DELETE", "/engines/"+otherID, nil, 204)
-	call("GET", "/engines/"+otherID, nil, 404)
+
 }
 
 func TestGoalSpanSplitDoesNotDoubleCountConcurrentWork(t *testing.T) {

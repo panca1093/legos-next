@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -11,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-
 	"strings"
 	"unicode/utf8"
 
@@ -176,11 +177,110 @@ func (d *Server) readWorktreeDiff(w http.ResponseWriter, r *http.Request, _ stri
 		}
 		size += len(patch)
 		if size > maxFilePreview {
-			return problem{422, "unsupported_preview", "This diff exceeds the 1 MiB preview limit"}
+			return diffTooLarge
 		}
 		added, removed = added+a, removed+b
 		files = append(files, object{"path": name, "change": statusByPath[name], "added": a, "removed": b, "patch": patch})
 	}
+	untracked, err := git.RunRaw(ctx, dir, "ls-files", "-z", "--others", "--exclude-standard", "--")
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for name := range strings.SplitSeq(untracked, "\x00") {
+		if !fs.ValidPath(name) || name == "." {
+			continue
+		}
+		patch, count, err := addedFilePatch(root, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		size += len(patch)
+		if size > maxFilePreview {
+			return diffTooLarge
+		}
+		added += count
+		files = append(files, object{"path": name, "change": "A", "added": count, "removed": 0, "patch": patch})
+	}
+	slices.SortFunc(files, func(a, b object) int { return strings.Compare(stringValue(a["path"]), stringValue(b["path"])) })
 	reply(w, 200, object{"base": base, "added": added, "removed": removed, "files": files})
 	return nil
+}
+
+var diffTooLarge = problem{422, "unsupported_preview", "This diff exceeds the 1 MiB preview limit"}
+
+func addedFilePatch(root *os.Root, name string) (string, int, error) {
+	local := filepath.FromSlash(name)
+	info, err := root.Lstat(local)
+	if err != nil {
+		return "", 0, err
+	}
+	var content []byte
+	mode := "100644"
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := root.Readlink(local)
+		if err != nil {
+			return "", 0, err
+		}
+		content, mode = []byte(target), "120000"
+	case info.Mode().IsRegular():
+		if info.Size() > maxFilePreview {
+			return "", 0, diffTooLarge
+		}
+		file, err := root.Open(local)
+		if err != nil {
+			return "", 0, err
+		}
+		defer file.Close()
+		current, err := file.Stat()
+		if err != nil {
+			return "", 0, err
+		}
+		if !current.Mode().IsRegular() || !os.SameFile(info, current) {
+			return "", 0, problem{422, "file_unavailable", "The file changed while the diff was read"}
+		}
+		content, err = io.ReadAll(io.LimitReader(file, maxFilePreview+1))
+		if err != nil {
+			return "", 0, err
+		}
+		if len(content) > maxFilePreview {
+			return "", 0, diffTooLarge
+		}
+		if current.Mode().Perm()&0100 != 0 {
+			mode = "100755"
+		}
+	default:
+		return "", 0, problem{422, "file_unavailable", "Only regular files and symbolic links can be shown in a diff"}
+	}
+	oldPath, newPath := "a/"+name, "b/"+name
+	if strings.ContainsAny(name, "\t\n\r\\\"") {
+		oldPath, newPath = strconv.Quote(oldPath), strconv.Quote(newPath)
+	}
+	var patch strings.Builder
+	fmt.Fprintf(&patch, "diff --git %s %s\nnew file mode %s\n", oldPath, newPath, mode)
+	if len(content) == 0 {
+		return patch.String(), 0, nil
+	}
+	text := string(content)
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		fmt.Fprintf(&patch, "Binary files /dev/null and %s differ\n", newPath)
+		return patch.String(), 0, nil
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	fmt.Fprintf(&patch, "--- /dev/null\n+++ %s\n@@ -0,0 +1,%d @@\n", newPath, len(lines))
+	for _, line := range lines {
+		fmt.Fprintf(&patch, "+%s\n", line)
+	}
+	if !strings.HasSuffix(text, "\n") {
+		patch.WriteString("\\ No newline at end of file\n")
+	}
+	return patch.String(), len(lines), nil
 }

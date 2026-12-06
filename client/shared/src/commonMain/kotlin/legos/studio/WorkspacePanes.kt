@@ -412,7 +412,12 @@ private fun Card(title: String, warning: Boolean = false, body: @Composable Colu
 private fun PermissionCard(state: StudioState, tab: StudioTab, permission: JsonObject) {
     val c = StudioTheme.current
     val pending = permission.text("state") == "pending"
-    Card(if (pending) "Allow ${agentName(state, permission.text("agent_id"))} to continue?" else permission.text("outcome").human(), pending) {
+    val title = when {
+        pending -> "Allow ${agentName(state, permission.text("agent_id"))} to continue?"
+        permission.text("rule_id").isNotBlank() -> "Allowed by saved rule"
+        else -> permission.text("outcome").human()
+    }
+    Card(title, pending) {
         val remember = permission.flag("can_remember")
         val tool = permission.value("tool_call")
         val command = tool.value("rawInput").text("command")

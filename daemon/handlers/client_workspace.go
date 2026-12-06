@@ -192,7 +192,8 @@ func (d *Server) updateSession(w http.ResponseWriter, r *http.Request, _ string)
 		session["title"] = title
 	}
 	session["updated_at"] = timestamp()
-	_, session["busy"] = d.turns[id]
+	delete(session, "busy")
+	_, busy := d.turns[id]
 	if err := d.transaction(func(tx *sql.Tx) error {
 		if _, err := tx.Exec("UPDATE sessions SET data=? WHERE id=?", encode(session), id); err != nil {
 			return err
@@ -206,6 +207,7 @@ func (d *Server) updateSession(w http.ResponseWriter, r *http.Request, _ string)
 	}); err != nil {
 		return err
 	}
+	session["busy"] = busy
 	reply(w, 200, session)
 	return nil
 }

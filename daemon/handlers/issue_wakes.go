@@ -241,7 +241,7 @@ func limitReached(g object) bool {
 	return max > 0 && used >= max
 }
 
-func admitIssue(tx *sql.Tx, issue object) error {
+func (d *Server) admitIssue(tx *sql.Tx, issue object) error {
 	if issueNumber(issue, "wake_ready_ms") > time.Now().UnixMilli() {
 		return errAgentBusy
 	}
@@ -262,8 +262,12 @@ func admitIssue(tx *sql.Tx, issue object) error {
 	if agent["status"] == "paused" || agent["paused"] == true {
 		return admissionRefused("assignee is paused")
 	}
+	engine, ok := d.engine(stringValue(agent["engine_id"]))
+	if !ok {
+		return admissionRefused("the engine is no longer registered")
+	}
 	var failed bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM engine_tests WHERE id=? AND passed=0)", agent["engine_id"]).Scan(&failed); err != nil {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM engine_tests WHERE id=? AND passed=0)", engine.ProbeKey()).Scan(&failed); err != nil {
 		return err
 	}
 	if failed {

@@ -35,13 +35,13 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 ### 2.2 Engines (harnesses)
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/engines` | List (presets included) / register |
-| GET / PATCH / DELETE | `/engines/{engine_id}` | Detail / update / remove a custom engine. Removing an engine that an agent uses returns 409. Built-in presets are read-only |
+| GET | `/engines` | List built-in and host-configured engines |
+| GET | `/engines/{engine_id}` | Engine details |
 | POST | `/engines/{engine_id}/test` | Spawn → `initialize` → `session/new` in a temp dir → kill. Optional body `{agent_id?, space_id?}`. The pass/fail result is stored per engine and drives `ready` on agents |
 
 `200` body: `{ok, protocol_version, agent_capabilities, mcp_http, available_commands, skills:[{slug, hash, delivered, listed}], timings_ms:{spawn, initialize}, welcome_started}`. With `agent_id`, the probe passes the agent's delivered skill directories in `session/new.additionalDirectories` and waits up to 3 s for `available_commands_update`; `listed` is true when a command name equals the skill's slug or name. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
 
-Register with `{key?, name, command, args?, read_only?, env?}`. The executable and arguments run on the daemon host. An environment entry may contain a string or `{ref: "DAEMON_ENV_VAR"}`. Responses omit environment values. Updates invalidate the previous engine probe and native session reuse.
+Manage custom engines on the daemon host with `factory serve -engines /path/to/engines.json`. Entries support `{key, name, command, args?}`. The command is an absolute executable path. Built-in keys are reserved. Device tokens can list, select, and probe configured engines. Custom engines are available for normal sessions and edit issues. Read-only agent chat and review require a supported preset. Previous preview database engine entries are ignored.
 
 ### 2.3 Agents
 Skills: `Agent.skills` entries are library references, `slug` (latest version) or `slug@hash` (pinned). Each turn passes the directories of the delivered versions in `session/new.additionalDirectories` and the run row records `skills:[{slug, hash}]`. A `text` skill is delivered at once; an `exec` skill (has `scripts/`, an executable file or any non-markdown file) only after `POST /agents/{agent_id}/skills/{slug}/confirm` for the current hash. A running engine session keeps the skills it started with.
@@ -101,7 +101,7 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | GET / DELETE | `/worktrees/{worktree_id}` | Detail (kind, lease, candidate sha) / remove (409 while a goal or session holds it) |
 | GET | `/worktrees/{worktree_id}/files` | One directory level of tracked and unignored paths. Optional `path` defaults to the worktree root → `{path, entries:[{name, kind: dir\|file}]}` |
 | GET | `/worktrees/{worktree_id}/file` | Required relative `path` → `{path, language, content}` for regular UTF-8 text files up to 1 MiB |
-| GET | `/worktrees/{worktree_id}/diff` | Tracked changes against `base_sha` → `{base, added, removed, files:[{path, change, added, removed, patch}]}`. Combined patches are limited to 1 MiB |
+| GET | `/worktrees/{worktree_id}/diff` | Changes against `base_sha` including non-ignored untracked files → `{base, added, removed, files:[{path, change, added, removed, patch}]}`. Combined patches are limited to 1 MiB |
 
 Worktree previews return `400 validation_failed` for an invalid relative path, `404 not_found` for an unknown worktree or path, and `409 invalid_transition` for an inactive worktree. File preview returns `422 file_unavailable` for a path that cannot be opened as a regular file inside the worktree. File and diff previews return `422 unsupported_preview` when the preview exceeds its size limit or a file is binary or invalid UTF-8.
 
@@ -334,7 +334,7 @@ Status describes daemon coverage.
 |---|---|---|---|
 | Connect, onboarding wizard, Settings > General (daemon host, devices) | Pair, node health, engines ready, install check, revoke devices | `POST /pair`, `POST /pairing-codes`, `GET/DELETE /devices`, `GET /node`, `GET /health`, `GET /engines`, `POST /engines/{id}/test` | built |
 | Stream and sync (all screens) | Snapshot + live updates, resume, resync | `GET /stream`, `X-Event-Seq` on REST snapshots; topics `node`, `needs`, `space:`, `session:`, `goal:`, `issue:`, `agent:` | built |
-| Engines list in onboarding and Settings | Add, edit, remove a custom engine | `POST /engines`, `PATCH/DELETE /engines/{id}`; built-in presets stay read-only | built |
+| Engines list in onboarding and Settings | List and probe engines | `GET /engines`, `POST /engines/{id}/test`. Manage custom engines on the daemon host. | built |
 | NavRail needs badge, Home "Needs approval" | Pending permissions and questions across spaces, jump to one | `GET /permissions`, `POST /permissions/{id}/answer`; `permission.requested/resolved` on `needs` | built |
 | Workspace sidebar, space switcher, Add space / repo | Spaces, sources, worktrees, per-session badges; create space, attach repo/folder/doc/link, archive | `GET/POST /spaces`, `PATCH/DELETE /spaces/{id}`, `GET/POST /spaces/{id}/sources`, `DELETE /sources/{id}`, `GET/POST /sources/{id}/worktrees`, `GET/DELETE /worktrees/{id}`, `GET /spaces/{id}/sessions`; `worktree.updated`, `goal.*` on `space:` | built |
 | Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | built |

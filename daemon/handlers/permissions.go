@@ -66,7 +66,12 @@ func (d *Server) requestPermission(ctx context.Context, issue, session, agent, e
 	value["can_remember"] = pending.ruleKey != nil
 	if rule := d.matchingRule(pending.ruleKey); rule != "" && option != "" && ctx.Err() == nil {
 		value["rule_id"], value["state"], value["outcome"], value["selected_option_id"] = rule, "resolved", "selected", option
-		_, err := d.db.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'resolved',?)", id, session, encode(value))
+		err := d.transaction(func(tx *sql.Tx) error {
+			if _, err := tx.Exec("INSERT INTO permissions(id,session_id,state,data) VALUES(?,?,'resolved',?)", id, session, encode(value)); err != nil {
+				return err
+			}
+			return addMessage(tx, newMessage(session, object{"kind": "system"}, object{"type": "card", "card": "permission", "ref": id}))
+		})
 		d.mu.Unlock()
 		if err != nil {
 			d.log.Error("record automatic permission", "error", err)

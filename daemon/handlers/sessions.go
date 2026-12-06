@@ -276,7 +276,10 @@ func (d *Server) sendMessage(w http.ResponseWriter, r *http.Request, device stri
 	if !agentAllowed(space, agent) {
 		return problem{422, "outside_space", "The selected agent is no longer available in this space"}
 	}
-	e, _ := d.engine(stringValue(agent["engine_id"]))
+	e, registered := d.engine(stringValue(agent["engine_id"]))
+	if !registered {
+		return problem{502, "engine_error", "The selected engine is no longer registered"}
+	}
 	if d.active[e.ID()] >= 2 {
 		return problem{429, "rate_limited", "All slots for this engine are busy"}
 	}
