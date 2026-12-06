@@ -606,6 +606,14 @@ func (x *executor) step(ctx context.Context, id string) bool {
 	var failed object
 	for _, j := range issues {
 		s := stringValue(j["state"])
+		if s == "pending" {
+			if title := cancelledDependency(j, issues); title != "" {
+				if failed == nil {
+					failed = object{"reason": "sub-issue \"" + title + "\" was cancelled"}
+				}
+				continue
+			}
+		}
 		switch {
 		case slices.Contains(busyStates, s):
 			busy = true
@@ -781,4 +789,14 @@ func (x *executor) hasIssueWorker(id string) bool {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.live[id] != nil
+}
+
+func cancelledDependency(issue object, all []object) string {
+	needs, _ := parseList(issue["blocked_by"])
+	for _, j := range all {
+		if j["state"] == "cancelled" && j["parent_id"] == issue["id"] && slices.Contains(needs, stringValue(j["key"])) {
+			return stringValue(j["title"])
+		}
+	}
+	return ""
 }

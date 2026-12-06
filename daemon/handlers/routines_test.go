@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,4 +94,48 @@ func TestRoutineGoalReachesMet(t *testing.T) {
 		var state string
 		return f.d.db.QueryRow("SELECT state FROM goals WHERE json_extract(data,'$.origin.routine_id')=?", rt["id"]).Scan(&state) == nil && state == "met"
 	})
+}
+
+func TestRoutineAssigneeRules(t *testing.T) {
+	d, call := newAPI(t)
+	space := stringValue(call("POST", "/spaces", object{"name": "s"}, 201)["id"])
+	other := stringValue(call("POST", "/spaces", object{"name": "o"}, 201)["id"])
+	kai := stringValue(call("POST", "/agents", object{"name": "Kai", "role": "B", "engine_id": "eng_fake"}, 201)["id"])
+	out := stringValue(call("POST", "/agents", object{"name": "Out", "role": "B", "engine_id": "eng_fake", "space_ids": []string{other}}, 201)["id"])
+	path := "/spaces/" + space + "/routines"
+	call("POST", path, object{"agent_id": out, "title": "t", "cron": "0 2 * * *"}, 400)
+	call("POST", path, object{"agent_id": kai, "title": "t", "cron": "0 2 * * *"}, 201)
+	call("POST", path, object{"agent_id": kai, "title": "t", "cron": "1-5/9223372036854775807 * * * *"}, 201)
+	if _, err := parseCron("*/9223372036854775807 * * * *"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.db.Exec("UPDATE agents SET data=json_set(data,'$.space_ids',json(?)) WHERE id=?", encode([]string{other}), kai); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.fireRoutines(time.Date(2026, 12, 1, 2, 0, 7, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if got := routineCount(t, d); got != 0 {
+		t.Fatalf("revoked agent fired: %d", got)
+	}
+}
+
+func TestRoutineReassignMovesSession(t *testing.T) {
+	d, call := newAPI(t)
+	space := stringValue(call("POST", "/spaces", object{"name": "s"}, 201)["id"])
+	kai := stringValue(call("POST", "/agents", object{"name": "Kai", "role": "B", "engine_id": "eng_fake"}, 201)["id"])
+	tess := stringValue(call("POST", "/agents", object{"name": "Tess", "role": "B", "engine_id": "eng_fake"}, 201)["id"])
+	rt := call("POST", "/spaces/"+space+"/routines", object{"agent_id": kai, "title": "t", "cron": "0 2 * * *"}, 201)
+	req := httptest.NewRequest("PATCH", "/", strings.NewReader(`{"agent_id":"`+tess+`"}`))
+	req.Header.Set("If-Match", etag(rt))
+	if err := d.patchRecord(httptest.NewRecorder(), req, "routines", stringValue(rt["id"]), d.routineInput); err != nil {
+		t.Fatal(err)
+	}
+	session, err := d.db.Get("sessions", stringValue(rt["session_id"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session["lead_agent_id"] != tess || strings.Join(func() []string { p, _ := parseList(session["participants"]); return p }(), ",") != tess {
+		t.Fatalf("session %v", session)
+	}
 }

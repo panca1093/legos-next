@@ -219,3 +219,18 @@ func TestLeadResolvesBlockedSubIssueWithoutBlockingGoal(t *testing.T) {
 		t.Fatalf("sub-issue = %v, goal blocked %d times", child, f.blockedTransitions(goalID))
 	}
 }
+
+func TestCancelledSubIssueBlocksGoalWithReason(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{}, "Kai", "Tess")
+	goalID := f.goal("active")
+	parent := f.issue(goalID, "build", "Kai", "read", "sub")
+	sub := f.issue(goalID, "sub", "Tess", "read")
+	if _, err := f.d.db.Exec("UPDATE issues SET state='cancelled',data=json_set(data,'$.state','cancelled','$.parent_id',?) WHERE id=?", parent, sub); err != nil {
+		t.Fatal(err)
+	}
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("goals", goalID) == "blocked" })
+	if reason := stringValue(f.data("goals", goalID)["reason"]); !strings.Contains(reason, "was cancelled") {
+		t.Fatalf("reason %q", reason)
+	}
+}
