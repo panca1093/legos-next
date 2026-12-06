@@ -241,8 +241,8 @@ internal fun SourceText(line: String, language: String, size: Int, height: Int, 
                     syntax?.findAll(clean)?.forEach { token ->
                         append(clean.substring(offset, token.range.first))
                         val color = when {
-                            token.groups[1] != null -> c.muted
-                            token.groups[2] != null -> c.warn
+                            token.groups[1] != null -> c.comment
+                            token.groups[2] != null -> c.string
                             token.groups[3] != null -> c.accent
                             else -> c.codeType
                         }

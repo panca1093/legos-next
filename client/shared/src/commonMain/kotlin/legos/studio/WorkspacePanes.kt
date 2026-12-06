@@ -1,5 +1,8 @@
 package legos.studio
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -109,7 +112,7 @@ internal fun WorkspaceTree(
                             Row(Modifier.fillMaxWidth().clip(studioControl).clickable(role = Role.Button) { expanded = !expanded }
                                 .padding(horizontal = 3.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 11)
+                                Chevron(expanded, c.muted, 11)
                                 LineIcon(Glyph.Repo, c.muted, 14)
                                 StudioLabel(source.text("name"), 12, bold = true, code = true, lines = 1, modifier = Modifier.weight(1f))
                                 if (worktrees.isNotEmpty()) StudioLabel(worktrees.size.toString(), 10, c.muted, code = true)
@@ -130,7 +133,7 @@ internal fun WorkspaceTree(
                         }
                         tree.sessions.filter { it.text("worktree_id").isEmpty() }.forEach { session ->
                             val tab = session.sessionTab()
-                            TreeItem(Glyph.Chat, tab.title, "Research", state.active?.id == tab.id, agent = state.tabAgent(tab)) { openTab(tab) }
+                            TreeItem(Glyph.Chat, tab.title, "Research", state.active?.id == tab.id, agent = state.tabAgent(tab), working = tab.id in state.typing) { openTab(tab) }
                         }
                     }
                 }
@@ -155,7 +158,7 @@ private fun WorktreeGroup(state: StudioState, worktree: JsonObject, sessions: Li
             if (sessions.size == 1 || expanded) {
                 sessions.forEach { row ->
                     val tab = row.sessionTab()
-                    TreeItem(Glyph.Chat, tab.title, selected = state.active?.id == tab.id, agent = state.tabAgent(tab)) { openTab(tab) }
+                    TreeItem(Glyph.Chat, tab.title, selected = state.active?.id == tab.id, agent = state.tabAgent(tab), working = tab.id in state.typing) { openTab(tab) }
                 }
             } else {
                 Row(Modifier.fillMaxWidth().clip(studioControl).background(c.surface)
@@ -184,19 +187,20 @@ private fun TreeHeading(label: String, expanded: Boolean, modifier: Modifier = M
     Row(modifier.clip(studioControl).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         StudioLabel(label, 11, StudioTheme.current.muted)
-        LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, size = 12)
+        Chevron(expanded)
     }
 }
 
 @Composable
 internal fun TreeItem(
-    glyph: Glyph, title: String, subtitle: String = "", selected: Boolean = false, agent: JsonObject? = null, onClick: () -> Unit,
+    glyph: Glyph, title: String, subtitle: String = "", selected: Boolean = false, agent: JsonObject? = null,
+    working: Boolean = false, onClick: () -> Unit,
 ) {
     val c = StudioTheme.current
     val interaction = remember { MutableInteractionSource() }
     val hover by interaction.collectIsHoveredAsState()
     Row(Modifier.fillMaxWidth().clip(studioControl)
-        .background(if (selected) c.selected else if (hover) c.hover else Color.Transparent)
+        .background(animateColorAsState(if (selected) c.selected else if (hover) c.hover else Color.Transparent, tween(150)).value)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
         .padding(horizontal = 7.dp, vertical = if (subtitle.isEmpty()) 5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,6 +209,7 @@ internal fun TreeItem(
             StudioLabel(title, 12, bold = selected || subtitle.isNotEmpty(), lines = 1)
             if (subtitle.isNotEmpty()) StudioLabel(subtitle, 11, c.muted, lines = 1)
         }
+        if (working) Spinner(size = 10)
     }
 }
 
@@ -297,7 +302,7 @@ private fun InspectorGoal(state: StudioState, goal: JsonObject) {
     val used = tokens.toFloatOrNull()
     if (limit != null && limit > 0f && used != null) {
         Box(Modifier.fillMaxWidth().height(6.dp).background(c.header, studioControl)) {
-            Box(Modifier.fillMaxWidth((used / limit).coerceIn(0f, 1f)).fillMaxHeight().background(c.accent, studioControl))
+            Box(Modifier.fillMaxWidth(animateFloatAsState((used / limit).coerceIn(0f, 1f), tween(300)).value).fillMaxHeight().background(c.accentFill, studioControl))
         }
     }
     if (checks.isNotEmpty()) {
@@ -412,6 +417,8 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
     val sources = tree?.sources.orEmpty().filter { it.id() == repo?.id() || it.text("kind") in setOf("doc", "link") }
     val approvalPending = state.needs.any { it.text("session_id") == tab.id }
     var wasAtEnd by remember(tab.id) { mutableStateOf(true) }
+    // Only messages that arrive after the thread first rendered rise in.
+    val seen = remember(tab.id, thread == null) { turns.mapTo(HashSet()) { it.first().id() } }
     LaunchedEffect(list, tab.id) {
         snapshotFlow { !list.canScrollForward to list.isScrollInProgress }.collect { (end, scrolling) ->
             if (scrolling || end) wasAtEnd = end
@@ -449,7 +456,16 @@ internal fun SessionPane(state: StudioState, tab: StudioTab, modifier: Modifier,
             LazyColumn(Modifier.widthIn(max = 816.dp).fillMaxHeight().fillMaxWidth(), state = list,
                 verticalArrangement = Arrangement.spacedBy(21.dp), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp)) {
                 items(turns, key = { it.first().id() }) { turn ->
-                    ThreadMessage(state, tab, turn, goals)
+                    val id = turn.first().id()
+                    Box(Modifier.rise(id !in seen)) { ThreadMessage(state, tab, turn, goals) }
+                    SideEffect { seen += id }
+                }
+                if (tab.id in state.typing) item(key = "typing") {
+                    Row(Modifier.rise(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AgentMark(agent, 28)
+                        Spinner()
+                        StudioLabel("Working…", 12, c.muted, code = true)
+                    }
                 }
             }
         }
@@ -612,10 +628,10 @@ private fun ToolSteps(steps: List<JsonObject>) {
     val color = if (failed) c.err else if (working) c.accent else c.ok
     Row(Modifier.clip(studioControl).clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        LineIcon(if (failed) Glyph.Warning else if (working) Glyph.Pending else Glyph.Check, color, 12)
+        if (working && !failed) Spinner(color) else LineIcon(if (failed) Glyph.Warning else Glyph.Check, color, 12)
         StudioLabel(if (working) "Working · ${steps.size} steps" else "Ran ${steps.size} step${if (steps.size == 1) "" else "s"}",
             11, c.muted, code = true)
-        LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 12)
+        Chevron(expanded, c.muted, 12)
     }
     if (expanded) {
         Column(Modifier.fillMaxWidth().background(c.header, studioControl).border(1.dp, c.line, studioControl),
@@ -651,7 +667,7 @@ private fun PermissionReceipt(state: StudioState, permission: JsonObject) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LineIcon(if (allowed) Glyph.Check else Glyph.Review, if (allowed) c.ok else c.muted, 13)
             StudioLabel("$label · ${agentName(state, permission.text("agent_id"))}", 11, c.muted)
-            LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 12)
+            Chevron(expanded, c.muted, 12)
         }
         if (expanded) {
             val command = permission.value("tool_call").value("rawInput").text("command")

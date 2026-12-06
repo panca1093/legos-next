@@ -11,8 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.async
@@ -174,14 +172,14 @@ private fun DashboardWork(
 @Composable
 private fun DashboardTile(label: String, value: String, glyph: Glyph, modifier: Modifier, highlight: Boolean = false, warning: Boolean = false) {
     val c = StudioTheme.current
-    val color = if (highlight) Color.White else if (warning) c.warn else c.ink
+    val color = if (highlight) c.heroInk else if (warning) c.warn else c.ink
     Column(modifier.heightIn(min = 94.dp).clip(studioFrame)
-        .then(if (highlight) Modifier.background(Brush.linearGradient(listOf(Color(0xff007970), Color(0xff00b5a5))))
+        .then(if (highlight) Modifier.background(c.hero)
             else Modifier.background(if (warning) c.warnSurface else c.surface).border(1.dp, if (warning) c.warnBorder else c.line, studioFrame))
         .padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            StudioLabel(label, 11, if (highlight || warning) color else c.muted, lines = 1, modifier = Modifier.weight(1f))
-            LineIcon(glyph, if (highlight || warning) color else c.muted, 13)
+            StudioLabel(label, 11, if (highlight) c.heroMu else if (warning) color else c.muted, lines = 1, modifier = Modifier.weight(1f))
+            LineIcon(glyph, if (highlight) c.heroMu else if (warning) color else c.muted, 13)
         }
         StudioLabel(value.ifBlank { "—" }, 24, color, bold = true)
     }

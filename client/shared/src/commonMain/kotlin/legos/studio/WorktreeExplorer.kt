@@ -144,7 +144,7 @@ private fun ExplorerRow(entry: WorktreeEntry, expanded: Boolean, selected: Boole
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = open)
         .height(26.dp).padding(horizontal = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (entry.folder) LineIcon(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, c.muted, 13)
+        if (entry.folder) Chevron(expanded, c.muted, 13)
         else if (entry.depth > 0) Spacer(Modifier.width(13.dp))
         LineIcon(if (entry.folder) Glyph.Folder else Glyph.File, if (selected) c.accent else c.muted, 14)
         StudioLabel(entry.name, 12, if (selected) c.accent else c.body, code = true, lines = 1)

@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
@@ -114,7 +115,7 @@ internal fun FirstWorkspace(state: StudioState, pickRepository: ((String) -> Str
                     val supported = candidate.value("capabilities").flag("read_only_mode")
                     val suffix = if (!candidate.flag("installed")) " · not installed" else if (!supported) " · no read-only mode" else ""
                     Action(candidate.text("name") + suffix,
-                        supported && candidate.flag("installed") && agent == null && !state.busy, filled = candidate.id() == engine) {
+                        supported && candidate.flag("installed") && agent == null && !state.busy, selected = candidate.id() == engine) {
                         engine = candidate.id()
                     }
                 }
@@ -153,8 +154,8 @@ internal fun FirstWorkspace(state: StudioState, pickRepository: ((String) -> Str
 internal fun StudioModal(title: String, onClose: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val c = StudioTheme.current
     Dialog(onDismissRequest = onClose) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 580.dp).verticalScroll(rememberScrollState())
-            .background(c.surface, studioFrame).border(1.dp, c.line, studioFrame).padding(18.dp),
+        Column(Modifier.rise().widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 580.dp).shadow(24.dp, studioFrame)
+            .verticalScroll(rememberScrollState()).background(c.surface, studioFrame).border(1.dp, c.line, studioFrame).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 StudioLabel(title, 17, bold = true, modifier = Modifier.weight(1f))
@@ -201,7 +202,7 @@ internal fun NewSessionView(
                 StudioLabel("Space", 12, c.muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.spaces.forEach { item ->
-                        Action(item.text("name"), filled = item.id() == space) { state.selectSpace(item.id()) }
+                        Action(item.text("name"), selected = item.id() == space) { state.selectSpace(item.id()) }
                     }
                 }
             }
@@ -363,7 +364,7 @@ internal fun EditSessionDialog(state: StudioState, tab: StudioTab, close: () -> 
         Input(title, "Session title", { title = it })
         StudioLabel("Lead agent", 12, StudioTheme.current.muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            agents.forEach { agent -> Action(agent.text("name"), filled = lead == agent.id()) { lead = agent.id() } }
+            agents.forEach { agent -> Action(agent.text("name"), selected = lead == agent.id()) { lead = agent.id() } }
         }
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = StudioTheme.current.warn)
         Action("Save changes", title.isNotBlank() && lead.isNotEmpty() && !state.busy, filled = true) {

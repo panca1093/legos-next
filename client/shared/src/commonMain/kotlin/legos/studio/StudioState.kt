@@ -63,6 +63,8 @@ internal class StudioState(
         private set
     var originMessage by mutableStateOf("")
         private set
+    var typing by mutableStateOf(emptySet<String>())
+        private set
 
     private val history = mutableListOf<StudioTab>()
     private val snapshots = Mutex()
@@ -259,6 +261,10 @@ internal class StudioState(
                     }
                     if (event.text("op") == "event") {
                         val kind = event.text("type")
+                        if (kind == "session.typing") {
+                            val id = event.text("topic").removePrefix("session:")
+                            typing = if (event.value("data").flag("on")) typing + id else typing - id
+                        }
                         if (kind in listOf("agent.status", "metrics.tick")) {
                             agents = api.items("/agents")
                         }

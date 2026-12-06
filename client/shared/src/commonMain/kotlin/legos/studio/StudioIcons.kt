@@ -1,13 +1,27 @@
 package legos.studio
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -52,7 +66,6 @@ internal enum class Glyph(vararg outlines: String) {
     Clip("m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"),
     Stop("M5 3h14q2 0 2 2v14q0 2 -2 2h-14q-2 0 -2 -2v-14q0 -2 2 -2Z"),
     ChevronRight("m9 18 6-6-6-6"),
-    ChevronDown("m6 9 6 6 6-6"),
     Warning("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01"),
     Check("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z", "m9 12 2 2 4-4"),
     Pending("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z"),
@@ -82,11 +95,11 @@ internal fun AgentMark(agent: JsonObject?, size: Int = 20) {
     val c = StudioTheme.current
     val role = agent?.text("role").orEmpty().lowercase()
     val (glyph, fallback) = when {
-        "review" in role || "security" in role -> Glyph.Review to c.accent
-        "engineer" in role || "build" in role || "implement" in role || "developer" in role -> Glyph.Terminal to Color(0xff0d9488)
-        "writer" in role || "research" in role -> Glyph.Writer to c.body
-        agent?.flag("can_lead") == true || "lead" in role || "plan" in role -> Glyph.Agent to c.accent
-        else -> Glyph.Specialist to c.body
+        "review" in role || "security" in role -> Glyph.Review to c.reviewer
+        "engineer" in role || "build" in role || "implement" in role || "developer" in role -> Glyph.Terminal to c.builder
+        "writer" in role || "research" in role -> Glyph.Writer to c.writer
+        agent?.flag("can_lead") == true || "lead" in role || "plan" in role -> Glyph.Agent to c.lead
+        else -> Glyph.Specialist to c.tester
     }
     val color = agent?.text("color")?.removePrefix("#")?.takeIf { it.length == 6 }
         ?.toLongOrNull(16)?.let { Color((it or 0xff000000).toInt()) } ?: fallback
@@ -98,4 +111,35 @@ internal fun AgentMark(agent: JsonObject?, size: Int = 20) {
     ) {
         LineIcon(glyph, color, when { size >= 28 -> 14; size >= 20 -> 12; else -> 10 }, 2.1f)
     }
+}
+
+internal val riseEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+
+// Design system §2.6: new content rises 6 dp and fades in over 180 ms.
+@Composable
+internal fun Modifier.rise(animate: Boolean = true): Modifier {
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(180, easing = riseEasing)) }
+    return graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * 6.dp.toPx()
+    }
+}
+
+@Composable
+internal fun Spinner(color: Color = StudioTheme.current.accent, size: Int = 12) {
+    val angle by rememberInfiniteTransition().animateFloat(0f, 360f,
+        infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart))
+    Canvas(Modifier.size(size.dp).rotate(angle).semantics { contentDescription = "Working" }) {
+        val width = 2.dp.toPx()
+        drawArc(color, 0f, 270f, false, topLeft = Offset(width / 2, width / 2),
+            size = androidx.compose.ui.geometry.Size(this.size.width - width, this.size.height - width),
+            style = Stroke(width, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+internal fun Chevron(expanded: Boolean, color: Color = StudioTheme.current.muted, size: Int = 12) {
+    val turn by animateFloatAsState(if (expanded) 90f else 0f, tween(150))
+    Box(Modifier.rotate(turn)) { LineIcon(Glyph.ChevronRight, color, size) }
 }

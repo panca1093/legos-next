@@ -3,6 +3,8 @@ package legos.studio
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
@@ -117,10 +119,10 @@ private fun AgentDialog(state: StudioState, agent: JsonObject, close: () -> Unit
         StudioLabel("Engine", 12, StudioTheme.current.muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             state.engines.forEach { candidate ->
-                Action(candidate.text("name"), candidate.flag("installed"), filled = candidate.id() == engine) { engine = candidate.id() }
+                Action(candidate.text("name"), candidate.flag("installed"), selected = candidate.id() == engine) { engine = candidate.id() }
             }
         }
-        Action(if (lead) "Can lead goals" else "Can join sessions", filled = lead) { lead = !lead }
+        Action(if (lead) "Can lead goals" else "Can join sessions", selected = lead) { lead = !lead }
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = StudioTheme.current.warn)
         Action("Save agent", name.isNotBlank() && role.isNotBlank() && engine.isNotEmpty() && !state.busy, filled = true) {
             state.action {
@@ -152,7 +154,7 @@ private fun IssueBoard(state: StudioState) {
             PageHeading("Issue board")
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                state.spaces.forEach { row -> Action(row.text("name"), filled = row.id() == space) { state.selectSpace(row.id()) } }
+                state.spaces.forEach { row -> Action(row.text("name"), selected = row.id() == space) { state.selectSpace(row.id()) } }
             }
         }
         if (board.value.orEmpty().isEmpty()) item { DataState(board, "No issues in this space.") }
@@ -228,11 +230,11 @@ private fun MetricsPage(state: StudioState, openIssues: () -> Unit) {
             PageHeading(view) { Action("Issue board", onClick = openIssues) }
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("Metrics", "Activity", "Runs").forEach { name -> Action(name, filled = view == name) { view = name } }
+                listOf("Metrics", "Activity", "Runs").forEach { name -> Action(name, selected = view == name) { view = name } }
             }
             Spacer(Modifier.height(5.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.spaces.forEach { row -> Action(row.text("name"), filled = space == row.id()) { state.selectSpace(row.id()) } }
+                state.spaces.forEach { row -> Action(row.text("name"), selected = space == row.id()) { state.selectSpace(row.id()) } }
             }
         }
         if (data.value == null) item { DataState(data, "No activity yet.") }
@@ -293,13 +295,27 @@ private fun SettingsPage(state: StudioState) {
     val c = StudioTheme.current
     val rules = apiData(state.liveRevision) { state.api.items("/permission-rules") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { PageHeading("Settings"); StudioLabel("Engine registry", 16, bold = true) }
+        item {
+            PageHeading("Settings")
+            Spacer(Modifier.height(16.dp))
+            StudioLabel("Engine registry", 16, bold = true)
+        }
         items(state.engines, key = { it.id() }) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     StudioLabel(row.text("name"), 14, bold = true)
                     StudioLabel(row.text("command"), 12, c.muted, code = true)
+                    if (row.text("status_note").isNotBlank()) StudioLabel(row.text("status_note"), 11, c.muted)
                 }
+                val status = row.text("status")
+                val (fg, bg) = when (status) {
+                    "ready" -> c.ok to c.okSurface
+                    "degraded" -> c.warn to c.warnSurface
+                    "missing" -> c.err to c.errSurface
+                    else -> c.muted to c.header
+                }
+                if (status.isNotBlank()) StudioLabel(if (status == "missing") "Not installed" else status.human(), 11, fg,
+                    modifier = Modifier.background(bg, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp))
             }
             Rule()
         }

@@ -1,11 +1,15 @@
 package legos.studio
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -48,18 +53,28 @@ internal data class StudioColors(
     val line: Color, val strong: Color, val ink: Color, val body: Color, val muted: Color,
     val accent: Color, val selected: Color, val ok: Color, val warn: Color, val warnSurface: Color,
     val primary: Color, val onPrimary: Color, val warnBorder: Color, val err: Color, val codeType: Color,
+    val onAccent: Color, val accentFill: Color, val okSurface: Color, val errSurface: Color,
+    val hero: Color, val heroInk: Color, val heroMu: Color, val string: Color, val comment: Color,
+    val lead: Color, val builder: Color, val reviewer: Color, val writer: Color, val tester: Color,
 ) {
+    // Values are the design system v0.3 tokens (docs/05-design-system.md §2.1, §2.2, §2.4).
     companion object {
         fun of(dark: Boolean) = if (dark) StudioColors(
-            Color(0xff0b0f14), Color(0xff111720), Color(0xff161e29), Color(0xff1c2635),
-            Color(0xff222d3d), Color(0xff324156), Color(0xfff1f5f9), Color(0xffcbd5e1), Color(0xff94a3b8),
-            Color(0xff14b8a6), Color(0xff14b8a6).copy(alpha = 0.12f), Color(0xff4ade80), Color(0xfffbbf24), Color(0xff28251e),
-            Color(0xff14b8a6), Color(0xff020617), Color(0xff854d0e), Color(0xfff87171), Color(0xff60a5fa),
+            canvas = Color(0xff0c0c0e), surface = Color(0xff151517), header = Color(0xff1d1d20), hover = Color(0xff1d1d20),
+            line = Color(0xff28282c), strong = Color(0xff3a3a40), ink = Color(0xffececee), body = Color(0xffececee), muted = Color(0xffa3a3ab),
+            accent = Color(0xff2ed4c7), selected = Color(0x1f2ed4c7), ok = Color(0xff5ee08f), warn = Color(0xfff5b14a), warnSurface = Color(0x21f5b14a),
+            primary = Color(0xffececee), onPrimary = Color(0xff111113), warnBorder = Color(0x66f5b14a), err = Color(0xffff8a80), codeType = Color(0xff82ece4),
+            onAccent = Color(0xff062c30), accentFill = Color(0xff0fa3a8), okSurface = Color(0x1f5ee08f), errSurface = Color(0x21ff8a80),
+            hero = Color(0xff1b2425), heroInk = Color(0xffececee), heroMu = Color(0xff82ece4), string = Color(0xffe3b179), comment = Color(0xff8a8a94),
+            lead = Color(0xff2ed4c7), builder = Color(0xff38bdf8), reviewer = Color(0xffa78bfa), writer = Color(0xfffbbf24), tester = Color(0xff2dd4bf),
         ) else StudioColors(
-            Color(0xfff4f6f8), Color.White, Color(0xfff8fafb), Color(0xfff1f5f7),
-            Color(0xffe2e8ee), Color(0xffcbd5df), Color(0xff0f172a), Color(0xff475569), Color(0xff64748b),
-            Color(0xff0f766e), Color(0xfff0fdfa), Color(0xff15803d), Color(0xffb45309), Color(0xfffffbeb),
-            Color(0xff0f172a), Color.White, Color(0xfffcd34d), Color(0xffb91c1c), Color(0xff2563eb),
+            canvas = Color(0xffeef3f3), surface = Color.White, header = Color(0xfff2f7f7), hover = Color(0xfff2f7f7),
+            line = Color(0xffe0e9e9), strong = Color(0xffc3d1d1), ink = Color(0xff0c1f21), body = Color(0xff0c1f21), muted = Color(0xff536667),
+            accent = Color(0xff0b6b6e), selected = Color(0xffd9faf6), ok = Color(0xff13763b), warn = Color(0xff8f5200), warnSurface = Color(0xfffff1db),
+            primary = Color(0xff0c1f21), onPrimary = Color.White, warnBorder = Color(0x668f5200), err = Color(0xffb3302a), codeType = Color(0xff0b5f8a),
+            onAccent = Color.White, accentFill = Color(0xff0fa3a8), okSurface = Color(0xffe1f5e7), errSurface = Color(0xfffde8e6),
+            hero = Color(0xff062c30), heroInk = Color(0xffd9faf6), heroMu = Color(0xff82ece4), string = Color(0xff9a5b12), comment = Color(0xff5f7071),
+            lead = Color(0xff0f766e), builder = Color(0xff0369a1), reviewer = Color(0xff7c3aed), writer = Color(0xffb45309), tester = Color(0xff0fa3a8),
         )
     }
 }
@@ -88,14 +103,24 @@ internal fun StudioLabel(
 @Composable
 internal fun Action(
     label: String, enabled: Boolean = true, filled: Boolean = false, modifier: Modifier = Modifier, darkPrimary: Boolean = false,
-    onClick: () -> Unit,
+    selected: Boolean = false, onClick: () -> Unit,
 ) {
     val c = StudioTheme.current
-    Box(modifier.clip(studioControl).background(if (filled && enabled) (if (darkPrimary) c.primary else c.accent) else c.surface)
-        .border(1.dp, if (enabled) c.line else Color.Transparent, studioControl)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val pressed by interactions.collectIsPressedAsState()
+    val fill by animateColorAsState(when {
+        filled -> (if (darkPrimary) c.primary else c.accent).copy(alpha = if (enabled) 1f else 0.5f)
+        selected -> c.selected
+        hovered && enabled -> c.hover
+        else -> c.surface
+    }, tween(150))
+    val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, tween(140))
+    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clip(studioControl).background(fill)
+        .border(1.dp, if (filled) fill else if (selected) c.accent.copy(alpha = 0.4f) else if (enabled) c.strong else c.line, studioControl)
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .heightIn(min = 34.dp).padding(horizontal = 11.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        StudioLabel(label, 12, if (!enabled) c.muted else if (darkPrimary && filled) c.onPrimary else if (filled) c.surface else c.ink, bold = filled)
+        StudioLabel(label, 12, if (darkPrimary && filled) c.onPrimary else if (filled) c.onAccent else if (!enabled) c.muted else if (selected) c.accent else c.ink, bold = filled || selected)
     }
 }
 
@@ -142,17 +167,19 @@ internal fun IconButton(
         hovered -> c.ink
         else -> c.muted
     }
-    Box(Modifier.size(size.dp).clip(shape).background(background)
+    val fill by animateColorAsState(background, tween(150))
+    val tint by animateColorAsState(foreground, tween(150))
+    Box(Modifier.size(size.dp).clip(shape).background(fill)
         .semantics { contentDescription = label }
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = action),
         contentAlignment = Alignment.Center,
     ) {
-        LineIcon(glyph, foreground, if (size >= 36) 18 else if (size <= 24) 13 else 15)
+        LineIcon(glyph, tint, if (size >= 36) 18 else if (size <= 24) 13 else 15)
         if (badge > 0) {
             Box(Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = 2.dp)
-                .sizeIn(minWidth = 14.dp, minHeight = 14.dp).background(Color(0xffd97706), CircleShape).padding(horizontal = 3.dp),
+                .sizeIn(minWidth = 14.dp, minHeight = 14.dp).background(c.warn, CircleShape).padding(horizontal = 3.dp),
                 contentAlignment = Alignment.Center) {
-                StudioLabel(badge.coerceAtMost(99).toString(), 8, Color.White, code = true, lines = 1)
+                StudioLabel(badge.coerceAtMost(99).toString(), 8, c.surface, code = true, lines = 1)
             }
         }
     }
@@ -296,6 +323,7 @@ private fun Workbench(
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (tab.kind.isChat) AgentMark(state.tabAgent(tab), 16) else LineIcon(Glyph.File, c.accent, 14)
                                         StudioLabel(tab.title, 12, if (selected) c.ink else c.muted, bold = selected, lines = 1)
+                                        if (tab.id in state.typing) Spinner(size = 10)
                                     }
                                     IconButton(Glyph.Close, "Close ${tab.title}", size = 22) { state.close(tab) }
                                 }
@@ -416,8 +444,9 @@ internal fun StudioPopover(
         }
     }
     Popup(popupPositionProvider = position, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
-        Column(Modifier.width(240.dp).shadow(9.dp, studioControl).background(c.surface, studioControl)
-            .border(1.dp, c.strong, studioControl).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        val shape = RoundedCornerShape(14.dp)
+        Column(Modifier.rise().width(240.dp).shadow(16.dp, shape).background(c.surface, shape)
+            .border(1.dp, c.line, shape).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 
@@ -433,10 +462,10 @@ private fun Rail(
         verticalArrangement = Arrangement.SpaceBetween) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(44.dp).clip(studioFrame)
-                .background(Brush.linearGradient(listOf(Color(0xff0f766e), Color(0xff00b7a8))))
+                .background(Brush.linearGradient(listOf(c.hero, c.accentFill)))
                 .semantics { contentDescription = "Legos home" }
                 .clickable(role = Role.Button) { goToPage(StudioPage.Home) }, contentAlignment = Alignment.Center) {
-                StudioLabel("L", 16, Color.White, bold = true)
+                StudioLabel("L", 16, c.heroInk, bold = true)
             }
             Column(group, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(Glyph.Sun, "Light theme", !dark, size = 32, primary = true, round = true) { if (dark) toggleTheme() }
