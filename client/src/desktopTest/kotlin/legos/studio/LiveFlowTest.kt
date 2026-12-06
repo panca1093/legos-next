@@ -110,6 +110,7 @@ class LiveFlowTest {
             onNodeWithText("Start goal").performClick()
             var approvals = 0
             waitUntil(timeoutMillis = 900_000) {
+                check(onAllNodesWithText("Blocked", substring = true).fetchSemanticsNodes().isEmpty()) { "goal blocked" }
                 val always = onAllNodesWithText("Always allow this command").fetchSemanticsNodes()
                 if (always.isNotEmpty()) {
                     if (approvals++ == 0) shot("53-permission")

@@ -119,6 +119,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 	for _, c := range checks {
 		prompt += fmt.Sprintf("- %v: %s\n", c["kind"], encode(c["spec"]))
 	}
+	prompt += "\nBefore you end your turn, call issue_report: status done with a short summary, or status blocked with the reason. The issue fails if you end without it.\n"
 	start := time.Now()
 	defer d.recordSpan(sessionID, stringValue(g["id"]), issueID, agentID, "issue", "unset", start)
 	defer d.trackAgent(agentID, issueID, "working", stringValue(issue["title"]))()

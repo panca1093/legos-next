@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -128,6 +129,8 @@ func (f *issueFixture) data(table, id string) object {
 func report(args object) []object { return []object{{"mcp": "issue_report", "args": args}} }
 
 func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
+	prompts := filepath.Join(t.TempDir(), "prompts.log")
+	t.Setenv("LEGOS_FAKE_PROMPT_LOG", prompts)
 	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{
 		{"write": object{"path": "a.txt", "content": "hi"}}, {"permission": object{"kind": "execute", "title": "go test"}}, report(object{"status": "done", "summary": "ok"})[0]}}}, "Kai")
 	goalID := f.goal("active")
@@ -153,6 +156,9 @@ func TestIssueRunsCommitsCandidateAndStartsChecks(t *testing.T) {
 		t.Fatalf("needs topic has %d permission events: %v", needs, err)
 	}
 	eventually(t, func() bool { return f.state("goals", goalID) == "checking" && f.state("issues", issueID) == "done" })
+	if data, _ := os.ReadFile(prompts); !bytes.Contains(data, []byte("call issue_report")) {
+		t.Fatalf("issue prompt does not ask for issue_report: %s", data)
+	}
 	eventually(t, func() bool { n, _ := f.checker.calls(); return n == 1 })
 	eventually(t, func() bool {
 		var total, agentSpans int
