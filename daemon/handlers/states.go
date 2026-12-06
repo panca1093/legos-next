@@ -86,7 +86,7 @@ func (d *Server) moveIssueWithAnswer(id string, from, to goal.IssueState, mutate
 			if err := resolveQuestion(tx, "issue", id, "answered", answer); err != nil {
 				return err
 			}
-		} else if to == goal.IssueCancelled || to == goal.IssueDone || to == goal.IssueFailed {
+		} else if to == goal.IssueQueued || to == goal.IssueCancelled || to == goal.IssueDone || to == goal.IssueFailed {
 			if err := resolveQuestion(tx, "issue", id, "closed", ""); err != nil {
 				return err
 			}

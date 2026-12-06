@@ -393,3 +393,17 @@ func TestReopenLimitsRerun(t *testing.T) {
 		return f.goalState(met) == "met" && f.get("checks", stringValue(probe["id"]))["state"] == "passed"
 	})
 }
+
+func TestRecoverKeepsResumingAfterAGoalCannotStart(t *testing.T) {
+	f := newCfix(t)
+	stuck, _ := f.newGoal("active", false)
+	resumable, _ := f.newGoal("active", true, chk("command", object{"run": "true"}))
+	f.d.exec = f.real
+	if err := f.d.exec.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get("goals", stuck); got["state"] != "blocked" || !strings.Contains(stringValue(got["reason"]), "repo") {
+		t.Fatalf("stuck goal = %v %v", got["state"], got["reason"])
+	}
+	eventually(t, func() bool { return f.goalState(resumable) != "active" })
+}

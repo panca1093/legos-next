@@ -163,12 +163,18 @@ func (x *executor) ensure(goalID string) {
 }
 
 func (x *executor) Start(ctx context.Context, goalID string) error {
-	if err := x.candidate(ctx, goalID); err != nil {
-		// The goal is already active; without this it would wait forever for a loop that never starts.
-		if _, moveErr := x.d.moveGoal(goalID, goal.Active, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
-			x.d.log.Error("block goal", "goal", goalID, "error", moveErr)
+	err := x.candidate(ctx, goalID)
+	if err != nil {
+		if ctx.Err() != nil || x.d.ctx.Err() != nil {
+			return err
 		}
-		return err
+		// The goal would otherwise wait forever for a loop that never starts; the caller sees it blocked with the reason.
+		g, getErr := x.d.db.Get("goals", goalID)
+		if getErr != nil {
+			return getErr
+		}
+		_, moveErr := x.d.moveGoal(goalID, goal.GoalState(stringValue(g["state"])), goal.Blocked, func(v object) { v["reason"] = err.Error() })
+		return moveErr
 	}
 	x.ensure(goalID)
 	return nil
@@ -510,14 +516,7 @@ func (x *executor) Recover(ctx context.Context) error {
 	}
 	for _, id := range ids {
 		if err := x.Start(ctx, id); err != nil {
-			current, readErr := d.db.Get("goals", id)
-			if readErr != nil {
-				return readErr
-			}
-			state := goal.GoalState(stringValue(current["state"]))
-			if _, moveErr := d.moveGoal(id, state, goal.Blocked, func(v object) { v["reason"] = err.Error() }); moveErr != nil {
-				return moveErr
-			}
+			return err
 		}
 	}
 	return nil

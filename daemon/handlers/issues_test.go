@@ -308,6 +308,26 @@ func TestIssueBlockedThenRetryWithAnswer(t *testing.T) {
 	f.call("GET", "/issues/"+issueID, nil, 200)
 }
 
+func TestIssueRetryWithoutAnswerClosesPendingQuestion(t *testing.T) {
+	f := newIssueFixture(t, map[string]any{"Kai": [][]object{
+		report(object{"status": "blocked", "reason": "which database?"}),
+		report(object{"status": "done"}),
+	}}, "Kai")
+	goalID := f.goal("active")
+	issueID := f.issue(goalID, "implement", "Kai", "edit")
+	f.start(goalID)
+	eventually(t, func() bool { return f.state("issues", issueID) == "blocked" })
+	if _, err := f.d.askUser(t.Context(), mcp.Session{SessionID: f.session, SpaceID: f.space, AgentID: f.agents["Kai"], IssueID: issueID}, json.RawMessage(`{"question":"Which database?"}`)); err != nil {
+		t.Fatal(err)
+	}
+	f.call("POST", "/issues/"+issueID+"/retry", nil, 200)
+	var state string
+	if err := f.d.db.QueryRow("SELECT state FROM questions WHERE issue_id=?", issueID).Scan(&state); err != nil || state != "closed" {
+		t.Fatalf("question state %q, error %v", state, err)
+	}
+	eventually(t, func() bool { return f.state("issues", issueID) == "done" })
+}
+
 func TestEndTurnWithoutIssueReportFailsOnMCPEngine(t *testing.T) {
 	f := newIssueFixture(t, map[string]any{"Kai": [][]object{{{"text": "all done"}}}}, "Kai")
 	goalID := f.goal("active")
@@ -432,5 +452,8 @@ func TestGoalTokensDiscountCacheReads(t *testing.T) {
 	}
 	if got := goalTokens(map[string]any{"inputTokens": 10.0, "outputTokens": 5.0}); got != 15 {
 		t.Fatalf("without cache fields goalTokens = %d", got)
+	}
+	if got := goalTokens(map[string]any{"inputTokens": 100.0, "outputTokens": 200.0, "cachedReadTokens": 10000.0}); got != 1300 {
+		t.Fatalf("without total goalTokens = %d", got)
 	}
 }

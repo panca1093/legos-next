@@ -10,7 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -253,8 +253,9 @@ internal class StudioState(
         }
         while (currentCoroutineContext().isActive) {
             try {
+                typing = typing.filterTo(mutableSetOf()) { "session:$it" in topics }
                 val since = refresh(tab)
-                api.events(topics, since).conflate().takeWhile { it.text("op") != "resync_required" }.collect { event ->
+                api.events(topics, since).buffer(256).takeWhile { it.text("op") != "resync_required" }.collect { event ->
                     if (event.text("op") == "welcome") {
                         connected = true
                         wait = 500L

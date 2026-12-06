@@ -523,7 +523,7 @@ func (d *Server) extendLimits(w http.ResponseWriter, r *http.Request, _ string) 
 		return err
 	}
 	id := r.PathValue("goal_id")
-	g, err := d.moveGoal(id, goal.Blocked, goal.Active, func(v object) {
+	_, err = d.moveGoal(id, goal.Blocked, goal.Active, func(v object) {
 		limits := sub(v, "limits")
 		if limits == nil {
 			limits = map[string]any{}
@@ -541,8 +541,7 @@ func (d *Server) extendLimits(w http.ResponseWriter, r *http.Request, _ string) 
 	if err := d.exec.Start(d.ctx, id); err != nil {
 		return err
 	}
-	reply(w, 200, g)
-	return nil
+	return d.replyGoal(w, 200, id)
 }
 
 func (d *Server) rerun(w http.ResponseWriter, r *http.Request, _ string) error {

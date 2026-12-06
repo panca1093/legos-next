@@ -210,8 +210,7 @@ func TestGoalStartBlocksWhenTheCandidateCannotBeCreated(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := out.(object)["goal_id"].(string)
-	call("POST", "/goals/"+id+"/start", nil, 400)
-	if got := call("GET", "/goals/"+id, nil, 200); got["state"] != "blocked" || !strings.Contains(stringValue(got["reason"]), "repo") {
+	if got := call("POST", "/goals/"+id+"/start", nil, 202); got["state"] != "blocked" || !strings.Contains(stringValue(got["reason"]), "repo") {
 		t.Fatalf("want blocked with a repo reason, got %v %v", got["state"], got["reason"])
 	}
 }

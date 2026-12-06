@@ -425,7 +425,10 @@ func readOnlyReject(readOnly bool, params json.RawMessage) (object, bool) {
 // goalTokens is what a turn costs against a goal's token limit: cache reads count at 10%, their price ratio.
 func goalTokens(usage map[string]any) int64 {
 	cached, _ := usage["cachedReadTokens"].(float64)
-	return usageTokens(usage) - int64(cached) + int64(cached/10)
+	if total, _ := usage["totalTokens"].(float64); total > 0 {
+		return max(int64(total)-int64(cached)+int64(cached/10), 0)
+	}
+	return usageTokens(usage) + int64(cached/10)
 }
 
 func usageTokens(usage map[string]any) int64 {

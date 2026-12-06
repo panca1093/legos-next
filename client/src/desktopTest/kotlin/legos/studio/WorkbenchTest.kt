@@ -51,6 +51,27 @@ class WorkbenchTest {
     }
 
     @Test
+    fun typingSpinnerDoesNotOutliveItsSubscription() {
+        val typingOn = obj("op" to JsonPrimitive("event"), "type" to JsonPrimitive("session.typing"),
+            "topic" to JsonPrimitive("session:ses_research"), "data" to obj("on" to JsonPrimitive(true)))
+        runComposeUiTest {
+            setContent {
+                Box(Modifier.size(width = 390.dp, height = 720.dp)) {
+                    Studio(FixtureTransport(extraEvents = listOf(typingOn)), NodeConnection("http://localhost", "fixture"), {}, "macos")
+                }
+            }
+            onNodeWithContentDescription("Sessions").performClick()
+            val spaces = onNodeWithContentDescription("Spaces and agents")
+            spaces.performClick()
+            onNodeWithText("Research brief").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Working").fetchSemanticsNodes().isNotEmpty() }
+            spaces.performClick()
+            onNodeWithText("Project session").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Working").fetchSemanticsNodes().isEmpty() }
+        }
+    }
+
+    @Test
     fun attachesRepositoryToAnExistingSpaceAndOffersItInNewSession() {
         val path = "/Users/fixture/Local Repos/payments-api"
         val transport = FixtureTransport()
@@ -127,7 +148,7 @@ class WorkbenchTest {
         }
     }
 
-    private class FixtureTransport(private val withWorktree: Boolean = false) : DaemonTransport {
+    private class FixtureTransport(private val withWorktree: Boolean = false, private val extraEvents: List<JsonObject> = emptyList()) : DaemonTransport {
         var repository = obj()
             private set
         var session = obj()
@@ -195,7 +216,8 @@ class WorkbenchTest {
             return DaemonReply(value)
         }
 
-        override fun events(connection: NodeConnection, topics: List<String>, after: Long) = flowOf(fields("op" to "welcome"))
+        override fun events(connection: NodeConnection, topics: List<String>, after: Long) =
+            flowOf(fields("op" to "welcome"), *extraEvents.filter { it.text("topic") in topics }.toTypedArray())
         override fun encode(value: String) = value
         override fun requestId() = "fixture-key"
         private fun rows(vararg items: JsonObject) = obj("items" to JsonArray(items.toList()))
