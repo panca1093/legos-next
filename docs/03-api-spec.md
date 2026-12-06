@@ -123,7 +123,7 @@ Both message-history routes accept `after_seq` (exclusive, default 0) and `limit
 | GET | `/spaces/{space_id}/goals` | List |
 | GET / PATCH | `/goals/{goal_id}` | Detail / edit a proposal (title, checks, issues, limits) |
 | POST | `/goals/{goal_id}/start` · `/decline` · `/cancel` | Transitions |
-| POST | `/goals/{goal_id}/limits` | Extend limits for a blocked goal |
+| POST | `/goals/{goal_id}/limits` | Extend limits for a blocked goal. `limits.tokens` counts each turn's tokens with cache reads at 10% |
 | POST | `/goals/{goal_id}/reopen` | From `met`: back to `active` with your follow-up as a new issue brief |
 | POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates a issue |
 | POST | `/goals/{goal_id}/merge` | `{strategy: "squash" \| "merge" \| "pr", candidate_sha}`: merges exactly that sha; 409 if it is not the sha every check passed on (local merge in P0, `pr` reserved for P1) |

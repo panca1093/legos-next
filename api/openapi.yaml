@@ -1326,7 +1326,7 @@ components:
       type: object
       properties:
         minutes: {type: integer}
-        tokens: {type: integer}
+        tokens: {type: integer, description: "Turn tokens the goal may use; cache reads count at 10%"}
         max_parallel: {type: integer, default: 2}
     CheckSpec:
       type: object

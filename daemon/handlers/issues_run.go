@@ -286,7 +286,7 @@ func (x *executor) work(ctx context.Context, jr *issueRun, g, issue object) (fro
 					return err
 				}
 			}
-			if tokens := usageTokens(outcome.Usage); tokens > 0 {
+			if tokens := goalTokens(outcome.Usage); tokens > 0 {
 				if _, err := tx.Exec("UPDATE issues SET data=json_set(data,'$.usage',json(?)) WHERE id=?", encode(outcome.Usage), issueID); err != nil {
 					return err
 				}
@@ -419,6 +419,12 @@ func readOnlyReject(readOnly bool, params json.RawMessage) (object, bool) {
 		}
 	}
 	return object{"outcome": object{"outcome": "cancelled"}}, true
+}
+
+// goalTokens is what a turn costs against a goal's token limit: cache reads count at 10%, their price ratio.
+func goalTokens(usage map[string]any) int64 {
+	cached, _ := usage["cachedReadTokens"].(float64)
+	return usageTokens(usage) - int64(cached) + int64(cached/10)
 }
 
 func usageTokens(usage map[string]any) int64 {

@@ -418,3 +418,13 @@ func TestGoalBlocksWhenTokenLimitReached(t *testing.T) {
 		t.Fatalf("goal %v", f.data("goals", goalID))
 	}
 }
+
+func TestGoalTokensDiscountCacheReads(t *testing.T) {
+	usage := map[string]any{"totalTokens": 169669.0, "cachedReadTokens": 137515.0, "cachedWriteTokens": 31448.0}
+	if got := goalTokens(usage); got != 169669-137515+13751 {
+		t.Fatalf("goalTokens = %d", got)
+	}
+	if got := goalTokens(map[string]any{"inputTokens": 10.0, "outputTokens": 5.0}); got != 15 {
+		t.Fatalf("without cache fields goalTokens = %d", got)
+	}
+}
