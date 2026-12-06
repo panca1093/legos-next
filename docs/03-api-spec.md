@@ -93,7 +93,7 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget) |
 | GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive |
 | GET | `/spaces/{space_id}/tree` | Sidebar snapshot `{space, repos:[{source, worktrees}], loose_sessions, other_sources}`. Worktrees include sessions. Session summaries include message counts, pending approvals and the latest goal state |
-| GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`) |
+| GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`). Repo paths are absolute or start with `~/` on the daemon host. |
 | DELETE | `/sources/{source_id}` | Detach (409 if a worktree is active) |
 | GET / POST | `/spaces/{space_id}/routines` | List / create a routine: `{agent_id, title, brief?, cron, enabled?}`; `cron` is a 5-field expression in the daemon's local time (`*`, lists, ranges, `/step`); invalid cron is `400` |
 | GET / PATCH / DELETE | `/routines/{routine_id}` | Detail / update (`If-Match`) / delete. Each cron minute the daemon creates one `read` issue for `agent_id` with wake reason `schedule` in a new goal; minutes missed while the daemon was down are not replayed |

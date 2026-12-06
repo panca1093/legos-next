@@ -3,7 +3,9 @@ package handlers
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"net/http"
@@ -120,14 +122,27 @@ func (d *Server) attachSource(w http.ResponseWriter, r *http.Request, _ string) 
 		value["url"] = link.String()
 	case "repo", "folder", "doc":
 		path := stringValue(input["path"])
+		if kind == "repo" && (path == "~" || strings.HasPrefix(path, "~/")) {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
+		}
 		if !filepath.IsAbs(path) {
 			return bad("path must be absolute")
 		}
 		real, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, fs.ErrPermission) {
+			return problem{403, "source_unreadable", "The daemon does not have permission to read this folder"}
+		}
 		if err != nil {
 			return bad("source path does not exist")
 		}
 		info, err := os.Stat(real)
+		if errors.Is(err, fs.ErrPermission) {
+			return problem{403, "source_unreadable", "The daemon does not have permission to read this folder"}
+		}
 		if err != nil || (kind != "doc" && !info.IsDir()) || (kind == "doc" && !info.Mode().IsRegular()) {
 			return bad("source path has the wrong type")
 		}

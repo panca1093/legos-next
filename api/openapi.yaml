@@ -409,6 +409,7 @@ paths:
       responses:
         "201": {description: Attached, content: {application/json: {schema: {$ref: "#/components/schemas/Source"}}}}
         "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
   /spaces/{space_id}/routines:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
     get:
@@ -1192,7 +1193,7 @@ components:
       properties:
         kind: {type: string, enum: [repo, folder, doc, link]}
         name: {type: string}
-        path: {type: string, description: "repo, folder, doc"}
+        path: {type: string, description: "Absolute path on the daemon host for repo, folder, or doc. Repositories also accept paths starting with ~/."}
         url: {type: string, description: "link (or repo clone URL, P1)"}
         base_branch: {type: string, default: main}
     RoutineInput:

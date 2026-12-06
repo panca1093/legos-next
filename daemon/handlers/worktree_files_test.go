@@ -11,9 +11,21 @@ import (
 func TestWorkbenchReadsWorktreeFilesAndDiff(t *testing.T) {
 	_, call := newAPI(t)
 	space := call("POST", "/spaces", object{"name": "Editor fixture"}, 201)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := fixtureRepo(t, "git")
+	relativeRepo, err := filepath.Rel(home, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := call("POST", "/spaces/"+stringValue(space["id"])+"/sources", object{
-		"kind": "repo", "name": "repo", "path": fixtureRepo(t, "git"), "base_branch": "HEAD",
+		"kind": "repo", "name": "repo", "path": "~/" + filepath.ToSlash(relativeRepo), "base_branch": "HEAD",
 	}, 201)
+	if source["path"] != repo {
+		t.Fatalf("resolved repository path: %v", source["path"])
+	}
 	if source["base_branch"] != "main" {
 		t.Fatalf("detected base branch: %v", source["base_branch"])
 	}

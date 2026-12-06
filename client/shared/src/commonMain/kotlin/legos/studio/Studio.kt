@@ -159,6 +159,8 @@ internal fun LineIcon(glyph: Glyph, color: Color = StudioTheme.current.muted) {
 internal fun Studio(
     transport: DaemonTransport, initial: NodeConnection?, save: (NodeConnection?) -> Unit,
     platform: String, initialDark: Boolean = false,
+    pickRepository: ((String) -> String?)? = null,
+    canPickRepository: (String) -> Boolean = { true },
 ) {
     var connection by remember { mutableStateOf(initial) }
     var dark by remember { mutableStateOf(initialDark) }
@@ -183,16 +185,18 @@ internal fun Studio(
                         state.report(failure)
                     }
                 }
-                Workbench(state, dark, { dark = !dark })
+                Workbench(state, dark, { dark = !dark }, pickRepository?.takeIf { canPickRepository(activeConnection.address) })
             }
         }
     }
 }
 
-private enum class StudioDialog { NewSession, EditSession, AddSpace, Search }
+private enum class StudioDialog { NewSession, EditSession, AddSpace, AddRepository, Search }
 
 @Composable
-private fun Workbench(state: StudioState, dark: Boolean, toggleTheme: () -> Unit) {
+private fun Workbench(
+    state: StudioState, dark: Boolean, toggleTheme: () -> Unit, pickRepository: ((String) -> String?)?,
+) {
     val c = StudioTheme.current
     var showLeft by remember { mutableStateOf(true) }
     var showRight by remember { mutableStateOf(true) }
@@ -216,7 +220,7 @@ private fun Workbench(state: StudioState, dark: Boolean, toggleTheme: () -> Unit
         return
     }
     if (state.spaces.isEmpty() || state.agents.none { it.flag("ready") }) {
-        FirstWorkspace(state)
+        FirstWorkspace(state, pickRepository)
         return
     }
 
@@ -245,6 +249,7 @@ private fun Workbench(state: StudioState, dark: Boolean, toggleTheme: () -> Unit
         }
         val addSession = { dialog = StudioDialog.NewSession }
         val addSpace = { dialog = StudioDialog.AddSpace }
+        val addRepository = { dialog = StudioDialog.AddRepository }
         Column(Modifier.fillMaxSize()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || !(event.isCtrlPressed || event.isMetaPressed)) false
@@ -307,13 +312,13 @@ private fun Workbench(state: StudioState, dark: Boolean, toggleTheme: () -> Unit
                     }
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         if (left && !home && !dataPage) {
-                            WorkspaceTree(state, addSpace, addSession, openChat, Modifier.width(280.dp)) { dialog = StudioDialog.Search }
+                            WorkspaceTree(state, addSpace, addRepository, addSession, openChat, Modifier.width(280.dp)) { dialog = StudioDialog.Search }
                             Rule(vertical = true)
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             when {
                                 dataPage -> StudioPageContent(state, page, openChat)
-                                compactPanel == "spaces" -> WorkspaceTree(state, addSpace, addSession, openChat, Modifier.fillMaxSize()) { dialog = StudioDialog.Search }
+                                compactPanel == "spaces" -> WorkspaceTree(state, addSpace, addRepository, addSession, openChat, Modifier.fillMaxSize()) { dialog = StudioDialog.Search }
                                 compactPanel == "inspector" -> Column(Modifier.fillMaxSize()) {
                                     InspectorTabs(inspector) { inspector = it }
                                     Rule()
@@ -346,7 +351,8 @@ private fun Workbench(state: StudioState, dark: Boolean, toggleTheme: () -> Unit
         when (dialog) {
             StudioDialog.NewSession -> NewSessionDialog(state, { dialog = null }, { openChat(it); dialog = null })
             StudioDialog.EditSession -> active?.let { EditSessionDialog(state, it) { dialog = null } }
-            StudioDialog.AddSpace -> AddSpaceDialog(state) { dialog = null }
+            StudioDialog.AddSpace -> AddSpaceDialog(state, pickRepository) { dialog = null }
+            StudioDialog.AddRepository -> AddRepositoryDialog(state, space, pickRepository) { dialog = null }
             StudioDialog.Search -> SearchDialog(state, { dialog = null }) { openChat(it); dialog = null }
             null -> Unit
         }

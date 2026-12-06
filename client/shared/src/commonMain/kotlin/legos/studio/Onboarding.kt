@@ -70,13 +70,14 @@ internal fun PairScreen(
 }
 
 @Composable
-internal fun FirstWorkspace(state: StudioState) {
+internal fun FirstWorkspace(state: StudioState, pickRepository: ((String) -> String?)?) {
     val c = StudioTheme.current
     val existing = remember { state.agents.firstOrNull { it.flag("can_lead") } }
     var step by remember { mutableIntStateOf(if (state.spaces.isEmpty()) 1 else if (existing != null) 3 else 2) }
     var space by remember { mutableStateOf(state.spaces.firstOrNull()?.id().orEmpty()) }
     var spaceName by remember { mutableStateOf("") }
     var repoPath by remember { mutableStateOf("") }
+    var attaching by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(existing?.text("name").orEmpty()) }
     var agent by remember { mutableStateOf(existing) }
     val available = state.engines.filter { it.flag("installed") && it.value("capabilities").flag("read_only_mode") }
@@ -88,7 +89,7 @@ internal fun FirstWorkspace(state: StudioState) {
                 StudioLabel("Create your first space", 17, bold = true)
                 StudioLabel("Add a repository path or start with a research space.", color = c.muted)
                 Input(spaceName, "Space name", { spaceName = it }, editable = space.isEmpty() && !state.busy)
-                Input(repoPath, "Repository path (optional)", { repoPath = it }, editable = !state.busy)
+                RepositoryPathField(repoPath, "Repository path (optional)", { repoPath = it }, pickRepository, !state.busy)
                 Action("Continue", spaceName.isNotBlank() && !state.busy, filled = true) {
                     state.action {
                         if (space.isEmpty()) space = state.createSpace(spaceName.trim()).id()
@@ -137,8 +138,12 @@ internal fun FirstWorkspace(state: StudioState) {
                 }
             }
         }
+        if (space.isNotEmpty() && step != 1) {
+            Action("Add repository", !state.busy) { attaching = true }
+        }
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
     }
+    if (attaching) AddRepositoryDialog(state, space, pickRepository) { attaching = false }
 }
 
 @Composable
@@ -198,14 +203,14 @@ internal fun NewSessionDialog(state: StudioState, onClose: () -> Unit, openTab: 
 }
 
 @Composable
-internal fun AddSpaceDialog(state: StudioState, onClose: () -> Unit) {
+internal fun AddSpaceDialog(state: StudioState, pickRepository: ((String) -> String?)?, onClose: () -> Unit) {
     val c = StudioTheme.current
     var name by remember { mutableStateOf("") }
     var path by remember { mutableStateOf("") }
     var created by remember { mutableStateOf("") }
     StudioModal("Add space", onClose) {
         Input(name, "Space name", { name = it }, editable = created.isEmpty() && !state.busy)
-        Input(path, "Repository path (optional)", { path = it }, editable = !state.busy)
+        RepositoryPathField(path, "Repository path (optional)", { path = it }, pickRepository, !state.busy)
         if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
         Action("Add space", name.isNotBlank() && !state.busy, filled = true) {
             state.action {
@@ -215,6 +220,38 @@ internal fun AddSpaceDialog(state: StudioState, onClose: () -> Unit) {
                 state.selectSpace(created)
                 onClose()
             }
+        }
+    }
+}
+
+@Composable
+internal fun AddRepositoryDialog(
+    state: StudioState, space: String, pickRepository: ((String) -> String?)?, onClose: () -> Unit,
+) {
+    var path by remember(space) { mutableStateOf("") }
+    StudioModal("Add repository", onClose) {
+        RepositoryPathField(path, "Repository path", { path = it }, pickRepository, !state.busy)
+        val location = if (pickRepository == null) " on the daemon host" else ""
+        StudioLabel("Choose the root of a Git checkout$location.", 12, StudioTheme.current.muted)
+        if (state.problem.isNotBlank()) StudioLabel(state.problem, color = StudioTheme.current.warn)
+        Action("Connect repository", path.isNotBlank() && !state.busy, filled = true) {
+            state.action {
+                state.attach(space, path.trim())
+                state.loadTree(space)
+                onClose()
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepositoryPathField(
+    path: String, hint: String, onChange: (String) -> Unit, pickRepository: ((String) -> String?)?, editable: Boolean,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Input(path, hint, onChange, Modifier.weight(1f), editable = editable)
+        if (pickRepository != null) {
+            Action("Browse…", editable) { pickRepository(path)?.let(onChange) }
         }
     }
 }

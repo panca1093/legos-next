@@ -55,7 +55,8 @@ internal fun WorkspaceHome(state: StudioState, openSpace: (String) -> Unit, newS
 
 @Composable
 internal fun WorkspaceTree(
-    state: StudioState, addSpace: () -> Unit, newSession: () -> Unit, openTab: (StudioTab) -> Unit,
+    state: StudioState, addSpace: () -> Unit, addRepository: () -> Unit, newSession: () -> Unit,
+    openTab: (StudioTab) -> Unit,
     modifier: Modifier, search: () -> Unit,
 ) {
     val c = StudioTheme.current
@@ -87,6 +88,7 @@ internal fun WorkspaceTree(
             val selected = state.selectedSpace == space.id()
             TreeItem(Glyph.Tree, space.text("name"), selected = selected) { state.selectSpace(space.id()) }
             if (selected) {
+                Action("Add repository", !state.busy, modifier = Modifier.padding(start = 10.dp), onClick = addRepository)
                 val tree = state.trees[space.id()]
                 if (tree == null) StudioLabel("Loading space…", 11, c.muted)
                 else Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {

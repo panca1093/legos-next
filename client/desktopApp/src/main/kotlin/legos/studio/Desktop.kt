@@ -6,6 +6,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import java.awt.FileDialog
+import java.awt.Frame
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -19,6 +22,7 @@ fun main(args: Array<String>) {
         return
     }
     require(args.isEmpty()) { "Usage: [--snapshot output.png [width] [height]]" }
+    System.setProperty("apple.awt.fileDialogForDirectories", "true")
     val store = DesktopConnectionStore()
     application {
         Window(
@@ -26,8 +30,24 @@ fun main(args: Array<String>) {
             title = "Legos",
             state = rememberWindowState(width = 1440.dp, height = 900.dp),
         ) {
-            Studio(transport, store.read(), store::save, "macos")
+            Studio(
+                transport, store.read(), store::save, "macos",
+                pickRepository = { path -> chooseRepository(window, path) },
+                canPickRepository = { address -> runCatching { URI(address).host }.getOrNull() in setOf("127.0.0.1", "localhost", "[::1]") },
+            )
         }
+    }
+}
+
+private fun chooseRepository(parent: Frame, path: String): String? {
+    val picker = FileDialog(parent, "Choose a Git repository", FileDialog.LOAD)
+    try {
+        picker.directory = runCatching { Path.of(path).takeIf { Files.isDirectory(it) }?.toString() }
+            .getOrNull() ?: System.getProperty("user.home")
+        picker.isVisible = true
+        return picker.files.firstOrNull()?.absolutePath
+    } finally {
+        picker.dispose()
     }
 }
 
