@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowLeft, ArrowRight, Check, Folder, Loader2, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
-import { attachRepository, Client, daemonUrl, errorText, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
+import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
 
 type Props = { initial: Pairing | null; onFinish: (pairing: Pairing, agentId?: string) => void };
 type Created<T> = T & { id: string };
@@ -120,13 +120,10 @@ export function Onboarding({ initial, onFinish }: Props) {
     setPending(true);
     try {
       if (step === 1) {
-        const origin = daemonUrl(where === 'local' ? LOCAL : address);
-        const { data } = await new Client(origin).request<{ device: Created<Schema['Device']>; token: string }>('/pair', 'POST',
-          { code: code.join(''), device_name: 'Legos Studio', platform: navigator.userAgent.includes('Windows') ? 'windows' : 'macos' });
-        const credentials = { origin, token: data.token, deviceId: data.device.id };
+        const credentials = await pairNode(where === 'local' ? LOCAL : address, code.join(''));
         setPairing(credentials);
         await savePairing(credentials);
-        const list = await new Client(origin, data.token).request<Page<Schema['Engine']>>('/engines');
+        const list = await new Client(credentials.origin, credentials.token).request<Page<Schema['Engine']>>('/engines');
         setEngines(list.data.items || []);
         setEngineId(list.data.items?.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
         setStep(2);

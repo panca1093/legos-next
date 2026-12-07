@@ -36,8 +36,12 @@ pub fn routes(route: &mut Router) {
 
 use super::device::auth;
 
-fn installed(engine: &acp::Engine) -> bool {
+pub(crate) fn installed(engine: &acp::Engine) -> bool {
     node::executable(Path::new(&engine.command)).is_some()
+}
+
+pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<bool> {
+    Ok(installed(engine) && probe_result(db, engine).await?["ok"] != false)
 }
 
 async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {

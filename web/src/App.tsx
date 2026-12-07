@@ -9,36 +9,70 @@ import { BoardView } from './components/BoardView';
 import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
+import { StatusBar } from './components/StatusBar';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
 import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
-import { ApiError, Client, clearPairing, errorText, loadPairing, type Page, type Pairing, type Schema } from './lib/client';
+import {
+  ApiError,
+  Client,
+  errorText,
+  loadNodes,
+  normalizeNode,
+  removeNode,
+  saveCursor,
+  saveNodes,
+  upsertNode,
+  type NodeStore,
+  type Page,
+  type PairedNode,
+  type Schema,
+} from './lib/client';
 import { applyDelta, endpoint, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { column, needsText, upsert, type Goal } from './lib/goals';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 export default function App() {
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [nodeStore, setNodeStore] = useState<NodeStore | null>(null);
   const [starting, setStarting] = useState(true);
   const [wizard, setWizard] = useState(true);
   const [preferred, setPreferred] = useState('');
   const [dark, setDark] = useState(() => localStorage.getItem('legos.theme') === 'dark');
   const [error, setError] = useState('');
 
+  const activeNode = nodeStore?.nodes.find((node) => node.id === nodeStore.activeId) || null;
+
   useEffect(() => {
     let alive = true;
-    let stored: Pairing | null = null;
-    loadPairing().then(async (credentials) => {
-      if (!credentials || !alive) return;
-      stored = credentials;
-      const api = new Client(credentials.origin, credentials.token);
+    let stored: NodeStore | null = null;
+    loadNodes().then(async (loaded) => {
+      if (!loaded || !alive) return;
+      stored = loaded;
+      const active = loaded.nodes.find((node) => node.id === loaded.activeId) || loaded.nodes[0];
+      const api = new Client(active.origin, active.token);
       const { data } = await api.request<Page<Schema['Agent']>>('/agents');
       if (!alive) return;
-      setPairing(credentials);
+      let nextStore = loaded;
+      if (active.id === active.origin) {
+        const info = await api.request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
+        if (info?.id && alive) {
+          const upgraded = normalizeNode({ ...active, id: info.id, name: info.name, kind: info.kind });
+          nextStore = await upsertNode(upgraded);
+        }
+      }
+      if (!alive) return;
+      setNodeStore(nextStore);
       setWizard(!data.items?.some((agent) => agent.ready));
     }).catch(async (reason) => {
       if (!alive) return;
-      if (reason instanceof ApiError && reason.status === 401) await clearPairing();
-      else if (stored) { setPairing(stored); setWizard(false); }
+      if (reason instanceof ApiError && reason.status === 401 && stored) {
+        const remaining = await removeNode(stored.activeId);
+        if (!alive) return;
+        setNodeStore(remaining);
+        setWizard(!remaining);
+      } else if (stored) {
+        setNodeStore(stored);
+        setWizard(false);
+      }
       setError(errorText(reason));
     }).finally(() => { if (alive) setStarting(false); });
     return () => { alive = false; };
@@ -49,30 +83,68 @@ export default function App() {
     localStorage.setItem('legos.theme', dark ? 'dark' : 'light');
   }, [dark]);
 
+  async function switchNode(nodeId: string) {
+    if (!nodeStore || nodeStore.activeId === nodeId) return;
+    if (!nodeStore.nodes.some((node) => node.id === nodeId)) return;
+    const next = { ...nodeStore, activeId: nodeId };
+    await saveNodes(next);
+    setNodeStore(next);
+    setPreferred('');
+    setError('');
+  }
+
+  async function addNode(node: PairedNode) {
+    const next = await upsertNode(node);
+    setNodeStore(next);
+    setPreferred('');
+    setWizard(false);
+    setError('');
+  }
+
   if (starting) return <main className="startup" role="status">Connecting to Legos</main>;
-  if (wizard || !pairing) return <>
+  if (wizard || !activeNode || !nodeStore) return <>
     {error && <p className="startup-error" role="alert">{error}</p>}
-    <Onboarding initial={pairing} onFinish={(value, agent) => { setPairing(value); setPreferred(agent || ''); setWizard(false); }} />
+    <Onboarding initial={activeNode} onFinish={async (value, agent) => {
+      const next = await upsertNode(normalizeNode(value));
+      setNodeStore(next);
+      setPreferred(agent || '');
+      setWizard(false);
+    }} />
   </>;
-  return <Workbench pairing={pairing} preferred={preferred} dark={dark} toggleTheme={() => setDark(!dark)}
-    disconnect={async () => { await clearPairing(); setPairing(null); setWizard(true); }} />;
+  return <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} preferred={preferred} dark={dark}
+    toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
+    disconnect={async () => {
+      const remaining = await removeNode(activeNode.id);
+      setNodeStore(remaining);
+      if (!remaining) setWizard(true);
+    }} />;
 }
 
-type WorkbenchProps = { pairing: Pairing; preferred: string; dark: boolean; toggleTheme: () => void; disconnect: () => Promise<void> };
+type WorkbenchProps = {
+  node: PairedNode;
+  nodes: PairedNode[];
+  preferred: string;
+  dark: boolean;
+  toggleTheme: () => void;
+  onSwitchNode: (nodeId: string) => void;
+  onAddNode: (node: PairedNode) => Promise<void>;
+  disconnect: () => Promise<void>;
+};
 type SpaceModal = { defaultSpaceId?: string };
 
-function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: WorkbenchProps) {
-  const api = useMemo(() => new Client(pairing.origin, pairing.token), [pairing]);
+function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
+  const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [trees, setTrees] = useState<Tree[]>([]);
   const [agents, setAgents] = useState<Schema['Agent'][]>([]);
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
+  const [usage, setUsage] = useState<Schema['Usage'][]>([]);
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [view, setView] = useState<View>('sessions');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
-  const [connection, setConnection] = useState('connecting');
+  const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [left, setLeft] = useState(true);
@@ -148,6 +220,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     let permissionFloor = 0;
     let messageFloor = 0;
     let workspaceFloor = 0;
+    let usageFloor = 0;
     setMessages([]);
     setBusy(false);
     const goalRequests = new Map<string, number>();
@@ -159,23 +232,34 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
       }).catch(() => undefined);
     };
     const reload = async () => {
-      const [needs, current, workspace, board] = await Promise.all([
+      const [needs, current, workspace, board, usageSnapshot] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
         api.request<Page<Goal>>('/goals'),
+        api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
       ]);
       if (!alive) return 0;
       setGoals(board.data.items || []);
       setPermissions(needs.data.items || []);
       setMessages(current?.data.items || []);
       setBusy(current?.data.items?.some((message) => message.state === 'streaming') || false);
+      if (usageSnapshot) setUsage(usageSnapshot.data.items || []);
       permissionFloor = needs.seq;
       messageFloor = current?.seq ?? needs.seq;
       workspaceFloor = Math.min(workspace.seq, board.seq);
-      return Math.min(permissionFloor, messageFloor, workspaceFloor);
+      usageFloor = usageSnapshot?.seq ?? needs.seq;
+      const nextSeq = Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor);
+      saveCursor(node.id, nextSeq);
+      return nextSeq;
     };
     function event(frame: StreamEvent) {
+      if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
+        const next = frame.data as Schema['Usage'];
+        setUsage((items) => items.some((item) => item.engine_id === next.engine_id)
+          ? items.map((item) => item.engine_id === next.engine_id ? next : item)
+          : [...items, next]);
+      }
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {
         if (frame.type === 'permission.requested') {
           const next = frame.data as Schema['PermissionRequest'];
@@ -212,12 +296,12 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     }
     reload().then((seq) => {
       if (!alive) return;
-      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload);
+      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload, (nextSeq) => saveCursor(node.id, nextSeq));
       streamRef.current = stream;
       void stream.connect();
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
-  }, [api, channel, path, loadWorkspace, streamTopics]);
+  }, [api, channel, path, loadWorkspace, streamTopics, node.id]);
 
   function open(next: Tab | null) {
     if (!next) return;
@@ -279,6 +363,16 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
       setPermissions((items) => items.map((item) => item.id === id ? data : item));
       setError('');
     } catch (error) { setError(errorText(error)); }
+  }
+
+  async function refreshUsage(): Promise<string | null> {
+    try {
+      const { data } = await api.request<Schema['UsagePage']>('/usage/refresh', 'POST');
+      setUsage(data.items || []);
+      return null;
+    } catch (error) {
+      return errorText(error);
+    }
   }
 
   const needs = permissions.filter((item) => item.state === 'pending');
@@ -385,13 +479,18 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
           </div>
         </div>}
       </div>
-      <footer className="status-bar" aria-label="Status bar">
-        <span className="flex items-center gap-2"><span aria-hidden className="status-dot" data-connected={connection === 'connected'} />
-          {new URL(pairing.origin).hostname === '127.0.0.1' ? 'Local' : new URL(pairing.origin).hostname}
-          {connection !== 'connected' && ` · ${connection}`}</span>
-        {needsTotal > 0 && <button className="icon-button ml-auto status-needs" type="button" onClick={() => setRight(true)}
-          aria-label={`${needsTotal} items need you`}><CircleAlert size={14} aria-hidden /> {needsTotal} need you</button>}
-      </footer>
+      <StatusBar
+        usage={usage}
+        engines={engines}
+        onRefreshUsage={refreshUsage}
+        nodes={nodes}
+        activeNode={node}
+        connection={connection}
+        onSwitchNode={onSwitchNode}
+        onAddNode={onAddNode}
+        needsCount={needsTotal}
+        onOpenNeeds={() => setRight(true)}
+      />
     </div>
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={agents} defaultSpaceId={spaceModal.defaultSpaceId}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
