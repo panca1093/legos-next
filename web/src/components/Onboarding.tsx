@@ -1,0 +1,345 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
+import { isTauri } from '@tauri-apps/api/core';
+import { ArrowLeft, ArrowRight, Check, Folder, Loader2, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
+import { attachRepository, Client, daemonUrl, errorText, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
+
+type Props = { initial: Pairing | null; onFinish: (pairing: Pairing, agentId?: string) => void };
+type Created<T> = T & { id: string };
+type Access = NonNullable<Schema['Agent']['access']>;
+
+const LOCAL = 'http://127.0.0.1:7420';
+const STEP_NAMES = ['Connect', 'Engines', 'First agent', 'First space'];
+const ACCESS: { id: Access; label: string }[] = [{ id: 'edits', label: 'Edits' }, { id: 'commands', label: 'Commands' }, { id: 'none', label: 'Nothing' }];
+
+const field =
+  'h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
+const primary =
+  'inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-teal-500 dark:text-slate-950';
+const ghost =
+  'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
+const kicker = 'font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]';
+const heading = 'font-display text-[28px] font-semibold leading-9 tracking-tight outline-none';
+const lead = 'text-[14.5px] leading-6 text-[var(--ink-secondary)]';
+
+function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`rounded-xl border p-3 text-left transition-colors ${on ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'}`}>
+      {children}
+    </button>
+  );
+}
+
+function Segment<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string }[] }) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5">
+      {options.map((o) => (
+        <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Label({ children }: { children: ReactNode }) {
+  return <div className="mb-1.5 text-xs font-medium text-[var(--ink-secondary)]">{children}</div>;
+}
+
+export function Onboarding({ initial, onFinish }: Props) {
+  const [pairing, setPairing] = useState(initial);
+  const [step, setStep] = useState(initial ? 2 : 0);
+  const [where, setWhere] = useState<'local' | 'remote'>('local');
+  const [probe, setProbe] = useState<'checking' | 'found' | 'missing'>('checking');
+  const [address, setAddress] = useState(initial?.origin || 'http://127.0.0.1:7420');
+  const [code, setCode] = useState<string[]>(Array(6).fill(''));
+  const [engines, setEngines] = useState<Schema['Engine'][]>([]);
+  const [engineId, setEngineId] = useState('');
+  const [agentName, setAgentName] = useState('Rhea');
+  const [access, setAccess] = useState<Access>('edits');
+  const [spaceName, setSpaceName] = useState('My first space');
+  const [withRepo, setWithRepo] = useState(false);
+  const [repo, setRepo] = useState('');
+  const [spaceId, setSpaceId] = useState('');
+  const [agentId, setAgentId] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  useEffect(() => headingRef.current?.focus(), [step]);
+  useEffect(() => {
+    if (step !== 1 || where !== 'local') return;
+    let alive = true;
+    setProbe('checking');
+    new Client(LOCAL).request('/health').then(() => alive && setProbe('found')).catch(() => alive && setProbe('missing'));
+    return () => { alive = false; };
+  }, [step, where]);
+  useEffect(() => {
+    if (!isTauri() || initial) return;
+    let alive = true;
+    const accept = (urls: string[]) => {
+      if (!alive) return;
+      for (const text of urls) {
+        try {
+          const link = new URL(text);
+          if (link.protocol !== 'legos:' || link.hostname !== 'pair') continue;
+          setWhere('remote');
+          setAddress(daemonUrl(link.searchParams.get('node') || ''));
+          setCode((link.searchParams.get('code') || '').toUpperCase().padEnd(6, ' ').slice(0, 6).split('').map((c) => c.trim()));
+          setStep(1);
+        } catch (error) { setError(errorText(error)); }
+      }
+    };
+    void getCurrent().then((urls) => { if (urls) accept(urls); }).catch(() => undefined);
+    const unlisten = onOpenUrl(accept);
+    return () => { alive = false; void unlisten.then((stop) => stop()).catch(() => undefined); };
+  }, [initial]);
+
+  const usable = engines.filter((engine) => engine.installed && engine.capabilities?.read_only_mode);
+  const engineName = engines.find((engine) => engine.id === engineId)?.name || '';
+  const codeFull = code.every(Boolean);
+  const canContinue =
+    (step === 1 && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && codeFull) ||
+    (step === 2 && usable.length > 0) ||
+    (step === 3 && Boolean(agentName.trim() && engineId)) ||
+    (step === 4 && Boolean(spaceName.trim()) && (!withRepo || Boolean(repo.trim())));
+
+  function typeCode(i: number, value: string) {
+    const chars = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!chars) { setCode((c) => c.map((x, j) => (j === i ? '' : x))); return; }
+    setCode((c) => c.map((x, j) => (j >= i && j < i + chars.length ? chars[j - i] : x)));
+    codeRefs.current[Math.min(i + chars.length, 5)]?.focus();
+  }
+
+  async function next() {
+    setError('');
+    setPending(true);
+    try {
+      if (step === 1) {
+        const origin = daemonUrl(where === 'local' ? LOCAL : address);
+        const { data } = await new Client(origin).request<{ device: Created<Schema['Device']>; token: string }>('/pair', 'POST',
+          { code: code.join(''), device_name: 'Legos Studio', platform: navigator.userAgent.includes('Windows') ? 'windows' : 'macos' });
+        const credentials = { origin, token: data.token, deviceId: data.device.id };
+        setPairing(credentials);
+        await savePairing(credentials);
+        const list = await new Client(origin, data.token).request<Page<Schema['Engine']>>('/engines');
+        setEngines(list.data.items || []);
+        setEngineId(list.data.items?.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
+        setStep(2);
+        return;
+      }
+      if (!pairing) throw new Error('Pair a daemon first');
+      const api = new Client(pairing.origin, pairing.token);
+      if (step === 2 && !engines.length) {
+        const list = await api.request<Page<Schema['Engine']>>('/engines');
+        setEngines(list.data.items || []);
+        setEngineId(list.data.items?.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
+      }
+      if (step < 4) { setStep(step + 1); return; }
+      if (step === 4) {
+        let space = spaceId;
+        if (!space) {
+          space = (await api.request<Created<Schema['Space']>>('/spaces', 'POST', { name: spaceName.trim() })).data.id;
+          setSpaceId(space);
+        }
+        if (withRepo && repo.trim()) {
+          await attachRepository(api, space, repo);
+          setWithRepo(false);
+        }
+        let agent = agentId;
+        if (!agent) {
+          agent = (await api.request<Created<Schema['Agent']>>('/agents', 'POST',
+            { name: agentName.trim(), role: 'lead', title: 'Lead agent', engine_id: engineId, space_ids: [space], can_lead: true, access })).data.id;
+          setAgentId(agent);
+        }
+        await api.request(`/engines/${engineId}/test`, 'POST', { agent_id: agent, space_id: space });
+        setStep(5);
+        return;
+      }
+      onFinish(pairing, agentId);
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  let body: ReactNode;
+  if (step === 0) {
+    body = (
+      <>
+        <p className={kicker}>Welcome</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Hand off the work. Keep the decisions.</h1>
+        <p className={lead}>Legos runs a small team of agents on your machine or your server. Tell them what done looks like. They plan, do the work, and stop when they need you.</p>
+        <div className="grid gap-2.5 sm:grid-cols-3">
+          {[['01', 'Pair your daemon', 'On this Mac or a server you own.'], ['02', 'Agents do the jobs', 'In the open. Watch, steer or walk away.'], ['03', 'You decide', 'Approve, answer, accept.']].map(([n, t, d]) => (
+            <div key={n} className="rounded-xl border border-[var(--border-subtle)] p-3.5 text-[13px] leading-5 text-[var(--ink-secondary)]">
+              <div className="font-mono text-[11px] font-semibold text-[var(--accent)]">{n}</div>
+              <div className="mt-1 font-semibold text-[var(--ink)]">{t}</div>
+              {d}
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 pt-2">
+          <button type="button" className={primary} onClick={() => setStep(1)}>Get started <ArrowRight className="h-4 w-4" /></button>
+          <button type="button" className="text-sm text-[var(--accent)] underline underline-offset-2" onClick={() => { setWhere('remote'); setStep(1); }}>I have a pairing code</button>
+        </div>
+      </>
+    );
+  } else if (step === 1) {
+    body = (
+      <>
+        <p className={kicker}>Step 1 of 4</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Where should agents run?</h1>
+        <p className={lead}>The daemon does the work and keeps your spaces. This app is a window onto it, so you can close the laptop and approve from your phone.</p>
+        <Segment<'local' | 'remote'> label="Daemon location" value={where} onChange={setWhere} options={[{ id: 'local', label: 'This Mac' }, { id: 'remote', label: 'Remote server' }]} />
+        {where === 'local' ? (
+          <div className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] p-3">
+            <Server className="h-5 w-5 text-[var(--ink-muted)]" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-[var(--ink)]">legos daemon</div>
+              <div className="font-mono text-[11px] text-[var(--ink-muted)]">{probe === 'checking' ? 'Looking on 127.0.0.1:7420…' : probe === 'found' ? '127.0.0.1:7420' : 'Not running. Run factory serve.'}</div>
+            </div>
+            {probe === 'found' ? <span className="flex items-center gap-1 text-xs font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
+              : probe === 'checking' ? <span className="flex items-center gap-1 text-xs text-[var(--accent)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking</span>
+                : <span className="text-xs font-medium text-[var(--warn)]">Not found</span>}
+          </div>
+        ) : (
+          <div><Label>Server address</Label><input className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
+        )}
+        <div>
+          <Label>Pairing code</Label>
+          <div className="flex gap-1.5">
+            {code.map((c, i) => (
+              <input key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
+                aria-label={`Code character ${i + 1}`} onChange={(e) => typeCode(i, e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
+                className="h-11 w-10 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-lg font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-[var(--ink-muted)]">Run <span className="font-mono">factory init</span> on the daemon. Codes expire after 10 minutes.</p>
+        </div>
+      </>
+    );
+  } else if (step === 2) {
+    body = (
+      <>
+        <p className={kicker}>Step 2 of 4</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Engines we found</h1>
+        <p className={lead}>Engines are the CLIs agents think with, spoken to over ACP. They use your own sign-ins. Any agent can swap engine later.</p>
+        <div className="space-y-2">
+          {engines.map((e) => (
+            <div key={e.id} className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] p-3">
+              <TerminalIcon className="h-4 w-4 text-[var(--ink-muted)]" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-[var(--ink)]">{e.name}</div>
+                <div className="font-mono text-[11px] text-[var(--ink-muted)]">{e.command}{e.status_note ? ` · ${e.status_note}` : ''}</div>
+              </div>
+              <span className={`text-xs font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
+                {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
+              </span>
+            </div>
+          ))}
+        </div>
+        {!usable.length && <p className="text-xs text-[var(--warn)]">Install Claude or Codex ACP on the daemon, then reload.</p>}
+      </>
+    );
+  } else if (step === 3) {
+    body = (
+      <>
+        <p className={kicker}>Step 3 of 4</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Your first agent</h1>
+        <p className={lead}>The lead agent talks to you, plans the work and asks before it acts.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div><Label>Name</Label><input className={field} value={agentName} maxLength={32} onChange={(e) => setAgentName(e.target.value)} aria-label="Agent name" /></div>
+          <div><Label>Engine</Label><Segment label="Engine" value={engineId} onChange={setEngineId} options={usable.map((e) => ({ id: e.id || '', label: e.name || '' }))} /></div>
+          <div><Label>Ask me before</Label><Segment<Access> label="Ask me before" value={access} onChange={setAccess} options={ACCESS} /></div>
+        </div>
+      </>
+    );
+  } else if (step === 4) {
+    body = (
+      <>
+        <p className={kicker}>Step 4 of 4</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Open a space</h1>
+        <p className={lead}>A space is a working context: whatever agents may read for one area of work. A repo, or nothing at all.</p>
+        <div><Label>Space name</Label><input className={field} value={spaceName} maxLength={64} readOnly={!!spaceId} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
+        <div>
+          <Label>Sources (optional)</Label>
+          <div className="grid gap-2.5 sm:grid-cols-4">
+            <Choice on={withRepo} onClick={() => setWithRepo(!withRepo)}>
+              <span className="text-[var(--ink-muted)]"><Folder className="h-4 w-4" /></span>
+              <div className="mt-1.5 text-[13px] font-semibold text-[var(--ink)]">A repo</div>
+              <div className="text-[11px] leading-4 text-[var(--ink-muted)]">Code goals get a worktree each</div>
+            </Choice>
+          </div>
+        </div>
+        {withRepo && <div><Label>Repository path</Label><input className={`${field} font-mono`} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/projects/my-repo" aria-label="Repository path" /></div>}
+        <p className="flex items-start gap-2 text-xs text-[var(--ink-muted)]"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <p className={kicker}>Ready</p>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Your studio is set up.</h1>
+        <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] text-[13px]">
+          {[['Daemon paired', pairing?.origin.replace(/^https?:\/\//, '') || ''], ['Engine tested', engineName], [`${agentName} leads`, `asks before ${access === 'none' ? 'nothing' : access}`], [`Space ${spaceName}`, withRepo || repo ? 'repo attached' : 'empty, for planning']].map(([a, b]) => (
+            <li key={a} className="flex items-center gap-2.5 px-3.5 py-2.5">
+              <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" />
+              <span className="font-medium text-[var(--ink)]">{a}</span>
+              <span className="ml-auto truncate font-mono text-[11px] text-[var(--ink-muted)]">{b}</span>
+            </li>
+          ))}
+        </ul>
+        <p className={lead}>You'll land in {agentName}'s direct chat. Say hello.</p>
+      </>
+    );
+  }
+
+  const label = ['', 'Pair', 'Continue', 'Continue', error ? 'Retry engine test' : 'Create space', `Open ${agentName}`][step];
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
+      <div className="flex h-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+        <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex" aria-label="Setup steps">
+          <div className="font-display text-[15px] font-semibold">Legos Studio</div>
+          <ol className="space-y-1">
+            {STEP_NAMES.map((n, i) => {
+              const state = step === 5 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
+              return (
+                <li key={n} aria-current={state === 'current' ? 'step' : undefined}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] ${state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'}`}>
+                  <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
+                    {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
+                  </span>
+                  {n}
+                </li>
+              );
+            })}
+          </ol>
+          <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
+        </aside>
+        <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
+          <form key={step} onSubmit={(e) => { e.preventDefault(); if (step > 0 && canContinue || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
+            {body}
+            {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
+            {step > 0 && (
+              <div className="flex items-center gap-2 pt-2">
+                {step > 1 && step < 5 && !(step === 2 && initial) && !agentId && <button type="button" className={ghost} onClick={() => setStep(step - 1)}><ArrowLeft className="h-4 w-4" /> Back</button>}
+                <span className="flex-1" />
+                <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
+                  {label} {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

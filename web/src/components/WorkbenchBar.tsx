@@ -1,0 +1,112 @@
+import { ArrowLeft, ArrowRight, Brain, FolderTree, History, Inbox, PanelLeft, PanelRight, Plus, Target, X } from 'lucide-react';
+import { useState } from 'react';
+import type { Schema } from '../lib/client';
+import type { Tab } from '../lib/conversations';
+import { AgentIcon } from './AgentIcon';
+import { agentTab } from './WorkspaceSidebar';
+
+type Props = {
+  agents: Schema['Agent'][];
+  tabs: Tab[];
+  active: string;
+  needsCount: number;
+  needsSessions: ReadonlySet<string>;
+  sidebarOpen: boolean;
+  inspectorOpen: boolean;
+  sidebarWidth?: number;
+  inspectorWidth?: number;
+  canBack: boolean;
+  canForward: boolean;
+  label: (tab: Tab) => string;
+  onToggleSidebar: () => void;
+  onToggleInspector: () => void;
+  onNavigate: (direction: 'back' | 'forward') => void;
+  onOpen: (tab: Tab | null) => void;
+  onClose: (key: string) => void;
+};
+
+const sections = [
+  { label: 'Needs you & goals', icon: Inbox },
+  { label: 'Explorer', icon: FolderTree },
+  { label: 'Goal & signals', icon: Target },
+  { label: 'Space memory', icon: Brain },
+  { label: 'Session history', icon: History },
+];
+
+export function WorkbenchBar({
+  agents, tabs, active, needsCount, needsSessions, sidebarOpen, inspectorOpen,
+  sidebarWidth, inspectorWidth, canBack, canForward, label, onToggleSidebar,
+  onToggleInspector, onNavigate, onOpen, onClose,
+}: Props) {
+  const [picker, setPicker] = useState(false);
+
+  return (
+    <header className="workbench-header" aria-label="Workbench bar">
+      <div className={`header-cluster sidebar-cluster ${sidebarOpen ? 'is-open' : ''}`}
+        style={sidebarOpen ? { width: sidebarWidth } : undefined}>
+        <div className="flex items-center gap-2">
+          <span className="text-[13.5px] font-semibold tracking-tight">Legos</span>
+          <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar"
+            aria-expanded={sidebarOpen} title="Toggle sidebar (⌘B)" onClick={onToggleSidebar}>
+            <PanelLeft size={14} aria-hidden />
+          </button>
+        </div>
+        <div className="flex items-center">
+          <button type="button" className="icon-button" aria-label="Previous tab" disabled={!canBack}
+            onClick={() => onNavigate('back')}><ArrowLeft size={14} aria-hidden /></button>
+          <button type="button" className="icon-button" aria-label="Next tab" disabled={!canForward}
+            onClick={() => onNavigate('forward')}><ArrowRight size={14} aria-hidden /></button>
+        </div>
+      </div>
+      <div className="tabs" role="tablist" aria-label="Open conversations">
+        {tabs.map((tab) => {
+          const selected = tab.key === active;
+          const agent = agents.find((item) => item.id === tab.agentId);
+          return (
+            <div className="tab" data-active={selected} key={tab.key}>
+              <button type="button" className="tab-label" role="tab" aria-selected={selected}
+                onClick={() => { onOpen(tab); setPicker(false); }}>
+                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : <Target size={14} aria-hidden />}
+                <span className="truncate">{label(tab)}</span>
+                {needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
+              </button>
+              <button type="button" className="tab-close" aria-label={`Close ${label(tab)}`}
+                onClick={() => onClose(tab.key)}><X size={13} aria-hidden /></button>
+            </div>
+          );
+        })}
+        <button type="button" className="icon-button" aria-label="New agent tab" aria-expanded={picker}
+          disabled={!agents.length} onClick={() => setPicker(!picker)}><Plus size={16} aria-hidden /></button>
+      </div>
+      <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
+        style={inspectorOpen ? { width: inspectorWidth } : undefined}>
+        {inspectorOpen && <div className="flex items-center gap-1" aria-label="Inspector sections">
+          {sections.map(({ label, icon: Icon }, index) => (
+            <button key={label} type="button" className="icon-button inspector-section"
+              aria-label={label} title={label} disabled={index !== 0} aria-pressed={index === 0}>
+              <Icon size={14} aria-hidden />
+              {index === 0 && needsCount > 0 && <span className="tab-alert" aria-hidden />}
+            </button>
+          ))}
+        </div>}
+        <button type="button" className="icon-button panel-toggle" aria-label="Toggle inspector"
+          aria-expanded={inspectorOpen} title="Toggle inspector (⌘I)" onClick={onToggleInspector}>
+          <PanelRight size={14} aria-hidden />
+        </button>
+      </div>
+      {picker && <div className="agent-picker" aria-label="Open a conversation" onKeyDown={(event) => {
+        if (event.key === 'Escape') setPicker(false);
+      }}>
+        {agents.map((agent) => (
+          <button key={agent.id} type="button" className="agent-picker-row" onClick={() => {
+            onOpen(agentTab(agent));
+            setPicker(false);
+          }}>
+            <AgentIcon agent={agent} />
+            <span>{agent.name}<small>{agent.role}</small></span>
+          </button>
+        ))}
+      </div>}
+    </header>
+  );
+}

@@ -1,0 +1,3 @@
+disallowed-methods = [
+  { path = "tokio::spawn", reason = "Use laravel::task::spawn to preserve the application context." },
+]

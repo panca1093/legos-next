@@ -1,0 +1,10 @@
+extends:
+  - minimal
+rules:
+  no-unused-components: error
+  operation-summary: off
+  tag-description: off
+  no-server-example.com: off
+  info-license: off
+  operation-4xx-response: off
+  operation-2xx-response: off
