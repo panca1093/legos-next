@@ -31,6 +31,10 @@ How the documents split: the PRD says **what and why**, the architecture says **
 - Device tokens live in the OS keychain on desktop and never appear in URLs or logs.
 - A Rust daemon passes the same headless handler tests and `e2e/live_goal.py` as the Go daemon before it becomes the default.
 
+### 1.2 UI reference (2026-12-07)
+
+`prototype/` (React, mock data, [README](../prototype/README.md)) is the visual spec for the client: layout, screens and copy. This spec stays the source of behaviour; §3.8–§3.11 add the behaviours the prototype shows that the daemon must back. Contradictions between the prototype and the decisions above are not resolved here; they are open questions for the owner.
+
 ## 2. Vocabulary (v0.2 → v0.3)
 
 | v0.2 | v0.3 | Note |
@@ -196,11 +200,11 @@ For external writes, the approved goal or a later explicit approval must cover t
 
 | View | Question | Source | Retention |
 |---|---|---|---|
-| **Metrics** | Is it fast and what did it cost? | Spans + usage | Rollups 90 days |
+| **Metrics** | Is it fast and what did it cost? | Spans + usage. The prototype shows these figures on Home (§3.10) and has no Metrics page | Rollups 90 days |
 | **Activity** | Who changed what? | State-change and mutation events (goal, issue, check, permission answer, merge, agent config, memory) with actor `you` / `agent:<id>` / `daemon` | Until the space is deleted (today events keep 7 days; activity rows are copied out) |
 | **Runs** | What happened in this turn? | One row per agent turn: wake reason, issue, engine, stop reason, usage, cost, TTFT, tool rows, permission waits, stderr tail; link to raw frames (PRD OB-7) | Frames 14 days, run rows with the space |
 
-**Accept:** every goal, issue and permission state change has one activity row with an actor; every agent turn has one run row whose tokens match `PromptResponse.usage`; the Metrics page's cost equals the sum of its runs.
+**Accept:** every goal, issue and permission state change has one activity row with an actor; every agent turn has one run row whose tokens match `PromptResponse.usage`; the Metrics figures' cost (Home tiles or a Metrics view) equals the sum of its runs.
 
 ### 3.7 Skills library and Skill Studio (D7) — PRD AG-1, AG-4
 
@@ -218,6 +222,53 @@ For external writes, the approved goal or a later explicit approval must cover t
 | **Skill Studio:** edit, saved test inputs, run a test turn in a scratch space, compare outputs of two versions, restore | P2 |
 
 **Accept:** swapping an agent's engine keeps its skills; a run row names the exact skill versions; an `exec` skill is not delivered before you confirm it.
+
+### 3.8 Terminal — PRD client panes; architecture §3 Terminal service
+
+A terminal is a full-page tab of split panes. Each pane is the user's login shell in a PTY on the daemon's node, started in a chosen worktree or the node's home. Wire shapes: [03-api-spec.md](03-api-spec.md).
+
+| Rule | Decision |
+|---|---|
+| Where it runs | On the active node (Local or VPS, §3.9) |
+| Panes | Split row or column, resize, maximize, close; layout is client state |
+| Lifetime | A PTY lives until its pane closes or the daemon stops; reconnect reattach behaviour is defined in [03-api-spec.md](03-api-spec.md) |
+| Access | Same device token as every request; no token, no shell. Engines never read or write through a terminal pane |
+| Isolation | None beyond the OS user (P0 trusted single-user node, architecture §5.4) |
+| Toggle | The status bar toggles the terminal |
+
+**Accept:** two split panes run in two worktrees of one space and resize; closing a pane ends its shell; an unpaired client cannot open a PTY.
+
+### 3.9 Status bar: usage, node switch, needs you
+
+| Item | Behaviour |
+|---|---|
+| Subscription usage | One entry per detected engine with a plan: percent used and time to reset for the 5h and weekly windows; expanding an engine shows both windows. An engine that reports nothing shows "not reported", never an estimate |
+| Local or VPS switch | Chooses which daemon the client talks to (paired nodes). Switching reloads spaces, sessions and streams for that node; the device token for each node stays in the keychain |
+| Needs you | Count of items waiting on you (permission requests and questions; goals in review is to confirm); opens the shared list |
+| Terminal | Toggles the terminal dock (§3.8) |
+
+**Needs you** is one list with one source: sidebar rows, tabs, Board, inspector and status bar show the same items and counts.
+
+**Accept:** usage for two engines refreshes on demand and after a reset; switching nodes never mixes events or tokens between nodes; the status-bar count equals the Board's needs-you count on every device.
+
+### 3.10 Home dashboard and quick sessions
+
+- **Home** shows: spend against the cap, headline tiles, throughput, agent performance, spaces with their budgets, MCP and skills, recent activity. It absorbs the Metrics page. Every figure comes from the same rollups as §3.6 and links to its run or activity row.
+- **Quick new session:** from a branch row in the space tree (an existing worktree), "new session" opens a session bound to that worktree without the full form. The full form stays for new branches and read-only sessions (PRD SE-1).
+- **Goals chat per space:** one thread per space where the lead proposes goals; each agent also has its agent chat (§3.2).
+- **Spaces** carry a budget and context sources (repo, doc, link). A space's spend is summed from its runs and compared with its budget (§3.4 Admission).
+
+**Accept:** Home totals equal the sum of runs for the same range; quick session creates exactly one session on the chosen worktree and no new branch.
+
+### 3.11 Goal types in the UI
+
+A goal has a `type`: code, doc, research, decision, ops or data. The type is secondary UI: it chooses the icon and the deliverable view and never changes the goal state machine or checks (§3.3). The prototype's goal statuses (proposed, running, review, done, discarded) are display labels for the machine's states; the exact mapping is to be confirmed.
+
+- Progress is quiet: a step count and the needs-you list, not a stream of updates in the chat.
+- Prototype only, not adopted: code goals end in a PR and never merge inside Legos. This conflicts with the squash merge in §3.3 and architecture §4.4 and stays an open question.
+- An ops goal lists prepared actions; only ticked actions run.
+
+**Accept:** each type renders its deliverable; changing a goal's type does not change its state transitions.
 
 ## 4. What Legos does not take from Paperclip
 

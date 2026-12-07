@@ -2,6 +2,7 @@
 
 > Status: Draft v0.3 · 2026-12-05 · Owner: Saifullah Panca
 > v0.3 applies decisions D1–D7 of [07-spec.md](07-spec.md#1-decisions-to-confirm), drawn from a study of Paperclip: onboarding without an organization, session chat vs agent chat, goal → issues → sub-issues (checks kept), agent turns started by wakes, a coordination ladder, Metrics/Activity/Runs, and a skill library. Code still uses v0.2 names (`jobs`) until plan milestone M2.5.
+> v0.4 (2026-12-07) aligns the UI sections with the React prototype in `prototype/` (now the UI source of truth) and the client stack with D8 (Tauri 2 shell + React web UI, replacing Kotlin Multiplatform). Home absorbed the Metrics page; terminal, status bar usage, local/VPS switch, quick new session, command palette and goal types are added (new IDs at the end of each group).
 > v0.2 replaced the v0.1 "workflow run" model with the model validated in the UI prototype ([canvas](https://claude.ai/artifact/B8ev4Qekjk79oQjLJVy9QK)): chat-first sessions, spaces with sources, worktrees, user-made agents on swappable engines, goals with done-when checks, and memory.
 > Scope: the **initial prototype** (P0) plus the direction after it (P1/P2).
 
@@ -22,7 +23,7 @@ Coding agents (Claude Code, Codex, Gemini CLI, pi, Antigravity, …) are each st
 
 It is developer-first and chat-first. Conversation is the primary interface; panels show state (files, history, memory, goals) and never force a step-by-step flow.
 
-One headless daemon runs next to your code (laptop, VPS, home server). Native apps (macOS, Windows, Android, iOS) connect to it.
+One headless daemon runs next to your code (laptop, VPS, home server). A Tauri desktop app (macOS, Windows) and the same React UI in a browser or phone (served by the daemon) connect to it.
 
 ## 3. Users
 
@@ -44,15 +45,17 @@ One headless daemon runs next to your code (laptop, VPS, home server). Native ap
 | **Agent** | A coworker the user creates: name, role, **soul** (how it works, goal-driven by default), skills (from the skill library), memory on/off, access level ("ask me before edits / commands / nothing"), and an **engine**. |
 | **Engine** | The harness an agent runs on: `claude-agent-acp`, `codex-acp`, `pi-acp`, Antigravity (`agy acp`). Spawned as a process, spoken to over ACP. Swapping it keeps the agent's memory and skills. |
 | **Lead agent** | The agent a session chat talks to by default (Rhea in the prototype). It proposes goals and issues and routes work. Any agent with the planner role can lead. |
+| **Goals chat** | One chat per space with the lead agent. Goal proposals, quiet progress updates, questions and results appear here; opening a goal's work jumps to its session chat. |
 | **Session chat** | A chat thread in a space. Holds messages from you, agents and the system, and inline cards (goal proposal, permission request, review, goal met, cost). May be bound to a worktree. Several can be open as tabs. ("Session" in v0.2.) |
 | **Agent chat** | A standing 1:1 chat with one agent, about the agent itself (soul, skills, memory, engine). No worktree; it can propose a goal into a session chat of a space but never edits. Onboarding ends here. |
-| **Goal** | Optional outcome that a session chat can grow into: a title, **done-when checks**, limits (time, tokens), and issues. Proposed by the lead agent, started by you. Ends with **merge** (it changed code) or **accept** (it did not). |
+| **Goal** | Optional outcome that a session chat can grow into: a title, **done-when checks**, limits (time, tokens), and issues. Proposed by the lead agent, started by you. Ends with **merge** (it changed code) or **accept** (it did not). Has a **type**: code, document, research, decision, ops or data. |
 | **Check** | A done-when condition verified by the daemon: `command` (e.g. `go test ./...` in the worktree), `http` (e.g. `GET /healthz → 200`), or `review` (an agent approves). Checks are not issues. |
 | **Issue** | One agent's unit of work toward a goal ("job" in v0.2): `edit` (holds the candidate lease), `review` (read-only at the candidate commit) or `read` (no repo). Has one assignee, a comment thread, blockers and a status: todo, in progress, in review, blocked, done, cancelled. |
 | **Sub-issue** | An issue an assignee creates under its own issue for another agent (delegation, P1). Same goal, limits and candidate. |
 | **Agent turn / run** | One ACP `session/prompt` until its `stopReason`. Its run state (queued, starting, running, awaiting permission) is separate from the issue's status. |
 | **Wake** | Why a turn starts: your message, an assignment, a comment on the agent's issue, a blocker done, a failed check, a review note, your answer, or a schedule (P1). Wakes for one issue merge into one turn. |
 | **Skill** | A versioned `SKILL.md` folder in the node's skill library, attached to agents and handed to the engine with each session (P1). |
+| **Needs you** | One list of everything waiting on you (permission requests, questions, reviews to accept), shared by sidebar rows, tabs, the Board, the inspector and the status bar. |
 | **Permission request** | An engine's `session/request_permission`, resolved by the agent's access level or shown to you as an inline card on every device. |
 | **Memory note** | A short durable fact saved by an agent (or you), scoped to a space, a user, or an agent's own skills. Read by every agent in that scope. |
 | **Frame / Span** | Telemetry: a raw JSON-RPC line with timestamps, and a timed operation (goal > issue > turn > tool_call / permission_wait). |
@@ -113,6 +116,8 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | SE-6 | Slash commands: `/agent`, `/goal`, `/memory`, `/cost` | P0 |
 | SE-7 | Multiple session and agent chats open as tabs; session history per worktree / space / all | P0 |
 | SE-8 | Answer an inline card by typing ("yes, run them") as well as by clicking | P0 |
+| SE-9 | Goals chat per space with the lead agent: proposals, progress updates, questions with answer options, results | P0 |
+| SE-10 | Quick new session: start from a repo or branch row in the tree (or a sourceless space), pick the lead agent, send the first prompt | P0 |
 
 ### 6.4 Goals, checks & issues
 | ID | Requirement | Pri |
@@ -135,6 +140,8 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | GO-15 | Escalation: a blocked issue goes to the lead first, then to you as one question card | P1 |
 | GO-16 | Routines: a schedule creates an issue for an agent (the timer wake) | P1 |
 | GO-17 | Per-space and per-agent daily token/cost caps | P1 |
+| GO-18 | Goal types: code, document, research, decision, ops, data. The type decides the plan and the deliverable you accept; it shows only as a small icon (name in the tooltip), never as its own color or flow. Only code goals use a worktree | P0 |
+| GO-19 | Progress is quiet: steps done and plan changes show on the goal card and in the goals chat; only questions, permission requests and results go to Needs you | P0 |
 
 ### 6.5 Permissions
 | ID | Requirement | Pri |
@@ -144,6 +151,7 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | PM-3 | "Always allow X for this agent" creates a scoped rule | P0 |
 | PM-4 | Auto-reject after a timeout (default 5 min); the agent is told "rejected" and continues; recorded as a span | P0 |
 | PM-5 | Mobile push notifications | P2 |
+| PM-6 | One shared Needs you list feeds sidebar rows, tab badges, the Board, the inspector and the status bar; answering in one place clears it everywhere | P0 |
 
 ### 6.6 Memory
 | ID | Requirement | Pri |
@@ -163,6 +171,12 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | WS-3 | File tab: read-only editor with syntax highlighting, git gutter, "open in VS Code" | P0 |
 | WS-4 | Diff view of a worktree against its base | P0 |
 | WS-5 | Edit files in the editor | P1 |
+| WS-6 | Resizable and splittable panes; sidebar (⌘B) and inspector (⌘I) toggle | P0 |
+| WS-7 | Right inspector tabs: now, explorer, goal, memory, history | P0 |
+| WS-8 | Terminal: a full-page tab of split panes, each the user's login shell in a PTY on the daemon (⌘J toggles) | P0 |
+| WS-9 | Command palette (⌘K): navigate views, open sessions and files, new session, add space, settings, theme | P0 |
+| WS-10 | Settings tabs: general and guardrails (approval default, memory, worktree cleanup, daemon host, budgets), MCP connections, plugin skills | P0 |
+| WS-11 | Left rail views: Home, Sessions & code, Board (all goals across spaces), Agents (org chart & A2A); Settings from the account menu | P0 |
 
 ### 6.8 Observability
 | ID | Requirement | Pri |
@@ -171,12 +185,13 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | OB-2 | Spans: goal, issue, turn, tool_call, permission_wait, check, spawn, initialize | P0 |
 | OB-3 | Metrics per agent and engine: time to first token, turn, tool call, waited on you, RPC round trip, ingest, fan-out | P0 |
 | OB-4 | Status bar and goal panel show live time split (agents thinking / waiting on you / tools) | P0 |
-| OB-5 | Metrics page: KPIs, first-token p50/p95 by agent, per-hop latency, per-agent table | P0 |
+| OB-5 | Home dashboard replaces the separate Metrics page: spend cap with hard stop, headline tiles, throughput, agent performance (first-token p50/p95 by agent, per-hop latency, per-agent table), spaces, MCP and skills, recent activity | P0 |
 | OB-6 | "What did this cost?" answered inline from the same data | P0 |
 | OB-7 | Raw ACP traffic view per turn | P1 |
 | OB-8 | OTLP export | P1 |
 | OB-9 | Activity view: every state change and mutation (goal, issue, check, permission answer, merge, agent config, memory) with its actor; kept until the space is deleted | P0 |
 | OB-10 | Runs view: one row per agent turn with wake reason, issue, engine, stop reason, tokens, cost, TTFT, tool rows, permission waits | P0 |
+| OB-11 | Status bar: subscription usage per engine (5-hour and weekly windows with reset time), Local or VPS daemon switch, needs you, terminal toggle | P0 |
 
 ### 6.9 Onboarding
 | ID | Requirement | Pri |
@@ -184,7 +199,7 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | ON-1 | `factory init`: data dir (default `~/.legos`), migrations, `config.toml` (port 7420, loopback), `secret.key` (0600) for stored engine API keys, engines detected on `PATH` with versions | P0 |
 | ON-2 | `factory doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port) | P0 |
 | ON-3 | A non-loopback bind refuses to start without TLS or a private-network address | P0 |
-| ON-4 | First-pairing wizard: pair → space (repo optional) → first agent (name only) → engine test (no prompt sent) → agent chat with a welcome turn | P0 |
+| ON-4 | First-run wizard: welcome → what you will hand off → where agents run (this Mac, detected, or a remote daemon paired by code) → engines found → first agent (name, engine, approval policy, budget) → space (name, sources) → done. Replayable from the account menu | P0 |
 | ON-5 | No organization step | P0 |
 | ON-6 | `factory init --service` installs a launchd/systemd unit | P1 |
 
@@ -200,17 +215,17 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 ### 6.11 Clients & connectivity
 | ID | Requirement | Pri |
 |---|---|---|
-| CL-1 | Desktop (macOS, Windows): full workspace | P0 |
-| CL-2 | Mobile (Android, iOS): Sessions (read + reply, inline cards), Needs you (approvals, questions), Goals (status, start, accept), Metrics summary. Merge and the Agents page stay on desktop in P0 | P0 |
+| CL-1 | Desktop (macOS, Windows): full workspace in a Tauri 2 shell with the React web UI | P0 |
+| CL-2 | Mobile (Android, iOS): Sessions (read + reply, inline cards), Needs you (approvals, questions), Goals (status, start, accept), Home summary (spend and agent performance). Merge and the Agents page stay on desktop in P0 | P0 |
 | CL-3 | Pair any number of devices, each with its own one-time code / QR (from the daemon start, `factory pair`, or a paired device); revoke devices | P0 |
 | CL-4 | Multiple nodes per client, quick switch | P0 |
 | CL-5 | Live updates over one WebSocket with resume | P0 |
 | CL-6 | Remote access: TLS, or a private network (Tailscale/WireGuard/SSH tunnel) | P0 |
-| CL-7 | Light and dark themes (dark is neutral graphite) | P0 |
+| CL-7 | Light and dark themes (dark is neutral graphite); design tokens come from `prototype/design/tokens.json` | P0 |
 
 ## 7. Key user flows (prototype)
 
-1. **First run.** `factory init` → pair the desktop app → create a space ("Payments platform") with payments-api → name the first agent (Rhea) → test her engine (Claude) → Rhea's agent chat opens with a welcome. Later attach a second repo and a runbook and add Kai (builder/Codex) and Iris (reviewer/Antigravity).
+1. **First run.** `factory init` → pair the desktop app (or use this Mac) → engines found → name the first agent (Rhea, Claude) → create a space ("Payments platform") with payments-api → Rhea's agent chat opens with a welcome. Later attach a second repo and a runbook and add Kai (builder/Codex) and Iris (reviewer/Antigravity).
 2. **Ask → goal.** "Add a /healthz endpoint to payments-api, with tests." Rhea answers with a goal card: checks (`go test ./...` passes, `GET /healthz` returns 200, Iris approves) and issues (Kai implements in payments-api, Iris reviews). You say "go".
 3. **Approve inline.** Kai edits three files in the goal's candidate worktree (`goal/healthz`) and asks to run `go test ./...`. The card shows on desktop and phone; you allow it once from the phone.
 4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a fix issue for Kai in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass; a goal-met card offers local merge or diff. Opening a PR is P1.
@@ -253,7 +268,7 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | R10 | pi-acp 0.0.35 has no MCP over HTTP | pi agents cannot lead, review or use memory in P0; evaluate `@openma/pi-acp` |
 | R6 | Adapters (`claude-agent-acp`, `codex-acp`, `pi-acp`) lag upstream | Pin versions per engine; engine test on the Agents page |
 | R7 | Worktree disk growth | Prune on merge/cancel; per-repo quota warning |
-| R8 | Compose desktop is JVM-based | Accept for prototype; measure cold start |
+| R8 | Tauri mobile is young (D8) | Phones use the daemon-served web UI (PWA) until Tauri mobile is proven; measure cold start |
 | Q1 | Should the lead agent be allowed to start low-risk goals without asking? | P1 policy "auto-start when every check is read-only" |
 | Q2 | Embedding source for memory similarity | S6 selected a local model for P0; shipped as in-process multilingual-e5-small (int8) |
 
@@ -265,5 +280,5 @@ Priority: **P0** prototype · **P1** next · **P2** later.
 | M1 (wk 2–3) | Headless daemon: spaces, sources, worktrees, agents, session routing, permissions, frames/spans. Initial engines are Claude, Codex and Antigravity. M1 follow-ups before M2: multi-device pairing, batched frame writer, long-lived engine sessions, no slow I/O under the global lock ([04-skeleton.md](04-skeleton.md#m1-follow-ups-before-m2)). | For each engine, open a workspace session, send a prompt, stream the response, and answer a permission request via curl + websocat. See the [M1 verification checklist](04-skeleton.md#m1-headless-verification). |
 | M2 (wk 3–5) | Goals: proposal tool, jobs executor, checks runner, review loop, merge; memory with retrieval | Flows 2–5 headless |
 | M2.5–M6 | Issues, wakes, onboarding, Activity/Runs, clients, delegation, skills: see [08-plan.md](08-plan.md) | Per-milestone gates in the plan |
-| M3 (wk 5–7) | KMP client: rail, space tree, session tabs, inline cards, right panel (Explorer/History/Memory/Goal), editor (read-only), Agents and Metrics pages, light/dark | Flows 1–8 on macOS + Android |
-| M4 (wk 7–8) | Windows + iOS builds, VPS deploy, latency calibration | Success metrics in §9 |
+| M3 (wk 5–7) | Tauri + React client (D8): rail, space tree, resizable/split panes, session tabs, inline cards, right panel (Now/Explorer/Goal/Memory/History), editor (read-only), terminal, status bar, command palette, Home, Board and Agents pages, light/dark | Flows 1–8 on macOS + a phone (web UI) |
+| M4 (wk 7–8) | Windows build, iOS web UI, VPS deploy, latency calibration | Success metrics in §9 |

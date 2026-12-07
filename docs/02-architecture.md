@@ -4,6 +4,7 @@
 > Diagrams are Mermaid. v0.3 applies [07-spec.md](07-spec.md) D1–D7: jobs become **issues** (status) run by **agent turns** (run state) that **wakes** start; agent chats; issue comments; Activity and Runs; skill library; `factory init`. Code keeps v0.2 names (`jobs`, `job_report`) until [08-plan.md](08-plan.md) M2.5.
 > v0.2 replaced workflow runs with spaces, sessions, goals, jobs, worktrees and memory.
 > v0.4 (2026-12-07) replaces the KMP client with **Tauri + React** (accepted) and accepts a staged **Rust daemon** port (gated by the e2e suite; the Go daemon stays the reference until cutover). See [§1 rows D8–D9](#1-decisions-at-a-glance) and [rust-spike notes](rust-spike/laravel-rust-notes.md).
+> v0.5 (2026-12-07) adopts `prototype/` (React, mock data, [README](../prototype/README.md)) as the UI visual spec: terminal as a PTY service, subscription usage windows, Home absorbing the Metrics page, goal types. Open items are listed in the owner's review notes, not decided here.
 
 ## 1. Decisions at a glance
 
@@ -24,6 +25,8 @@
 | Client ↔ daemon | **REST + one WebSocket** with `seq` resume | Debuggable, low-latency fan-out | Own WS endpoint instead of Laravel Go broadcasting |
 | Clients (D8, accepted 2026-12-07) | **Tauri 2 shell + React web UI in plain JavaScript (JSX)**; xterm.js for the terminal, CodeMirror 6 for the editor and diffs. Replaces Kotlin Multiplatform + Compose Multiplatform (superseded) | Terminal, editor and diff views are mature on the web; prototypes v2/v3 are already HTML; the same bundle can be served by the daemon to any browser or phone | Two languages in the repo (Rust shell + JS). No compile-time types for DTOs, so response shapes are checked against `api/` in tests. Tauri mobile is young: phones use the daemon-served PWA until Tauri mobile is proven. The built Compose client (`client/`) is retired once web parity (plan M3W) passes |
 | Daemon language (D9, accepted 2026-12-07; the Go row above stays current until cutover, plan MR) | **Rust + Laravel Rust** (`laravel-rust` 0.2, axum + sqlx), ported in stages with the Go daemon as the reference until the e2e gate passes | One backend language the owner wants to learn and maintain; one binary of about half the Go size (23.8 MB vs 46.7 MB measured) | Pre-1.0 framework; background work must use `laravel::task::spawn` (a raw `tokio::spawn` panics on the first DB call; add a clippy `disallowed_methods` lint); the e5-small embedder needs `ort` or `candle`; `sqlite-vec` pinned to `=0.1.9`; about 12k Go lines still to port. Spikes: `daemon-rs/` (ACP peer, SQLite, SSE, sqlite-vec through the pool, WebSocket hub with `seq` replay all passed) |
+| Terminal | **PTY service in the daemon**: each terminal pane is the user's login shell in a PTY, streamed to xterm.js over the WebSocket; the Local or VPS daemon switch decides which node's shell it is | Terminal runs next to the repos and worktrees, on the same node as the agents | A shell is arbitrary code execution: same device-token auth and owner-only exposure as P0 (§5.4); no sandbox |
+| Subscription usage | **Usage service** reads each engine's subscription usage (5h and weekly windows: percent used, reset time) and publishes it to clients | Status bar shows how much of each plan is left before agents hit a limit | Source of the numbers per engine is unverified (engines report it differently or not at all); shown as "not reported" when missing, never estimated |
 | Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline dashboards, standard shape | Own small query layer |
 
 ## 2. System context
@@ -74,18 +77,22 @@ flowchart TB
     perm[Permission broker]
     mem[Memory service<br/>notes · embeddings · retrieval]
     obs[Telemetry<br/>frames · spans · rollups]
+    term[Terminal service<br/>PTY per pane]
+    usage[Usage service<br/>subscription windows]
     bus{{Event bus}}
     wr[Batched writer]
     db[(SQLite + sqlite-vec)]
   end
-  api --> router & goals & wt & mem & perm
+  api --> router & goals & wt & mem & perm & term & usage
+  usage --> sup
+  term --> wt
   router --> composer --> sup --> acp
   goals --> checks & wt & sup
   acp --> perm & obs
   acp <-->|tool calls| mcp
   mcp --> goals & mem & router
   composer --> mem
-  router & goals & perm & obs & wt --> bus
+  router & goals & perm & obs & wt & usage --> bus
   bus --> ws
   bus --> wr --> db
   api --> db
@@ -103,6 +110,8 @@ flowchart TB
 | **Factory MCP server** | Tools agents call: `goal_propose`, `issue_report`, `issue_comment`, `issue_create` (P1), `memory_search`, `memory_save`, `ask_user` | Accept calls without a valid per-session token |
 | **Permission broker** | Access levels, "always allow" rules, pending queue, first-answer-wins, timeouts | — |
 | **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts. Embeddings run in-process: multilingual-e5-small (int8, 384 dims) on a pure-Go ONNX runtime, model downloaded on first `serve`; no Ollama or other external embedder | — |
+| **Terminal service** | Opening a PTY running the user's login shell in a chosen worktree (or the node's home), resizing it, streaming its bytes to the client and closing it; pane layout is client state. HTTP and WebSocket shapes: [03-api-spec.md](03-api-spec.md) | Run anything for agents (engines keep their own shell tools); keep shell output in `frames` or the replay window; start without a valid device token |
+| **Usage service** | Per engine, the subscription plan and its usage windows (5h, weekly: percent used, time to reset), refreshed on demand and on a timer, pushed to clients as an event. Shapes: [03-api-spec.md](03-api-spec.md) | Estimate usage an engine does not report; spend tokens to measure it |
 | **Telemetry** | Frames, spans, rollups, run rows, activity rows, stall detection, retention | — |
 
 ## 4. Domain model
@@ -376,7 +385,7 @@ Time split and cost, defined so they always add up:
 - **Tokens** come from the turn result's `usage` (an unstable, optional ACP field), summed per issue and goal. `usage_update` is context fill and cumulative cost, never summed as tokens. Engines that report nothing show "not reported"; the daemon never estimates.
 - **Cost** per turn is the change in `usage_update.cost` across the turn; if it goes down the engine process restarted, so the new value alone is that turn's cost.
 
-Three views over these tables (spec §3.6):
+Three views over these tables (spec §3.6). The prototype shows Metrics figures (spend cap, throughput, agent performance) on Home and has no Metrics page; whether Metrics stays a separate view is an open question for the owner (08-plan row 12):
 - **Metrics:** rollups of spans and usage. Is it fast, and what did it cost?
 - **Activity:** one row per state change or mutation (goal, issue, check, permission answer, merge, agent config, memory) with actor `you`, `agent:<id>` or `daemon`, before/after. Who changed what?
 - **Runs:** one row per agent turn: wake reason, issue, engine, stop reason, tokens, cost, TTFT, tool rows, permission waits, skill versions. What happened in this turn?
@@ -414,7 +423,7 @@ erDiagram
 
 | Table | Key columns |
 |---|---|
-| `spaces` | `name`, `icon`, `archived_at`, `budget` |
+| `spaces` | `name`, `icon`, `archived_at`, `budget` (the prototype shows spend against it per space) |
 | `sources` | `space_id`, `kind` (repo/folder/doc/link), `name`, `path_or_url`, `base_branch` |
 | `worktrees` | `source_id`, `goal_id?`, `session_id?`, `kind` (candidate/session/check/review), `branch`, `path`, `state` (active/merged/cancelled/removed), `base_sha`, `candidate_sha?`, `lease_issue_id?` |
 | `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color`, `budget` |
@@ -422,7 +431,7 @@ erDiagram
 | `engines` | `key`, `driver`, `command`, `args`, `env` (secret refs), `max_processes` |
 | `sessions` | `kind` (space/agent), `space_id?`, `agent_id?` (agent chats), `title`, `worktree_id?`, `lead_agent_id`, `mode` (branch/read_only/none) |
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
-| `goals` | `space_id`, `session_id`, `title`, `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
+| `goals` | `space_id`, `session_id`, `title`, `type` (code/doc/research/decision/ops/data; display and deliverable only, state machine unchanged), `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
 | `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
 | `issues` | `goal_id`, `parent_id?` (delegating issue), `escalates?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
@@ -455,27 +464,32 @@ Frames and spans go through the batched telemetry writer (never written from the
 The KMP layout this section used to describe is superseded. The same feature folders carry over; only the stack changes.
 
 ```
-web/                       Vite + React, JavaScript (JSX), no TypeScript
+web/                       Vite + React, JavaScript (JSX), no TypeScript (see open question on prototype TSX)
   src/core/net             api client, stream client (WebSocket resume by seq); response shapes checked against api/ in tests
   src/core/store           node store; device token kept in the OS keychain through Tauri, in IndexedDB-encrypted storage in the PWA
-  src/designsystem/        CSS-variable tokens, theme (light + neutral dark), components (05-design-system.md)
-  src/feature/
-    shell/                 Rail, theme switch, node switcher
-    spaces/                space tree (space → repo → worktree → sessions)
-    session/               tabs, resizable split panes, session + agent chat stream, inline cards, composer, suggestions
-    terminal/              xterm.js pane
+  src/designsystem/        CSS-variable tokens (generated from design/tokens.json), theme (light + neutral dark), components (05-design-system.md)
+  src/feature/             mirrors prototype/src/components
+    shell/                 NavRail, StatusBar (usage, Local/VPS switch, needs you, terminal toggle), CommandPalette, ResizeHandle
+    home/                  HomeDashboard: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity
+    spaces/                WorkspaceSidebar (space → repo → worktree → sessions, quick new session from a branch), AddSpaceModal
+    session/               tabs, resizable split panes, ChatThread (agent chat), GoalsChat (one per space), NewSessionView, Deliverable, goal-type icons, inline cards, composer
+    terminal/              TerminalWorkspace: full-page tab of split panes, xterm.js per pane
     onboarding/            first-pairing wizard (pair → space → agent → engine)
-    board/                 issue board per space
-    editor/                CodeMirror 6 file viewer and diff
-    panel/                 Explorer, History, Memory, Goal
-    agents/                agents page, agent form, skills (P1)
-    metrics/               Metrics, Activity and Runs views, cost card data
+    board/                 BoardView and OverviewList: goals and issues per space, shared needs-you list
+    editor/                CodeViewer: CodeMirror 6 file viewer and diff
+    panel/                 RightInspector tabs: now, explorer, goal, memory, history
+    agents/                AgentsView (agents, forms) and skills (P1)
+    settings/              SettingsView tabs: general, mcp, skills
     needs/                 mobile needs-you
 src-tauri/                 thin Rust shell: window, keychain, deep links; may launch the daemon as a sidecar
 ```
 - One web build, two hosts: Tauri on macOS and Windows, and the daemon serving the same bundle to browsers and phones (PWA).
 - Plain JavaScript is a deliberate choice for maintainability; the cost is that DTO drift is caught by tests against the OpenAPI document, not by a compiler.
-- Layout (desktop): Rail (60) · Space tree (264) · Tabs (flex) · Right panel (330). Medium widths collapse the right panel into a toggle; phones show one pane with a bottom bar.
+- Prototype visual spec: `prototype/` (React 19, Vite, Tailwind v4; all data is mock). Behaviour comes from [07-spec.md](07-spec.md); where the two differ the spec wins and the difference is an open question, not a silent change.
+- Layout (desktop, from the prototype): Rail (44) · Space tree (280, drag range 220–420) · Tabs (flex) · Inspector (320, 260–480) · terminal dock (220) · Status bar (28 high). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
+- Rail: Home, Sessions & code, Board, Agents; Settings and account sit in the account menu. There is no Metrics icon.
+- Status bar: subscription usage per engine (5h and weekly windows), Local or VPS daemon switch (the client's active node), needs you, terminal toggle.
+- One needs-you list feeds sidebar rows, tabs, Board, inspector and status bar.
 - Unidirectional data flow: commands over REST, truth from the stream.
 
 ## 10. Security checklist

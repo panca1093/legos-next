@@ -1,6 +1,6 @@
 # Skeleton & Patterns — initial prototype, end to end
 
-> Status: Draft v0.2 · 2026-12-05
+> Status: Draft v0.3 · 2026-12-07 (client stack moved from Kotlin Multiplatform to Tauri 2 + React per D8; the Go daemon skeleton stays the reference)
 > Repo layout, the patterns every feature copies, and the build order with a pass/fail gate per step. Code is **reference skeleton**: shapes and invariants, not finished code.
 > ⚠️ Laravel Go APIs (`web.Request`, `web.JSON`, `routing.Router`) come from the `laravel/go` skeleton repo (v0.2), unverified against its framework docs. S1 verified the stock SQLite driver and tested a separate `database/sql` vector-capable pool. The [daemon migration command](../daemon/README.md#run-locally) now covers the M1 schema.
 
@@ -24,15 +24,15 @@ legos-factory-next/
 │   │   ├── store/                    # SQLite + sqlite-vec and resource persistence
 │   │   └── stream/                   # WebSocket events and replay
 │   └── testdata/fakeengine/          # Scripted ACP subprocess used by Go tests
-├── client/                           # Compose Multiplatform build
-│   ├── shared/src/commonMain/kotlin/ # Shared shell
-│   └── desktopApp/src/main/kotlin/   # macOS/JVM entry point
+├── web/                              # Vite + React client (plain JS), see §4; plan M3W
+├── src-tauri/                        # Thin Tauri 2 shell: window, keychain, deep links
+├── client/                           # Compose Multiplatform build, retired when plan M3W W3 passes
 ├── e2e/                             # Live daemon smoke tests
-├── prototype/                       # Design snapshot
+├── prototype/                       # React UI prototype (mock data), the UI source of truth
 └── spikes/                          # M0 probes and evidence
 ```
 
-The desktop and shared client sources use a single Gradle build. Android and iOS app targets are still planned. Add `internal/goal`, `internal/mcp` and `internal/memory` when their features land.
+`client/` is kept only until web parity (plan [M3W](08-plan.md#m3w-web-client-d8)). The daemon port to Rust is tracked in plan [MR](08-plan.md#mr-rust-daemon-port-d9); the Go skeleton below is the behavioural reference until then. Add `internal/goal`, `internal/mcp`, `internal/memory` and `internal/term` (terminals, §3.15) when their features land.
 
 ## 2. Spikes before feature work (M0)
 
@@ -42,7 +42,7 @@ See [current spike evidence](../spikes/README.md).
 |---|---|---|
 | **S1** | SQLite `db.Driver` for Laravel Go (or `database/sql` fallback) with sqlite-vec loaded | `go run . migrate` creates all tables; `SELECT vec_version()` works on the pool |
 | **S2** | ACP handshake with every engine | `go run . engine:test claude\|codex\|antigravity\|pi` prints capabilities |
-| **S3** | Compose MP shell on 4 targets | Rail + empty session screenshot on macOS, Windows, Android, iOS |
+| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan M3W W1) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA); the Compose result is no longer a gate |
 | **S4** | `git worktree` lifecycle from Go | Create, diff, squash-merge, remove a worktree on a test repo; no leftovers |
 | **S5** | Factory MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
 | **S6** | Embeddings for memory | Pick local vs API model; top-8 retrieval < 30 ms on 5k notes |
@@ -438,68 +438,107 @@ prompt:
   - {stop: end_turn}
 ```
 
-## 4. Client patterns (KMP)
+### 3.15 Terminal sessions: PTY + one WebSocket per pane (proposed; [03 §2.10](03-api-spec.md#210-terminals-proposed))
 
-### 4.1 Feature = State + Intent + ViewModel + Screen
-Unchanged rule: **commands go over REST, truth comes from the stream.** Example: `SessionViewModel` keeps `messages: List<MessageUi>` and `cards: Map<Ref, CardUi>`; it reduces `message.created/delta/completed`, `permission.*`, `goal.*` events with pure functions tested in `commonTest`.
-
-```kotlin
-sealed interface SessionIntent {
-    data class Send(val text: String) : SessionIntent          // also answers single open cards server-side
-    data class AnswerPermission(val id: String, val optionId: String, val remember: Boolean) : SessionIntent
-    data class StartGoal(val goalId: String) : SessionIntent
-    data class ResolveNote(val goalId: String, val noteId: String, val fix: Boolean) : SessionIntent
-    data class Merge(val goalId: String, val strategy: MergeStrategy) : SessionIntent
+```go
+// internal/term/term.go
+type Terminal struct {
+	ID, CWD string
+	pty     *os.File        // creack/pty; the shell is `$SHELL -l` started in its own session
+	cmd     *exec.Cmd
+	ring    *ring           // newest 256 KiB, replayed to a client that attaches
+	subs    map[*client]struct{} // mu-guarded; fan-out never blocks the pty reader
 }
+
+func (m *Manager) Open(ctx context.Context, in OpenInput) (*Terminal, error) {
+	cwd, err := m.resolveCWD(ctx, in) // worktree must be active, or a repo/folder source path; anything else is outside_space
+	if err != nil {
+		return nil, err
+	}
+	if m.running() >= 16 {
+		return nil, ErrRateLimited
+	}
+	cmd := exec.Command(m.shell, "-l")
+	cmd.Dir, cmd.Env = cwd, termEnv() // daemon env minus tokens, TERM=xterm-256color
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: in.Cols, Rows: in.Rows})
+	if err != nil {
+		return nil, fmt.Errorf("start shell in %s: %w", cwd, err)
+	}
+	// one goroutine copies f → ring + subs; on EOF it waits, publishes terminal.exited on space:<id>
+	return m.add(cwd, cmd, f), nil
+}
+```
+
+Invariants:
+- PTY bytes never touch the `events` table or the `stream` hub; only `terminal.created/exited/closed` do ([03 §4](03-api-spec.md#4-websocket-stream)).
+- A slow attached client is closed with `4008` once 1 MiB is unsent; the reader never blocks on it.
+- Tests: open in a worktree and read `pwd`; `cwd` outside the space is `422`; resize is seen by `stty size`; two attachments both get output; close kills the process group; the 17th terminal is `429`; removing a worktree with a running terminal is `409`.
+
+### 3.16 Usage and spend (proposed; [03 §2.9, §2.11](03-api-spec.md#211-engine-subscription-usage-proposed))
+
+`spend` and `/metrics/throughput` are `SELECT` aggregates over `runs` grouped by local day, month or bucket; no new table and no write path. Subscription usage is the only new state: one small poller per engine that can report it keeps the last good value in memory and publishes `usage.updated` on `node` when the item changes. A failed poll turns the item `stale`; an engine with no reporter stays `unavailable`. Tests: a fake reporter drives `ok` → `stale`; `POST /usage/refresh` twice within 30 s is `429`; a run with no reported cost leaves `spend.cost` null.
+
+## 4. Client patterns (Tauri + React, D8)
+
+### 4.1 Feature = store + commands + component
+Rule unchanged: **commands go over REST, truth comes from the stream.** Example: the session store keeps `messages` and `cards` by ref; it reduces `message.created/delta/completed`, `permission.*`, `goal.*` events with pure functions tested without a browser.
+
+```js
+// web/src/feature/session/reduce.js
+export function reduce(state, ev) { // pure: (state, stream event) → state
+  switch (ev.type) {
+    case "message.delta": return appendDelta(state, ev.data)
+    case "goal.state_changed": return setGoalState(state, ev.data)
+    default: return state // forward compatible: unknown events and cards are ignored (03 §1)
+  }
+}
+
+export const commands = (api) => ({
+  send: (sessionId, text) => api.post(`/sessions/${sessionId}/messages`, { text }, { idempotent: true }),
+  answerPermission: (id, optionId, remember) => api.post(`/permissions/${id}/answer`, { option_id: optionId, remember }),
+  startGoal: (id) => api.post(`/goals/${id}/start`),
+  resolveNote: (goalId, noteId, fix) => api.post(`/goals/${goalId}/review-notes/${noteId}/resolve`, { action: fix ? "fix" : "accept" }),
+  merge: (goalId, strategy, sha) => api.post(`/goals/${goalId}/merge`, { strategy, candidate_sha: sha }, { idempotent: true }),
+})
 ```
 
 ### 4.2 StreamClient with resume
 
-```kotlin
-class StreamClient(private val http: HttpClient, private val node: NodeConfig) {
-    private var lastSeq = 0L
-    private val topics = MutableStateFlow(setOf<String>())  // ref-counted by subscribers
-    private val bus = MutableSharedFlow<StreamEvent>(extraBufferCapacity = 1024)
+```js
+// web/src/core/net/stream.js
+export class StreamClient {
+  lastSeq = 0                    // persisted per node (keyed by GET /node id)
+  topics = new Map()             // topic → subscriber count
 
-    fun events(topic: String): Flow<StreamEvent> = bus
-        .onSubscription { topics.update { it + topic } }
-        .filter { it is StreamEvent.Resync || (it as StreamEvent.Event).topic == topic }
-        .onCompletion { topics.update { it - topic } }
-
-    suspend fun run() = backoffForever(min = 500.milliseconds, max = 15.seconds) {
-        http.webSocket(node.streamUrl, { bearer(node.token) }) {
-            send(Op.Hello(platform, version))
-            send(Op.Subscribe(topics.value))          // 1. topics first (03-api-spec.md §4)
-            send(Op.Resume(after = lastSeq))          // 2. then replay everything after our cursor
-            for (frame in incoming) when (val m = decode(frame)) {
-                is ServerOp.Event -> { lastSeq = m.seq; bus.emit(StreamEvent.Event(m)) }
-                is ServerOp.ResyncRequired -> bus.emit(StreamEvent.Resync) // ViewModels reload over REST and call adopt(X-Event-Seq)
-                else -> Unit
-            }
-        }
+  async run() { // reconnect loop: backoff 500 ms … 15 s
+    const ws = new WebSocket(this.node.streamUrl) // bearer: see 03 §8.5 item 7 (browsers cannot set the header)
+    ws.onopen = () => {
+      send(ws, { op: "hello", client: { platform, version } })
+      send(ws, { op: "subscribe", topics: [...this.topics.keys()] }) // 1. topics first (03-api-spec.md §4)
+      send(ws, { op: "resume", after: this.lastSeq })               // 2. then replay everything after our cursor
     }
+    ws.onmessage = (m) => {
+      const f = JSON.parse(m.data)
+      if (f.op === "event") { this.lastSeq = f.seq; this.bus.emit(f) }
+      else if (f.op === "resync_required") this.bus.emit({ op: "resync" }) // stores reload over REST and adopt(X-Event-Seq)
+    }
+  }
 }
 ```
 
-Subscription changes while connected are sent as `subscribe`/`unsubscribe` ops. `topics` is reference-counted (a map of topic → subscriber count): `unsubscribe` is sent only when the count reaches zero. A newly opened session is loaded over REST first; its `X-Event-Seq` becomes the floor for that topic, and events at or below it are dropped. `lastSeq` is persisted per node.
+Subscription changes while connected are sent as `subscribe`/`unsubscribe` ops. `topics` is reference-counted: `unsubscribe` is sent only when the count reaches zero. A newly opened session is loaded over REST first; its `X-Event-Seq` becomes the floor for that topic, and events at or below it are dropped. `lastSeq` is persisted per node. The status bar's Local / VPS switch closes this client and opens one for the other node (own token, own `lastSeq`); the stores reload over REST.
+
+Terminal panes do not use this client: each pane opens its own WebSocket to `/terminals/{id}/stream` and feeds xterm.js (03 §2.10). Reconnecting a pane replays the ring buffer, so the pane needs no `seq` of its own.
 
 ### 4.3 Shell and panes
-```kotlin
-@Composable
-fun Workspace(state: WorkspaceState, on: (WorkspaceIntent) -> Unit) {
-    Row(Modifier.fillMaxSize().background(LxTheme.colors.bg).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        LxRail(state.rail, on)                                             // logo · theme · nav · settings/user
-        if (state.view == View.Sessions) {
-            LxSpaceTree(state.tree, Modifier.width(264.dp), on)
-            LxTabsPane(state.tabs, Modifier.weight(1f), on)               // session tabs + file tabs + status bar
-            LxSidePanel(state.panel, Modifier.width(330.dp), on)          // Explorer · History · Memory · Goal
-        } else {
-            LxMainPage(state.view, Modifier.weight(1f), on)               // Agents · Metrics
-        }
-    }
-}
+Layout and behaviour come from `prototype/` (`App.tsx` and `components/`); it is the reference, not code to copy: it is TypeScript with mock data, the web build is plain JS (D8, see 03 §8.4).
+
 ```
-Screens use only `Lx*` components and theme tokens; a CI grep fails on `Color(0x` outside `designsystem/`.
+NavRail · WorkspaceSidebar (space → repo → worktree → sessions) · tab strip with resizable, splittable panes · RightInspector (now · explorer · goal · memory · history)
+StatusBar: usage per engine · Local/VPS daemon · needs you · terminal toggle
+Pages: Home (spend, tiles, throughput, agent performance) · Board · Agents · Settings (general · mcp · skills)   // no Metrics page
+```
+Screens use only design-system components and CSS-variable tokens (`prototype/design/tokens.json` → `tokens.css`); a CI grep fails on raw hex colors outside the token files.
 
 ## 5. Build order with verification gates
 
@@ -515,9 +554,14 @@ Screens use only `Lx*` components and theme tokens; a CI grep fails on `Color(0x
 | 8 | Merge + memory (pending → saved) + retrieval | Merge leaves base clean and worktrees removed; notes injected into the next prompt |
 | 9 | `stream` hub + resume | Disconnect, 500 events, resume → exactly 500 in order |
 | 10 | Telemetry: spans, cost, metrics endpoints | Injected 2 s TTFT reads 2.0 s ± 5%; no gap > 1 s in a goal timeline |
-| 11 | Client shell, tree, tabs, chat + cards, panel, editor (read-only) | Flows 1–6 on macOS + Android against fakeengine, then real engines |
-| 12 | Agents + Metrics pages, light/dark | Flows 7–8; contrast check on both themes |
-| 13 | Windows + iOS, VPS deploy | Flow 3 approved from a phone over Tailscale |
+| 10.1 | `spend`, `/metrics/throughput`, `range`, `/usage` (§3.16) | Seeded runs give the expected day and month sums and bucket series; usage item goes `ok` → `stale` → `ok` with a fake reporter |
+| 10.2 | `term` + `/terminals` (§3.15) | Shell opens in a worktree, resize and close work, two attached clients see the same output, confinement and limit cases in §3.15 |
+| 10.3 | `/mcp-servers`, passed in `session/new` ([03 §2.12](03-api-spec.md#212-mcp-servers-proposed)) | Only after the owner decision on external MCP servers ([03 §8.5](03-api-spec.md#85-open-questions-for-the-owner)); a fake `sse` server is listed, tested and seen by the fakeengine |
+| 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [M3W](08-plan.md#m3w-web-client-d8) W1–W3) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
+| 12 | Agents, Home dashboard (replaces Metrics), Board, Settings (mcp, skills), light/dark (plan M3W W3) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
+| 13 | Windows + phone PWA, VPS deploy | Flow 3 approved from a phone over Tailscale |
+
+The Rust port of rows 2–10 is gated separately: plan [MR](08-plan.md#mr-rust-daemon-port-d9).
 
 ### M1 headless verification
 
@@ -550,6 +594,6 @@ Found in the M1 review; each is a gate for starting M2. All five are implemented
 | IDs | `ulid` with type prefix (03-api-spec §1), generated in Go, never by SQLite |
 | Time | Store `INTEGER` unix-ms for wall clock, `INTEGER` ns for monotonic deltas; format to RFC 3339 only at the API edge |
 | JSON | snake_case in our API; **ACP payloads pass through verbatim** (camelCase), never re-cased |
-| Kotlin | DTOs in `core/net` mirror OpenAPI exactly; UI models (`*Ui`) are separate and built in mappers; ignore unknown JSON keys (`Json { ignoreUnknownKeys = true }`) |
-| Tests | Go: table-driven + fakeengine, `-race` always. Kotlin: reducers are pure functions, unit-tested in `commonTest` |
+| Web client | DTO shapes in `web/src/core/net` mirror OpenAPI and are checked against `api/` in tests (no compiler to catch drift); view models are built in mappers; ignore unknown JSON keys, event types and card types |
+| Tests | Go: table-driven + fakeengine, `-race` always. Web: reducers are pure functions, unit-tested without a browser |
 | Comments | Only the non-obvious *why*, one line |

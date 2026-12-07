@@ -1,6 +1,6 @@
 # API Specification — Legos daemon v1
 
-> Status: Draft v0.2 · 2026-12-05
+> Status: Draft v0.3 · 2026-12-07 (v0.3 adds the surface the React prototype in [`../prototype/`](../prototype/README.md) needs: terminals, engine usage, spend and throughput, MCP servers; those parts are marked *proposed* until they are in the OpenAPI file)
 > REST contract: [`../api/openapi.yaml`](../api/openapi.yaml). **The OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the factory MCP tools and the ACP mapping.
 
 ## 1. Conventions
@@ -10,7 +10,7 @@
 | Base URL | `{scheme}://{host}:{port}/api/v1` (default port `7420`) |
 | Auth | `Authorization: Bearer <device_token>` on everything except `GET /health` and `POST /pair` |
 | Content type | `application/json`; errors are `application/problem+json` (RFC 9457) |
-| IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `issue_` issue · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span |
+| IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `issue_` issue · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span · `trm_` terminal · `mcs_` MCP server (proposed) |
 | Time | RFC 3339 UTC with ms; durations in ms (`duration_ms`) |
 | Pagination | `?limit=50&cursor=…` → `{"items":[…],"next_cursor":…}`; max 200 |
 | Idempotency | `Idempotency-Key` (1–128 chars) required on `POST /sessions/{id}/messages`, `POST /agents/{id}/chat/messages` and `POST /goals/{id}/merge`; kept 24 h per device. Same key with the same text replays the original response; with different text it is `409 idempotency_conflict` |
@@ -27,7 +27,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `not_found` 404
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Liveness, no auth |
-| GET | `/node` | Node info, engines ready, counts |
+| GET | `/node` | Node info, engines ready, counts. `id` and `name` identify the daemon; the client keys its stream cursor and token by `id`. The status bar's Local / VPS switch is a client-side list of node URLs (each with its own token and cursor), so the daemon needs no switch endpoint; the client shows `name` and the host it connected to |
 | POST | `/pair` | One-time pairing code → device token (shown once). Each code pairs one device |
 | POST | `/pairing-codes` | From a paired device: new one-time code (10 min) + QR payload, to pair another device |
 | GET / DELETE | `/devices`, `/devices/{device_id}` | List / revoke |
@@ -63,7 +63,7 @@ Skills: `Agent.skills` entries are library references, `slug` (latest version) o
 
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, budget) |
+| GET / POST | `/agents` | List / create (name, role, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, budget). Proposed read-only `spend` on every agent object, same shape as on spaces (§2.9) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
 | GET | `/agents/{agent_id}/chat/messages` | History with `after_seq`, `limit`, and `latest=true` (see §2.5) → `{items, next_cursor: null}` |
@@ -90,8 +90,8 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 ### 2.4 Spaces, sources, worktrees, files
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget) |
-| GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive |
+| GET / POST | `/spaces` | List with tree summary / create (name, icon, agent_ids, budget; proposed: `description`, `color`) |
+| GET / PATCH / DELETE | `/spaces/{space_id}` | Detail / update / archive. Proposed read-only `spend` (see §2.9): the space's tokens and cost today and this month |
 | GET | `/spaces/{space_id}/tree` | Sidebar snapshot `{space, repos:[{source, worktrees}], loose_sessions, other_sources}`. Worktrees include sessions. Session summaries include message counts, pending approvals and the latest goal state |
 | GET / POST | `/spaces/{space_id}/sources` | List / attach (`repo` \| `folder` \| `doc` \| `link`). Repo paths are absolute or start with `~/` on the daemon host. |
 | DELETE | `/sources/{source_id}` | Detach (409 if a worktree is active) |
@@ -119,6 +119,8 @@ Worktree previews return `400 validation_failed` for an invalid relative path, `
 
 Both message-history routes accept `after_seq` (exclusive, default 0) and `limit` (1–200, default 50). Results are returned oldest first. With `latest=true`, the daemon selects the newest `limit` messages that match the cutoff, then returns them in chronological order. Invalid sequence or limit values return `400 validation_failed`.
 
+**Quick new session from a branch** (a branch row in the tree, the prototype's compact form: repo and branch fixed, pick a lead, type a prompt) needs no new endpoint. `GET /sources/{source_id}/branches` supplies the rows. A branch with a `worktree_id` starts `POST /spaces/{id}/sessions` with `mode: reuse`; the branch checked out at the repo path uses `checkout`; a new isolated branch (the prototype names it `job/<slug>`) uses `branch` with `from_branch`. The first prompt is the next call, `POST /sessions/{id}/messages`. Gap: a local branch that has no Legos worktree and is not checked out cannot be attached to a new worktree (`branch` always creates a new branch); see 8.5.
+
 Active checkout sessions run in the attached repository directory with normal command approvals. The caller supplies the branch currently checked out there. If it changes, Factory refuses new turns and file previews for that checkout session until the requested branch is active again.
 
 Both chat composers accept up to six file or folder selections, with up to 128 files and 8 MiB total per message. Factory stores the selected bytes on the daemon and retains attachment names in history. Engines that advertise image input receive supported images as ACP image blocks. File paths remain available to the engine and text excerpts are included where supported. PDF excerpts use `pdftotext` and Word document excerpts on macOS use `textutil` when available.
@@ -143,6 +145,8 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | GET | `/issues/{issue_id}` | Detail incl. attempts |
 | POST | `/issues/{issue_id}/cancel` · `/retry` | Transitions; `retry` takes `{answer?}` for blocked issues |
 | GET | `/issues/{issue_id}/frames` | Raw ACP frames (P1) |
+
+**Goal `type` (proposed).** `goal_propose` and the Goal object take an optional `type`, the intended result: the prototype's `code`, `doc`, `research`, `decision`, `ops`, `data` (its README says `document`; the wire value is open, see 8.4). It is a label for the plan, the deliverable view and the close action ([07-spec §3.3 outcomes](07-spec.md#goal-outcomes-and-evidence)); the daemon does not change its state machine by type. A goal without `type` is shown by the client from its issues (edit issues → `code`). `GET /spaces/{id}/goals` accepts `?type=`. Prototype status names map onto the daemon `state` in 8.4. Code goals close with `merge` (P0) or `pr` (P1); see 8.5.
 
 ### 2.7 Permissions and user questions
 | Method | Path | Description |
@@ -178,7 +182,72 @@ Note: `{id: mem_…, scope: space|user|agent, scope_key, title, body, pinned, us
 
 **Activity row:** `{seq, id: act_…, space_id, actor: you|agent:<id>|daemon, action, entity, entity_id, at, data}`. Actions recorded: `goal.proposed`, `goal.state_changed`, `goal.merged`, `goal.accepted` (when a goal reaches `done`, the action is `goal.<outcome>`), `issue.created`, `issue.state_changed`, `check.updated`, `permission.requested`, `permission.resolved`, `memory.saved`, `memory.updated`, `memory.pinned`, `memory.deleted`, `space.created`/`space.updated`/`space.archived`, `agent.created`/`agent.updated`/`agent.deleted`.
 
+**Home dashboard data (proposed; replaces the removed Metrics page).** Home reads the endpoints above plus the following. All take `space_id` where useful; none holds state of its own.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/metrics/throughput` | `?bucket=hour\|day\|month` (default `day`), `?range=…`, `space_id`, `agent_id`. `{items:[{at, runs, issues_done, tokens, cost}]}`, oldest first, one item per bucket in the daemon's local time, empty buckets included. `cost` is `null` for a bucket whose engines reported none. Feeds the throughput chart (jobs / tokens toggle) |
+| (param) | `range` on `/metrics/summary`, `/metrics/latency`, `/metrics/agents` | `1h \| 24h \| 7d \| 30d \| 90d`; default is each endpoint's current window (summary 90 days, others the daemon default). Anything else is `400` |
+
+`spend` on a space or agent: `{today:{tokens, cost}, month:{tokens, cost}}`, summed from runs over the daemon's local day and calendar month; `cost` is `null` when no run reported one. It is what the Home spend bar and the space and agent budget chips show. Caps are `budget` (daily, OpenAPI `Budget`); a monthly cap and the hard-stop at 100 % are not in the contract (8.5).
+
+Home tiles map as follows: Goals Met = `goals_met`; Active Agents = count of agents with `status != idle` (`agent.status`) and `metrics.tick.active_goals`; Tokens left = client arithmetic from the cap and `spend.month` (no daemon field); Agent performance = `/metrics/agents`; Recent activity = `/runs` and `/activity` (the run code shown in a row is the client's short form of the run `id`). The throughput "A2A Review vs Autonomous" split and "A2A Handoffs" have no data source (8.3).
+
 `metrics.tick` (topic `node`) is emitted after any recorded activity or run, at most once every 5 s (a burst collapses into one trailing tick).
+
+### 2.10 Terminals (proposed)
+
+A terminal is a PTY running the daemon user's login shell (`$SHELL -l`) on the node, shown by the prototype as a full-page tab of split panes. **Transport (decided here, simplest consistent option):** lifecycle goes over REST and the shared stream; the PTY bytes go over **one dedicated WebSocket per terminal**, `GET /api/v1/terminals/{terminal_id}/stream`. Raw output is kept out of the shared `/stream` because it would flow through the replayable `events` table (7-day window), the 16 KiB frame cap and the 1,024-event slow-consumer rule, none of which fit a byte stream. Terminals are not persisted: a daemon restart ends them.
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/terminals` | `{worktree_id \| source_id, cols, rows, title?}` → `201 Terminal`. Exactly one of `worktree_id` (an `active` worktree) or `source_id` (a repo or folder source) sets the working directory to that path; any other path is not accepted. `400` for neither or both, `404` unknown id, `409 invalid_transition` for an inactive worktree, `422 outside_space` for a source without a local path (doc, link), `429 rate_limited` above 16 running terminals per node |
+| GET | `/terminals` | Running and just-exited terminals. Filters `space_id`, `worktree_id` → `{items}` |
+| GET / PATCH | `/terminals/{terminal_id}` | Detail / rename `{title}` |
+| POST | `/terminals/{terminal_id}/resize` | `{cols, rows}` (1–1000). `204`; `409 invalid_transition` once exited |
+| DELETE | `/terminals/{terminal_id}` | Close: SIGHUP to the process group, SIGKILL after 5 s. `204`; `404` if unknown |
+
+**Terminal:** `{id: trm_…, space_id, worktree_id?, source_id?, cwd, shell, title, cols, rows, state: running|exited, exit_code?, created_at}`. Environment: the daemon's, minus daemon secrets (device tokens, MCP tokens), plus `TERM=xterm-256color` and `LEGOS_TERMINAL_ID`.
+
+**Confinement and auth.** Same bearer token as every other route; revoking the device closes its terminal sockets with `4003`. Confinement applies at spawn only: the working directory is a path the space already owns, and a worktree with a running terminal is held, so `DELETE /worktrees/{id}` is `409` until it is closed. The shell itself is not sandboxed: anyone holding a device token has a shell as the daemon user, which is why a terminal is never created by an agent or a message (clients only).
+
+**Attach protocol** (WebSocket, bearer on the upgrade like `/stream`). Binary frames are raw PTY bytes in both directions (client to server is keyboard input), up to 64 KiB. Text frames are JSON control:
+
+```jsonc
+// server → client, first frame after upgrade
+{"op":"ready","cols":120,"rows":32,"state":"running","replay_bytes":48210}
+// then replay_bytes of the newest output (ring buffer, last 256 KiB) as binary frames, then live bytes
+{"op":"exit","code":0}                 // process ended; the socket then closes with 1000
+// client → server
+{"op":"resize","cols":100,"rows":30}   // same effect as POST …/resize
+```
+
+Several clients may attach to one terminal; all receive the output, any may type, and the size is the last resize. A client that falls behind by more than 1 MiB unsent bytes is closed with `4008` and reattaches to get the ring replay. A closed or exited terminal returns `404` / `409 invalid_transition` on upgrade.
+
+### 2.11 Engine subscription usage (proposed)
+
+For the status bar's "Used 54% · 11% · 0%" and its popover. This is the vendor subscription window per engine, not run token counts (`runs.usage`) and not `budget`.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/usage` | `{items:[{engine_id, plan, state, percent, resets_at, windows:[{window, percent, resets_at}], fetched_at}]}`, one item per engine that is ready. `window` is `5h` or `weekly`. `percent` (0–100) and `resets_at` repeat the most-used window, which is the figure on the status bar. `state` is `ok`, `stale` (last good value shown, refresh failed) or `unavailable` (the engine cannot report it; `percent`, `resets_at`, `windows` are `null` or empty and the client hides the item). `plan` is the engine's own label or `null` |
+| POST | `/usage/refresh` | Re-read now (the popover's refresh icon) → same body. `429 rate_limited` when called more than once every 30 s. Otherwise the daemon refreshes at most every 60 s while a client is subscribed to `node` |
+
+Event `usage.updated` on `node`: one usage item. The status bar's time left is computed on the client from `resets_at`.
+
+### 2.12 MCP servers (proposed)
+
+Settings > MCP servers lists user-configured external MCP servers that the daemon passes to engines in `session/new.mcpServers` next to the factory server (§5, §6). Only engines with `mcp_http` true receive them.
+
+| Method | Path | Description |
+|---|---|---|
+| GET / POST | `/mcp-servers` | List / add `{name, transport: stdio\|sse, endpoint, description?, enabled?}`; `endpoint` is a command line for `stdio` and a URL for `sse`. `201 McpServer` |
+| GET / PATCH / DELETE | `/mcp-servers/{server_id}` | Detail / update (`If-Match`; `enabled` is the pause toggle) / delete (`204`) |
+| POST | `/mcp-servers/{server_id}/test` | Connect, list tools, disconnect → `200 {ok, status, latency_ms, tools, error?}`; the result is stored. Unreachable is `200` with `ok: false` and `status: error` |
+
+**McpServer:** `{id: mcs_…, name, transport, endpoint, description, enabled, status: connected|paused|error, latency_ms, tools:[string], created_at}`. `status` is `paused` while `enabled` is false. Activity `mcp_server.created`/`updated`/`deleted`.
+
+Skills settings use the existing skill library (§2.3); field differences are in 8.3.
 
 ## 3. Messages and cards
 
@@ -263,13 +332,16 @@ Topics: `node` · `needs` (all pending permissions and questions) · `space:<id>
 | `question.requested` / `question.resolved` | `needs` | Question card state. Session message events carry the current card |
 | `session.created` / `session.updated` | `space:<id>` | Session created, renamed, or assigned a new lead. Updates also reach `session:<id>` |
 | `metrics.tick` | `node` | `{active_goals, needs, ttft_p95_ms, fanout_p95_ms, tokens_today}`; at most one per 5 s, sent after new activity or a finished run |
+| `terminal.created` / `terminal.exited` / `terminal.closed` (proposed) | `space:<id>` | Terminal / `{terminal_id, exit_code}` / `{terminal_id}`. Lifecycle only: PTY bytes never use this stream (§2.10) |
+| `usage.updated` (proposed) | `node` | One item of `GET /usage` |
+| `mcp_server.updated` (proposed) | `node` | McpServer (after add, edit, toggle, test or delete with `{server_id, deleted: true}`) |
 
 ## 5. Factory MCP tools (agent → daemon)
 
 Served at `http://127.0.0.1:7420/mcp` and passed to each ACP `session/new` as an MCP server with a per-session bearer token. Tool inputs (JSON Schema, abridged):
 
 ```jsonc
-goal_propose: {"title":"string","checks":[{"kind":"command|http|review","spec":{}}],
+goal_propose: {"title":"string","type":"code|doc|research|decision|ops|data?","checks":[{"kind":"command|http|review","spec":{}}],
                "issues":[{"key":"implement","agent":"Kai","kind":"edit|review|read","source":"payments-api","title":"…","brief":"…","blocked_by":[]}],
                "limits":{"minutes":30,"tokens":80000}}
 issue_comment: {"issue_id":"…","body":"…"}
@@ -330,7 +402,7 @@ websocat -H "$H" ws://localhost:7420/api/v1/stream   # {"op":"subscribe","topics
 
 ## 8. Client coverage map (rows 11-12)
 
-Source: prototype-v2 screens (`App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `RightInspector`, `CodeViewer`, `AgentsView`, `MetricsView`, `SettingsView`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts`) checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits.
+Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI source of truth since PR #10 (all data is mock): `App`, `HomeDashboard`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `GoalsChat` + `useGoalChats`, `RightInspector`, `CodeViewer`, `AgentsView`, `SettingsView`, `StatusBar`, `TerminalWorkspace`, `AddSpaceModal`, `CommandPalette`, `NavRail`, `types/studio.ts` checked against the `handle("METHOD /path"...)` routes in `daemon/handlers/*.go`, the MCP tools registered in the daemon and the events it emits.
 
 Status describes daemon coverage.
 
@@ -344,7 +416,7 @@ Status describes daemon coverage.
 | NavRail needs badge, Home "Needs approval" | Pending permissions and questions across spaces, jump to one | `GET /permissions`, `POST /permissions/{id}/answer`; `permission.requested/resolved` on `needs` | built |
 | Workspace sidebar, space switcher, Add space / repo | Spaces, sources, worktrees, per-session badges; create space, attach repo/folder/doc/link, archive | `GET/POST /spaces`, `PATCH/DELETE /spaces/{id}`, `GET/POST /spaces/{id}/sources`, `DELETE /sources/{id}`, `GET/POST /sources/{id}/worktrees`, `GET/DELETE /worktrees/{id}`, `GET /spaces/{id}/sessions`; `worktree.updated`, `goal.*` on `space:` | built |
 | Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | built |
-| New session view | Space, repo, isolated worktree, existing Legos worktree, or active checkout, lead agent, first prompt | `GET /sources/{id}/branches`, `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages` | built for `branch`/`reuse`/`checkout`/`none` |
+| New session view and quick new session from a branch | Space, repo, isolated worktree, existing Legos worktree, or active checkout, lead agent, first prompt; quick form when opened from a branch row | `GET /sources/{id}/branches`, `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages` (2.5) | built for `branch`/`reuse`/`checkout`/`none`; existing branch without a worktree: 8.5 |
 | Tabs, session rename, change lead | Tab titles, rename, lead swap | `GET /sessions/{id}`, `PATCH /sessions/{id}` | built |
 | Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: built) |
 | Composer `@agent` mention | Routes the turn to a participant | `POST /sessions/{id}/messages` (server parses the mention) | built |
@@ -369,33 +441,71 @@ Status describes daemon coverage.
 | Agents page: list, hire, edit, delete, engine swap, soul, skills, spaces | Cards and drawer | `GET/POST /agents`, `GET/PATCH/DELETE /agents/{id}` (computed `ready`; `access` accepts only `commands`) | built |
 | Agents page: 1:1 agent chat ("Message") | Standing read-only chat | `GET /agents/{id}/chat`, `GET/POST /agents/{id}/chat/messages`; `agent:<id>` events | built (`?latest=true`: built) |
 | Agents page: live status and "doing", 7-day stats | Status dot, jobs 7d, success, first token | `agent.status`, `GET /agents/{id}/stats` | built |
-| Metrics page | Summary tiles, TTFT by agent, time breakdown, per-agent table, range 1h/24h/7d | `GET /metrics/summary`, `GET /metrics/latency?metric=ttft\|turn\|permission_wait`, `GET /metrics/agents`; `metrics.tick`. No time-range parameter on any of them (summary is fixed at 90 days) | built; range filter: missing: not documented |
+| ~~Metrics page~~ (removed from the prototype nav; `MetricsView` is unreachable code) | Was summary tiles, TTFT by agent, per-agent table, range 1h/24h/7d | No API surface is removed: `GET /metrics/summary`, `/metrics/latency`, `/metrics/agents` and `metrics.tick` now feed Home. `range` and `/metrics/throughput` added (2.9) | built; `range`, `throughput`: proposed |
 | Activity and Runs views (row 12) | Mutation log, one row per turn | `GET /activity` (paged by `after_seq`), `GET /runs`, `GET /runs/{id}` | built |
 | Home: activity table, active agents, needs | Recent runs, filters by status and space | `GET /runs`, `GET /activity`, `GET /permissions`, `GET /metrics/agents`. Status labels (Completed, Needs approval, In Progress, Reviewed) are derived client-side from run `state` and `stop_reason` | built (derived) |
-| Home: monthly capacity, hard-stop, throughput chart, A2A handoffs | Spend vs cap, per-month bars | See 8.3 | missing: not documented |
-| Settings > MCP servers, Skills | Add, test, toggle MCP servers; skill library | See 8.3 | skills: P1/out of scope (plan 5.4); MCP list: missing: not documented |
+| Home: spend cap, headline tiles, throughput, agent performance, spaces, MCP and skills dock | Spend vs cap (client arithmetic), Goals Met / Active Agents tiles, per-day bars (jobs or tokens), per-agent table | `spend` on spaces and agents, `GET /metrics/throughput`, `/metrics/summary`, `/metrics/agents`, `GET /mcp-servers`, `GET /skills` (2.9, 2.12). Cap, hard-stop, review/autonomous split, A2A handoffs: 8.3, 8.5 | proposed; cap and split open |
+| Status bar: subscription usage per engine | Percent, plan, 5h and weekly windows, reset time, refresh | `GET /usage`, `POST /usage/refresh`; `usage.updated` on `node` (2.11) | proposed |
+| Status bar: Local / VPS daemon switch | Pick the node the app talks to | None: client list of node URLs; `GET /node` `id` and `name` identify it (2.1). Switching reconnects with that node's token and stream cursor | built |
+| Status bar: needs you, terminal toggle | Count; open the terminal tab | `GET /permissions`, `GET /questions` (`needs`); terminal in 2.10 | needs built; see 8.5 for non-permission needs |
+| Terminal tab (split panes, one shell each) | PTY on a worktree, resize, close, several panes | `POST/GET/PATCH/DELETE /terminals`, `POST /terminals/{id}/resize`, WebSocket `/terminals/{id}/stream`; `terminal.*` on `space:<id>` (2.10). Split layout is client state. The session's "Terminal" view toggle is the chat shown as CLI output, client-only | proposed |
+| Goals chat per space | Standing chat with the goals agent; proposals, progress updates, questions, "opened PR #n" | No space-level chat exists. Closest are the agent chat plus `agent_goal_propose` and `goal.*` events | missing: open question 8.5 |
+| Space settings: context sources `repo`/`doc`/`link` with enabled toggle and preview | List, toggle, preview text | `GET/POST /spaces/{id}/sources`; no `enabled` or `preview` field | `enabled`, `preview`: missing |
+| Settings > MCP servers | Add, test, pause, remove | `GET/POST /mcp-servers`, `PATCH/DELETE /mcp-servers/{id}`, `POST /mcp-servers/{id}/test`; `mcp_server.updated` (2.12) | proposed |
+| Settings > Skills | Library, category, version, trigger, requires-approval, enabled, per-agent assignment | `GET /skills`, `GET /agents/{id}/skills`, `POST /agents/{id}/skills/{slug}/confirm`, `PUT /agents/{id}` `skills` (2.3). Field mapping in 8.3 | library built; category, trigger, enabled, semver: open |
+| Settings > General: default policy, auto memory, auto-clean worktrees, token budget, monthly spend limit, daemon host | Workspace toggles | No settings endpoint; see 8.3 | open |
+| Inspector tab "Needs you & goals" (`now`) | One list of needs plus active goals | Client-side union of `GET /permissions`, `GET /questions`, `GET /spaces/{id}/goals` | built from existing endpoints |
 | Light/dark | Theme class and tokens | Client-only ([05-design-system.md](05-design-system.md)) | built (no backend) |
 
 ### 8.2 Remaining client gaps
 
 1. Repo-backed `read_only` session creation remains reserved. Repo sessions use a new branch or run without a worktree.
 2. Session slash commands are partial. The client has a `/cost` shortcut. The prototype's `/diff`, `/agent new` and `/reset` commands remain open.
-3. Metrics use the daemon's default reporting window. A selectable time range is still open.
+3. Metrics use the daemon's default reporting window. The selectable `range` is proposed (2.9).
 4. Raw ACP frame viewing remains P1.
 
 ### 8.3 Prototype concepts with no backend yet
 
 | Prototype concept | Backend today | Plan item |
 |---|---|---|
-| Org chart, `reportsTo`, "Reports to" field | No field on agents; PRD non-goal "organizations and org charts" | Not planned. Closest is delegation (plan 5.1/5.2, `can_delegate`/`can_receive`). Render a flat list at row 12 |
+| Org chart, `reportsTo`, "Reports to" field, agent `title` | No field on agents; PRD non-goal "organizations and org charts". The prototype's nav item is still "Org chart & A2A" | Not planned. Closest is delegation (plan 5.1/5.2, `can_delegate`/`can_receive`). Render a flat list at row 12 (8.5) |
 | A2A bus (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`), "Dispatch handoff" form, Home "A2A Handoffs" | Nothing; issues and comments are the only agent-to-agent channel | Not planned as a bus. Could be derived read-only from issues and comments once plan 5.1 lands; the dispatch form is not planned |
-| Monthly budget per agent and per space (`budgetMonthlyUsd`, `spentMonthlyUsd`, `budgetLimitUsd`, hard-stop at 100%, Home "Monthly capacity") | Per-goal `limits` (minutes, tokens) only; `GET /metrics/summary` has `cost` and `tokens` over 90 days; no monthly window, no cap, no admission gate | Plan 5.5 (daily token/cost caps per space and per agent; a monthly cap is not planned). Home can show cost from `/metrics/summary` meanwhile |
+| Monthly budget per agent and per space (`budgetMonthlyUsd`, `spentMonthlyUsd`, `budgetLimitUsd`, `spentUsd`, hard-stop at 100%, Home "Monthly capacity") | Daily `budget` caps per space and agent (OpenAPI `Budget`, plan 5.5); `spend` (today and month, proposed 2.9) covers the spent figures; no monthly cap, no workspace-wide cap | A monthly or workspace cap is not planned (8.5) |
 | Heartbeat cadence per agent | Spec D4: "heartbeat" is only the timer wake | Plan 5.3 (routines, cron `schedule` wake); not a per-agent setting |
-| MCP connections list, test, toggle (Settings > MCP) | The daemon serves its own factory MCP at `/mcp`; no user-configured external MCP servers | Not planned (agents use the engine's own MCP config). Add a plan row if wanted |
-| Skills library (category, trigger, requires approval, per-agent assignment) | Agent `skills` is a text list | Plan 5.4 (import, versions, trust, delivery); P2 Skill Studio (07-spec D7) |
+| MCP connections list, test, toggle (Settings > MCP) | The daemon serves its own factory MCP at `/mcp`; user-configured servers are proposed in 2.12 | Needs a plan row and an owner decision (8.5); until then agents use the engine's own MCP config |
+| Skills library (category, trigger, requires approval, enabled, version, per-agent assignment) | Library with hash versions, `trust` (exec needs confirm), `Agent.skills` references (2.3). Maps: `version` → hash (the prototype shows semver), `requiresApproval` → exec trust and confirm, `assignedAgentIds` → agents whose `skills` name the slug. No `category`, `trigger` or `enabled` | Plan 5.4 (import, versions, trust, delivery); P2 Skill Studio (07-spec D7) |
 | Approval policy (`ask`, `allow-tests`, `read-only`), "remembers per space" | `access` accepts only `commands`; supports scoped rules for exact structured commands | `allow-tests` can be set per exact command with a saved permission rule; `read-only` maps to the engine read-only mode. No plan row assigned |
-| Settings `autoMemory`, `autoCleanWorktrees`, `tokenBudget`, `monthlySpendLimitUsd` | `memory_on` per agent only; worktree cleanup is manual; retention is fixed | Not planned (budgets: plan 5.5) |
+| Settings `autoMemory`, `autoCleanWorktrees`, `tokenBudget`, `monthlySpendLimitUsd`, `daemonHost` | `memory_on` per agent only; worktree cleanup is manual; retention is fixed. `daemonHost` is client state (8.1 status bar) | Not planned (budgets: plan 5.5); no `/settings` endpoint is proposed until the owner decides (8.5) |
 | `gemini` engine id (`EngineId`) | Presets are `claude`, `codex`, `antigravity`; the PRD names `pi-acp` but it is not a preset in code | Not planned. Map the client `EngineId` to the daemon's engine ids and drop `gemini` |
 | Engine `latencyMs`, `statusNote`, `beta` | `POST /engines/{id}/test` returns `timings_ms`; engine object has `status`, `installed` | Covered by the test endpoint; `beta` is client-only |
-| Home aggregates: Goals Met, Active Agents, throughput by month, "A2A Review vs Autonomous" split, per-space spend | `GET /metrics/summary` has `goals_met`; `metrics.tick` has `active_goals`; no monthly series, no review/autonomous split, no per-space cost series | Row 12 can use summary plus `GET /runs`; the monthly series and the split are not planned |
+| Home aggregates: Goals Met, Active Agents, throughput, "A2A Review vs Autonomous" split, per-space spend | `goals_met`, `active_goals`, `/metrics/throughput` (proposed, daily or monthly buckets), `spend` per space (2.9). No review/autonomous split | The split is not planned |
 | `healthz` / `slow` fixture sessions, "Replay walkthrough", `/reset` | Prototype scaffolding | Not applicable |
+
+### 8.4 Naming mismatches (prototype vs contract)
+
+Recorded, not resolved. The contract keeps its names until the owner picks.
+
+| Topic | Prototype | Contract | Note |
+|---|---|---|---|
+| Goal type `doc` | `GoalType` in `types/studio.ts` is `doc` | README and PR text say `document` | Wire value for `type` (2.6) is open |
+| Goal status | `proposed`, `running`, `review`, `done`, `discarded` (`GoalStatus`) | `state`: `proposed`, `active`, `checking`, `blocked`, `met`, `done`, `declined`, `cancelled` | Client mapping: `running` = `active`, `checking`, `blocked`; `review` = `met`; `discarded` = `declined`, `cancelled`. The prototype has no `blocked` or `checking` and never shows a `met` goal waiting to be merged or accepted other than as `review` |
+| Work unit | "job" (`jobs`, `jobs7d`, `job/<slug>` branch) | "issue" (since the issue rename) | Display text and branch prefix only; API is `issue` |
+| Engine id | `gemini` | `antigravity` | See 8.3 |
+| Skill `version` | semver string | content `hash` | See 8.3 |
+| Activity status | `Completed`, `Needs approval`, `In Progress`, `Reviewed` | run `state` and `stop_reason` | Derived on the client (8.1) |
+| Client language | `prototype/` is TypeScript | D8 says plain JavaScript | Not an API matter; see 8.5 |
+
+### 8.5 Open questions for the owner
+
+1. **PR vs local merge.** The prototype says code goals end in a PR and never merge in Legos. The contract has local `merge` in P0 and `pr` reserved for P1 (PRD GO-9). Left as is.
+2. **Monthly and workspace caps.** Prototype has `monthlySpendLimitUsd`, `budgetMonthlyUsd`, `budgetLimitUsd` and a hard-stop at 100 %. The contract has daily `budget` caps only. No monthly cap or `/settings` endpoint added.
+3. **Goals chat per space.** Needs a decision: a space-level standing chat (new resource), or the existing agent chat plus `agent_goal_propose`. Not specified.
+4. **External MCP servers.** A `stdio` server runs a command on the host. Who may add one, and does it need the same confirm step as an `exec` skill? Also whether engines that already read their own MCP config should get them.
+5. **Subscription usage source.** Which engines can report 5h and weekly windows, and how (ACP `usage_update` carries tokens and cost, not subscription windows). The contract allows `unavailable` per engine.
+6. **Terminal permission.** Any paired device gets a shell as the daemon user. Should terminals need an explicit node setting or a per-device scope, especially on the VPS?
+7. **Browser WebSocket auth.** Browsers cannot set `Authorization` on a WebSocket upgrade; the D8 web and PWA clients need a documented alternative (subprotocol token or short-lived ticket) for `/stream` and `/terminals/{id}/stream`.
+8. **Existing branch without a worktree.** The quick session cannot create a worktree for it today.
+9. **Org chart and A2A.** The prototype still ships "Org chart & A2A" and `reportsTo`; the PRD lists org charts as a non-goal (8.3).
+10. **Needs you beyond permissions.** The shared list includes goal proposals awaiting start and met goals awaiting accept; the `needs` topic carries permissions and questions only. Client can derive them from goal events or the topic can widen.
+11. **Source `enabled`/`preview`, space `description`/`color`, agent `title`/`heartbeat`.** Cosmetic or product fields with no contract home.
+12. **Goal type behaviour.** Evidence and close action per type for `decision`, `data` and `ops` are not defined in 07-spec (only code, research, draft, API operation).

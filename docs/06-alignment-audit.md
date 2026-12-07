@@ -1,6 +1,6 @@
 # Legos documentation alignment
 
-Reviewed 2026-12-05. The workspace contains the product and engineering drafts, an OpenAPI contract, and a canvas prototype snapshot. Runtime behavior remains to be verified in the daemon and clients.
+Reviewed 2026-12-05. The workspace contains the product and engineering drafts, an OpenAPI contract, and a canvas prototype snapshot (since replaced by the React prototype, see the 2026-12-07 addendum). Runtime behavior remains to be verified in the daemon and clients.
 
 ## Shared design
 
@@ -20,7 +20,7 @@ Desktop and phone use the same daemon and can answer the same pending permission
 | [Architecture](02-architecture.md) | The daemon owns execution and evidence. Messages and replayable events must be durable before publication. |
 | [API prose](03-api-spec.md) and [OpenAPI](../api/openapi.yaml) | REST shapes come from OpenAPI. PR and raw-frame entries describe later scope. Stream and factory MCP details remain in the API prose. |
 | [Implementation skeleton](04-skeleton.md) | Organized around the same vertical slice. State, replay and isolation details below need resolution before the reference snippets can be used as implementation patterns. |
-| [Design system](05-design-system.md) and [prototype snapshot](../prototype/README.md) | The desktop snapshot depicts the target shell and cards. Its PR button invokes mock merge. The phone snapshot has Home, Metrics and Nodes. The P0 target includes session chat with replies, inline approvals and goal detail. The local snapshot was inspected. The private canvas was outside verification. |
+| [Design system](05-design-system.md) and [prototype](../prototype/README.md) | Historical (2026-12-05): the canvas snapshot depicted the target shell and cards; its PR button invoked mock merge and its phone snapshot had Home, Metrics and Nodes. Superseded by the React prototype in `prototype/`, now the UI source of truth (see addendum). |
 
 ## Decisions before implementation
 
@@ -41,3 +41,17 @@ All eight items were decided on 2026-12-05 and written into the docs. Each row k
 ## M1 review addendum
 
 The M1 slice (headless daemon) was reviewed on 2026-12-05: `go vet` and `go test -race` pass; `migrate` and `engine:test` pass for Claude, Codex, Antigravity and pi. Four follow-ups gate M2: multi-device pairing, a batched frame writer, long-lived engine sessions, and no slow I/O under the global lock. See [M1 follow-ups](04-skeleton.md#m1-follow-ups-before-m2).
+
+## Prototype realignment addendum
+
+Reviewed 2026-12-07 after PR #10 replaced the canvas prototypes with the React prototype in `prototype/` (mock data only; nothing talks to the daemon). The PRD was updated to match; the 2026-12-05 decisions above are unchanged.
+
+| Area | Prototype now | PRD |
+|---|---|---|
+| Client stack | Tauri 2 shell + React web UI (D8); Kotlin Multiplatform retired | CL-1, R8, M3 |
+| Navigation | Rail views Home, Sessions & code, Board, Agents (org chart & A2A); Settings tabs general, MCP, skills; right inspector now, explorer, goal, memory, history | WS-7, WS-10, WS-11 |
+| Metrics | The Metrics page and rail icon were removed; Home dashboard carries agent performance | OB-5, CL-2 |
+| Added | Terminal tab (login shell in a PTY on the daemon), status bar (usage per engine, Local/VPS switch, needs you, terminal), command palette, resizable and split panes, goals chat per space, quick new session, goal types, one shared Needs you list | WS-6 to WS-9, OB-11, SE-9, SE-10, GO-18, GO-19, PM-6 |
+| Onboarding | Welcome, work types, daemon location, engines found, first agent, space, done | ON-4 |
+
+Not yet reconciled (owner decision needed): the prototype README says code goals end in a PR and never merge inside Legos, while the PRD and the Worktree ownership row above keep a P0 local merge with PR in P1 (GO-6, GO-9). The Board lists goals in four columns across spaces, while GO-13 describes an issue board by status. The prototype's org chart and A2A view sits against the PRD non-goal on organizations.
