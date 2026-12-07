@@ -4,12 +4,15 @@ import { AddSpaceModal } from './components/AddSpaceModal';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
-import { NavRail } from './components/NavRail';
+import { BoardView } from './components/BoardView';
+import type { GoalAction } from './components/GoalCard';
+import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { WorkbenchBar } from './components/WorkbenchBar';
 import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import { ApiError, Client, clearPairing, errorText, loadPairing, type Page, type Pairing, type Schema } from './lib/client';
 import { applyDelta, endpoint, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { column, needsText, upsert, type Goal } from './lib/goals';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 export default function App() {
@@ -63,6 +66,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   const [agents, setAgents] = useState<Schema['Agent'][]>([]);
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [view, setView] = useState<View>('sessions');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
@@ -140,18 +145,20 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     setMessages([]);
     setBusy(false);
     const reload = async () => {
-      const [needs, current, workspace] = await Promise.all([
+      const [needs, current, workspace, board] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
+        api.request<Page<Goal>>('/goals'),
       ]);
       if (!alive) return 0;
+      setGoals(board.data.items || []);
       setPermissions(needs.data.items || []);
       setMessages(current?.data.items || []);
       setBusy(current?.data.items?.some((message) => message.state === 'streaming') || false);
       permissionFloor = needs.seq;
       messageFloor = current?.seq ?? needs.seq;
-      workspaceFloor = workspace.seq;
+      workspaceFloor = Math.min(workspace.seq, board.seq);
       return Math.min(permissionFloor, messageFloor, workspaceFloor);
     };
     function event(frame: StreamEvent) {
@@ -174,6 +181,9 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
         }
         if (frame.type === 'message.delta') setMessages((items) => applyDelta(items, frame.data as Parameters<typeof applyDelta>[1]));
         if (frame.type === 'session.typing') setBusy(Boolean((frame.data as { on: boolean }).on));
+      }
+      if (frame.seq > workspaceFloor && /^goal\.(proposed|updated|status_changed|delivery_updated)$/.test(frame.type)) {
+        setGoals((items) => upsert(items, frame.data as Goal));
       }
       if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type)) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
@@ -227,6 +237,21 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     } catch (error) { setError(errorText(error)); return false; }
   }
 
+  async function goalAction(id: string, action: GoalAction) {
+    try {
+      const { data } = await api.request<Goal>(`/goals/${id}/${action}`, 'POST', undefined,
+        action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined);
+      setGoals((items) => upsert(items, data));
+      setError('');
+    } catch (error) { setError(errorText(error)); }
+  }
+
+  function openGoal(goal: Goal) {
+    const lead = agents.find((agent) => agent.id === goal.proposed_by);
+    setView('sessions');
+    open({ key: `goals:${goal.space_id}`, id: goal.space_id || '', kind: 'goals', label: 'Goals chat', agentId: lead?.id });
+  }
+
   async function answer(id: string, option: string, remember?: boolean) {
     try {
       const { data } = await api.request<Schema['PermissionRequest']>(`/permissions/${id}/answer`, 'POST', { option_id: option, remember });
@@ -236,6 +261,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   }
 
   const needs = permissions.filter((item) => item.state === 'pending');
+  const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
+  const needsTotal = needs.length + goalNeeds.length;
   const needsSessions = new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : []));
   const defaultWidth = (token: string) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
   const sessions = trees.flatMap((tree) => [
@@ -252,7 +279,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        <NavRail needsCount={needs.length} accountOpen={account} onToggleAccount={() => setAccount(!account)} />
+        <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />
         {account && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
@@ -262,7 +289,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
             Forget paired node
           </button>
         </div>}
-        <div className="workbench-main">
+        {view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
+        : <div className="workbench-main">
           <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needs.length} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
@@ -284,7 +312,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
                 target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />
                 : tab ? <ChatThread key={tab.key} label={tab.kind === 'agent' ? 'Home Chat' : tabLabel(tab)}
                 kind={tab.kind} lead={lead} repo={repo?.source?.name} branch={branch || undefined}
-                messages={messages} agents={agents} permissions={permissions} busy={busy} onSend={send} onAnswer={answer}
+                messages={messages} agents={agents} permissions={permissions} goals={goals} busy={busy} onSend={send} onAnswer={answer} onGoal={goalAction}
                 engineControl={tab.kind !== 'goals' && <ModelPicker key={tab.key} api={api}
                   path={tab.kind === 'agent' ? `/agents/${tab.id}/chat/model` : `/sessions/${tab.id}/model`}
                   engineName={engine?.name || 'Model'} busy={busy} />}
@@ -298,11 +326,15 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
                 <header className="inspector-header">
                   <h2>Needs you &amp; goals</h2>
-                  {needs.length > 0 && <span className="text-[var(--warn)]">{needs.length} need you</span>}
+                  {needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content">
-                  {needs.length ? <>
-                    <div className="inspector-section-heading"><h3>Needs you</h3><span>{needs.length}</span></div>
+                  {needsTotal ? <>
+                    <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
+                    {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
+                      <CircleAlert size={14} aria-hidden />
+                      <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+                    </button>)}
                     {needs.map((item) => {
                       const session = sessions.find((session) => session.id === item.session_id);
                       const command = item.tool_call?.title;
@@ -322,14 +354,14 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
               </aside>
             </>}
           </div>
-        </div>
+        </div>}
       </div>
       <footer className="status-bar" aria-label="Status bar">
         <span className="flex items-center gap-2"><span aria-hidden className="status-dot" data-connected={connection === 'connected'} />
           {new URL(pairing.origin).hostname === '127.0.0.1' ? 'Local' : new URL(pairing.origin).hostname}
           {connection !== 'connected' && ` · ${connection}`}</span>
-        {needs.length > 0 && <button className="icon-button ml-auto status-needs" type="button" onClick={() => setRight(true)}
-          aria-label={`${needs.length} pending permissions`}><CircleAlert size={14} aria-hidden /> {needs.length} need you</button>}
+        {needsTotal > 0 && <button className="icon-button ml-auto status-needs" type="button" onClick={() => setRight(true)}
+          aria-label={`${needsTotal} items need you`}><CircleAlert size={14} aria-hidden /> {needsTotal} need you</button>}
       </footer>
     </div>
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={agents} defaultSpaceId={spaceModal.defaultSpaceId}

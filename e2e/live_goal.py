@@ -15,17 +15,19 @@ from f0 import Studio, command
 CHECKS = [{"kind": "command", "spec": {"run": "test -f hello.txt"}}, {"kind": "review", "spec": {"agent": "Iris"}}]
 
 
-def plan(title, source):
-    return {"title": title, "type": "code", "checks": CHECKS, "limits": {"minutes": 5, "tokens": 100000},
+def plan(title, source, checks=CHECKS):
+    return {"title": title, "type": "code", "checks": checks, "limits": {"minutes": 5, "tokens": 100000},
             "issues": [{"key": "impl", "agent": "Kai", "kind": "edit", "source": source, "title": title,
                         "brief": "Create hello.txt, then call issue_report.", "blocked_by": []}]}
 
 
-def script():
-    propose = lambda title, source: [{"mcp": "goal_propose", "args": plan(title, source)}, {"text": "Proposed."}]
+def script(directory):
+    propose = lambda title, source, checks=CHECKS: [{"mcp": "goal_propose", "args": plan(title, source, checks)}, {"text": "Proposed."}]
+    marker = directory / "first-run"
+    flaky = [{"kind": "command", "spec": {"run": f"[ -f {marker} ] || {{ touch {marker}; echo first run fails; exit 1; }}; test -f hello.txt"}}, CHECKS[1]]
     return {
         "Rhea": [propose("Add hello", "fixture")],
-        "Remy": [propose("Add hello locally", "local")],
+        "Remy": [propose("Add hello locally", "local", flaky)],
         "Rory": [propose("Discard me", "fixture")],
         "Kai": [[{"write": {"path": "hello.txt", "content": "hello\n"}},
                  {"mcp": "issue_report", "args": {"status": "done", "summary": "hello.txt added"}}]],
@@ -129,6 +131,8 @@ def acceptance(studio, directory):
     studio.call(f"/goals/{second['id']}/start", "POST", expected=202)
     reviewed = wait(studio, f"/goals/{second['id']}", lambda data: data["status"] in ("review", "discarded") or data["phase"] == "blocked")
     assert reviewed["status"] == "review"
+    assert reviewed["fix_rounds"] == 1 and [i["title"] for i in reviewed["issues"]][1].startswith("Fix: "), reviewed["issues"]
+    assert all(c["state"] == "passed" and "fails" not in c["evidence"] for c in reviewed["checks"])
     before = len(gh_log.read_text().splitlines())
     finished = studio.call(f"/goals/{second['id']}/accept", "POST", expected=200, key="accept-3")[1]
     assert finished["status"] == "done" and finished["outcome"] == "branch_ready" and finished["delivery"]["state"] == "branch_ready", finished
@@ -136,7 +140,7 @@ def acceptance(studio, directory):
     tree = studio.call(f"/spaces/{space}/tree")[1]
     assert any(w["id"] == finished["candidate"]["worktree_id"] for r in tree["repos"] for w in r["worktrees"])
     assert git(studio, "-C", str(local), "show", f"{finished['candidate']['branch']}:hello.txt") == "hello"
-    print("PASS a repo with no remote ends `branch_ready` with the branch kept and no PR", flush=True)
+    print("PASS a failing check opens one auto-fix issue and passes on the next round; a repo with no remote ends `branch_ready`, no PR", flush=True)
 
     space = spaces[2]
     third = propose(studio, space, "Propose one to discard", "propose-3")
@@ -171,7 +175,7 @@ def main():
                       'case "$1 $2" in\n"pr view") exit 1;;\n"pr create") if [ ! -f "$GH_LOG.failed" ]; then touch "$GH_LOG.failed"; echo "gh: not logged in" >&2; exit 1; fi; echo "https://github.com/acme/fixture/pull/42";;\n*) exit 2;;\nesac\n')
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         turns = directory / "turns.json"
-        turns.write_text(json.dumps(script()))
+        turns.write_text(json.dumps(script(directory)))
         env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(turns),
                "GH_LOG": str(directory / "gh.log")}
         studio = Studio(str(options.factory.resolve()), directory, env)

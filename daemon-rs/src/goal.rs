@@ -291,6 +291,13 @@ async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<Vec<Value>> 
     Ok(issues)
 }
 
+fn public(mut item: Value) -> Value {
+    if let Some(object) = item.as_object_mut() {
+        object.remove("n");
+    }
+    item
+}
+
 async fn view(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
     let id = field(&goal, "id").to_owned();
     let issues = issues_of(db, &id).await?;
@@ -305,8 +312,8 @@ async fn view(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
     });
     let mut checks = store::list(db, "check", Some(&id)).await?;
     checks.sort_by_key(|check| check["n"].as_i64().unwrap_or_default());
-    goal["checks"] = json!(checks);
-    goal["issues"] = json!(issues);
+    goal["checks"] = json!(checks.into_iter().map(public).collect::<Vec<_>>());
+    goal["issues"] = json!(issues.into_iter().map(public).collect::<Vec<_>>());
     if let Some(started) = goal["started_at"].as_str().and_then(parse_time) {
         let end = goal["closed_at"]
             .as_str()
@@ -473,9 +480,10 @@ async fn announce_issue(db: &mut SqliteConnection, issue: &Value) -> Result<()> 
         format!("goal:{}", field(issue, "goal_id")),
         format!("space:{}", field(issue, "space_id")),
     ] {
-        hub::emit(db, &topic, "issue.updated", issue).await?;
+        hub::emit(db, &topic, "issue.updated", &public(issue.clone())).await?;
     }
-    Ok(())
+    let (goal, _) = store::get(db, "goal", field(issue, "goal_id")).await?;
+    announce(db, &goal, &["goal.updated"]).await
 }
 
 async fn set_issue(
@@ -815,7 +823,12 @@ async fn space_issues(Params(id): Params<String>, req: Request) -> Result<Respon
     workspace::get_space(&mut tx, &id).await?;
     let mut items = vec![];
     for goal in store::list(&mut tx, "goal", Some(&id)).await? {
-        items.extend(issues_of(&mut tx, field(&goal, "id")).await?);
+        items.extend(
+            issues_of(&mut tx, field(&goal, "id"))
+                .await?
+                .into_iter()
+                .map(public),
+        );
     }
     Ok(snapshot(store::items(items), seq, None))
 }
@@ -825,7 +838,7 @@ async fn get_issue(Params(id): Params<String>, req: Request) -> Result<Response>
     let mut db = store::connection().await?;
     let (issue, _) = store::get(&mut db, "issue", &id).await?;
     let head = store::head(&mut db).await?;
-    Ok(snapshot(issue, head, None))
+    Ok(snapshot(public(issue), head, None))
 }
 
 async fn comments(Params(id): Params<String>, req: Request) -> Result<Response> {
