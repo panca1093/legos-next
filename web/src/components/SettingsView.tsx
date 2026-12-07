@@ -396,7 +396,11 @@ export function SettingsView({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => onChangeTab(t.id)}
+                  onClick={() => {
+                    setNotice('');
+                    setError('');
+                    onChangeTab(t.id);
+                  }}
                   className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
