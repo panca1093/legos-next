@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Moon, Sun, X } from 'lucide-react';
+import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
@@ -9,6 +9,7 @@ import { BoardView } from './components/BoardView';
 import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
+import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { StatusBar } from './components/StatusBar';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
 import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
@@ -180,6 +181,9 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [error, setError] = useState('');
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
+  const [view, setView] = useState<'sessions' | 'settings'>('sessions');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
   const [memoryTick, setMemoryTick] = useState(0);
@@ -322,6 +326,9 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type)) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
       }
+      if (frame.topic === 'node' && /^(mcp_server|skill|workspace)\./.test(frame.type)) {
+        setSettingsRevision((value) => value + 1);
+      }
     }
     reload().then((seq) => {
       if (!alive) return;
@@ -430,6 +437,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       <div className="workbench-body">
         <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />
         {account && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
+          <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
+            <Settings size={15} aria-hidden />
+            Settings, MCP &amp; skills
+          </button>
           <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
             {dark ? 'Light theme' : 'Dark theme'}
@@ -439,7 +450,20 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           </button>
         </div>}
         {view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
-        : <div className="workbench-main">
+        : view === 'settings' ? (
+          <SettingsView
+            api={api}
+            daemonOrigin={pairing.origin}
+            activeTab={settingsTab}
+            onChangeTab={setSettingsTab}
+            dark={dark}
+            onToggleDark={toggleTheme}
+            agents={agents}
+            onAgentsChanged={async () => { await loadWorkspace(); }}
+            revision={settingsRevision}
+          />
+        ) : (
+        <div className="workbench-main">
           <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needs.length} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
@@ -506,7 +530,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
               </aside>
             </>}
           </div>
-        </div>}
+        </div>
+        )}
       </div>
       <StatusBar
         usage={usage}

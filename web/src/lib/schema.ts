@@ -6082,12 +6082,14 @@ export interface operations {
             /** @description Configured */
             201: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["McpServer"];
                 };
             };
+            400: components["responses"]["Problem"];
         };
     };
     getMcpServer: {
@@ -6104,12 +6106,14 @@ export interface operations {
             /** @description MCP server */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["McpServer"];
                 };
             };
+            404: components["responses"]["Problem"];
         };
     };
     deleteMcpServer: {
@@ -6153,12 +6157,16 @@ export interface operations {
             /** @description Updated */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["McpServer"];
                 };
             };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
         };
     };
     confirmMcpServer: {
@@ -6175,12 +6183,14 @@ export interface operations {
             /** @description Stdio command confirmed */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["McpServer"];
                 };
             };
+            404: components["responses"]["Problem"];
         };
     };
     testMcpServer: {

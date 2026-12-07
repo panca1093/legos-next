@@ -1,6 +1,6 @@
 import { Blocks, Columns3, LayoutGrid, MessageSquareCode, Network } from 'lucide-react';
 
-export type View = 'sessions' | 'board';
+export type View = 'sessions' | 'board' | 'settings';
 const items = [
   { label: 'Home dashboard', icon: LayoutGrid, view: undefined },
   { label: 'Sessions & code', icon: MessageSquareCode, view: 'sessions' },

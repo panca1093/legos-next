@@ -1253,21 +1253,26 @@ paths:
       operationId: createMcpServer
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/McpServerInput"}}}}
       responses:
-        "201": {description: Configured, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "201": {description: Configured, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}:
     parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
     get:
       tags: [mcp-servers]
       operationId: getMcpServer
       responses:
-        "200": {description: MCP server, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "200": {description: MCP server, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
     patch:
       tags: [mcp-servers]
       operationId: updateMcpServer
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/McpServerInput"}}}}
       responses:
-        "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "200": {description: Updated, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
     delete:
       tags: [mcp-servers]
       operationId: deleteMcpServer
@@ -1280,7 +1285,8 @@ paths:
       tags: [mcp-servers]
       operationId: confirmMcpServer
       responses:
-        "200": {description: Stdio command confirmed, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "200": {description: Stdio command confirmed, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}/test:
     parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
     post:
