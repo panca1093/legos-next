@@ -337,6 +337,7 @@ pub(super) async fn reopen(
     let candidate = goal["candidate"].is_object();
     update_goal(&daemon, &id, Some("running"), |goal| {
         drive_state(goal, Some("working"), None);
+        goal["delivery"] = Value::Null;
     })
     .await?;
     add_issue(
@@ -393,6 +394,7 @@ pub(super) async fn resolve_note(
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    editable(&store::get(&mut tx, "goal", &id).await?.0)?;
     store::save(&mut tx, &holder).await?;
     tx.commit().await?;
     drop(db);

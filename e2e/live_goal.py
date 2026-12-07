@@ -8,6 +8,7 @@ import urllib.request
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import stat
 import tempfile
@@ -36,6 +37,8 @@ def script(directory):
         "Rita": [propose("Cancel me mid-run", "fixture", builder="Sam")],
         "Ross": [propose("Survive a restart", "fixture", builder="Sam")],
         "Rex": [propose("Race the delivery", "fixture")],
+        "Rue": [propose("Hang up mid-delivery", "fixture")],
+        "Rob": [propose("Break after the claim", "fixture")],
         "Sam": [[{"sleep_ms": 5000}, {"write": {"path": "hello.txt", "content": "hello\n"}},
                  {"mcp": "issue_report", "args": {"status": "done", "summary": "hello.txt added"}}]],
         "Kai": [[{"write": {"path": "hello.txt", "content": "hello\n"}},
@@ -78,10 +81,10 @@ def git(studio, *args):
 def acceptance(studio, directory):
     studio.start()
     studio.token = studio.pair(re.search(r"Pairing code \(10 minutes\): ([A-Z0-9]{6})", studio.init)[1])["token"]
-    names = ("Remote", "Local", "Discard", "Cancel", "Restart", "Race")
+    names = ("Remote", "Local", "Discard", "Cancel", "Restart", "Race", "Hangup", "Broken")
     spaces = [studio.call("/spaces", "POST", {"name": name}, 201)[1]["id"] for name in names]
     agents = {}
-    for name, space in zip(("Rhea", "Remy", "Rory", "Rita", "Ross", "Rex"), spaces):
+    for name, space in zip(("Rhea", "Remy", "Rory", "Rita", "Ross", "Rex", "Rue", "Rob"), spaces):
         agents[name] = studio.call("/agents", "POST", {"name": name, "engine_id": "eng_codex", "can_lead": True,
                                                        "space_ids": [space]}, 201)[1]["id"]
     for name in ("Kai", "Iris", "Sam"):
@@ -218,6 +221,30 @@ def acceptance(studio, directory):
     assert status(studio, f"/checks/{final['checks'][0]['id']}/rerun") == 409
     assert studio.call(f"/spaces/{spaces[5]}/goals?status=done")[1]["items"][0]["id"] == racing["id"]
     print("PASS a rejected push stays in review and replays on the same key; two publishes yield one PR; cancel, reopen and rerun get 409 while delivery is pending", flush=True)
+
+    hung = started(6, "Propose the hangup goal", "propose-7")
+    studio.call(f"/goals/{hung['id']}/start", "POST", expected=202)
+    wait(studio, f"/goals/{hung['id']}", lambda data: data["status"] == "review")
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{studio.port}/api/v1/goals/{hung['id']}/accept", b"",
+                               {"Authorization": f"Bearer {studio.token}"}, method="POST"), timeout=0.5)
+    except OSError:
+        pass
+    finished = wait(studio, f"/goals/{hung['id']}", lambda data: data["delivery"] and data["delivery"]["state"] != "pending", 30)
+    assert finished["status"] == "done" and finished["delivery"]["state"] == "pr_open", finished
+    print("PASS a client that hangs up mid-delivery does not strand it: the PR still opens and the goal ends done", flush=True)
+
+    broken = started(7, "Propose the broken goal", "propose-8")
+    studio.call(f"/goals/{broken['id']}/start", "POST", expected=202)
+    reviewed = wait(studio, f"/goals/{broken['id']}", lambda data: data["status"] == "review")
+    database = sqlite3.connect(studio.directory / "home" / ".legos" / "legos-rs.db", timeout=10)
+    database.execute("DELETE FROM entities WHERE kind = 'worktree' AND id = ?", (reviewed["candidate"]["worktree_id"],))
+    database.commit()
+    database.close()
+    failed = studio.call(f"/goals/{broken['id']}/accept", "POST", expected=200)[1]
+    assert failed["status"] == "review" and failed["delivery"]["state"] == "failed", failed
+    assert studio.call(f"/goals/{broken['id']}/cancel", "POST", expected=202)[1]["status"] == "discarded"
+    print("PASS an error after the delivery claim marks it failed, never pending; the goal stays actionable", flush=True)
 
     studio.stop()
     studio.start()

@@ -124,7 +124,16 @@ async fn finish(
     }
     let (goal, closed) = claim(&daemon, &id, publishing).await?;
     if !closed {
-        deliver(&daemon, &goal).await?;
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let worker = Arc::from(daemon.clone());
+        // Runs detached so a client that hangs up cannot leave the goal pending.
+        laravel::task::spawn(async move {
+            if let Err(error) = deliver(&worker, &goal).await {
+                fail_delivery(&worker, field(&goal, "id"), &error.to_string()).await;
+            }
+            let _ = done.send(());
+        });
+        let _ = finished.await;
     }
     let body = current(&id).await?;
     if let Some(key) = key {
@@ -139,6 +148,23 @@ async fn finish(
             .await?;
     }
     Ok(json_response(StatusCode::OK, body))
+}
+
+/// Any error after the claim lands here, so a delivery is never left pending.
+pub(super) async fn fail_delivery(daemon: &Daemon, id: &str, error: &str) {
+    for _ in 0..3 {
+        let marked = update_goal(daemon, id, None, |goal| {
+            if goal["delivery"]["state"] == "pending" {
+                goal["delivery"]["state"] = json!("failed");
+                goal["delivery"]["error"] = json!(error);
+            }
+        })
+        .await;
+        if marked.is_ok() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
 }
 
 pub(super) fn pr_number(url: &str) -> Option<i64> {
@@ -198,7 +224,7 @@ pub(super) async fn open_pr(
     }
 }
 
-pub(super) async fn deliver(daemon: &Inject<Daemon>, goal: &Value) -> Result<()> {
+pub(super) async fn deliver(daemon: &Daemon, goal: &Value) -> Result<()> {
     let id = field(goal, "id");
     let candidate = &goal["candidate"];
     let (source, tree) = {

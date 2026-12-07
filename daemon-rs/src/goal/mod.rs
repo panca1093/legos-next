@@ -224,7 +224,12 @@ pub(super) async fn update_goal(
         goal["status"] = json!(to);
     }
     change(&mut goal);
-    if before["delivery"]["state"] == "pending" && goal["delivery"]["state"] == "pending" {
+    if before["delivery"]["state"] == "pending"
+        && !matches!(
+            field(&goal["delivery"], "state"),
+            "failed" | "pr_open" | "branch_ready"
+        )
+    {
         return Err(Error::conflict("Delivery is running"));
     }
     store::save(&mut tx, &goal).await?;
@@ -292,6 +297,8 @@ pub(super) async fn set_check(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut check, _) = store::get(&mut tx, "check", id).await?;
+    let (goal, _) = store::get(&mut tx, "goal", field(&check, "goal_id")).await?;
+    editable(&goal)?;
     change(&mut check);
     store::save(&mut tx, &check).await?;
     hub::emit(
@@ -349,7 +356,7 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
             }
             live.insert(id.clone(), false);
         }
-        let _release = Release(daemon.clone(), id.clone());
+        let release = Release(daemon.clone(), id.clone());
         loop {
             if let Err(error) = drive(&daemon, &id).await {
                 let _ = block(&daemon, &id, &error.to_string()).await;
@@ -361,6 +368,8 @@ pub fn spawn(daemon: Arc<Daemon>, id: String) {
                 Some(again) if *again => *again = false,
                 _ => {
                     live.remove(&id);
+                    // The entry is gone under the lock; a later spawn may own the id, so Release must not run.
+                    std::mem::forget(release);
                     return;
                 }
             }
