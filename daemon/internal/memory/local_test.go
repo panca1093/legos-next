@@ -203,3 +203,20 @@ func TestInferenceTimeDoesNotCountAsIdle(t *testing.T) {
 		t.Fatal("model unloaded right after a long inference finished")
 	}
 }
+
+func TestEmbedDoesNotWaitWhileModelDownloads(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	l := &Local{Dir: t.TempDir(), URL: srv.URL + "/", SHA256: map[string]string{}}
+	defer l.Close()
+	l.Start(context.Background())
+	start := time.Now()
+	if _, err := l.Embed(context.Background(), "x"); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("err = %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Embed blocked %v during a download", d)
+	}
+}

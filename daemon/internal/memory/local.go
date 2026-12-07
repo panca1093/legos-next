@@ -158,7 +158,7 @@ func (l *Local) unloadIfIdle() {
 	debug.FreeOSMemory()
 }
 
-// ready loads the model if it is unloaded and waits for it, up to loadWait.
+// ready loads an installed model if it is unloaded and waits up to loadWait; a model still downloading returns ErrNotReady at once.
 func (l *Local) ready(ctx context.Context) error {
 	l.mu.Lock()
 	if l.closed {
@@ -176,6 +176,9 @@ func (l *Local) ready(ctx context.Context) error {
 	}
 	done := l.loadLocked()
 	l.mu.Unlock()
+	if !l.Installed() {
+		return ErrNotReady
+	}
 	select {
 	case <-done:
 	case <-ctx.Done():
