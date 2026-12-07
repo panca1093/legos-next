@@ -1,72 +1,73 @@
 # SPEC — Legos · Workspace Agents Studio
 
-> Status: Draft v0.1 · 2026-12-05 · Breaks [01-prd.md](01-prd.md) and [02-architecture.md](02-architecture.md) into feature contracts. Order of work lives in [08-plan.md](08-plan.md).
-> D1–D7 (§1) were confirmed by the owner on 2026-12-05 and are applied in PRD and architecture v0.3. Each one names what Paperclip ([paperclipai/paperclip](https://github.com/paperclipai/paperclip), read 2026-12-05) does and why it fits, or does not fit, Legos.
+> Status: v1.0 · 2026-12-07 · Feature contracts and acceptance criteria that break [01-prd.md](01-prd.md) and [02-architecture.md](02-architecture.md) into testable behaviour; order of work lives in [08-plan.md](08-plan.md).
 
-How the documents split: the PRD says **what and why**, the architecture says **how it is built**, this spec says **how each feature behaves** (rules and acceptance criteria), and the plan says **in what order**.
+The PRD says **what and why**, the architecture says **how it is built**, this spec says **how each feature behaves** (rules and acceptance criteria), and the plan says **in what order**. `prototype/` ([README](../prototype/README.md)) is the visual spec for the client: layout, screens and copy. This spec is the source of behaviour the daemon must back.
 
-## 1. Decisions to confirm
+## 1. Decisions
 
-| # | Topic | Recommendation | Paperclip reference | Why for Legos |
+| # | Topic | Decision | Paperclip reference | Why for Legos |
 |---|---|---|---|---|
-| D1 | Onboarding | `factory init` on the node, then a 4-step app wizard: pair → space (+ repo or none) → first agent → engine. No organization step. | `npx paperclipai onboard --yes` writes config, secrets and starts the server; the web wizard asks for an organization name, one agent name, a harness, then opens the agent's chat | A space already is the working context; an organization would be an empty wrapper for a single-owner node |
-| D2 | Chats | Two kinds: **session chat** (space thread, many agents, can grow goals) and **agent chat** (standing 1:1 with one agent, no worktree) | Started as "every chat is an issue"; later added a standing per-agent chat that onboarding opens and that hands work off to tasks | Different context, owner and permissions (§3.2) |
+| D1 | Onboarding | `factory init` on the node, then the app wizard: pair → space (+ repo or none) → first agent → engine. No organization step. | `npx paperclipai onboard --yes` writes config, secrets and starts the server; the web wizard asks for an organization name, one agent name, a harness, then opens the agent's chat | A space already is the working context; an organization would be an empty wrapper for a single-owner node |
+| D2 | Chats | Session chat per space (many agents, can grow goals), goals chat per space (with the lead agent), and agent chat (standing 1:1 with one agent, no worktree) | Started as "every chat is an issue"; later added a standing per-agent chat that onboarding opens and that hands work off to tasks | Different context, owner and permissions (§3.2) |
 | D3 | Work model | **Goal → issues → sub-issues**; **checks stay** as the goal's done-when; the old job state machine becomes the **run** state of an agent turn | Issues with status, single assignee, parent/sub-issues, blockers, comments; done is a review stage, not an executed check | Task-manager feel and delegation need issues; verified done is Legos' edge, so checks must not be dropped |
 | D4 | Heartbeat vs turn | Unit of execution = **agent turn** (one ACP `session/prompt` → `stopReason`). Trigger = **wake**. "Heartbeat" is only the P1 timer wake | One-shot CLI process per heartbeat, permissions skipped by default, woken by timer, assignment, comment, approval, routine | Legos keeps long-lived ACP sessions with permission requests; it only needs Paperclip's wake queue, not its process model |
-| D5 | Coordination | A five-step ladder (L0–L4, §3.5); agents talk through issues and comments only; `@mention` is context, not a wake | Delegation through assignment and sub-issues, comments wake the assignee, blockers wake dependants, escalation up the chain of command | Durable and auditable, works on any engine, no peer-to-peer protocol to secure |
-| D6 | Logs | One **Observability** area with three views: Metrics, Activity, Runs | Activity log = audit of every mutation; run log = per-heartbeat events + stdout; metrics are separate | They share one store but answer different questions (§3.6) |
-| D7 | Skills | P1 skill library (versioned `SKILL.md` folders, delivered through ACP `additionalDirectories`); P2 Skill Studio (edit, saved test inputs, compare versions) | Skills Store (catalog + company library), immutable versions, trust levels derived from files, Skill Studio with saved test runs | Engines already discover skills; Legos only has to store, version and attach them |
+| D5 | Coordination | Replaced by D11: org chart and A2A packets | Delegation through assignment and sub-issues, escalation up the chain of command | See D11 |
+| D6 | Logs | Replaced by D12: Home only | Activity log, run log and metrics as separate areas | See D12 |
+| D7 | Skills | P1 skill library (versioned `SKILL.md` folders, delivered through ACP `additionalDirectories`); P2 Skill Studio (edit, saved test inputs, compare versions); managed in Settings (D19) | Skills Store (catalog + company library), immutable versions, trust levels derived from files, Skill Studio with saved test runs | Engines already discover skills; Legos only has to store, version and attach them |
+| D8 | Client stack | Tauri 2 desktop shell + React + **TypeScript** (Vite, Tailwind v4, as the prototype). xterm.js terminal, CodeMirror 6 editor and diffs. `prototype/` is the visual spec and the seed of the real `web/` app. Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven. Kotlin Multiplatform / Compose is retired; `client/` is deleted once the web client reaches parity | — | One UI codebase for desktop, browser and phone |
+| D9 | Daemon language | Rust + Laravel Rust (`laravel-rust` crate, axum + sqlx, SQLite + sqlite-vec, single binary). The Go daemon in `daemon/` is the current implementation and the behavioural reference until cutover. Evidence: `daemon-rs/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md`. Rules: background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); `sqlite-vec` pinned `=0.1.9`; raw WebSocket via axum `ws` feature; long-lived child stdio via raw `tokio::process` (Laravel's process wrapper has no interactive stdin) | — | Single binary, no runtime to install on a VPS |
+| D10 | Code goal close-out | Code goals end in a **pull request**. The daemon pushes the candidate branch to the repo's remote and opens a PR with the node's git/GitHub credentials (e.g. `gh` auth). Review and merge happen on GitHub. **Legos never merges.** A repo with no remote ends with the branch ready and its diff. The worktree manager does not merge (it may push). Prototype `mergeMode` is legacy | — | Review stays where teams already review; no merge logic to own |
+| D11 | Coordination | Org chart (`title`, `reportsTo` human or agent) shown in the Agents view. Agents coordinate through typed **A2A packets** (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`) routed and stored by the daemon; escalation follows `reportsTo` up to the human. Issues and comments remain the goal's work items | — | Durable and auditable, works on any engine, no process-to-process agent chat |
+| D12 | Observability | **Home only**: spend cap, headline tiles, throughput, agent performance, spaces, MCP and skills, recent activity. No Metrics, Activity or Runs views. Session history lives in the inspector History tab. The daemon still records runs, spans and activity rows | — | One place to look; the store already has the data |
+| D13 | Terminal security | Login shell in a PTY on the daemon node. Two gates, both required: node setting `terminal.enabled` and per-device `terminal` permission. Revoking either closes open terminals. Output is never stored | — | A shell is full access to the node; it must be opt-in twice |
+| D14 | Stream tickets | Browser WebSocket auth uses a short-lived, single-use ticket from `POST /stream-tickets`. No bearer token in URLs | — | One code path for web, PWA and Tauri |
+| D15 | Budgets | Monthly, in USD: workspace, per space, per agent. Hard stop at 100%. Engines with no cost count tokens against the workspace `tokenBudget`. Daily token caps are removed | — | Matches how subscriptions and invoices are paid |
+| D16 | Goal types and statuses | Types `code`, `doc`, `research`, `decision`, `ops`, `data`. Statuses `proposed | running | review | done | discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them until cutover (one table in [03-api-spec.md](03-api-spec.md)) | — | One vocabulary for UI, API and docs |
+| D17 | Navigation and layout | Rail: Home, Sessions & code, Board, Agents. Settings tabs General, MCP, Skills (account menu). Inspector tabs Now, Explorer, Goal, Memory, History. Full-page Terminal tab with split panes plus ⌘J dock. Status bar, command palette. Design-system tokens (`prototype/design/tokens.json`) are the source of truth for sizes; where the prototype hard-codes other widths, the build moves components onto the tokens | — | Matches the prototype |
+| D18 | Subscription usage | Daemon usage service per engine (plan, 5h and weekly windows, percent, reset). "Not reported" when an engine does not expose it; never estimated | — | Honest numbers |
+| D19 | MCP servers and skills | Managed in Settings. MCP servers: transport `stdio`/`sse`, tools, status, enabled. Skills: category, version, trigger, requires approval, assigned agents. Adding a `stdio` MCP server runs a command on the node, so it needs the same confirmation as an `exec` skill | — | Both extend what runs on the node |
 
-### 1.1 Stack decisions (2026-12-07)
+### 1.1 Behaviour that must not change with the stack
 
-| # | Topic | Decision | Status |
-|---|---|---|---|
-| D8 | Client stack | Tauri 2 shell with a React web UI in plain JavaScript (JSX); xterm.js terminal, CodeMirror 6 editor. Replaces Kotlin Multiplatform. Phones use the daemon-served PWA first | Accepted |
-| D9 | Daemon language | Rust + Laravel Rust, ported in stages against the Go daemon as the reference | Accepted |
-
-**Behaviour that must not change with the stack** (acceptance criteria for the web client and any Rust daemon):
-- The API, event names and WebSocket resume contract in [03-api-spec.md](03-api-spec.md) are unchanged; clients and daemons are swappable on that contract.
+Acceptance criteria for the web client and the Rust daemon:
+- The API, event names and WebSocket resume contract in [03-api-spec.md](03-api-spec.md) are the contract; clients and daemons are swappable on it.
 - WebSocket resume: a client that reconnects with `last_seq` receives every missed event once, in order, then continues live; a `last_seq` beyond the head gets `resync_required`.
 - Chat, terminal and diff panes can be shown side by side and resized.
 - Device tokens live in the OS keychain on desktop and never appear in URLs or logs.
-- A Rust daemon passes the same headless handler tests and `e2e/live_goal.py` as the Go daemon before it becomes the default.
+- The Rust daemon passes the same headless handler tests and `e2e/live_goal.py` as the Go daemon before it becomes the default.
 
-### 1.2 UI reference (2026-12-07)
+## 2. Vocabulary
 
-`prototype/` (React, mock data, [README](../prototype/README.md)) is the visual spec for the client: layout, screens and copy. This spec stays the source of behaviour; §3.8–§3.11 add the behaviours the prototype shows that the daemon must back. Contradictions between the prototype and the decisions above are not resolved here; they are open questions for the owner.
-
-## 2. Vocabulary (v0.2 → v0.3)
-
-| v0.2 | v0.3 | Note |
-|---|---|---|
-| Session | **Session chat** | Unchanged behaviour; renamed only in UI copy where it must be told apart from agent chat |
-| — | **Agent chat** | New, §3.2 |
-| Job | **Issue** | Work item with one assignee; `kind` keeps edit / review / read |
-| — | **Sub-issue** | Issue with a `parent_id`, created by an assignee (L2) |
-| Job state (`queued`, `starting`, `running`, `awaiting_permission`, `cancelling`) | **Run state** | Belongs to one agent turn, not to the issue |
-| Check | Check | Unchanged |
-| Turn | **Agent turn** | Unchanged; started by a wake |
-| — | **Wake** | Why a turn starts (§3.4) |
-| Frames, spans, events | Metrics · Activity · Runs | §3.6 |
-| Agent skills (a text field) | **Skill** (library entry, versioned) | §3.7 |
+| Term | Meaning |
+|---|---|
+| Session chat | Space thread with many agents; can grow goals (§3.2) |
+| Goals chat | One thread per space where the lead agent proposes goals (§3.10) |
+| Agent chat | Standing 1:1 chat with one agent (§3.2) |
+| Goal | Outcome plus evidence; has a `type` and a `status` (§3.3, §3.11) |
+| Issue / Sub-issue | Work item with one assignee; sub-issue has a `parent_id`. `kind` is edit / review / read |
+| Run state | State of one agent turn (`queued`, `starting`, `running`, `awaiting_permission`, `cancelling`, `ended`) |
+| Check | The goal's done-when, recorded against the candidate commit for code goals |
+| Agent turn / Wake | One ACP `session/prompt`; a wake is why it starts (§3.4) |
+| A2A packet | Typed message between agents, stored by the daemon (§3.5) |
+| Skill | Library entry, versioned (§3.7) |
+| Needs you | The one list of items waiting on the human (§3.9) |
 
 ## 3. Feature specs
 
 ### 3.1 Onboarding (D1) — PRD SP-1, SP-2, AG-1–AG-3, CL-3
 
-**Paperclip:** the CLI picks loopback trusted mode, embedded Postgres and local file storage, generates an agent JWT secret, a tool-signing secret and a local secrets key file, writes config and starts the server; `--bind lan|tailnet` switches to authenticated mode. The wizard asks only for names, verifies the harness with a probe, then opens the agent's chat, where the agent asks for a goal and proposes tasks. New agents have no timer heartbeat.
-
-**Fit for Legos:** keep the one-command start, the probe before "ready" and the chat-first ending. Skip the organization and the JWT and tool-signing secrets: Factory MCP tokens are already per ACP session and in memory (architecture §10).
+Keep the one-command start, the probe before "ready" and the chat-first ending. No organization, JWT or tool-signing secrets: Factory MCP tokens are per ACP session and in memory (architecture §10). The app wizard follows `prototype/src/components/Onboarding.tsx`.
 
 **Node (CLI)**
 
 | Step | Rule |
 |---|---|
-| `factory init` | Creates the data dir (default `~/.legos`, `--data` overrides; today's `.factory` default stays for dev), runs migrations, writes `config.toml` (data dir, `port` 7420, `bind` `loopback`) |
+| `factory init` | Creates the data dir (default `~/.legos`, `--data` overrides), runs migrations, writes `config.toml` (data dir, `port` 7420, `bind` `loopback`, `terminal.enabled` `true` for a local node and `false` for a VPS/remote node) |
 | Engines | Detects `claude-agent-acp`, `codex-acp`, `agy`, `pi-acp` on `PATH` and records path + version; missing engines are listed with their install command, never installed |
 | Secret key | Writes `<data>/secret.key` (32 random bytes, mode 0600). Used only to encrypt engine API keys a user stores in Legos (P1); subscription logins stay in each engine's own home |
 | Bind | `--bind tailnet` or `--bind lan` refuses to start without TLS or a private-network address (PRD CL-6) |
-| Pairing | Prints a one-time code and a QR, as today (architecture §8) |
+| Pairing | Prints a one-time code and a QR (architecture §8). The first paired device receives the `terminal` permission (§3.8) |
 | `factory doctor` | Checks data dir permissions, migrations, sqlite-vec, each engine's `initialize`, port free; exits non-zero with one line per failure |
 | Service | `factory init --service` installs a launchd/systemd unit (P1) |
 
@@ -74,143 +75,158 @@ How the documents split: the PRD says **what and why**, the architecture says **
 
 1. **Pair:** code or QR.
 2. **Space:** name, plus an optional repo (path; base branch auto-detected from `HEAD`). "No repo" creates a research space.
-3. **First agent:** name only. Role defaults to `lead`, soul to the goal-driven default, access to "ask before edits and commands".
+3. **First agent:** name only. Role defaults to `lead`, `reportsTo` the human, soul to the goal-driven default, access to "ask before edits and commands".
 4. **Engine:** pick from detected engines; the daemon runs the engine test (spawn, `initialize`, `session/new` in a temp dir). No prompt is sent, so no quota is spent. Failure shows the engine's own message and a Retry.
-5. **Done:** opens the agent chat (§3.2). The agent's first turn is a welcome that names the space and its sources and asks what to work on. Its first proposal is a goal in a session chat of that space.
+5. **Done:** opens the agent chat (§3.2). The agent's first turn is a welcome that names the space and its sources and asks what to work on. Its first proposal is a goal in the space's goals chat.
 
-**Accept:** a fresh machine reaches a streamed welcome in under 5 minutes with one command and five screens; `factory doctor` names every broken prerequisite; no step asks for an organization; a failed engine test never creates a "ready" agent.
+**Accept:** a fresh machine reaches a streamed welcome in under 5 minutes with one command and five screens; `factory doctor` names every broken prerequisite; no step asks for an organization; a failed engine test never creates a "ready" agent; a fresh local node has `terminal.enabled = true` and a fresh remote node has it `false`.
 
 ### 3.2 Session chat and agent chat (D2) — PRD SE-1–SE-8, AG-7
 
-**Paperclip:** first designed chat as a UI over issues, so billing, sessions and audit stayed issue-based. It later added a standing chat per agent. Onboarding opens it, it never creates tasks by itself, and accepted suggestions become ordinary tasks that never use the chat as their parent.
-
-**Fit for Legos:** the session chat already covers "talk to the team in a space". What is missing is a place to talk to one agent about itself (its soul, skills, memory, engine) and a first-run conversation that exists before any goal.
-
 | | Session chat | Agent chat |
 |---|---|---|
-| Scope | One space | One agent (node-wide), opened from the Agents page or onboarding |
+| Scope | One space | One agent (node-wide), opened from the Agents view or onboarding |
 | Participants | You + every agent allowed in the space; lead answers by default, `@agent` routes | You + that agent only |
 | Context | Space sources, space memory, goal state | The agent's soul, skills, own memory, engine status |
 | Worktree | May be bound to one (PRD SE-1) | Never; read-only tools only |
-| Can start work | Yes: goal proposals, issues | No: it may propose a goal **into a session chat of a space you pick**; the goal links back to the message |
+| Can start work | Yes: goal proposals, issues | No: it may propose a goal **into the goals chat of a space you pick**; the goal links back to the message |
 | Slash commands | `/goal`, `/memory`, `/cost`, `/agent` | `/soul`, `/skills`, `/memory`, `/engine` |
-| Engine session | One per (agent, session chat) (M1 follow-up) | One per agent, 10 min idle close, `session/load` on reopen |
+| Engine session | One per (agent, session chat) | One per agent, 10 min idle close, `session/load` on reopen |
 
-**Accept:** an agent chat cannot edit files or start jobs; a goal proposed from an agent chat appears in the chosen session chat with a back-link; both kinds survive a daemon restart.
+**Accept:** an agent chat cannot edit files or start jobs; a goal proposed from an agent chat appears in the chosen space with a back-link; both kinds survive a daemon restart.
 
-### 3.3 Goal, issue, sub-issue (D3) — PRD GO-1–GO-9
+### 3.3 Goal, issue, sub-issue (D3, D16) — PRD GO-1–GO-9
 
-**Paperclip:** an issue has a title, description, priority, one assignee, parent, project, comments, documents, blockers and a status of `backlog → todo → in_progress → in_review → done`, plus `blocked` and `cancelled`. `in_progress` needs an atomic checkout. Every issue traces up to a goal. Done is decided by review or approval stages.
-
-Each Legos goal defines an outcome and the evidence that shows it was achieved. For code changes, checks stay tied to the exact candidate commit. Issues give the board view and the delegation surface. Issue status tracks the work and run state tracks one agent turn.
+A goal defines an outcome and the evidence that shows it was achieved. For code goals, checks stay tied to the exact candidate commit. Issues give the board view and the delegation surface. Issue status tracks the work; run state tracks one agent turn.
 
 | Object | Owns | States |
 |---|---|---|
-| **Goal** | Outcome, checks, limits, evidence, optional candidate, merge/accept | Unchanged (architecture §4.2) |
-| **Issue** | One unit of agent work: title, brief, `kind` (edit / review / read), assignee, `parent_id`, `blocked_by` (was `needs`), comments, report | `todo → in_progress → in_review → done`, plus `blocked`, `cancelled` |
+| **Goal** | Type, outcome, checks, limits, evidence, optional candidate, close-out | `proposed → running → review → done`, or `discarded` (mapping from the Go daemon's names in [03-api-spec.md](03-api-spec.md)) |
+| **Issue** | One unit of agent work: title, brief, `kind` (edit / review / read), assignee, `parent_id`, `blocked_by`, comments, report | `todo → in_progress → in_review → done`, plus `blocked`, `cancelled` |
 | **Run** | One agent turn on an issue | `queued → starting → running ⇄ awaiting_permission → ended` (`end_turn`, `cancelled`, `failed`); `cancelling` |
 
 | Rule | Decision |
 |---|---|
-| Status mapping | v0.2 `pending`/`queued` → `todo`; `starting`/`running`/`awaiting_permission` → `in_progress` with a live run; `done`/`blocked`/`cancelled` keep their names; `failed` becomes `blocked` with the run's error as the reason; an `end_turn` without `issue_report` (MCP engines) also blocks, with "no issue_report" |
-| `in_review` | An edit issue becomes `done` when its execution completes, releasing dependent issues. A review issue is `in_review` while its turn is active. The goal stays `checking` until the candidate passes its checks. |
+| Goal status | `proposed`: waiting for you to start. `running`: issues executing. `review`: all issues done and the goal's checks or acceptance are pending. `done`: close-out complete (§3.3 below). `discarded`: closed without outcome; a code goal's candidate branch is kept unless you delete it |
+| Issue status from runs | `queued`/`starting`/`running`/`awaiting_permission` map to `in_progress` with a live run; a `failed` run makes the issue `blocked` with the run's error as the reason; an `end_turn` without `issue_report` (MCP engines) also blocks, with "no issue_report" |
+| `in_review` | An edit issue becomes `done` when its execution completes, releasing dependent issues. A review issue is `in_review` while its turn is active |
 | Checkout | An issue moves to `in_progress` only by taking the candidate lease (edit) or a run slot (read/review). Two agents never hold one issue |
 | Comments | Each issue has a thread. You, the assignee, the reviewer and the lead can comment. A comment from anyone but the assignee wakes the assignee (§3.4) |
-| Sub-issues | Same goal, same candidate if present, and the same goal limits. Depth ≤ 2 (goal → issue → sub-issue) in P1 |
-| Board | A per-space board groups issues by status across goals (task-manager view); the session chat keeps the cards |
-| Checks | Code goals keep `command`, `http`, and `review` checks recorded against `candidate_sha`, with up to two auto-fix rounds. Other goals use the evidence and checks defined below. |
-| Migration | Tables `jobs` → `issues`, `job_report` MCP tool → `issue_report`, events `job.*` → `issue.*` + `run.*`. One migration before any client ships (no compatibility layer) |
+| Sub-issues | Same goal, same candidate if present, and the same goal limits. Depth ≤ 2 (goal → issue → sub-issue) |
+| Board | The Board lists all goals in columns planned / working / needs you / done and issues grouped by status; every device shows the same status |
+| Checks | Code goals keep `command`, `http` and `review` checks recorded against `candidate_sha`, with up to two auto-fix rounds. Other types use the evidence below |
+| Type | Chooses icon and deliverable view only; never changes the status transitions (§3.11) |
 
 **Accept:** the e2e lifecycle test passes with issue names; a failing check creates a fix issue in `todo`; the board shows the same status as the cards on every device; the run state of a cancelled turn never leaks into the issue status.
 
-#### Goal outcomes and evidence
+#### Goal types: evidence and accept action
 
-The proposal states the intended result and the required evidence. Goals reach `met` when the evidence confirms the intended result and any configured checks pass. A goal uses a candidate worktree when its work includes repository edits.
+A goal uses a candidate worktree when its work includes repository edits (code goals).
 
-| Intended result | Evidence when the goal is `met` | Close | Priority |
+| Type | Evidence when the goal reaches `review` | Accept action | Goal becomes `done` when |
 |---|---|---|---|
-| Code change | Candidate diff and passing checks recorded for its `candidate_sha` | **Merge** the checked candidate | P0 |
-| Research | Findings address the question, link to sources, and identify unresolved points. Record a review verdict when required by the proposal. | **Accept** the findings | P0 |
-| Draft a review comment or Slack reply | The session shows the draft and its intended destination. A draft-only goal leaves the text in Legos. | **Accept** the draft | P0 |
-| Execute an API operation | Record the target, operation, and confirmed result. For an asynchronous operation, wait for its terminal result when the goal requires the operation to finish. | **Accept** the result | P1 |
-| Post a review comment or reply in Slack | Record the destination and the returned comment or message ID or permalink. | **Accept** the result | P1 |
+| `code` | Candidate diff; every check passing at the current `candidate_sha` | None by the user: Legos pushes and opens the PR (close-out below) | The branch is pushed, the PR is open and its number is on the goal |
+| `doc` | The drafted document (stored in Legos, or a file path in a space source) and, if the proposal asks for it, a review verdict | **Accept document** | You accept; a document that must live in a repo is a `code` goal |
+| `research` | Findings that address the question, links to sources, unresolved points; review verdict if required | **Accept findings** | You accept |
+| `decision` | The question, two or more options with trade-offs, and the agent's recommendation | **Choose option** (or reject all) | You choose; the chosen option and your note are recorded on the goal |
+| `ops` | A list of prepared actions, each with target, operation and destination | **Run ticked actions**: only actions you tick execute; unticked actions are skipped | Every ticked action has a confirmed result (returned ID, permalink or terminal API result) recorded on the goal |
+| `data` | The result set or file, the query or source, row count and schema summary. Read-only | **Accept result** | You accept; any write is an `ops` goal |
 
-For external writes, the approved goal or a later explicit approval must cover the action and destination. Accepting a draft closes the drafting goal. An external action reports its result through the configured integration. When the result is uncertain, check whether the action took effect or use the integration's idempotency support before retrying. Keep the goal blocked if the result cannot be confirmed safely.
+For external writes the approved goal or a later explicit approval must cover the action and destination. When the result of an external write is uncertain, check whether it took effect or use the integration's idempotency support before retrying; keep the goal in `review` (blocked on you) if the result cannot be confirmed safely.
 
-**Accept.** A research goal and a draft goal both reach `met` and can be accepted from a space with no repository. A draft produces no outbound action. An API operation, a posted review comment, and a posted Slack reply each show a confirmed result in the session. Retrying a timed-out write produces at most one external result.
+**Accept:** `doc`, `research`, `decision` and `data` goals reach `done` in a space with no repository; an `ops` goal never runs an unticked action; retrying a timed-out external write produces at most one external result; a goal in `review` appears in Needs you until accepted.
+
+#### Code-goal close-out (D10)
+
+| Step | Rule |
+|---|---|
+| 1. Checks | All checks pass at `candidate_sha`; the goal is `review` until then |
+| 2. Push | The daemon pushes the candidate branch to the repo's remote using the node's git credentials; a push failure keeps the goal in `review` with the git error as one Needs-you card |
+| 3. Open PR | The daemon opens a PR against the base branch (title from the goal, body from the goal outcome and check results) using the node's GitHub credentials (e.g. `gh` auth) |
+| 4. Record | The PR number and URL are stored on the goal and shown on its card; the goal becomes `done` |
+| No remote | The repo has no remote: the goal becomes `done` with the candidate branch ready and its diff shown; no PR number; you merge outside Legos |
+| After close | Review, requested changes and merge happen on GitHub. Legos never runs `git merge`, squash or push to the base branch. A later push to the PR branch is outside the goal |
+
+**Accept:** a passing code goal in a repo with a remote ends with the branch on the remote, a PR open and the PR number on the goal; with no remote it ends `done` with branch and diff and no PR number; no code path in the daemon merges into the base branch (a test greps the worktree manager and fails on `merge`); a failing push or PR creation leaves the goal in `review`, never `done`.
 
 ### 3.4 Agent turn and wakes (D4) — PRD GO-3, PM-2, R4
 
-**Paperclip:** every heartbeat spawns `claude --print --output-format stream-json [--resume <session>]` or `codex exec --json [resume <session>] -`, runs with permissions skipped by default, and exits. A per-agent queue merges wakes from timer, assignment, comment, approval, blocker cleared and routine. It applies a budget check, a concurrency limit and fair ordering. Sessions are kept per (agent, task). The prompt carries a wake payload: why you woke, plus new comments.
-
-**Fit for Legos:** take the queue, the wake reasons, the per-issue session and the wake payload. Keep the long-lived ACP session and permission requests; skipping permissions would break PRD PM-1.
+Take Paperclip's queue, wake reasons, per-issue session and wake payload; keep the long-lived ACP session and permission requests (skipping permissions would break PRD PM-1).
 
 | Wake reason | Starts a turn for | P |
 |---|---|---|
-| `user_message` | Routed agent in a session or agent chat | P0 (exists) |
+| `user_message` | Routed agent in a session, goals or agent chat | P0 |
 | `assigned` | Assignee of a new or reassigned issue | P0 |
 | `comment` | Assignee, when someone else comments on its issue | P0 |
-| `unblocked` | Assignee, when its last `blocked_by` issue is done | P0 (exists as `needs`) |
-| `check_failed` | Last editor (auto-fix issue) | P0 (exists) |
-| `review_returned` | Last editor (fix issue from a review note) | P0 (exists) |
-| `answered` | Assignee of a blocked issue you answered | P0 (exists as retry) |
+| `unblocked` | Assignee, when its last `blocked_by` issue is done | P0 |
+| `check_failed` | Last editor (auto-fix issue) | P0 |
+| `packet` | Recipient of a `DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST` or `ESCALATE_APPROVAL` packet (§3.5) | P0 |
+| `answered` | Assignee of a blocked issue you answered | P0 |
 | `schedule` | Assignee of a routine's issue (the timer "heartbeat") | P1 |
 
 | Rule | Decision |
 |---|---|
-| Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread. |
-| Admission | Refuse a turn when the goal is over its minutes or tokens limit, the agent is paused, or the engine failed its last test, or the space or agent `budget` (`daily_tokens`, `daily_cost`, summed from that local day's `runs` and `turn_runs`; the day starts at midnight in the node's timezone) is reached; the issue goes `blocked` with the reason. A budget refusal posts one `budget` card per scope and day; retry works once the cap is raised or the day rolls over. Free-form session and agent-chat turns do not pass this gate |
-| Concurrency | One executing issue per agent in P0. The node admits up to eight provider processes and can evict idle sessions to make room. |
+| Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread |
+| Admission | Refuse a new turn when the goal is over its minutes or tokens limit, the agent is paused, the engine failed its last test, or a monthly budget scope (§3.13) is at 100%. A refused issue goes `blocked` with the reason. Applies to every turn, including chat turns |
+| Concurrency | One executing issue per agent in P0. The node admits up to eight provider processes and can evict idle sessions to make room |
 | Session | One ACP session per (agent, issue), reused across wakes of that issue; closed when the issue ends |
-| Prompt | Composer (architecture §5.2) adds a **wake block**: reason, issue, new comments since the agent's last turn, unblocked dependencies |
-| Permissions | Unchanged: ACP `session/request_permission` through the access level (PRD PM-1–PM-4) |
+| Prompt | Composer (architecture §5.2) adds a **wake block**: reason, issue, new comments since the agent's last turn, unblocked dependencies, and packets addressed to the agent |
+| Permissions | ACP `session/request_permission` through the access level (PRD PM-1–PM-4) |
 | Usage | Each turn records `PromptResponse.usage` and the change in `usage_update.cost` (architecture §6) |
 
 **Accept:** two comments 100 ms apart on one issue start one turn that sees both; a goal over its token limit admits no new turn; a woken agent's prompt contains the wake block; a restart resumes queued wakes.
 
-### 3.5 Coordination ladder (D5) — PRD R4, GO-5
+### 3.5 Coordination: org chart and A2A packets (D11) — PRD R4, GO-5
 
-**Paperclip:** an org chart (CEO → reports) with delegation through assignment and sub-issues. Agents follow a skill: inbox, checkout (409 means stop), work, comment, status. `@mentions` never wake anyone. Blockers wake dependants. Optional per-agent interaction permissions cover delegate, mention, comment and edit. Escalation goes up the chain of command.
+**Org chart.** An agent has `title` and `reportsTo` (the human or another agent). `reportsTo` forms a tree rooted at the human; cycles are rejected on write. The Agents view shows the tree and the packets flowing between agents.
 
-**Fit for Legos:** take the channel (issues and comments, mediated by the daemon) and the rule that mentions do not wake. Replace the org chart with a ladder of what an agent may do. In Go terms it is a durable work queue with idempotent claims, not RPC between agents.
+**Packets.** The daemon routes and stores every packet. Agents send packets through Factory MCP tools; they never talk process to process.
 
-| Level | Who coordinates | Mechanism | P |
+| Field | Meaning |
+|---|---|
+| `id`, `type` | Packet id and one of the five types |
+| `from`, `to` | Agent ids (`to` may be the human for `ESCALATE_APPROVAL`) |
+| `goal_id` | The goal the packet belongs to; every packet has one |
+| `summary` | Short text the recipient sees |
+| `token_budget` | Cap on the recipient's tokens for work caused by this packet; counts against the goal's limits |
+| `status` | `delivered` (stored and routed) → `awaiting` (recipient has started and a reply is expected) → `completed` (the packet's outcome happened) |
+
+| Type | Who may send | What it triggers | Completes when |
 |---|---|---|---|
-| L0 Solo | Nobody | One agent answers in a chat | P0 |
-| L1 Lead plans | Lead agent | `goal_propose` with issues assigned to agents; you start it | P0 |
-| L2 Delegation | Any assignee | `issue_create` makes a sub-issue under its own issue, for an agent allowed in the space; its own issue waits on it via `blocked_by` | P1 |
-| L3 Review loop | Reviewer | Review verdict returns a fix issue to the last editor; checks re-run | P0 |
-| L4 Escalation | Assignee → lead → you | `issue_report(blocked)` wakes the lead; if the lead cannot resolve it, the goal goes `blocked` and you get a question card | P1 (P0 goes straight to you) |
+| `DELEGATE` | The human, or an agent with `can_delegate` (default on for lead, off for others); `to` is another agent in the space, never itself | Creates a sub-issue (or issue) assigned to `to` under the sender's issue; sender's issue gets `blocked_by` it; wake `packet` | The sub-issue is `done` or `blocked` |
+| `REVIEW_REQUEST` | The assignee of an edit issue on that goal | Creates a review issue for `to` on the same candidate; wake `packet` | The reviewer returns a verdict |
+| `CHANGE_REQUEST` | The reviewer of that review issue | Creates a fix issue for the last editor from the review note; checks re-run afterwards; wake `packet` | The fix issue is `done` |
+| `ESCALATE_APPROVAL` | Any agent on that goal, when blocked or when an action needs approval | Goes to the sender's `reportsTo`. An agent recipient is woken and may resolve it or send a new `ESCALATE_APPROVAL` to its own `reportsTo`. When the recipient is the human, one Needs-you card is created | The recipient resolves it; the card answer is stored on the packet |
+| `MEMORY_SYNC` | Any agent | Writes the referenced memory entries into the recipient's memory (agent or space) without starting a turn | The entries are written |
 
 | Rule | Decision |
 |---|---|
-| Channel | Agents never message each other directly: only issues, comments and reports, all stored and shown in the issue thread |
+| Escalation | Always along `reportsTo`, one hop at a time, up to the human. A packet cannot skip a level. If no agent can resolve it, the goal stays `running` with the blocked issue and the human gets one card |
+| Audit | Every packet is a durable row; every status change writes an activity row (`a2a.packet.delivered`, `.awaiting`, `.completed`) with actor `agent:<id>` or `daemon`; packets show in the goal's History and the Agents view. Packets are never deleted while the goal exists |
+| Channel | No direct agent-to-agent messaging outside packets; issues and comments are the goal's work items and thread |
 | Mentions | `@agent` in a comment links context; it does not wake or assign |
-| Limits | L2 sub-issues count against the goal's limits; depth ≤ 2; an agent cannot assign to itself or to an agent outside the space |
-| Permissions | Per agent: `can_delegate` (default on for lead, off for others) and `can_receive` (default on) (P1) |
-| Visibility | Each agent's prompt shows its issue, its parent chain up to the goal and its sub-issues' status, never other agents' raw sessions (PRD R4) |
+| Limits | Sub-issues count against the goal's limits; depth ≤ 2; no assigning to oneself or to an agent outside the space |
+| Visibility | An agent's prompt shows its issue, its parent chain up to the goal, its sub-issues' status and packets addressed to it; never other agents' raw sessions (PRD R4) |
 
-**Accept:** a builder creates a test sub-issue for the tester, waits on it, and resumes when it is done; a mention does not start a turn; a blocked sub-issue reaches you through the lead with one card.
+**Accept:** a builder sends `DELEGATE` to the tester, waits on the sub-issue and resumes when it is done; a `CHANGE_REQUEST` from a reviewer returns a fix issue to the last editor and checks re-run; an `ESCALATE_APPROVAL` from a worker to a lead (whose `reportsTo` is the human) reaches the lead first, and one forward reaches the human with exactly one card; a `MEMORY_SYNC` writes entries and starts no turn; a mention starts no turn; each packet has one row with the status sequence `delivered → awaiting → completed` and one activity row per change; setting a `reportsTo` that creates a cycle is rejected.
 
-### 3.6 Observability: Metrics, Activity, Runs (D6) — PRD OB-1–OB-8
+### 3.6 Observability (D12) — PRD OB-1–OB-8
 
-**Paperclip:** the activity log records every mutation (actor, action, entity, old/new, time), filterable by agent and entity. Run logs are per-heartbeat events plus stdout/stderr files. Cost has its own ledger and budgets.
+Observability is **Home only** (§3.10) plus the inspector **History** tab. There are no Metrics, Activity or Runs views. The daemon still records the data that feeds both.
 
-**Fit for Legos:** agree with putting them in one area, because they share one store (frames, spans, events). They stay three views because they answer three different questions.
-
-| View | Question | Source | Retention |
+| Record | Content | Feeds | Retention |
 |---|---|---|---|
-| **Metrics** | Is it fast and what did it cost? | Spans + usage. The prototype shows these figures on Home (§3.10) and has no Metrics page | Rollups 90 days |
-| **Activity** | Who changed what? | State-change and mutation events (goal, issue, check, permission answer, merge, agent config, memory) with actor `you` / `agent:<id>` / `daemon` | Until the space is deleted (today events keep 7 days; activity rows are copied out) |
-| **Runs** | What happened in this turn? | One row per agent turn: wake reason, issue, engine, stop reason, usage, cost, TTFT, tool rows, permission waits, stderr tail; link to raw frames (PRD OB-7) | Frames 14 days, run rows with the space |
+| Runs | One row per agent turn: wake reason, issue, engine, stop reason, usage, cost, TTFT, tool rows, permission waits, stderr tail; link to raw frames (PRD OB-7) | Home tiles, throughput, agent performance; History | Frames 14 days, run rows with the space |
+| Spans and usage | Timings and token usage per turn and tool call | Home | Rollups 90 days |
+| Activity rows | Every state change and mutation (goal, issue, check, permission answer, PR opened, agent config, memory, A2A packet) with actor `you` / `agent:<id>` / `daemon` | Home recent activity; History | Until the space is deleted |
 
-**Accept:** every goal, issue and permission state change has one activity row with an actor; every agent turn has one run row whose tokens match `PromptResponse.usage`; the Metrics figures' cost (Home tiles or a Metrics view) equals the sum of its runs.
+**History tab:** for the selected session, goal or agent, lists its runs and activity rows in time order.
 
-### 3.7 Skills library and Skill Studio (D7) — PRD AG-1, AG-4
+**Accept:** every goal, issue and permission state change has one activity row with an actor; every agent turn has one run row whose tokens match `PromptResponse.usage`; Home cost figures equal the sum of the same range of runs; the client has no Metrics, Activity or Runs route.
 
-**Paperclip:** a skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routing logic) plus optional `references/`, `scripts/`, `assets/`. There is a read-only catalog and a company library. Versions are immutable, and each run records the versions it used. The trust level is derived from the files (scripts raise it). Delivery is per adapter (Claude: temp dir + `--add-dir`; Codex: global skills dir). Skill Studio adds saved test inputs, test runs and restore.
+### 3.7 Skills library and Skill Studio (D7, D19) — PRD AG-1, AG-4
 
-**Fit for Legos:** ACP v1 `session/new.additionalDirectories` is stable, and Claude Code and Codex discover skills under added directories (ACP "Agent Skills" RFD), so delivery needs no adapter-specific code. Skills stay with the agent when its engine changes (PRD AG-4).
+A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routing logic) plus optional `references/`, `scripts/`, `assets/`. ACP v1 `session/new.additionalDirectories` is stable, and Claude Code and Codex discover skills under added directories, so delivery needs no adapter-specific code. Skills stay with the agent when its engine changes (PRD AG-4).
 
 | Rule | P |
 |---|---|
@@ -219,64 +235,105 @@ For external writes, the approved goal or a later explicit approval must cover t
 | Trust: `text` (only markdown) or `exec` (has `scripts/` or executable files); `exec` skills need your confirmation per agent | P1 |
 | Agents select skills; each turn passes the selected versions' directories in `additionalDirectories`; the run row records slug + hash | P1 |
 | Per-engine check: `engine:test` reports whether the engine lists the skill in `available_commands_update` | P1 |
+| Settings → Skills lists each skill with category, version, trigger, requires approval and assigned agents | P1 |
 | **Skill Studio:** edit, saved test inputs, run a test turn in a scratch space, compare outputs of two versions, restore | P2 |
 
 **Accept:** swapping an agent's engine keeps its skills; a run row names the exact skill versions; an `exec` skill is not delivered before you confirm it.
 
-### 3.8 Terminal — PRD client panes; architecture §3 Terminal service
+### 3.8 Terminal (D13) — architecture §3 Terminal service
 
-A terminal is a full-page tab of split panes. Each pane is the user's login shell in a PTY on the daemon's node, started in a chosen worktree or the node's home. Wire shapes: [03-api-spec.md](03-api-spec.md).
+A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the user's login shell in a PTY on the daemon's node, started in a chosen worktree or the node's home. Wire shapes: [03-api-spec.md](03-api-spec.md).
 
 | Rule | Decision |
 |---|---|
 | Where it runs | On the active node (Local or VPS, §3.9) |
+| Gate A: node | Node setting `terminal.enabled`: `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens |
+| Gate B: device | Per-device `terminal` permission. Granted to the first paired device; any other device gets it only when granted from Settings on a device that already has it |
+| Both required | A PTY opens only when A and B are both true for the requesting device |
+| Revocation | Turning off `terminal.enabled`, or revoking a device's `terminal` permission, closes that scope's open terminals immediately (the node's for A, the device's for B) |
+| Output | Never stored: not in the event log, run rows or frames. Only open, close and the denied-open attempt (no content) are activity rows |
+| Auth | Terminal WebSocket uses a stream ticket bound to one terminal id (§3.12) |
 | Panes | Split row or column, resize, maximize, close; layout is client state |
-| Lifetime | A PTY lives until its pane closes or the daemon stops; reconnect reattach behaviour is defined in [03-api-spec.md](03-api-spec.md) |
-| Access | Same device token as every request; no token, no shell. Engines never read or write through a terminal pane |
-| Isolation | None beyond the OS user (P0 trusted single-user node, architecture §5.4) |
-| Toggle | The status bar toggles the terminal |
+| Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [03-api-spec.md](03-api-spec.md) |
+| Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
+| Toggle | The status bar toggles the terminal dock |
 
-**Accept:** two split panes run in two worktrees of one space and resize; closing a pane ends its shell; an unpaired client cannot open a PTY.
+**Accept:** with both gates on, two split panes run in two worktrees and resize; with `terminal.enabled = false` a device that has the permission still cannot open a PTY; with the node gate on and the device permission absent the open is refused; a second paired device has no `terminal` permission until granted from the first; revoking the device permission or turning the node setting off closes open terminals; closing a pane ends its shell; a test that types a unique string into a terminal finds it nowhere in the database or event log.
 
-### 3.9 Status bar: usage, node switch, needs you
+### 3.9 Status bar: usage, node switch, needs you (D18)
 
 | Item | Behaviour |
 |---|---|
 | Subscription usage | One entry per detected engine with a plan: percent used and time to reset for the 5h and weekly windows; expanding an engine shows both windows. An engine that reports nothing shows "not reported", never an estimate |
 | Local or VPS switch | Chooses which daemon the client talks to (paired nodes). Switching reloads spaces, sessions and streams for that node; the device token for each node stays in the keychain |
-| Needs you | Count of items waiting on you (permission requests and questions; goals in review is to confirm); opens the shared list |
-| Terminal | Toggles the terminal dock (§3.8) |
+| Needs you | Count of items waiting on you; opens the shared list |
+| Terminal | Toggles the terminal dock (§3.8); hidden when either gate is off for this device |
 
-**Needs you** is one list with one source: sidebar rows, tabs, Board, inspector and status bar show the same items and counts.
+**Needs you** is one list with one source: permission requests, questions, `ESCALATE_APPROVAL` cards, budget cards, push or PR failures, and goals in `review` that wait on your accept action. Sidebar rows, tabs, Board, inspector and status bar show the same items and counts.
 
 **Accept:** usage for two engines refreshes on demand and after a reset; switching nodes never mixes events or tokens between nodes; the status-bar count equals the Board's needs-you count on every device.
 
-### 3.10 Home dashboard and quick sessions
+### 3.10 Home dashboard and quick sessions (D12) — PRD OB-1–OB-8
 
-- **Home** shows: spend against the cap, headline tiles, throughput, agent performance, spaces with their budgets, MCP and skills, recent activity. It absorbs the Metrics page. Every figure comes from the same rollups as §3.6 and links to its run or activity row.
+- **Home** shows, from one rollup source: spend against the workspace monthly limit (§3.13); headline tiles; throughput; agent performance; spaces with their monthly budgets; MCP servers and skills (status and counts); recent activity. Each figure links to its runs or activity rows in the History tab.
 - **Quick new session:** from a branch row in the space tree (an existing worktree), "new session" opens a session bound to that worktree without the full form. The full form stays for new branches and read-only sessions (PRD SE-1).
-- **Goals chat per space:** one thread per space where the lead proposes goals; each agent also has its agent chat (§3.2).
-- **Spaces** carry a budget and context sources (repo, doc, link). A space's spend is summed from its runs and compared with its budget (§3.4 Admission).
+- **Goals chat per space:** one thread per space where the lead agent proposes goals; each agent also has its agent chat (§3.2).
+- **Spaces** carry a monthly budget and context sources (repo, doc, link). A space's spend is summed from its runs and compared with its budget (§3.13).
 
-**Accept:** Home totals equal the sum of runs for the same range; quick session creates exactly one session on the chosen worktree and no new branch.
+**Accept:** Home totals equal the sum of runs for the same range; every Home figure's drill-down count matches the figure; quick session creates exactly one session on the chosen worktree and no new branch.
 
-### 3.11 Goal types in the UI
+### 3.11 Goal types in the UI (D16)
 
-A goal has a `type`: code, doc, research, decision, ops or data. The type is secondary UI: it chooses the icon and the deliverable view and never changes the goal state machine or checks (§3.3). The prototype's goal statuses (proposed, running, review, done, discarded) are display labels for the machine's states; the exact mapping is to be confirmed.
+A goal's `type` is `code`, `doc`, `research`, `decision`, `ops` or `data`. The type is secondary UI: a small icon and the deliverable view; it never changes the status transitions or the checks (§3.3). Evidence and accept action per type are defined in §3.3.
 
 - Progress is quiet: a step count and the needs-you list, not a stream of updates in the chat.
-- Prototype only, not adopted: code goals end in a PR and never merge inside Legos. This conflicts with the squash merge in §3.3 and architecture §4.4 and stays an open question.
-- An ops goal lists prepared actions; only ticked actions run.
+- An `ops` goal lists prepared actions; only ticked actions run.
+- A `code` goal's card shows its PR number once open.
 
-**Accept:** each type renders its deliverable; changing a goal's type does not change its state transitions.
+**Accept:** each type renders its deliverable; changing a goal's type does not change its status transitions; a goal card shows an icon for its type and the five statuses use the names in §3.3.
+
+### 3.12 Stream tickets (D14) — PRD CL-6
+
+Browser WebSockets cannot send an `Authorization` header, so clients exchange the device bearer token for a ticket over REST. The web client, the PWA and Tauri use the same path.
+
+| Rule | Decision |
+|---|---|
+| Issue | `POST /stream-tickets` with the device bearer token returns `{ticket, expires_at}` |
+| Lifetime | 30 seconds from issue |
+| Single use | A ticket upgrades exactly one WebSocket; a second use is refused |
+| Binding | Bound to the issuing device and to one target: the event stream, or one terminal id. A ticket for one target is refused for another |
+| Upgrade | The client passes `?ticket=` on the WebSocket upgrade; no bearer token in any URL |
+| Storage | Tickets are stored hashed and never logged |
+| Revocation | A revoked device's unexpired tickets are refused |
+
+**Accept:** a ticket works once, then is refused; an expired ticket (after 30 s) is refused; a ticket for the event stream is refused on a terminal upgrade and the reverse; a ticket issued to device A is refused for device B; a grep of the database and logs after a run finds no raw ticket and no bearer token in any URL.
+
+### 3.13 Budgets (D15) — PRD OB-4
+
+| Scope | Limit |
+|---|---|
+| Workspace | Monthly spend limit in USD |
+| Space | Monthly budget in USD |
+| Agent | Monthly budget in USD |
+
+| Rule | Decision |
+|---|---|
+| Spend | Summed from the month's runs in USD; the month runs from the first day 00:00 in the node's timezone |
+| Hard stop | At 100% of a scope, no new agent turns for that scope (including chat turns); a running turn finishes. One Needs-you card is posted per scope per month |
+| Scope reach | A space at 100% stops turns in that space; an agent at 100% stops that agent everywhere; the workspace at 100% stops all agents |
+| No-cost engines | An engine that reports no cost counts tokens against the workspace `tokenBudget`; the same hard stop applies to it. USD scopes never include estimated cost |
+| Recovery | Raising the limit or a new month lifts the stop; refused issues become retryable |
+| Removed | Daily token caps and daily cost budgets do not exist |
+
+**Accept:** a scope at 100% admits no new turn and produces exactly one Needs-you card for that month; raising the limit allows the next turn; a month rollover resets spend to zero; a no-cost engine's tokens count against `tokenBudget` and stop at 100%; Home's spend figure equals the sum of the month's runs.
 
 ## 4. What Legos does not take from Paperclip
 
 | Paperclip feature | Reason |
 |---|---|
-| Company, org chart, CEO, hiring approvals | Single-owner node; the ladder (§3.5) gives structure without roles |
+| Company, CEO, hiring approvals | Single-owner node; the org chart (§3.5) gives structure rooted at the human |
 | One-shot CLI per heartbeat with permissions skipped | Breaks PRD PM-1; ACP sessions keep context and permissions |
 | Multi-company, RBAC, invites | PRD non-goal |
 | Plugin system, adapter plugins | ACP is the extension boundary |
 | Postgres, S3 run logs | SQLite + sqlite-vec decision (architecture §1) |
-| Watchdog agents, Cases, decision models | Re-check after P1; the goal's checks already catch "done without proof" |
+| Watchdog agents, Cases, decision models | The goal's checks already catch "done without proof" |

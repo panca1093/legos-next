@@ -1,9 +1,6 @@
 # Design System: "Legos Studio"
 
-> Status: Draft v0.4 · 2026-12-07 · Realigned with the React 19 + Vite + Tailwind v4 prototype in `prototype/` (PR #10).
-> Source of truth for token **values**: `prototype/design/tokens.json` (same file as the *Legos Studio Design System* artifact's `tokens.json`). This doc describes the groups and rules; it does not copy the file. Where this doc and `tokens.json` disagree, `tokens.json` wins.
-> Clients are Tauri 2 + a React web UI (D8; see `02-architecture.md` §1, §9 and `07-spec.md` §1.1). Tokens are CSS variables. The earlier Compose Multiplatform mapping (`LxColors`, `Lx*` component names, Roborazzi) is superseded and removed.
-> History: v0.3 introduced the Orca-style workbench and Paperclip-style governance views; v0.4 swaps the old short token names (`bg`, `sf`, `br`, ...) for the generated names below and the Teal Ocean/Inter palette for graphite + teal/Geist.
+> Status: v1.0 · 2026-12-07 · Design system for the Tauri 2 + React + TypeScript client, aligned with `prototype/`. `prototype/design/tokens.json` is the single source of truth (colors, type, spacing, radius, layout widths); this doc describes the groups and rules and does not copy the file.
 
 ## 1. Principles
 
@@ -123,18 +120,20 @@ Use `tabular-nums` on timestamps, counts, budgets, latencies and diff line numbe
 └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The nav rail and the sidebar share the `surface` color and sit flush, so they read as one left panel. Home, Board, Agents, Metrics and Settings replace the 3-pane workbench in the main viewport; the rail and status bar stay.
+The nav rail and the sidebar share the `surface` color and sit flush, so they read as one left panel. Home, Board, Agents and Settings replace the 3-pane workbench in the main viewport; the rail and status bar stay.
 
 | Dimension | Token / value | Notes |
 |---|---|---|
-| Rail | `rail-width` 56 px token; **`NavRail` renders `w-11` (44 px)** | Conflict (open question); component wins until the token is applied |
-| Sidebar | token `sidebar-width` 244 px; app default **280**, resizable 220–420 | Persisted layout; default and token differ |
-| Inspector | token `inspector-width` 288 px; app default **320**, resizable 260–480 | Same |
+| Rail | `rail-width` | Tokens define the width; the build moves `NavRail` onto it (the prototype hard-codes `w-11`, 44 px) |
+| Sidebar | `sidebar-width` (default), resizable within a range | The build uses the token as the default (the prototype hard-codes 280, 220-420) |
+| Inspector | `inspector-width` (default), resizable within a range | Same (the prototype hard-codes 320, 260-480) |
 | Terminal dock | default 220, resizable 120–480 | Bottom dock in Sessions |
 | Split pane | default 50%, 25–75% | Second chat pane |
 | Workbench bar | 44 px (`h-11`); secondary pane header 36 px | |
 | Status bar | 28 px (`h-7`), mono 10.5 px | |
-| Chat measure | `chat-measure` 720 px | Centered reading column |
+| Chat measure | `chat-measure` | Centered reading column |
+
+If a width needs to change, edit `tokens.json`; components never carry their own layout widths.
 
 Pane sizes persist in local storage. `ResizeHandle` (§4.1) edits them.
 
@@ -143,7 +142,7 @@ Pane sizes persist in local storage. `ResizeHandle` (§4.1) edits them.
 - **Left cluster (open):** wordmark, left-panel toggle (`⌘B`), tab history `←` `→`. Collapsed, the cluster shrinks to its content width and keeps the same controls.
 - **Right cluster (open):** the inspector tab icons sit at the left of the cluster, the right-panel toggle (`⌘I`) at the far right. Collapsed, all inspector icons hide with the panel; only the toggle remains, with a `warn` dot if an approval is pending.
 - **Inspector tabs:** `now` (Needs you & goals), `explorer`, `goal`, `memory`, `history`.
-- **Breakpoint (design intent, not implemented in the prototype):** below ~1280 px the inspector starts collapsed. Compact/phone layouts are out of scope for the prototype; the Tauri client is desktop-first (D8).
+- **Breakpoint (design intent, not implemented in the prototype):** below ~1280 px the inspector starts collapsed. Phones use the daemon-served PWA with a one-pane layout and a bottom bar; the prototype is desktop-only.
 
 ## 4. Components
 
@@ -153,7 +152,7 @@ File names are `prototype/src/components/<Name>.tsx` unless noted. Every compone
 
 | Component | Contract |
 |---|---|
-| `NavRail` | `<nav aria-label="Primary navigation">`. Icon buttons for Home, Sessions & code (badge = needs count), Board, Org chart & A2A; account menu button (initials) at the bottom. Active item: `accent-tint` fill + `accent` icon; `aria-current="page"`. Metrics and Settings are `NavView`s but are not rail items |
+| `NavRail` | `<nav aria-label="Primary navigation">`. Icon buttons for Home, Sessions & code (badge = needs count), Board, Agents (org chart & A2A); account menu button (initials) at the bottom, which opens Settings. Active item: `accent-tint` fill + `accent` icon; `aria-current="page"`. There is no Metrics, Activity or Runs item |
 | `WorkspaceSidebar` | Search (`⌘K`), Needs-you banner, collapsible Agents (direct chat) and Spaces & repos tree (space → repo → worktree/branch → sessions), hover `+` actions, icon-only agent status chips. Sessions and a goals chat per space hang off the same tree |
 | Workbench bar (in `App.tsx`) | 44 px header: left cluster, session/file/terminal tabs with `+` quick-spawn menu, right cluster (§3.2) |
 | `ResizeHandle` | 7 px hit area, 1 px line that turns `accent` on hover/focus/drag. `role="separator"` with `aria-orientation`, `aria-valuenow/min/max`, focusable; arrow keys move 16 px, `Home`/`End` jump to min/max, double-click resets to default. Props: `orientation`, `value`, `min`, `max`, `defaultValue`, `invert`, `pxPerUnit`, `label` |
@@ -169,10 +168,10 @@ File names are `prototype/src/components/<Name>.tsx` unless noted. Every compone
 | `ChatThread` | Per-agent chat: user bubbles (`surface-2` fill, `line` border, right-aligned), agent messages with `AgentIcon(md)` and mono timestamp, collapsible tool-step list (`ToolStepList`), system event rows (`EventRow`), typing indicator, suggestion chips, inline workflow cards (§4.3), composer with Sources and Guardrail popovers, circular `primary` send button. New messages use `animate-msg-rise` |
 | `ChatSettings` | Menu (`role="menu"`, `menuitemradio`) for chat text size and display prefs |
 | `GoalsChat` | One chat per space where the lead agent proposes and tracks goals. Goal header with `GoalTypeIcon`, a 4-step progress strip (Plan, Work, Review, Accepted; `role="img"` with label), *Done when* checks; the goal's output is shown by `Deliverable` |
-| `Deliverable` (`DeliverableTab`) | One view per goal type: Changes (code, ending in a PR), Draft (doc), Findings (research), Options (decision), Actions (ops), Result (data). Open agent questions render as option buttons |
+| `Deliverable` (`DeliverableTab`) | One view per goal type: Changes (code: checks pass, then a PR is opened), Draft (doc), Findings (research), Options (decision), Actions (ops), Result (data). Open agent questions render as option buttons |
 | `GoalTypeIcon` | Icon per goal type with `role="img"` and name label |
 | `NewSessionView` | Scoped setup for a new session on a repo (new worktree) or branch |
-| `TerminalWorkspace` / `Terminal` | Full-page terminal tab of recursively split panes (zoom, close, per-pane worktree), each a mock zsh with a p10k-style prompt (`term-*` tokens). `SessionTerminal` is the per-session dock variant, toggled with `⌘J`. Real build: user's login shell in a PTY on the daemon |
+| `TerminalWorkspace` / `Terminal` | Full-page terminal tab of recursively split panes (zoom, close, per-pane worktree), each a mock zsh with a p10k-style prompt (`term-*` tokens). `SessionTerminal` is the per-session dock variant, toggled with `⌘J`. Real build: user's login shell in a PTY on the daemon, behind the `terminal.enabled` node setting and the per-device `terminal` permission |
 | `CodeViewer` | File tabs with code view and diff, `code-*` tokens |
 
 ### 4.3 Inline workflow cards (in `ChatThread` / `GoalsChat`)
@@ -182,24 +181,23 @@ File names are `prototype/src/components/<Name>.tsx` unless noted. Every compone
 | Goal proposal | `surface` card; title, *Done when* checklist, jobs, limits | Start goal (`accent`/`on-accent`), change the plan |
 | Permission request | `warn-tint` fill, `warn` border; mono command and branch; auto-reject countdown | Allow once, always allow, Reject; resolves to one status line |
 | Review verdict | `ok` verdict, clickable `file:line`, note | Ask agent to fix, accept as is |
-| Goal accepted | Evidence checklist; `deep` banner when accepted. Code goals offer "open pull request"; Legos never merges | Open pull request, preview diff |
-| Cost | KPI columns and per-agent comparison bars | none |
+| Goal done | Evidence checklist; `deep` banner when done. Code goals show the PR number once the PR is open; Legos never merges (review and merge happen on GitHub) | Open pull request, preview diff |
+| Cost | KPI columns and per-agent comparison bars; also on Home | none |
 
 ### 4.4 Full-page views
 
 | Component | Contract |
 |---|---|
-| `HomeDashboard` | Spend cap with adjust control (bar `accent-bright` → `warn` → `danger` as it nears the cap), headline tiles, agent throughput chart, agent performance, spaces list, MCP and skills dock, recent activity. Respects the active space filter |
+| `HomeDashboard` | Spend cap with adjust control (bar `accent-bright` → `warn` → `danger` as it nears the cap), headline tiles, agent throughput chart, agent performance, spaces list, MCP and skills dock, recent activity. The only observability surface; session history is the inspector History tab. Respects the active space filter |
 | `BoardView` | All goals across spaces by stage, space filter group, cards with a 4-step progress strip and the shared Needs-you actions |
-| `AgentsView` | Org chart (reporting hierarchy, per-agent budget and heartbeat) and the A2A packet stream with filter and test-handoff composer; agent form modal (`role="dialog" aria-modal`) |
-| `MetricsView` | Per-agent charts; also embeddable in Home (`embedded`) |
-| `SettingsView` | Tabs `general` (General & Guardrails), `mcp` (MCP Connections), `skills` (Plugin Skills), as `role="tablist"` |
+| `AgentsView` | Org chart (`title` and `reportsTo`, human or agent; per-agent monthly budget and heartbeat) and the A2A packet stream (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`; from, to, goal ref, token budget, status `delivered \| awaiting \| completed`) with filter and test-handoff composer; agent form modal (`role="dialog" aria-modal`) |
+| `SettingsView` | Tabs `general` (General & Guardrails), `mcp` (MCP servers: transport stdio/sse, tools, status, enabled; adding a `stdio` server needs confirmation), `skills` (category, version, trigger, requires approval, assigned agents), as `role="tablist"` |
 | `AddSpaceModal` | Dialog with two tabs: create a space (name, icon, color, optional repo, budget) or connect a repo to an existing space |
 | `Onboarding` | First-run flow; flag `legos.onboarded.v1` in local storage; replayable from the account menu |
 
-### 4.5 Superseded component names
+### 4.5 Where panels live
 
-The `Lx*` names from v0.3 (`LxRail`, `LxWorkbenchHeader`, `LxTabBar`, `LxNewTabPopover`, `LxSpaceTree`, `LxBranchCard`, `LxSidePanel`, `LxHomeDashboard`, `LxSwitch`, `LxExplorer`, `LxEditor`, `LxGoalPanel`, `LxMemoryItem`, `LxHistoryCard`, `LxOrgChart`/`LxA2ABus`, `LxSettingsPage`, `LxAddSpaceModal`, the `Lx*Card` set) were Compose names. Their behavior was folded into the components above; the Explorer, Goal, Memory and History panels now live inside `RightInspector`, the branch/worktree tree inside `WorkspaceSidebar`, the editor inside `CodeViewer`, the tab bar and new-tab menu inside `App.tsx`. Do not recreate the old names.
+The Explorer, Goal, Memory and History panels are inside `RightInspector`; the branch/worktree tree is inside `WorkspaceSidebar`; the editor is `CodeViewer`; the tab bar and new-tab menu are in `App.tsx`. Org chart and A2A are `AgentsView`.
 
 ## 5. Patterns
 
@@ -207,7 +205,7 @@ The `Lx*` names from v0.3 (`LxRail`, `LxWorkbenchHeader`, `LxTabBar`, `LxNewTabP
 - **Per-conversation context scoping.** In a repo session the Sources menu attaches only that repo and branch plus the space's non-repo docs; other repos appear unchecked under "attach another repo (read-only)". Direct chats attach none.
 - **Quick spawn vs. scoped setup.** `+` in the tab bar spawns an agent on the current context in one click; `+` on a repo or branch in the sidebar opens `NewSessionView` pre-scoped.
 - **Needs you is one list.** Sidebar rows, tabs, Board, inspector and status bar read the same source; resolving an item anywhere clears it everywhere.
-- **Ask, goal, approval, review, PR.** The lead proposes a goal; nothing mutates until confirmed; shell commands pause on a permission card under `ask` policy; review follows tests; code goals end in a PR and Legos does not merge.
+- **Ask, goal, approval, review, PR.** The lead proposes a goal; nothing mutates until confirmed; shell commands pause on a permission card under `ask` policy; review follows tests; code goals end in a PR that the daemon opens and Legos never merges.
 - **Tab history.** Tab navigation pushes onto a linear back/forward stack driven by `←` / `→`.
 - **Live state.** Spinners only during execution; tabular numerals avoid layout shift; streaming never reflows prior messages.
 
@@ -238,7 +236,7 @@ Flow: **Design System artifact → `tokens.json` → `tokens.css` → components
 
 Tailwind v4 consumes tokens via `@import "./tokens.css"` plus an `@theme` block in `index.css`; dark mode is a class variant (`@custom-variant dark`), toggled by the `dark` class on the root.
 
-The production Tauri client reuses this prototype's tokens and component structure (D8). The Kotlin/Compose `LxColors`/`LxTheme` code that used to be here is superseded and was never the source of truth.
+The production Tauri client (`web/`) reuses this prototype's tokens and component structure (D8). Components take colors, spacing, radius and layout widths from tokens only; where the prototype hard-codes a value that `tokens.json` defines, the build moves the component onto the token.
 
 ### Adding or changing a component: checklist
 

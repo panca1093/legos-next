@@ -1,33 +1,31 @@
 # Architecture — Legos · Workspace Agents Studio
 
-> Status: Draft v0.3 · 2026-12-05 · Companion to [01-prd.md](01-prd.md)
-> Diagrams are Mermaid. v0.3 applies [07-spec.md](07-spec.md) D1–D7: jobs become **issues** (status) run by **agent turns** (run state) that **wakes** start; agent chats; issue comments; Activity and Runs; skill library; `factory init`. Code keeps v0.2 names (`jobs`, `job_report`) until [08-plan.md](08-plan.md) M2.5.
-> v0.2 replaced workflow runs with spaces, sessions, goals, jobs, worktrees and memory.
-> v0.4 (2026-12-07) replaces the KMP client with **Tauri + React** (accepted) and accepts a staged **Rust daemon** port (gated by the e2e suite; the Go daemon stays the reference until cutover). See [§1 rows D8–D9](#1-decisions-at-a-glance) and [rust-spike notes](rust-spike/laravel-rust-notes.md).
-> v0.5 (2026-12-07) adopts `prototype/` (React, mock data, [README](../prototype/README.md)) as the UI visual spec: terminal as a PTY service, subscription usage windows, Home absorbing the Metrics page, goal types. Open items are listed in the owner's review notes, not decided here.
+> Status: v1.0 · 2026-12-07 · Architecture decisions for the Rust daemon and the Tauri + React client, aligned with [01-prd.md](01-prd.md), [07-spec.md](07-spec.md) and the `prototype/` UI. Diagrams are Mermaid. The Go daemon in `daemon/` is the behavioural reference until cutover; code names (`jobs`, `job_report`) change per [08-plan.md](08-plan.md).
 
 ## 1. Decisions at a glance
 
 | Decision | Choice | Why | Trade-off accepted |
 |---|---|---|---|
-| Daemon | **Go + Laravel Go** (`go.laravel.com`) | Single binary; routing, validation, console, queues built in | Pre-1.0; SQLite support unverified (spike S1) |
-| Storage | **One CGO SQLite pool (`mattn/go-sqlite3` + sqlite-vec), WAL**; Laravel Go is used for routing only, not its ORM or DB driver | Zero-ops; vectors in the same file; one SQLite library per process (S1) | Single writer → batched writer for hot tables; CGO for cross-compiles |
+| Daemon (D9) | **Rust + Laravel Rust** (`laravel-rust` crate, axum + sqlx), single binary. Go is the reference until cutover | One backend language to learn and maintain; binary about half the Go size (23.8 MB vs 46.7 MB measured) | Pre-1.0 framework. Background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); raw WebSocket via axum `ws`; child stdio via raw `tokio::process`. About 12k Go lines to port. Evidence: `daemon-rs/SPIKE.md`, [rust-spike notes](rust-spike/laravel-rust-notes.md) |
+| Storage | **SQLite + sqlite-vec through sqlx, WAL**; `sqlite-vec` pinned `=0.1.9` | Zero-ops; vectors in the same file | Single writer, so a batched writer for hot tables |
+| Client (D8) | **Tauri 2 shell + React + TypeScript** (Vite, Tailwind v4); xterm.js terminal, CodeMirror 6 editor and diffs. `prototype/` is the visual spec and the seed of `web/`. Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven | Terminal, editor and diff views are mature on the web; one bundle for desktop and browsers | Two languages in the repo (Rust shell + TS). Kotlin Multiplatform / Compose is retired; `client/` is deleted once the web client reaches parity |
 | Engine protocol | **ACP v1** (JSON-RPC 2.0, NDJSON over stdio) | One client for Claude, Codex, Antigravity, pi | Claude, Codex and Pi use adapters |
-| Agent ↔ factory tools | **MCP server inside the daemon**, passed to each ACP session in `session/new.mcpServers` | Agents can propose goals, save/search memory and report results with structured calls instead of parsed prose | Each engine's MCP-over-HTTP support must be verified (spike S5) |
-| Agent identity | **Agent = persona + engine**; persona, skills and memory live in the daemon | Engine swaps keep everything the user shaped | The daemon composes every prompt |
-| Isolation | **One worktree per goal and repo (the candidate)**, leased to one editing issue at a time; checks and reviews pin an exact candidate commit | What is checked is exactly what is merged; fixes build on the same branch | Editing issues in one repo run one after another |
+| Agent ↔ factory tools | **MCP server inside the daemon**, passed to each ACP session in `session/new.mcpServers` | Agents propose goals, save/search memory and report results with structured calls | Each engine's MCP-over-HTTP support must be verified |
+| Agent identity | **Agent = persona + engine + `title` + `reportsTo`**; persona, skills and memory live in the daemon | Engine swaps keep everything the user shaped; `reportsTo` forms the org chart | The daemon composes every prompt |
+| Isolation | **One worktree per goal and repo (the candidate)**, leased to one editing issue at a time; checks and reviews pin an exact candidate commit | What is checked is exactly what is pushed; fixes build on the same branch | Editing issues in one repo run one after another |
 | Orchestration | **Lead agent proposes a plan; daemon validates and executes** a small DAG of issues | Chat-first UX with deterministic execution | Plan quality depends on the lead agent (shown before start) |
-| Execution | **Agent turn = one ACP `session/prompt`**, started by a **wake** from a per-agent queue that merges wakes per issue and checks limits before admitting a turn; one long-lived ACP session per (agent, issue) | Keeps context and permission requests (unlike one-shot CLI heartbeats) while giving event-driven autonomy | Queue state must survive restarts |
-| Coordination | **Agents talk only through issues, comments and reports**; `@mention` is context, not a wake; delegation by sub-issue (P1) | Durable, auditable, engine-agnostic | No live agent-to-agent chat |
-| Skills | **Versioned `SKILL.md` folders** in the daemon, handed to engines through ACP `additionalDirectories` (P1) | Engines already discover skills; no per-engine code | Per-engine discovery must be verified |
-| Onboarding | **`factory init` + `factory doctor`** on the node; a 4-step wizard in the app; no organization | One command to a working node; spaces are the context | — |
-| Done | **Checks verified by the daemon** against a pinned candidate commit (command / http / review) | "Done" is not the agent's opinion | P0 checks run in a disposable checkout, not an OS sandbox (§5.4) |
-| Client ↔ daemon | **REST + one WebSocket** with `seq` resume | Debuggable, low-latency fan-out | Own WS endpoint instead of Laravel Go broadcasting |
-| Clients (D8, accepted 2026-12-07) | **Tauri 2 shell + React web UI in plain JavaScript (JSX)**; xterm.js for the terminal, CodeMirror 6 for the editor and diffs. Replaces Kotlin Multiplatform + Compose Multiplatform (superseded) | Terminal, editor and diff views are mature on the web; prototypes v2/v3 are already HTML; the same bundle can be served by the daemon to any browser or phone | Two languages in the repo (Rust shell + JS). No compile-time types for DTOs, so response shapes are checked against `api/` in tests. Tauri mobile is young: phones use the daemon-served PWA until Tauri mobile is proven. The built Compose client (`client/`) is retired once web parity (plan M3W) passes |
-| Daemon language (D9, accepted 2026-12-07; the Go row above stays current until cutover, plan MR) | **Rust + Laravel Rust** (`laravel-rust` 0.2, axum + sqlx), ported in stages with the Go daemon as the reference until the e2e gate passes | One backend language the owner wants to learn and maintain; one binary of about half the Go size (23.8 MB vs 46.7 MB measured) | Pre-1.0 framework; background work must use `laravel::task::spawn` (a raw `tokio::spawn` panics on the first DB call; add a clippy `disallowed_methods` lint); the e5-small embedder needs `ort` or `candle`; `sqlite-vec` pinned to `=0.1.9`; about 12k Go lines still to port. Spikes: `daemon-rs/` (ACP peer, SQLite, SSE, sqlite-vec through the pool, WebSocket hub with `seq` replay all passed) |
-| Terminal | **PTY service in the daemon**: each terminal pane is the user's login shell in a PTY, streamed to xterm.js over one dedicated WebSocket per pane (not the shared event stream); the Local or VPS daemon switch decides which node's shell it is | Terminal runs next to the repos and worktrees, on the same node as the agents | A shell is arbitrary code execution: same device-token auth and owner-only exposure as P0 (§5.4); no sandbox |
-| Subscription usage | **Usage service** reads each engine's subscription usage (5h and weekly windows: percent used, reset time) and publishes it to clients | Status bar shows how much of each plan is left before agents hit a limit | Source of the numbers per engine is unverified (engines report it differently or not at all); shown as "not reported" when missing, never estimated |
-| Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline dashboards, standard shape | Own small query layer |
+| Execution | **Agent turn = one ACP `session/prompt`**, started by a **wake** from a per-agent queue that merges wakes per issue and checks limits before admitting a turn; one long-lived ACP session per (agent, issue) | Keeps context and permission requests while giving event-driven autonomy | Queue state must survive restarts |
+| Coordination | **A2A packets + org chart**: typed packets (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`) routed and stored by the daemon; escalation follows `reportsTo` up to the human. Issues and comments remain the goal's work items | Durable, auditable, engine-agnostic | No direct process-to-process agent chat |
+| Skills | **Versioned `SKILL.md` folders** in the daemon, handed to engines through ACP `additionalDirectories` | Engines already discover skills; no per-engine code | Per-engine discovery must be verified |
+| Onboarding | **`factory init` + `factory doctor`** on the node; a 4-step wizard in the app (as `prototype/src/components/Onboarding.tsx`); no organization | One command to a working node | — |
+| Done | **Checks pass and the PR is open.** Checks are verified by the daemon against a pinned candidate commit (command / http / review); the daemon pushes the candidate branch and opens a PR with the node's git/GitHub credentials. **Legos never merges** | "Done" is not the agent's opinion; review and merge happen on GitHub | Checks run in a disposable checkout, not an OS sandbox (§5.4). A repo with no remote ends with the branch ready and its diff |
+| Observability | **Home only**: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity. Session history is the inspector History tab. No Metrics, Activity or Runs views | One calm surface | The daemon still records runs, spans and activity rows to feed Home and History |
+| Terminal | **PTY service**: the user's login shell per pane, one WebSocket per pane (not the shared event stream). Two gates, both required: node setting `terminal.enabled` (default on for a local node, off for VPS) and a per-device `terminal` permission. Output is never stored in the event log | Terminal runs next to repos and worktrees | A shell is arbitrary code execution; no sandbox (§5.4, §10) |
+| Client ↔ daemon | **REST + one WebSocket** with `seq` resume, authenticated by **stream tickets** (30 s, single use) | Debuggable, low-latency fan-out; no bearer token in URLs | Own WS endpoint instead of framework broadcasting |
+| Budgets | **Monthly, in USD**: workspace limit, per-space and per-agent budgets. Hard stop at 100% (no new agent turns for that scope, one Needs-you card). Engines that report no cost count tokens against the workspace token budget | Predictable spend | Cost depends on engine-reported usage |
+| Subscription usage | **Usage service** per engine (plan, 5h and weekly windows, percent, reset) | Status bar shows plan headroom before agents hit a limit | "Not reported" when an engine does not expose it; never estimated |
+| MCP servers | Managed in Settings (transport stdio/sse, tools, status, enabled). Adding a `stdio` server runs a command on the node, so it needs the same confirmation as an exec skill | Agents reach external tools | Trust sits with the node owner |
+| Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline, standard shape | Own small query layer |
 
 ## 2. System context
 
@@ -39,60 +37,63 @@ flowchart LR
     mob[Phone PWA from daemon<br/>needs-you + chat]
   end
   subgraph Node["Node (laptop or VPS)"]
-    d[factory daemon]
+    d[factory daemon<br/>Rust]
     repos[(git repos +<br/>worktrees)]
     db[(SQLite + sqlite-vec)]
   end
   engines[[Engines over ACP<br/>claude-agent-acp · codex-acp<br/>pi-acp<br/>agy acp (M1)]]
   llm[(Model providers)]
   ext[(Linked sources<br/>Grafana, docs URLs)]
+  gh[(Git remote<br/>GitHub PRs)]
 
   dev --> Clients
-  Clients -- "HTTPS + WSS · device token" --> d
+  Clients -- "HTTPS + WSS · device token, stream tickets" --> d
   d -- "spawn + stdio JSON-RPC (ACP)" --> engines
   engines -- "MCP over HTTP (factory tools)" --> d
   engines --> llm
   d --> repos
   d --> db
+  d -- "push branch + open PR" --> gh
   engines -. fetch .-> ext
 ```
 
-Engines run next to the daemon. ACP never crosses the network; remote access is always client → daemon.
+Engines run next to the daemon. ACP never crosses the network; remote access is always client → daemon. The daemon reaches the git remote with the node's own git/GitHub credentials (for example `gh` auth); clients never hold them.
 
 ## 3. Containers
 
 ```mermaid
 flowchart TB
-  subgraph Daemon["factory daemon (single Go binary)"]
+  subgraph Daemon["factory daemon (single binary)"]
     api[HTTP API]
     ws[Stream hub<br/>WebSocket + seq replay]
     router[Session router<br/>lead / @mention / cards]
     composer[Prompt composer<br/>soul + skills + memory + brief]
     goals[Goal engine<br/>plan validation · issue DAG · wake queue · limits]
     checks[Check runner<br/>command · http · review]
-    wt[Worktree manager<br/>create · diff · merge · prune]
+    wt[Worktree manager<br/>create · diff · push + open PR · prune]
     sup[Engine supervisor<br/>processes · ACP sessions]
     acp[ACP client]
     mcp[Factory MCP server<br/>goal_propose · memory_* · issue_*]
     perm[Permission broker]
+    a2a[A2A router<br/>packets · org chart · escalation]
     mem[Memory service<br/>notes · embeddings · retrieval]
     obs[Telemetry<br/>frames · spans · rollups]
-    term[Terminal service<br/>PTY per pane]
+    term[Terminal service<br/>PTY per pane · two gates]
     usage[Usage service<br/>subscription windows]
     bus{{Event bus}}
     wr[Batched writer]
     db[(SQLite + sqlite-vec)]
   end
-  api --> router & goals & wt & mem & perm & term & usage
+  api --> router & goals & wt & mem & perm & term & usage & a2a
   usage --> sup
   term --> wt
   router --> composer --> sup --> acp
   goals --> checks & wt & sup
   acp --> perm & obs
   acp <-->|tool calls| mcp
-  mcp --> goals & mem & router
+  mcp --> goals & mem & router & a2a
   composer --> mem
-  router & goals & perm & obs & wt & usage --> bus
+  router & goals & perm & obs & wt & usage & a2a --> bus
   bus --> ws
   bus --> wr --> db
   api --> db
@@ -102,17 +103,18 @@ flowchart TB
 |---|---|---|
 | **Session router** | Turning a user message into agent turns: lead by default, `@agent` override, answering open cards by text ("yes, run them"); agent chats go to their one agent | Decide what is "done" |
 | **Prompt composer** | Building each turn's prompt: agent soul + skills + relevant memory + session summary + issue brief + wake block | Store anything |
-| **Goal engine** | Validating proposals, goal and issue state machines, the wake queue (merge, admission, concurrency), limits, review → fix issues, merge | Talk JSON-RPC directly |
+| **Goal engine** | Validating proposals, goal and issue state machines, the wake queue (merge, admission, concurrency), limits and budget hard stops, review → fix issues, handing the candidate to the worktree manager for push + PR | Talk JSON-RPC directly |
 | **Check runner** | Running `command` checks inside a disposable checkout of the candidate (timeout, no network by default), `http` checks against a URL, collecting `review` verdicts | Run anything outside a worktree |
-| **Worktree manager** | `git worktree add/remove`, branch naming, diff vs base, squash merge, pruning, disk quota | Push to remotes in P0 |
+| **Worktree manager** | `git worktree add/remove`, branch naming, diff vs base, pushing the candidate branch and opening the PR with the node's git/GitHub credentials, pruning, disk quota | Merge anything, locally or on the remote |
+| **A2A router / packet store** | Routing and persisting typed A2A packets (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`; from, to, goal ref, summary, token budget, status `delivered \| awaiting \| completed`), escalation up `reportsTo` to the human, waking the recipient | Let agent processes talk to each other directly; drop or rewrite packets |
 | **Engine supervisor** | Spawning/killing engine processes, mapping ACP sessions to (agent, chat) and (agent, issue) | Know about goals |
 | **ACP client** | NDJSON framing, request correlation, inbound `fs/*` and `session/request_permission`, frame timestamps | Policy decisions |
 | **Factory MCP server** | Tools agents call: `goal_propose`, `issue_report`, `issue_comment`, `issue_create` (P1), `memory_search`, `memory_save`, `ask_user` | Accept calls without a valid per-session token |
 | **Permission broker** | Access levels, "always allow" rules, pending queue, first-answer-wins, timeouts | — |
-| **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts. Embeddings run in-process: multilingual-e5-small (int8, 384 dims) on a pure-Go ONNX runtime, model downloaded on first `serve`; no Ollama or other external embedder | — |
-| **Terminal service** | Opening a PTY running the user's login shell in a chosen worktree (or the node's home), resizing it, streaming its bytes to the client and closing it; pane layout is client state. HTTP and WebSocket shapes: [03-api-spec.md](03-api-spec.md) | Run anything for agents (engines keep their own shell tools); keep shell output in `frames` or the replay window; start without a valid device token |
-| **Usage service** | Per engine, the subscription plan and its usage windows (5h, weekly: percent used, time to reset), refreshed on demand and on a timer, pushed to clients as an event. Shapes: [03-api-spec.md](03-api-spec.md) | Estimate usage an engine does not report; spend tokens to measure it |
-| **Telemetry** | Frames, spans, rollups, run rows, activity rows, stall detection, retention | — |
+| **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts. Embeddings run in-process: multilingual-e5-small (int8, 384 dims), model downloaded on first `serve`; no Ollama or other external embedder. Go today: hugot; Rust: ort | — |
+| **Terminal service** | Opening a PTY running the user's login shell in a chosen worktree (or the node's home), resizing it, streaming its bytes to the client and closing it; pane layout is client state. Opens only when both gates hold: node setting `terminal.enabled` and the device's `terminal` permission; revoking either closes open terminals. Shapes: [03-api-spec.md](03-api-spec.md) | Run anything for agents (engines keep their own shell tools); keep shell output in `frames`, events or the replay window; start without a valid stream ticket |
+| **Usage service** | Per engine, the subscription plan and its usage windows (5h, weekly: percent used, time to reset), refreshed on demand and on a timer, pushed to clients as an event; "not reported" when an engine exposes nothing. Shapes: [03-api-spec.md](03-api-spec.md) | Estimate usage an engine does not report; spend tokens to measure it |
+| **Telemetry** | Frames, spans, rollups, run rows, activity rows, stall detection, retention; feeds Home and the inspector History tab | — |
 
 ## 4. Domain model
 
@@ -122,26 +124,30 @@ flowchart TB
 Node
 └── Space ("Payments platform")
     ├── Sources: repo payments-api (base main) · repo web-checkout · doc runbook.md · link Grafana
-    ├── Worktrees: payments-api@goal/healthz (candidate) · payments-api@session/… (session)
+    ├── Worktrees: payments-api@goal/healthz (candidate, pushed for the PR) · payments-api@session/… (session)
     ├── Sessions: "Add /healthz" (grew into the goal below) · "Why is checkout slow?" (main, read-only)
     │    └── Messages + cards
-    ├── Goals: "Ship /healthz with tests"
+    ├── Goals: "Ship /healthz with tests" (type code, ends in a PR)
     │    ├── Checks: go test passes · GET /healthz 200 · Iris approves
     │    └── Issues: Kai implement (edits the candidate) · Iris review (read-only at candidate sha) · Kai fix-note (same candidate)
-    │         └── comments, sub-issues (P1), runs (agent turns)
+    │         └── comments, sub-issues, runs (agent turns)
     └── Memory notes (space scope)
-Agents (node-wide): Rhea, Kai, Iris, Pip, Vale  — each with an engine, skills and an agent chat
-Skill library (node-wide, P1): versioned SKILL.md folders
+Agents (node-wide): Rhea, Kai, Iris, Pip, Vale  — each with an engine, skills, a `title`, `reportsTo` (human or another agent: the org chart) and an agent chat
+A2A packets (node-wide): DELEGATE · REVIEW_REQUEST · CHANGE_REQUEST · ESCALATE_APPROVAL · MEMORY_SYNC between agents and the human
+Skill library (node-wide): versioned SKILL.md folders
+MCP servers (node-wide): stdio / sse, managed in Settings
 Engines (node-wide): claude, codex, antigravity, pi
 ```
 
 ### 4.2 Goal, issue and run state machines
 
+The product vocabulary for goal status is `proposed | running | review | done | discarded` (API values of the Rust daemon). The diagram shows the daemon's internal states; the mapping is one table in [03-api-spec.md](03-api-spec.md).
+
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> proposed
-  proposed --> declined: you decline
+  proposed --> declined: you decline (discarded)
   proposed --> active: you start ("go")
   active --> checking: no issue left to run
   checking --> active: check failed → auto-fix issue / review note → fix issue
@@ -150,7 +156,7 @@ stateDiagram-v2
   checking --> blocked: limit reached
   blocked --> active: you retry, extend limits or answer
   met --> active: you ask for more changes
-  met --> done: you merge (code) or accept (no code)
+  met --> done: PR opened (code) / branch ready (no remote) / you accept (no code)
   proposed --> cancelled
   active --> cancelled
   checking --> cancelled
@@ -167,8 +173,8 @@ stateDiagram-v2
 | checking → active | A `command`/`http` check fails (auto-fix) or you resolve a review note with *fix* | New fix issue for the last editor of that repo; every check resets to `pending` |
 | checking → met | All checks `passed` with `candidate_sha` = current candidate | Goal-met card |
 | any running state → blocked | Limit reached, an issue ends `blocked`, or 2 auto-fix rounds used | Question card with Retry / Extend / Cancel |
-| met → done | `POST /merge` (goal has a candidate) or `POST /accept` (goal has none) | Merge exact candidate or record acceptance; pending memory → saved; worktrees removed |
-| any non-terminal → cancelled | `POST /cancel` | Cancel issues and their runs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
+| met → done | Code goal: the daemon pushes the candidate branch and opens the PR; a repo with no remote ends with the branch ready and its diff. Goal with no candidate: `POST /accept` | Record `pr_number` / `pr_url` (or branch ready); pending memory → saved; worktrees removed once the PR is open |
+| any non-terminal → cancelled (`discarded`) | `POST /cancel` | Cancel issues and their runs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
 
 Issue status (the work) and run state (one agent turn) are separate machines. An ordinary issue is `in_progress` while its run is active. Active review issues are `in_review`. Completed execution releases dependent issues before goal checks run. The goal still requires the exact candidate to pass its checks.
 
@@ -233,13 +239,15 @@ Wakes queued before dispatch coalesce. A comment received during a successful tu
 | Permission timeout | Answered to the engine as *reject* (`outcome: selected` with the first `reject_*` option, else `cancelled`). The run keeps going; the agent decides what to do next. |
 | `issue_report(blocked)` | Issue → `blocked`, goal → `blocked` with the agent's reason as a question card. A blocked sub-issue goes to the lead first: the daemon adds one `read` escalation issue for the goal's lead (wake `escalated`, once per sub-issue, skipped when the lead is the assignee or cannot receive). Lead reports done → the sub-issue restarts with the summary; lead reports blocked → the goal blocks with the lead's reason, the one question card. Your answer moves the issue to `todo` and wakes the assignee with it in the wake block. |
 | Engines without MCP over HTTP | No `issue_report`: `end_turn` means done. They cannot lead, review, or use memory tools (§5.4). |
+| Budget hard stop | At 100% of a workspace, space or agent monthly budget, no new turns are admitted for that scope (wake `refused`) and one Needs-you card is raised. |
+| A2A packets | Delegation, review requests, change requests, approval escalations and memory sync between agents are A2A packets, stored with status `delivered \| awaiting \| completed`. A packet to an agent wakes it; `ESCALATE_APPROVAL` climbs `reportsTo` to the human. Replaces direct agent-to-agent chat. |
 | Review issues | A review issue starts only after every `command`/`http` check has passed on the candidate, so reviewers never read a failing build. Its verdict is its `review` check. |
 | Run failure | A failed run moves its issue to `blocked` with the run's error as the reason. |
 | Cancel while checking | Running check processes are killed; checks end `cancelled`. |
 
 All transitions go through these two tables in code ([04-skeleton.md §3.3](04-skeleton.md#33-state-machines-as-tables)). An unlisted transition is an error.
 
-### 4.3 From chat to merged
+### 4.3 From chat to pull request
 
 ```mermaid
 sequenceDiagram
@@ -279,12 +287,13 @@ sequenceDiagram
   G->>W: commit candidate → sha B (all checks reset)
   G->>C: re-run checks on sha B → pass; Iris re-reviews sha B → approve
   G-->>U: card: goal met
-  U->>G: merge
-  G->>W: squash merge exactly sha B into main, remove worktrees
+  G->>W: push goal/healthz at sha B, open PR (node git credentials)
+  G-->>U: card: PR #N opened, goal done
   G->>M: commit pending memory notes
+  Note over U,W: Review and merge happen on GitHub, never in Legos
 ```
 
-### 4.4 Candidates, worktrees and merge
+### 4.4 Candidates, worktrees and pull requests
 
 | Decision | Rule |
 |---|---|
@@ -294,11 +303,11 @@ sequenceDiagram
 | Commit | When a goal enters `checking`, the daemon commits all changes in each candidate (`legos: <issue titles>`) and records `candidate_sha`. Any later edit produces a new sha and resets every check to `pending`. |
 | Checks | `command` checks run in a **disposable detached worktree** at `candidate_sha` (deleted afterwards), never in the editing worktree. `http` checks run against the URL given in the check (the agent's job is to start what the check needs; P0 does not start servers for you). |
 | Review | Review issues get a **read-only detached checkout at `candidate_sha`** plus the diff `base...candidate_sha`. |
-| Merge | `POST /goals/{id}/merge` squash-merges **exactly** `candidate_sha` into the base branch after confirming every check passed on that sha and the base checkout is clean. The response returns the new commit. |
+| Pull request | Once every check has passed on `candidate_sha`, the daemon pushes the candidate branch to the repo's remote and opens a PR against the base branch using the node's git/GitHub credentials (for example `gh` auth). The goal records `pr_number` and `pr_url`; it is done when checks pass and the PR is open. **Legos never merges**; humans or reviewer agents review and merge on GitHub. A repo with no remote ends with the branch ready and its diff, and the user merges outside Legos. |
 | Repos per goal | **P0: a goal edits at most one repo.** A plan whose editing issues target two repos is rejected with `plan_invalid` ("split into two goals"). Read-only access to other sources is fine. Multi-repo candidates are P1. |
 | Location | Worktrees live in the daemon data directory (`<data>/worktrees/<id>`), not inside the repo, so repos are never polluted. |
 | No code | A goal with no editing issue has no candidate; it ends with `POST /goals/{id}/accept`. |
-| Cleanup | Removed after `done`. Kept 7 days after `cancelled` (listed in the tree as *cancelled*), then pruned. |
+| Cleanup | Removed after `done` (the pushed branch stays on the remote). Kept 7 days after `cancelled` (listed in the tree as *cancelled*), then pruned. |
 
 ## 5. Engines, ACP and the factory MCP
 
@@ -342,7 +351,7 @@ Swapping an agent's engine changes only the process that receives this prompt.
 | `issue_create {title, brief, assignee, kind}` | assignee with `can_delegate` | Sub-issue under the caller's issue; the caller's issue waits on it (back to `todo`, wakes `unblocked`); depth ≤ 2 |
 | `agent_goal_propose {space_id, session_id, …goal_propose}` | agent in its own 1:1 chat, `can_lead` | Same validation as `goal_propose`, but the proposal lands in the named session's chat; the goal records `origin.agent_chat_message_id` |
 | `memory_search {query, k}` | any (memory on) | Returns notes in scope, k ≤ 8 |
-| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (merged or accepted), discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
+| `memory_save {title, body, scope}` | any (memory on) | Inside a goal: pending until the goal is `done` (PR opened or accepted), discarded on cancel (`goal_closed` if it is already cancelled). Outside a goal: saved immediately |
 | `ask_user {question, options?}` | any | Question card in the session |
 
 ### 5.4 Engine capabilities and isolation (P0)
@@ -363,7 +372,7 @@ Isolation, stated honestly for P0:
 
 ## 6. Observability
 
-Latency points (unchanged from v0.1, renamed): ① device → daemon · ② command → engine stdin · ③ prompt → first token (TTFT) · ④ RPC round trip · ⑤ stdout → bus (ingest) · ⑥ bus → every client (fan-out).
+Latency points: ① device → daemon · ② command → engine stdin · ③ prompt → first token (TTFT) · ④ RPC round trip · ⑤ stdout → bus (ingest) · ⑥ bus → every client (fan-out).
 
 Span tree:
 ```
@@ -376,7 +385,7 @@ goal "Ship /healthz with tests"
 ├── check command / check http
 ├── issue review  [Iris · antigravity]  turn
 ├── issue fix-note [Kai · codex]
-└── merge
+└── push + open PR
 ```
 Time split and cost, defined so they always add up:
 - **Wall time** = goal `started_at` → `done`/`cancelled` (or now).
@@ -385,10 +394,10 @@ Time split and cost, defined so they always add up:
 - **Tokens** come from the turn result's `usage` (an unstable, optional ACP field), summed per issue and goal. `usage_update` is context fill and cumulative cost, never summed as tokens. Engines that report nothing show "not reported"; the daemon never estimates.
 - **Cost** per turn is the change in `usage_update.cost` across the turn; if it goes down the engine process restarted, so the new value alone is that turn's cost.
 
-Three views over these tables (spec §3.6). The prototype shows Metrics figures (spend cap, throughput, agent performance) on Home and has no Metrics page; whether Metrics stays a separate view is an open question for the owner (08-plan row 12):
-- **Metrics:** rollups of spans and usage. Is it fast, and what did it cost?
-- **Activity:** one row per state change or mutation (goal, issue, check, permission answer, merge, agent config, memory) with actor `you`, `agent:<id>` or `daemon`, before/after. Who changed what?
-- **Runs:** one row per agent turn: wake reason, issue, engine, stop reason, tokens, cost, TTFT, tool rows, permission waits, skill versions. What happened in this turn?
+These tables feed **Home** (spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity) and the inspector **History** tab. There are no separate Metrics, Activity or Runs views; the daemon still records the rows:
+- **Rollups** of spans and usage: is it fast, and what did it cost?
+- **Activity rows**: one per state change or mutation (goal, issue, check, permission answer, PR, agent config, memory) with actor `you`, `agent:<id>` or `daemon`, before/after.
+- **Run rows**: one per agent turn: wake reason, issue, engine, stop reason, tokens, cost, TTFT, tool rows, permission waits, skill versions.
 
 Retention (P0): frame metadata 14 days; frame payloads off by default (debug capture keeps 3 days); events 7 days (the replay window); messages, goals, issues, runs, activity, spans and memory are kept until their space is deleted; metric rollups 90 days.
 
@@ -413,6 +422,8 @@ erDiagram
   agents ||--o{ agent_skills : uses
   skills ||--o{ agent_skills : "version"
   agents }o--|| engines : "runs on"
+  agents ||--o{ a2a_packets : "from / to"
+  goals ||--o{ a2a_packets : "goal ref"
   issues ||--o{ acp_sessions : "turns"
   sessions ||--o{ acp_sessions : "chat turns"
   acp_sessions ||--o{ frames : wire
@@ -423,23 +434,27 @@ erDiagram
 
 | Table | Key columns |
 |---|---|
-| `spaces` | `name`, `icon`, `archived_at`, `budget` (the prototype shows spend against it per space) |
+| `spaces` | `name`, `icon`, `archived_at`, `budget_monthly_usd` |
 | `sources` | `space_id`, `kind` (repo/folder/doc/link), `name`, `path_or_url`, `base_branch` |
-| `worktrees` | `source_id`, `goal_id?`, `session_id?`, `kind` (candidate/session/check/review), `branch`, `path`, `state` (active/merged/cancelled/removed), `base_sha`, `candidate_sha?`, `lease_issue_id?` |
-| `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color`, `budget` |
+| `worktrees` | `source_id`, `goal_id?`, `session_id?`, `kind` (candidate/session/check/review), `branch`, `path`, `state` (active/pushed/cancelled/removed), `base_sha`, `candidate_sha?`, `lease_issue_id?` |
+| `agents` | `name`, `role`, `soul`, `skills` JSON, `memory_on`, `access` (edits/commands/none), `engine_id`, `color`, `title`, `reports_to` (`human` or an agent id), `budget_monthly_usd` |
 | `agent_spaces` | which agents may work in which space |
+| `a2a_packets` | `id`, `type` (DELEGATE/REVIEW_REQUEST/CHANGE_REQUEST/ESCALATE_APPROVAL/MEMORY_SYNC), `from_id`, `to_id` (agent id or `human`), `goal_id`, `summary`, `token_budget`, `status` (delivered/awaiting/completed), `created_at` |
+| `workspace_settings` | `monthly_spend_limit_usd`, `token_budget` (counted for engines that report no cost), `terminal_enabled` |
+| `mcp_servers` | `name`, `transport` (stdio/sse), `endpoint`, `tools` JSON, `status`, `enabled`, `confirmed_at?` (stdio only) |
+| `stream_tickets` | `digest`, `device_id`, `target` (events or terminal id), `expires_at`, `used_at` |
 | `engines` | `key`, `driver`, `command`, `args`, `env` (secret refs), `max_processes` |
 | `sessions` | `kind` (space/agent), `space_id?`, `agent_id?` (agent chats), `title`, `worktree_id?`, `lead_agent_id`, `mode` (branch/read_only/none) |
 | `messages` | `session_id`, `seq`, `author` (user/agent/system), `agent_id?`, `kind` (text/tool/card), `payload` JSON |
-| `goals` | `space_id`, `session_id`, `title`, `type` (code/doc/research/decision/ops/data; display and deliverable only, state machine unchanged), `state`, `outcome` (merged/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
+| `goals` | `space_id`, `session_id`, `title`, `type` (code/doc/research/decision/ops/data; display and deliverable only, state machine unchanged), `status` (proposed/running/review/done/discarded), `branch?`, `pr_number?`, `pr_url?`, `outcome` (pr_opened/branch_ready/accepted, when done), `limits` JSON, `fix_rounds`, `started_at`, `closed_at` |
 | `checks` | `goal_id`, `kind`, `spec` JSON, `state` (pending/running/passed/failed/cancelled), `candidate_sha`, `evidence` |
 | `issues` | `goal_id`, `parent_id?` (delegating issue), `escalates?`, `agent_id` (assignee), `kind` (edit/review/read), `title`, `brief`, `blocked_by` JSON, `source_id?`, `status` (todo/in_progress/in_review/blocked/done/cancelled), `reason?`, `report` JSON, `usage` JSON |
 | `issue_comments` | `issue_id`, `author` (user/agent/system), `agent_id?`, `body`, `mentions` JSON |
 | `runs` | `issue_id?`, `session_id?`, `agent_id`, `wake` (reason + payload), `state`, `stop_reason?`, `usage` JSON, `cost?`, `ttft_ms?`, `skill_versions` JSON, `started_at`, `ended_at` |
 | `activity` | `space_id`, `actor` (`you`/`agent:<id>`/`daemon`), `action`, `entity` (`goal:<id>`/`issue:<id>`/…), `before` JSON, `after` JSON, `at` |
-| `skill_versions` (P1) | `slug`, `hash`, `name`, `description`, `trust` (text/exec), `source` (folder/git+commit), `created_at`; files at `<data>/skills/<slug>/<hash>/` |
+| `skill_versions` | `slug`, `hash`, `name`, `description`, `trust` (text/exec), `source` (folder/git+commit), `created_at`; files at `<data>/skills/<slug>/<hash>/` |
 | `skill_inputs` (P2) | `id`, `slug`, `name`, `text`, `created_at`, `updated_at`: Skill Studio saved test inputs. Edit stores a new `skill_versions` row; restore moves an existing row's `seq` to the newest; test turns run in a temp dir and write only a `turn_runs` row |
-| `skill_confirmations` (P1) | `agent_id`, `slug`, `hash` (exec only); the selection itself is `agents.skills` (`slug` or `slug@hash`) |
+| `skill_confirmations` | `agent_id`, `slug`, `hash` (exec only); the selection itself is `agents.skills` (`slug` or `slug@hash`) |
 | `acp_sessions` | `engine_process_id`, `acp_session_id`, `agent_id`, `issue_id?`, `session_id?`, `cwd` |
 | `permission_requests` | `acp_session_id`, `tool_call` JSON, `options` JSON, `state`, `outcome`, `selected_option_id`, `answered_by` |
 | `permission_rules` | `agent_id`, `space_id?`, `pattern` (e.g. `execute:go test*`), `created_from` |
@@ -447,7 +462,7 @@ erDiagram
 | `memory_vec` | `vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384])`; `scope_key` is `space:<id>`, `user` or `agent:<id>` and is filtered inside the KNN query (S6) |
 | `routines` | `space_id`, `agent_id`, `title`, `brief`, `cron`, `enabled`, `last_run_at`, `session_id` (the routine's own session; its goals and issues hang off it) |
 | `pairing_codes` | `digest`, `expires_at`, `used_at`, `created_by` (`daemon`, `cli`, or a device id) |
-| `frames`, `spans`, `metric_rollups`, `events`, `devices` | Telemetry and stream tables; retention in §6 |
+| `frames`, `spans`, `metric_rollups`, `events`, `devices` | Telemetry and stream tables; retention in §6. `devices` carries per-device permissions, including `terminal` |
 
 Frames and spans go through the batched telemetry writer (never written from the engine's stdout reader). State transitions commit with their event rows. Messages and replayable events are durable before publication. The replay contract is in [03-api-spec.md §4](03-api-spec.md#4-websocket-stream).
 
@@ -456,45 +471,46 @@ Frames and spans go through the batched telemetry writer (never written from the
 - **`factory init`** (flags `-home`, `-data`, `-port` 7420, `-bind loopback|lan|tailnet`; `lan` and `tailnet` are rejected until TLS exists) creates the data dir (default `<home>/.legos`, mode 0700), runs migrations, writes `config.toml` once (never overwritten: top-level `data`, `port`, `bind`, then one `[[engine]]` table with `command`, `path`, `version` per detected engine), writes `secret.key` (32 random bytes, 0600, kept if present; encrypts engine API keys stored in Legos, P1), prints detected engines with install hints and a 10-minute pairing code. **`factory doctor`** checks data dir (mode 700), migrations, sqlite-vec, the memory model (warning only), each installed engine's `initialize` (at least one engine must pass) and that the port is free; it prints `ok`/`warn` lines and exits non-zero with one line per failure.
 - **Data dir and port resolution** (`serve`, `migrate`, `pair`): `-data`, else an existing `./.factory` (dev), else `~/.legos` if `config.toml` exists there, else `./.factory`. `doctor` uses the same order but falls back to `~/.legos`. `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
 - Loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel (trusted single-user nodes only in P0, §5.4).
-- **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest.
+- **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest. The first paired device gets the `terminal` permission; other devices get it only when granted from Settings on a device that already has it.
 - Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.
 
-## 9. Client architecture (Tauri + React, D8)
-
-The KMP layout this section used to describe is superseded. The same feature folders carry over; only the stack changes.
+## 9. Client architecture (Tauri + React + TypeScript, D8)
 
 ```
-web/                       Vite + React, JavaScript (JSX), no TypeScript (see open question on prototype TSX)
-  src/core/net             api client, stream client (WebSocket resume by seq); response shapes checked against api/ in tests
+web/                       Vite + React + TypeScript, Tailwind v4 (seeded from prototype/)
+  src/core/net             REST client, stream client (WebSocket resume by seq; fetches a stream ticket per connection); DTO types shared with api/
   src/core/store           node store; device token kept in the OS keychain through Tauri, in IndexedDB-encrypted storage in the PWA
   src/designsystem/        CSS-variable tokens (generated from design/tokens.json), theme (light + neutral dark), components (05-design-system.md)
-  src/feature/             mirrors prototype/src/components
-    shell/                 NavRail, StatusBar (usage, Local/VPS switch, needs you, terminal toggle), CommandPalette, ResizeHandle
+  src/features/            mirrors prototype/src/components
+    shell/                 NavRail, StatusBar (usage per engine, Local/VPS switch, needs you, terminal toggle), CommandPalette, ResizeHandle
     home/                  HomeDashboard: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity
-    spaces/                WorkspaceSidebar (space → repo → worktree → sessions, quick new session from a branch), AddSpaceModal
-    session/               tabs, resizable split panes, ChatThread (agent chat), GoalsChat (one per space), NewSessionView, Deliverable, goal-type icons, inline cards, composer
-    terminal/              TerminalWorkspace: full-page tab of split panes, xterm.js per pane
-    onboarding/            first-pairing wizard (pair → space → agent → engine)
-    board/                 BoardView and OverviewList: goals and issues per space, shared needs-you list
+    spaces/                WorkspaceSidebar (space → repo → worktree → sessions, quick new session from a branch), AddSpaceModal, NewSessionView
+    session/               tabs, split panes, ChatThread (agent chat), GoalsChat (one per space, with the lead), Deliverable, GoalTypeIcon, inline cards, composer
+    terminal/              TerminalWorkspace: full-page tab of split panes plus the ⌘J dock, xterm.js per pane
+    onboarding/            Onboarding: pair → space → agent → engine
+    board/                 BoardView, OverviewList: all goals (planned / working / needs you / done), shared needs-you list
     editor/                CodeViewer: CodeMirror 6 file viewer and diff
-    panel/                 RightInspector tabs: now, explorer, goal, memory, history
-    agents/                AgentsView (agents, forms) and skills (P1)
-    settings/              SettingsView tabs: general, mcp, skills
-    needs/                 mobile needs-you
+    panel/                 RightInspector tabs: Now, Explorer, Goal, Memory, History
+    agents/                AgentsView: org chart, A2A packet stream, agent forms; AgentIcon
+    settings/              SettingsView tabs: General, MCP, Skills
 src-tauri/                 thin Rust shell: window, keychain, deep links; may launch the daemon as a sidecar
 ```
-- One web build, two hosts: Tauri on macOS and Windows, and the daemon serving the same bundle to browsers and phones (PWA).
-- Plain JavaScript is a deliberate choice for maintainability; the cost is that DTO drift is caught by tests against the OpenAPI document, not by a compiler.
-- Prototype visual spec: `prototype/` (React 19, Vite, Tailwind v4; all data is mock). Behaviour comes from [07-spec.md](07-spec.md); where the two differ the spec wins and the difference is an open question, not a silent change.
-- Layout (desktop, from the prototype): Rail (44) · Space tree (280, drag range 220–420) · Tabs (flex) · Inspector (320, 260–480) · terminal dock (220) · Status bar (28 high). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
-- Rail: Home, Sessions & code, Board, Agents; Settings and account sit in the account menu. There is no Metrics icon.
+- One web build, two hosts: Tauri on macOS and Windows, and the daemon serving the same bundle to browsers and phones (PWA). All hosts use the same stream-ticket path for WebSockets.
+- `prototype/` (React 19, Vite, Tailwind v4, mock data) is the visual spec. Behaviour comes from [07-spec.md](07-spec.md).
+- Layout (desktop): Rail · Space tree (resizable) · Tabs · Inspector (resizable) · terminal dock · Status bar. Widths come from the design tokens ([05-design-system.md](05-design-system.md) §3.1). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
+- Rail: Home, Sessions & code, Board, Agents (org chart & A2A). Settings (General, MCP, Skills) opens from the account menu. There is no Metrics, Activity or Runs view.
 - Status bar: subscription usage per engine (5h and weekly windows), Local or VPS daemon switch (the client's active node), needs you, terminal toggle.
 - One needs-you list feeds sidebar rows, tabs, Board, inspector and status bar.
-- Unidirectional data flow: commands over REST, truth from the stream.
+- Unidirectional data flow: commands over REST, truth from the stream. DTO types are generated from the OpenAPI document and checked in tests.
 
 ## 10. Security checklist
 
-- [ ] Device token on every request and WS upgrade; revocation closes streams
+- [ ] Device token on every REST request; revocation closes streams
+- [ ] WebSocket upgrades carry only a stream ticket (`POST /stream-tickets` with the device bearer token; 30 s, single use, bound to the device and to the event stream or one terminal id), stored hashed, never logged; no bearer token in URLs
+- [ ] Terminal opens only when node `terminal.enabled` and the device's `terminal` permission both hold; revoking either closes open terminals; terminal output is never stored in the event log
+- [ ] Adding a `stdio` MCP server asks for the same confirmation as an exec skill
+- [ ] Push credentials (git/GitHub auth) stay on the node, are used only by the worktree manager, and are never sent to clients, engines or logs
+- [ ] A2A packets go through the daemon only; escalation follows `reportsTo`; packets are durable and auditable
 - [ ] Factory MCP tokens are per ACP session, expire with it, and only allow that session's agent/space
 - [ ] `fs/*` and file reads confined to the session or issue `cwd`; symlinks resolved first
 - [ ] Checks run in a disposable checkout with a scrubbed environment and timeout
@@ -502,4 +518,4 @@ src-tauri/                 thin Rust shell: window, keychain, deep links; may la
 - [ ] Engine processes are not OS-sandboxed in P0; remote exposure limited to the owner (§5.4)
 - [ ] Engine env secrets are references, never returned by the API
 - [ ] Memory notes are scoped; an agent cannot read another space's notes
-- [ ] Merges are always a human action in P0
+- [ ] Legos never merges: the daemon pushes the candidate branch and opens a PR; merging is a GitHub action
