@@ -35,6 +35,7 @@ pub enum Kind {
     Session,
     Agent,
     Goals,
+    Issue,
 }
 
 impl Kind {
@@ -43,6 +44,7 @@ impl Kind {
             Self::Session => "session",
             Self::Agent => "agent_chat",
             Self::Goals => "goals_chat",
+            Self::Issue => "issue",
         }
     }
     pub fn topic(self, chat: &Value) -> String {
@@ -50,10 +52,11 @@ impl Kind {
             Self::Session => format!("session:{}", field(chat, "id")),
             Self::Agent => format!("agent:{}", field(chat, "agent_id")),
             Self::Goals => format!("goals:{}", field(chat, "space_id")),
+            Self::Issue => format!("issue:{}", field(chat, "id")),
         }
     }
     pub fn read_only(self) -> bool {
-        self != Self::Session
+        matches!(self, Self::Agent | Self::Goals)
     }
 }
 
@@ -71,6 +74,13 @@ impl Chat {
     }
     pub fn space(&self) -> &str {
         field(&self.data, "space_id")
+    }
+    pub fn read_only(&self) -> bool {
+        if self.kind == Kind::Issue {
+            self.data["kind"] != "edit"
+        } else {
+            self.kind.read_only()
+        }
     }
 }
 
@@ -95,7 +105,7 @@ pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Re
         Kind::Goals => {
             workspace::get_space(db, external).await?;
         }
-        Kind::Session => {}
+        Kind::Session | Kind::Issue => {}
     }
     let data = if let Some(data) = lookup(db, kind, external).await? {
         data
@@ -302,6 +312,12 @@ async fn send_to(
     } else {
         None
     };
+    let started = if files.is_empty() && answered.is_none() && command.is_none() {
+        crate::goal::answer_text(&mut tx, &chat, text).await?
+    } else {
+        None
+    };
+    let answered = answered.or(started.clone());
     let resume = if files.is_empty() && answered.is_none() && command.is_none() {
         crate::mcp::answer_question(&mut tx, &chat, text).await?
     } else {
@@ -311,7 +327,7 @@ async fn send_to(
     if answered.is_none() && command.is_none() {
         for agent in &targets {
             let engine = daemon.engine(field(agent, "engine_id"))?;
-            turn::can_start(engine, kind)?;
+            turn::can_start(engine, chat.read_only())?;
             reservations.push(daemon.turns.reserve(&chat, agent, engine)?);
         }
     }
@@ -367,6 +383,9 @@ async fn send_to(
         .await?;
     tx.commit().await?;
     hub::notify(&daemon);
+    if let Some(goal) = started {
+        crate::goal::spawn(std::sync::Arc::from(daemon.clone()), goal);
+    }
     let trigger = field(&message, "id").to_owned();
     for reservation in reservations {
         turn::launch(

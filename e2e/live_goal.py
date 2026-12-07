@@ -1,131 +1,185 @@
-"""M2.2 smoke: one goal (propose, go, edit, check, review) reaches `met` on real engines in a throwaway repo."""
+#!/usr/bin/env python3
+"""F1 acceptance: goal propose → run → accept → PR opened, on the Rust daemon with the scripted fake ACP engine and a fake `gh`."""
 
 import argparse
 import json
 import os
-import subprocess
+import re
+import stat
 import tempfile
 import time
-import urllib.request
-import uuid
-from collections import deque
 from pathlib import Path
-from threading import Thread
 
-PLAN = {
-    "title": "Add Sub",
-    "limits": {"minutes": 15, "tokens": 3000000},
-    "checks": [{"kind": "command", "spec": {"run": "go test ./..."}}, {"kind": "review", "spec": {"agent": "Iris"}}],
-    "issues": [{"key": "impl", "agent": "Kai", "kind": "edit", "source": "fixture", "title": "Add Sub",
-                "brief": "Add func Sub(a, b int) int returning a-b to calc.go and a TestSub in calc_test.go. Run go test ./... then call issue_report with status done.",
-                "blocked_by": []}],
-}
-ASK = ("Call the goal_propose tool exactly once with exactly this JSON as its arguments, then reply with one short sentence: "
-       + json.dumps(PLAN))
+from f0 import Studio, command
+
+CHECKS = [{"kind": "command", "spec": {"run": "test -f hello.txt"}}, {"kind": "review", "spec": {"agent": "Iris"}}]
 
 
-def main(binary, lead, builder, reviewer, timeout, model_dir):
-    with tempfile.TemporaryDirectory(prefix="legos-m22-") as path:
-        root = Path(path)
-        repo = root / "repo"
-        repo.mkdir()
+def plan(title, source):
+    return {"title": title, "type": "code", "checks": CHECKS, "limits": {"minutes": 5, "tokens": 100000},
+            "issues": [{"key": "impl", "agent": "Kai", "kind": "edit", "source": source, "title": title,
+                        "brief": "Create hello.txt, then call issue_report.", "blocked_by": []}]}
 
-        def git(*args):
-            subprocess.run(["git", "-c", "user.name=Legos fixture", "-c", "user.email=fixture@example.invalid",
-                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-                           cwd=repo, check=True, capture_output=True)
-        git("init", "-b", "main")
-        (repo / "go.mod").write_text("module fixture\n\ngo 1.21\n")
-        (repo / "calc.go").write_text("package fixture\n\nfunc Add(a, b int) int { return a + b }\n")
-        (repo / "calc_test.go").write_text('package fixture\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal("add")\n\t}\n}\n')
-        git("add", ".")
-        git("commit", "-m", "Fixture")
-        node = root / "node"
-        if model_dir:
-            (node / "models").mkdir(parents=True)
-            (node / "models" / "multilingual-e5-small").symlink_to(model_dir)
-        p = subprocess.Popen([binary, "serve", "-data", str(node), "-port", "0"], cwd=root, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE, text=True)
+
+def script():
+    propose = lambda title, source: [{"mcp": "goal_propose", "args": plan(title, source)}, {"text": "Proposed."}]
+    return {
+        "Rhea": [propose("Add hello", "fixture")],
+        "Remy": [propose("Add hello locally", "local")],
+        "Rory": [propose("Discard me", "fixture")],
+        "Kai": [[{"write": {"path": "hello.txt", "content": "hello\n"}},
+                 {"mcp": "issue_report", "args": {"status": "done", "summary": "hello.txt added"}}]],
+        "Iris": [[{"mcp": "issue_report", "args": {"status": "done", "summary": "Looks right", "verdict": "approve"}}]],
+    }
+
+
+def wait(studio, path, done, seconds=60):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        data = studio.call(path)[1]
+        if done(data):
+            return data
+        time.sleep(0.2)
+    raise AssertionError(f"timed out waiting on {path}: {json.dumps(data)[:1500]}")
+
+
+def propose(studio, space, text, key):
+    before = len(studio.call(f"/spaces/{space}/goals")[1]["items"])
+    studio.call(f"/spaces/{space}/goals-chat/messages", "POST", {"text": text}, 202, key=key)
+    goals = wait(studio, f"/spaces/{space}/goals", lambda data: len(data["items"]) > before)["items"]
+    return goals[-1]
+
+
+def git(studio, *args):
+    return command(["git", *args], studio.env).strip()
+
+
+def acceptance(studio, directory):
+    studio.start()
+    studio.token = studio.pair(re.search(r"Pairing code \(10 minutes\): ([A-Z0-9]{6})", studio.init)[1])["token"]
+    spaces = [studio.call("/spaces", "POST", {"name": name}, 201)[1]["id"] for name in ("Remote", "Local", "Discard")]
+    agents = {}
+    for name, space in (("Rhea", spaces[0]), ("Remy", spaces[1]), ("Rory", spaces[2])):
+        agents[name] = studio.call("/agents", "POST", {"name": name, "engine_id": "eng_codex", "can_lead": True,
+                                                       "space_ids": [space]}, 201)[1]["id"]
+    for name in ("Kai", "Iris"):
+        agents[name] = studio.call("/agents", "POST", {"name": name, "engine_id": "eng_codex", "space_ids": spaces}, 201)[1]["id"]
+    space = spaces[0]
+    assert studio.call("/engines/eng_codex/test", "POST", {"agent_id": agents["Rhea"], "space_id": space})[1]["mcp_http"]
+
+    remote, repo, local = directory / "remote.git", directory / "repo", directory / "local"
+    git(studio, "init", "--bare", "-b", "main", str(remote))
+    for path, origin in ((repo, remote), (local, None)):
+        git(studio, "init", "-b", "main", str(path))
+        (path / "README.md").write_text("fixture\n")
+        git(studio, "-C", str(path), "add", ".")
+        git(studio, "-C", str(path), "-c", "user.name=F1 test", "-c", "user.email=f1@example.invalid", "commit", "-m", "Baseline")
+        if origin:
+            git(studio, "-C", str(path), "remote", "add", "origin", str(origin))
+            git(studio, "-C", str(path), "push", "origin", "main")
+    for target in spaces:
+        fixture = studio.call(f"/spaces/{target}/sources", "POST", {"kind": "repo", "name": "fixture", "path": str(repo)}, 201)[1]
+        assert fixture["remote_url"] == str(remote)
+        nowhere = studio.call(f"/spaces/{target}/sources", "POST", {"kind": "repo", "name": "local", "path": str(local)}, 201)[1]
+        assert nowhere["remote_url"] is None
+    gh_log = Path(studio.env["GH_LOG"])
+
+    goal = propose(studio, space, "Propose the hello goal", "propose-1")
+    assert goal["status"] == "proposed" and goal["type"] == "code" and [i["status"] for i in goal["issues"]] == ["todo"]
+    assert [c["kind"] for c in goal["checks"]] == ["command", "review"]
+    cards = [part for msg in studio.call(f"/spaces/{space}/goals-chat/messages")[1]["items"] for part in msg["parts"] if part["type"] == "card"]
+    assert {"card": "goal_proposal", "type": "card", "ref": goal["id"]} in cards
+    studio.call(f"/goals/{goal['id']}", "PATCH", {"title": "Add hello", "checks": goal["checks"], "issues": goal["issues"]},
+                412)
+    print("PASS lead proposes a goal in the goals chat; it waits as `proposed` with its issue and checks", flush=True)
+
+    answer = studio.call(f"/spaces/{space}/goals-chat/messages", "POST", {"text": "go"}, 202, key="go-1")[1]
+    assert answer["answered_card"] == goal["id"] and answer["routed_to"] == []
+    reviewed = wait(studio, f"/goals/{goal['id']}", lambda data: data["status"] in ("review", "discarded") or data["phase"] == "blocked")
+    assert reviewed["status"] == "review" and reviewed["phase"] is None, reviewed
+    assert [i["status"] for i in reviewed["issues"]] == ["done", "done"] and reviewed["issues"][1]["kind"] == "review"
+    assert all(c["state"] == "passed" and c["candidate_sha"] == reviewed["candidate"]["sha"] for c in reviewed["checks"])
+    assert reviewed["delivery"] is None and not git(studio, "-C", str(remote), "branch", "--list", "goal/*")
+    assert not gh_log.exists()
+    branch = reviewed["candidate"]["branch"]
+    assert git(studio, "-C", str(repo), "show", f"{branch}:hello.txt") == "hello"
+    assert git(studio, "-C", str(repo), "branch", "--show-current") == "main"
+    studio.call(f"/goals/{goal['id']}/publish", "POST", expected=409)
+    print("PASS 'go' starts it; it waits in `review` with checks passed at the candidate sha and nothing pushed", flush=True)
+
+    failed = studio.call(f"/goals/{goal['id']}/accept", "POST", expected=200, key="accept-0")[1]
+    assert failed["status"] == "review" and failed["delivery"]["state"] == "failed" and "not logged in" in failed["delivery"]["error"], failed
+    studio.call(f"/goals/{goal['id']}/accept", "POST", expected=409, key="accept-0b")
+    accepted = studio.call(f"/goals/{goal['id']}/publish", "POST", expected=200, key="publish-1")[1]
+    assert accepted["status"] == "done" and accepted["outcome"] == "pr_opened", accepted
+    delivery = accepted["delivery"]
+    assert delivery["state"] == "pr_open" and delivery["pr_number"] == 42 and delivery["branch"] == branch
+    assert git(studio, "-C", str(remote), "rev-parse", f"refs/heads/{branch}") == reviewed["candidate"]["sha"]
+    calls = gh_log.read_text().splitlines()
+    assert any(call.startswith("pr create") and f"--head {branch}" in call for call in calls)
+    assert not any("merge" in call for call in calls)
+    studio.call(f"/goals/{goal['id']}/accept", "POST", expected=409, key="accept-2")
+    studio.call(f"/goals/{goal['id']}/publish", "POST", expected=409, key="publish-2")
+    texts = [part["text"] for msg in studio.call(f"/spaces/{space}/goals-chat/messages")[1]["items"] for part in msg["parts"] if part["type"] == "text"]
+    assert any("Opened PR #42" in text for text in texts) and any(text.startswith("Started: Add hello") for text in texts)
+    print("PASS a failed PR creation keeps the goal in `review`; publish retries, opens PR #42, ends `done`; nothing merges", flush=True)
+
+    space = spaces[1]
+    second = propose(studio, space, "Propose the local goal", "propose-2")
+    studio.call(f"/goals/{second['id']}/start", "POST", expected=202)
+    reviewed = wait(studio, f"/goals/{second['id']}", lambda data: data["status"] in ("review", "discarded") or data["phase"] == "blocked")
+    assert reviewed["status"] == "review"
+    before = len(gh_log.read_text().splitlines())
+    finished = studio.call(f"/goals/{second['id']}/accept", "POST", expected=200, key="accept-3")[1]
+    assert finished["status"] == "done" and finished["outcome"] == "branch_ready" and finished["delivery"]["state"] == "branch_ready", finished
+    assert "pr_number" not in finished["delivery"] and len(gh_log.read_text().splitlines()) == before
+    tree = studio.call(f"/spaces/{space}/tree")[1]
+    assert any(w["id"] == finished["candidate"]["worktree_id"] for r in tree["repos"] for w in r["worktrees"])
+    assert git(studio, "-C", str(local), "show", f"{finished['candidate']['branch']}:hello.txt") == "hello"
+    print("PASS a repo with no remote ends `branch_ready` with the branch kept and no PR", flush=True)
+
+    space = spaces[2]
+    third = propose(studio, space, "Propose one to discard", "propose-3")
+    declined = studio.call(f"/goals/{third['id']}/decline", "POST")[1]
+    assert declined["status"] == "discarded" and declined["outcome"] == "declined"
+    board = studio.call("/goals")[1]["items"]
+    assert [g["status"] for g in board] == ["done", "done", "discarded"]
+    assert [g["id"] for g in studio.call(f"/goals?space_id={space}")[1]["items"]] == [third["id"]]
+    assert [g["id"] for g in studio.call("/goals?status=discarded")[1]["items"]] == [third["id"]]
+    print("PASS decline discards a proposal and the Board list filters by status", flush=True)
+
+    studio.stop()
+    studio.start()
+    assert studio.call(f"/goals/{goal['id']}")[1]["delivery"]["pr_number"] == 42
+    print("PASS goals and delivery survive a restart", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--fakeengine", type=Path, required=True)
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="legos-f1-") as folder:
+        directory = Path(folder)
+        home = directory / "home"
+        home.mkdir(mode=0o700)
+        bin_dir = directory / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "codex-acp").symlink_to(options.fakeengine.resolve())
+        gh = bin_dir / "gh"
+        gh.write_text('#!/bin/sh\necho "$@" >> "$GH_LOG"\n'
+                      'case "$1 $2" in\n"pr view") exit 1;;\n"pr create") if [ ! -f "$GH_LOG.failed" ]; then touch "$GH_LOG.failed"; echo "gh: not logged in" >&2; exit 1; fi; echo "https://github.com/acme/fixture/pull/42";;\n*) exit 2;;\nesac\n')
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        turns = directory / "turns.json"
+        turns.write_text(json.dumps(script()))
+        env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(turns),
+               "GH_LOG": str(directory / "gh.log")}
+        studio = Studio(str(options.factory.resolve()), directory, env)
         try:
-            prefix = "Legos listening at "
-            line = p.stderr.readline().strip()
-            assert line.startswith(prefix), "daemon failed to start: " + line
-            origin = line.removeprefix(prefix)
-            code = p.stderr.readline().strip().split(": ", 1)[1]
-            Thread(target=deque, args=(p.stderr, 0), daemon=True).start()
-            token = None
-
-            def req(method, path, data=None, key=None):
-                headers = {"Content-Type": "application/json"}
-                if token:
-                    headers["Authorization"] = "Bearer " + token
-                if key:
-                    headers["Idempotency-Key"] = key
-                body = json.dumps(data).encode() if data is not None else None
-                r = urllib.request.Request(origin + "/api/v1" + path, body, headers, method=method)
-                with urllib.request.urlopen(r, timeout=30) as response:
-                    value = response.read()
-                    return json.loads(value) if value else None
-
-            token = req("POST", "/pair", {"code": code, "device_name": "smoke", "platform": "cli"})["token"]
-            space = req("POST", "/spaces", {"name": "M2.2 smoke"})["id"]
-            req("POST", f"/spaces/{space}/sources", {"kind": "repo", "name": "fixture", "path": str(repo.resolve())})
-            for name, engine, can_lead in (("Rhea", lead, True), ("Kai", builder, False), ("Iris", reviewer, False)):
-                caps = req("POST", f"/engines/eng_{engine}/test")
-                agent = req("POST", "/agents", {"name": name, "role": "dev", "engine_id": "eng_" + engine, "can_lead": can_lead})
-                print(f"{name} on {engine}: ACP {caps['protocol_version']} ready={agent.get('ready')}", flush=True)
-                if can_lead:
-                    lead_id = agent["id"]
-            session = req("POST", f"/spaces/{space}/sessions", {"mode": "none", "lead_agent_id": lead_id})["id"]
-            req("POST", f"/sessions/{session}/messages", {"text": ASK}, str(uuid.uuid4()))
-            deadline, started, answered, state, goal_id = time.time() + timeout, False, set(), None, None
-            while time.time() < deadline:
-                time.sleep(3)
-                for item in req("GET", "/permissions")["items"]:
-                    if item["id"] not in answered:
-                        allow = next((o for o in item.get("options", []) if o.get("kind") == "allow_once"), None)
-                        if allow:
-                            req("POST", f"/permissions/{item['id']}/answer", {"option_id": allow["optionId"]})
-                            answered.add(item["id"])
-                            print("allowed once:", item.get("title") or item.get("tool"), flush=True)
-                goals = req("GET", f"/spaces/{space}/goals")["items"]
-                if not goals:
-                    continue
-                goal_id, now = goals[0]["id"], goals[0]["state"]
-                if now != state:
-                    state = now
-                    print("goal state:", state, flush=True)
-                if state == "proposed" and not started:
-                    started = True
-                    req("POST", f"/sessions/{session}/messages", {"text": "go"}, str(uuid.uuid4()))
-                if state in ("met", "blocked", "failed", "cancelled"):
-                    break
-            goal = req("GET", f"/goals/{goal_id}") if goal_id else {}
-            print(json.dumps({"state": state, "candidate": goal.get("candidate"), "checks": [(c["kind"], c["state"]) for c in goal.get("checks", [])]}), flush=True)
-            if state != "met":
-                print("goal:", json.dumps({k: goal.get(k) for k in ("state", "blocked_reason", "reason", "usage", "limits", "issues")})[:1500], flush=True)
-            runs = req("GET", f"/runs?space_id={space}")["items"] if goal_id else []
-            for run in runs:
-                print("run", run.get("agent_id"), run.get("engine"), "stop", run.get("stop_reason"), "usage", run.get("usage"), "cost", run.get("cost"), flush=True)
-            return state == "met" and bool(runs) and all(r.get("usage") for r in runs)
+            acceptance(studio, directory)
         finally:
-            p.terminate()
-            try:
-                p.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+            studio.stop()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
-    parser.add_argument("--lead", default="claude")
-    parser.add_argument("--builder", default="codex")
-    parser.add_argument("--reviewer", default="claude")
-    parser.add_argument("--timeout", type=int, default=900)
-    parser.add_argument("--model-dir", type=Path, help="existing multilingual-e5-small files, symlinked to skip the download")
-    o = parser.parse_args()
-    ok = main(str(o.binary.resolve()), o.lead, o.builder, o.reviewer, o.timeout, o.model_dir and o.model_dir.resolve())
-    print("PASS" if ok else "FAIL")
-    raise SystemExit(not ok)
+    main()

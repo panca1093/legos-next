@@ -67,28 +67,26 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     if id.is_none() {
         return Ok(StatusCode::ACCEPTED.into_response());
     }
-    let valid_tool = scope.chat.kind != Kind::Agent;
-    let tool = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
-        "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
+    let tools = tools(scope.chat.kind);
     let result = match field(&request, "method") {
         "initialize" => {
             json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
             "capabilities":{"tools":{}},"serverInfo":{"name":"legos","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":if valid_tool {vec![tool]} else {vec![]}}),
+        "tools/list" => json!({"tools":tools}),
         "tools/call" => {
-            let outcome = if valid_tool
-                && request["params"]["name"] == "ask_user"
-                && daemon.turns.busy(scope.chat.id())
-            {
-                ask(&daemon, &scope, &request["params"]["arguments"]).await
+            let name = field(&request["params"], "name");
+            let args = &request["params"]["arguments"];
+            let outcome = if tools.iter().any(|tool| tool["name"] == name) {
+                match name {
+                    "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
+                    "issue_report" => crate::goal::report(&daemon, &scope, args).await,
+                    _ if daemon.turns.busy(scope.chat.id()) => ask(&daemon, &scope, args).await,
+                    _ => Err(unavailable()),
+                }
             } else {
-                Err(Error::new(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "Tool is unavailable in this session",
-                ))
+                Err(unavailable())
             };
             match outcome {
                 Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}]}),
@@ -108,6 +106,37 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         StatusCode::OK,
         json!({"jsonrpc":"2.0","id":id,"result":result}),
     ))
+}
+
+fn unavailable() -> Error {
+    Error::new(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "Tool is unavailable in this session",
+    )
+}
+
+fn tools(kind: Kind) -> Vec<Value> {
+    let ask = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
+        "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
+    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it.",
+        "inputSchema":{"type":"object","required":["title","issues"],"properties":{"title":{"type":"string"},
+        "type":{"enum":["code","doc","research","decision","ops","data"]},
+        "checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},
+            "spec":{"type":"object","description":"command: {run (required), timeout_s}; http: {url (required), method, expect_status}; review: {agent}"}}}},
+        "issues":{"type":"array","items":{"type":"object","required":["key","agent","title"],"properties":{"key":{"type":"string"},"agent":{"type":"string"},
+            "kind":{"enum":["edit","review","read"]},"source":{"type":"string"},"title":{"type":"string"},"brief":{"type":"string"},
+            "blocked_by":{"type":"array","items":{"type":"string"}}}}},
+        "limits":{"type":"object","properties":{"minutes":{"type":"integer"},"tokens":{"type":"integer"}}}}}});
+    let report = json!({"name":"issue_report","description":"Report the result of your issue before you end your turn.",
+        "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
+        "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
+        "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
+    match kind {
+        Kind::Session | Kind::Goals => vec![propose, ask],
+        Kind::Issue => vec![report],
+        Kind::Agent => vec![],
+    }
 }
 
 async fn ask(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {

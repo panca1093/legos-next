@@ -58,7 +58,7 @@ pub async fn request(
     engine: &acp::Engine,
     params: &Value,
 ) -> Result<Value> {
-    if chat.kind.read_only() {
+    if chat.read_only() {
         return Ok(acp::reject(params));
     }
     let tool = &params["toolCall"];
