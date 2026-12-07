@@ -30,8 +30,8 @@ legos-factory-next/
 │   ├── database/migrations/          # forward-only Rust migrations compiled into the binary
 │   ├── scripts/                      # smoke.sh, fakeengine build overlay, run.sh
 │   └── tests/                        # #[laravel::test] suites and the shared e2e gate
-├── daemon/                           # Go daemon: current implementation and behavioural reference until cutover; deleted after (plan MR)
-├── web/                              # Vite + React + TypeScript client, seeded from prototype/ (plan M3W)
+├── daemon/                           # Go daemon: current implementation and behavioural reference until cutover; deleted after (plan M7)
+├── web/                              # Vite + React + TypeScript client, seeded from prototype/ (plan M8)
 ├── src-tauri/                        # Thin Tauri 2 shell: window, keychain, deep links
 ├── client/                           # Compose Multiplatform build, deleted when the web client reaches parity
 ├── e2e/                              # Live daemon smoke tests, run against either daemon
@@ -39,7 +39,7 @@ legos-factory-next/
 └── spikes/                           # M0 probes and evidence
 ```
 
-Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` is renamed `daemon/` and the Go tree is removed (plan [MR](08-plan.md#m7--rust-daemon-core-d9)). `client/` goes once the web client reaches parity (plan [M3W](08-plan.md#m8--web-client-d8)).
+Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` is renamed `daemon/` and the Go tree is removed (plan [M7](08-plan.md#m7--rust-daemon-core-d9)). `client/` goes once the web client reaches parity (plan [M8](08-plan.md#m8--web-client-d8)).
 
 **Current reference (Go).** `daemon/` holds the Go implementation, a Laravel Go app (`handlers/`, `internal/acp|chat|git|store|stream`, `testdata/fakeengine`) with migrations through M2.6. Read it for behaviour the Rust port must match (handlers, `daemon/handlers/*_test.go`, the migrations); its code listings are no longer reproduced here.
 
@@ -51,10 +51,10 @@ See [current spike evidence](../spikes/README.md) and the Rust spike in [`daemon
 |---|---|---|
 | **S1** | SQLite with sqlite-vec loaded through the pool | Go: `go run . migrate`, `SELECT vec_version()`. Rust: `sqlite3_auto_extension` registration in `vecmem.rs`, KNN through `db::query!` (done) |
 | **S2** | ACP handshake with every engine | `engine:test claude\|codex\|antigravity\|pi` prints capabilities |
-| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan M3W W1) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA) |
+| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan M8 W1) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA) |
 | **S4** | `git worktree` lifecycle | Create, commit, diff, push the candidate branch to a bare remote, remove a worktree on a test repo; no leftovers |
 | **S5** | Factory MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
-| **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (open work in plan MR) |
+| **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (open work in plan [M7](08-plan.md#m7--rust-daemon-core-d9) R1) |
 
 Antigravity via `agy acp` is the Google harness for P0.
 
@@ -120,11 +120,29 @@ The goal and issue tables mirror [02-architecture.md §4.2](02-architecture.md).
 // src/goal.rs
 const GOAL: &[(GoalStatus, &[GoalStatus])] = &[
     (Proposed, &[Running, Discarded]),
-    (Running,  &[Review, Done, Discarded]),  // phase: working ⇄ checking ⇄ blocked inside Running
-    (Review,   &[Running, Done, Discarded]), // reopen, accept, or delivery completes
+    (Running,  &[Review, Discarded]),        // phase: working ⇄ checking ⇄ blocked inside Running; checks passing moves to Review
+    (Review,   &[Running, Done, Discarded]), // waits for POST /accept; reopen, or accept + delivery completes
 ];
-// issue: pending → queued → starting → running ⇄ awaiting_permission → done | blocked | failed | cancelling → cancelled
 ```
+
+Issue states (the work) and run states (one agent turn) are separate tables:
+
+| Issue status | Moves to |
+|---|---|
+| `todo` | `in_progress`, `in_review`, `cancelled` |
+| `in_progress` | `done`, `blocked`, `cancelled` |
+| `in_review` | `done`, `blocked`, `cancelled` |
+| `blocked` | `todo`, `cancelled` |
+
+| Run state | Moves to |
+|---|---|
+| `queued` | `starting`, `cancelled` |
+| `starting` | `running`, `failed`, `cancelling` |
+| `running` | `awaiting_permission`, `completed`, `failed`, `cancelling` |
+| `awaiting_permission` | `running`, `cancelling` |
+| `cancelling` | `cancelled` |
+
+`completed`, `failed` and `cancelled` are terminal.
 
 Persist rule: the status `UPDATE … WHERE id = ? AND status = ?` and the `events` INSERT commit in one transaction; publish after commit. A table-driven test asserts every pair of states. (Go today: the same tables under `daemon/internal`; its names map as in 03 §2.6.)
 
@@ -163,7 +181,7 @@ async fn run(self: Arc<Self>, mut g: Goal, mut inbox: mpsc::Receiver<GoalEvent>)
     }
 }
 ```
-Spawned with `task::spawn`. Only this loop mutates the goal and its issues; workers (engine turns, checks, git) send events to the inbox. Limits are checked on every event; reaching one sets phase `blocked` with a question card. When all checks pass on the candidate sha the loop moves to delivery (§3.8).
+Spawned with `task::spawn`. Only this loop mutates the goal and its issues; workers (engine turns, checks, git) send events to the inbox. Limits are checked on every event; reaching one sets phase `blocked` with a question card. When all checks pass on the candidate sha the goal moves to `review` and waits for `POST /accept`; delivery (§3.8) runs only after it.
 
 ### 3.7 Check runner
 
@@ -175,22 +193,22 @@ Spawned with `task::spawn`. Only this loop mutates the goal and its issues; work
 // src/git.rs — every call is Command with explicit args, no shell
 pub async fn add(&self, src: &Source, branch: &str) -> Result<Worktree>;      // git worktree add -b, under <data>/worktrees, never inside the repo
 pub async fn commit(&self, wt: &Worktree, msg: &str) -> Result<Sha>;           // snapshot the candidate before checks
-pub async fn push(&self, wt: &Worktree, sha: &Sha) -> Result<()>;              // push the candidate branch only; never force, never the base branch
+pub async fn push(&self, wt: &Worktree, remote_url: &str, sha: &Sha) -> Result<()>; // explicit URL, the one recorded at attach; Err(RemoteChanged) if git config differs; candidate branch only, never force, never the base branch
 // no merge: Legos never merges
 ```
 
 ```rust
 // src/goal.rs — delivery after every check passed on candidate_sha
 async fn deliver(&self, g: &mut Goal) -> Result<()> {
-    let Some(remote) = self.git.remote_url(&g.source).await? else {
-        return self.done(g, Delivery::BranchReady).await;                      // no remote: branch and diff stay for the user
+    let Some(remote) = g.source.remote_url.clone() else {                      // recorded when the source was attached
+        return self.done(g, Delivery::BranchReady).await;                      // no remote: branch and diff stay for the user, worktree kept
     };
-    self.git.push(&g.worktree, &g.candidate_sha).await?;                       // node's git credentials
+    self.git.push(&g.worktree, &remote, &g.candidate_sha).await?;              // node's git credentials; remote_changed → delivery failed
     let pr = self.forge.open_pr(&remote, &g.branch, &g.base, &g.title, &g.body).await?; // `gh pr create`, reuses an existing PR
     self.done(g, Delivery::PrOpen { number: pr.number, url: pr.url }).await
 }
 ```
-A push or PR failure keeps the goal in `review` with `delivery.state: failed` and the reason; `POST /goals/{id}/publish` calls `deliver` again (idempotent per sha). `forge` is a thin wrapper over the `gh` CLI on the node (`gh auth` supplies the credentials); there is no GitHub SDK. `deliver` runs only from `POST /goals/{id}/accept` (and `publish` retries). Tests: no accept → nothing pushed; no remote → `branch_ready`; bare remote + fake `gh` → `pr_open` with number and URL; rejected push → `review` + `failed`; retry succeeds; base branch untouched.
+A push or PR failure keeps the goal in `review` with `delivery.state: failed` and the reason; `POST /goals/{id}/publish` calls `deliver` again (idempotent per sha). `forge` is a thin wrapper over the `gh` CLI on the node (`gh auth` supplies the credentials); there is no GitHub SDK. Engine environments have `GH_TOKEN`, `GITHUB_TOKEN` and gh config stripped, and any agent `git push` or `gh` command always asks for permission, regardless of "always allow" rules. `deliver` runs only from `POST /goals/{id}/accept` (and `publish` retries). Tests: no accept → nothing pushed; no remote → `branch_ready`; bare remote + fake `gh` → `pr_open` with number and URL; rejected push → `review` + `failed`; changed remote URL → `remote_changed`; retry succeeds; base branch untouched; the git/gh wrapper's test fake asserts no `git merge` or `gh pr merge` argv is ever invoked.
 
 ### 3.9 Factory MCP server
 
@@ -233,9 +251,9 @@ pub async fn stream(ws: WebSocketUpgrade, RawQuery(q): RawQuery, d: Inject<Daemo
     Ok(ws.on_upgrade(move |sock| serve(sock, d, ticket.device_id)))
 }
 ```
-`resume` rule: **subscribe first (buffering live events), then replay from the DB, then drain the buffer skipping `seq` ≤ the last replayed.** The other order loses events published between the replay query and the subscribe. A subscriber whose queue passes 1,024 events is closed with `4008`; publishers never block. A device revoked mid-connection closes with `4003`; the hub checks every second. Tickets live in a `stream_tickets` table (hash, device, target, expires, used); a sweep deletes expired rows. The terminal upgrade (§3.15) redeems the same table with `Target::Terminal(id)`.
+`resume` rule: **subscribe first (buffering live events), then replay from the DB, then drain the buffer skipping `seq` ≤ the last replayed.** The other order loses events published between the replay query and the subscribe. A subscriber whose queue passes 1,024 events is closed with `4008`; publishers never block. A device revoked mid-connection closes with `4003`; the hub checks every second. Tickets live in a `stream_tickets` table (hash, device, target, expires, used); a sweep deletes expired rows. The terminal upgrade (§3.15) redeems the same table with `Target::Terminal(id)` (stored `terminal:<id>`; the event stream is `stream`). Tickets are never logged at any level, and access logs redact the query string on `/stream` and `/terminals/*/stream`.
 
-A2A packets are rows in `packets`, inserted with their `packet.created` event in one transaction. `a2a.rs` routes by recipient, wakes it, and on `ESCALATE_APPROVAL` re-addresses the packet to the sender's `reports_to` until it reaches the human, where it becomes a `needs` item ([03 §5](03-api-spec.md#5-factory-mcp-tools-agent--daemon)). Tests: escalation walks a three-level chart to the human; a cycle in `reports_to` is rejected; a packet to an agent outside the space is `outside_space`.
+A2A packets are rows in `packets`, inserted with their `packet.created` event in one transaction. `a2a.rs` routes by recipient, wakes it, and walks `ESCALATE_APPROVAL` along `reports_to` one hop at a time: each hop is a new packet (one activity row per packet, wake reason `packet`) addressed to the sender's `reports_to`, none skipped, until it reaches the human, where it becomes a `needs` item ([03 §5](03-api-spec.md#5-factory-mcp-tools-agent--daemon)). Tests: escalation walks a three-level chart to the human; a cycle in `reports_to` is rejected; a packet to an agent outside the space is `outside_space`.
 
 ### 3.13 HTTP handler shape
 
@@ -284,7 +302,7 @@ pub struct Terminal {
 }
 
 pub async fn open(&self, dev: &Device, input: OpenInput) -> Result<Arc<Terminal>> {
-    self.gates(dev).await?;                   // node setting terminal.enabled AND device `terminal` permission, else 403
+    self.gates(dev).await?;                   // node setting terminal.enabled (config.toml only) AND device `terminal` permission, else 403
     let cwd = self.resolve_cwd(&input).await?;   // active worktree or repo/folder source path; anything else is outside_space
     if self.running() >= 16 { return Err(Error::RateLimited); }
     // spawn the shell with TERM=xterm-256color and the daemon env minus tokens; one blocking reader task (task::spawn_blocking)
@@ -296,6 +314,7 @@ pub async fn open(&self, dev: &Device, input: OpenInput) -> Result<Arc<Terminal>
 Invariants:
 - PTY bytes never touch the `events` table or the hub; only `terminal.created/exited/closed` do. Terminal output is never stored.
 - `gates()` runs on open, on every ticket request and on every attach. Turning `terminal.enabled` off, or revoking a device's `terminal` permission, closes the affected terminals (SIGHUP to the group, SIGKILL after 5 s) and their sockets (`4010` / `4009`).
+- The node gate is stored only in the node's `config.toml` (`[terminal] enabled`), never in the database. On a local node the API may turn it on or off; on a remote (VPS) node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`).
 - A slow attached client is closed with `4008` once 1 MiB is unsent; the reader never blocks on it.
 - Tests: open in a worktree and read `pwd`; `cwd` outside the space is `422`; resize is seen by `stty size`; two attachments both get output; close kills the process group; the 17th terminal is `429`; removing a worktree with a running terminal is `409`; a device without `terminal` is `403`; with the node setting off every open terminal closes with `4010`; a reused ticket is `401`.
 
@@ -390,23 +409,23 @@ New contract items (03 §9) are built in the Rust daemon only; the Go daemon is 
 |---|---|---|
 | 1 | Spikes S1–S6 | Table in §2 |
 | 2 | `store` + migrations + batched writer + event log | 100k frames < 5 s; WAL on; `vec_version()`; clippy bans `tokio::spawn` |
-| 3 | `acp` (raw `tokio::process`) + fakeengine | initialize, prompt with updates, permission round trip, crash → error, 16 MB line |
-| 4 | `git` worktree manager | Add, commit, diff, push the candidate branch to a bare remote, remove on a temp repo; no merge function exists; base branch untouched |
-| 5 | Spaces, sources, agents (`title`, `reports_to`), engines | CRUD e2e; engine swap keeps memory rows; a `reports_to` cycle is rejected |
-| 6 | `chat` router + composer + sessions/messages + goals chat | Send → lead turn streamed; `@Kai` routes; "yes" answers the only open card |
-| 7 | `mcp` server + `goal` engine + checks | fakeengine: propose → start → issue → permission → issue_report → checks → review note → fix issue → `review` |
-| 8 | PR delivery after accept + memory (pending → saved) + retrieval | Checks pass → `review`, nothing pushed; after accept, bare remote + fake `gh`: goal reaches `done` with `pr_number`; no remote → `branch_ready`; failure → `review` + retry; notes injected into the next prompt |
-| 9 | `stream` hub + resume + stream tickets | Disconnect, 500 events, resume → exactly 500 in order; reused, expired and wrong-target tickets are `401` |
+| 3 | `stream` hub + resume + stream tickets | Disconnect, 500 events, resume → exactly 500 in order; reused, expired and wrong-target tickets are `401` |
+| 4 | `acp` (raw `tokio::process`) + fakeengine | initialize, prompt with updates, permission round trip, crash → error, 16 MB line |
+| 5 | `git` worktree manager | Add, commit, diff, push the candidate branch to a bare remote, remove on a temp repo; no merge function exists; base branch untouched |
+| 6 | Spaces, sources, agents (`title`, `reports_to`), engines | CRUD e2e; engine swap keeps memory rows; a `reports_to` cycle is rejected |
+| 7 | `chat` router + composer + sessions/messages + goals chat | Send → lead turn streamed; `@Kai` routes; "yes" answers the only open card |
+| 8 | `mcp` server + `goal` engine + checks | fakeengine: propose → start → issue → permission → issue_report → checks → review note → fix issue → `review` |
+| 9 | PR delivery after accept + memory (pending → saved) + retrieval | Checks pass → `review`, nothing pushed; after accept, bare remote + fake `gh`: goal reaches `done` with `pr_number`; no remote → `branch_ready`; failure → `review` + retry; notes injected into the next prompt |
 | 10 | Telemetry: spans, cost, Home metrics endpoints | Injected 2 s TTFT reads 2.0 s ± 5%; no gap > 1 s in a goal timeline |
 | 10.1 | `spend`, `/metrics/throughput`, `range`, `/usage`, monthly budgets and hard stop (§3.16) | Seeded runs give the expected day and month sums and bucket series; budget cases in §3.16; usage item goes `ok` → `stale` → `ok` |
 | 10.2 | `term` + `/terminals` + node setting and device permission gates (§3.15) | Shell opens in a worktree, resize and close work, two attached clients see the same output, gate and revocation cases in §3.15 |
 | 10.3 | `/mcp-servers` incl. stdio confirmation, passed in `session/new` ([03 §2.12](03-api-spec.md#212-mcp-servers)) | A fake `sse` server is listed, tested and seen by the fakeengine; an unconfirmed `stdio` server is never started or passed |
 | 10.4 | A2A packets and escalation along `reports_to` (§3.12) | `DELEGATE` from `issue_create`; escalation reaches the human; packets survive a restart |
-| 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [M3W](08-plan.md#m8--web-client-d8) W1–W3) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
-| 12 | Agents (org chart, A2A), Home dashboard, Board, goals chats, Settings (mcp, skills), light/dark (plan M3W W3) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
+| 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [M8](08-plan.md#m8--web-client-d8) W1–W3) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
+| 12 | Agents (org chart, A2A), Home dashboard, Board, goals chats, Settings (mcp, skills), light/dark (plan M8 W3) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
 | 13 | Windows + phone PWA, VPS deploy (terminals off by default there) | Flow 3 approved from a phone over Tailscale |
 
-Rows 2–10 exist first in Go and are ported under plan [MR](08-plan.md#m7--rust-daemon-core-d9); the shared e2e suite is the cutover gate.
+Rows 2–10 exist first in Go and are ported under plan [M7](08-plan.md#m7--rust-daemon-core-d9) in this order: store, stream hub + tickets, ACP/MCP/chats, goals + PR. "Same tests as Go" means ported tests in the v1 vocabulary: `e2e/live_goal.py` is ported (expect `review`, then accept, then `done`) with a fakeengine mode and gates M7 R5, not R4. They are the cutover gate.
 
 ### M1 headless verification
 
@@ -436,7 +455,7 @@ Found in the M1 review; all five are implemented in the Go daemon and covered by
 | Rust errors | `thiserror` domain enum mapped once to problem+json; `anyhow` only at binary edges; `?` with context, never `unwrap()` outside tests |
 | Background work | `laravel::task::spawn` / `task::background` only (clippy-enforced); every spawned task owns its error handling and logs `space_id`, `goal_id`, … |
 | Locks | Never hold a daemon-wide mutex across `git`, process spawns, network calls or long queries |
-| Logging | `tracing`, JSON in production; always include `space_id`, `session_id`, `goal_id`, `issue_id`, `agent_id` when known; never log prompt, payload or stream-ticket bodies at INFO |
+| Logging | `tracing`, JSON in production; always include `space_id`, `session_id`, `goal_id`, `issue_id`, `agent_id` when known; never log prompt or payload bodies at INFO; stream tickets are never logged at any level, and access logs redact the query string on `/stream` and `/terminals/*/stream` |
 | IDs | `ulid` with type prefix (03-api-spec §1), generated in Rust, never by SQLite |
 | Time and money | Store `INTEGER` unix-ms for wall clock, `INTEGER` ns for monotonic deltas; costs as integer micro-USD; format to RFC 3339 and decimal USD only at the API edge |
 | JSON | snake_case in our API; **ACP payloads pass through verbatim** (camelCase), never re-cased |

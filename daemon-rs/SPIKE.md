@@ -112,7 +112,7 @@ Next timebox if a port is wanted: sqlite-vec plus migrations, the WebSocket hub 
 
 ```sh
 sh scripts/build-fakeengine.sh && cargo build
-sh scripts/run.sh &        # :8000, APP_URL in .env must match the host you curl
+sh scripts/run.sh &        # :8000, APP_URL in .env (copied from .env.example) must match the host you curl
 sh scripts/smoke.sh        # expect passed=12 failed=0
 ```
 

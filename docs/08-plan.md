@@ -22,7 +22,7 @@ Each row ends with a check that passes or fails. New contract features are built
 
 | # | Work | Verify |
 |---|---|---|
-| 0.1 | Review and merge PR #11 (docs v1.0 + `daemon-rs/` spikes) | Docs 01–08 agree with each other and with [02 §1](02-architecture.md#1-decisions-at-a-glance); `daemon-rs` smoke scripts rerun green |
+| 0.1 | Review and merge PR #11 (docs v1.0 + `daemon-rs/` spikes) | Docs 01–08 agree with each other and with [02 §1](02-architecture.md#1-decisions-at-a-glance); `daemon-rs` smoke scripts rerun green on a fresh daemon |
 | 0.2 | `api/openapi.yaml` updated to the v1.0 contract (stream tickets, terminals, usage, A2A, PR fields, monthly budgets, goal types and statuses, MCP servers) | OpenAPI lints; every endpoint in 03 has a schema |
 
 ### M7 — Rust daemon core (D9)
@@ -34,8 +34,8 @@ Each row ends with a check that passes or fails. New contract features are built
 | R1 | Embedder: e5-small int8, 384 dims, via `ort`, model download and checksum, idle unload | Top-5 for a fixed query set equals the Go embedder's; RSS before load, after load and after unload recorded on macOS and Linux (closes 8.2) |
 | R2 | Store, migrations, config, `factory init`/`doctor`; clippy `disallowed_methods` bans raw `tokio::spawn` | Fresh HOME: `init` then `serve` is healthy; `doctor` fails one line per broken prerequisite; the lint fails on a raw spawn |
 | R3 | Pairing, device tokens, **stream tickets**, event stream hub with `seq` resume | A ticket works once within 30 s and never again; no token appears in a URL or log; 500 events after a disconnect arrive once, in order |
-| R4 | ACP engine supervisor and factory MCP server; sessions, goals chat per space, agent chats, permissions | `e2e/live_goal.py` scripted-engine run passes against Rust; a permission request round-trips |
-| R5 | Goals with types and statuses, issues, checks, worktrees; **PR close-out** (push candidate branch, open PR, PR number on the goal; no-remote case) | A code goal waits in `review` with nothing pushed; after accept it ends `done` with a PR open on a test repo; Legos never merges; a remote-less repo ends with the branch and diff |
+| R4 | ACP engine supervisor and factory MCP server; sessions, goals chat per space, agent chats, permissions | A scripted-engine session streams a reply and a permission request round-trips through a ticketed stream; ported Go session and agent-chat tests pass |
+| R5 | Goals with types and statuses, issues, checks, worktrees; **PR close-out** (push candidate branch, open PR, PR number on the goal; no-remote case) | `e2e/live_goal.py`, ported to the v1 vocabulary with a fakeengine mode, passes against Rust. A code goal waits in `review` with nothing pushed; after accept it ends `done` with a PR open on a test repo; Legos never merges; a remote-less repo ends with the branch and diff |
 | R6 | Memory, skills, routines, Skill Studio API (parity with Go M5/M6.1) | Ported Go tests for these packages pass |
 
 Parallel: R1 with R2. R3–R6 in order (shared tables).
@@ -49,7 +49,7 @@ Parallel: R1 with R2. R3–R6 in order (shared tables).
 | W0 | Scaffold `web/` + `src-tauri/` from `prototype/`, still on mock data; typed API client generated from `api/openapi.yaml` | App builds on macOS; every prototype screen renders; type check passes |
 | W1 | Pairing, keychain token, stream tickets, live stream; session chat and goals chat on the Rust daemon (after R4) | Pair → space → agent → engine test → streamed welcome; killing the socket mid-stream loses and repeats nothing |
 | W2 | Split panes, xterm.js terminal on real PTYs (after M9.1), CodeMirror editor and diffs | Chat, terminal and a diff side by side, matching the prototype; a 5k-line file scrolls without jank |
-| W3 | Remaining screens on live data: tree with quick new session from a branch, Board, Agents (org chart and A2A), Home, inspector (Now, Explorer, Goal, Memory, History), Settings (General, MCP, Skills), onboarding, command palette, status bar, light/dark | Each screen matches the prototype; Board count equals the needs-you count on two devices; contrast check passes |
+| W3 | Remaining screens on live data: tree with quick new session from a branch, Board, Agents (org chart and A2A), Home, inspector (Now, Explorer, Goal, Memory, History), Settings (General, MCP, Skills), onboarding, command palette, status bar, light/dark | Each screen matches the prototype; the Board needs-you column equals the goal subset of Needs you on two devices; contrast check passes |
 | W4 | Parity gate, then delete `client/` | Flows 1–7 from the spec pass on the web client on macOS |
 
 Parallel: W0 with M7. W2 and W3 after W1, in separate feature folders.
@@ -65,7 +65,7 @@ Parallel: W0 with M7. W2 and W3 after W1, in separate feature folders.
 | 9.5 | Home data: spend cap, tiles, throughput, agent performance, recent activity | Home totals equal the sum of runs for the range |
 | 9.6 | MCP server and skill settings; adding a `stdio` server needs confirmation | An unconfirmed `stdio` server never starts |
 
-Parallel: 9.1, 9.2, 9.4 and 9.6 touch different modules; 9.3 after R5; 9.5 after 9.4. Detailed build gates for these rows: [04-skeleton.md](04-skeleton.md) build order, rows 10.1–10.4.
+Dependencies: 9.1 after R3 and R5 (tickets, worktrees); 9.2, 9.4 and 9.6 after R4; 9.3 after R5; 9.5 after 9.4. Within those, 9.1, 9.2, 9.4 and 9.6 touch different modules and can run in parallel. Detailed build gates for these rows: [04-skeleton.md](04-skeleton.md) build order, rows 10.1–10.4.
 
 ### M10 — Cutover and platforms
 
@@ -90,6 +90,6 @@ Parallel: 9.1, 9.2, 9.4 and 9.6 touch different modules; 9.3 after R5; 9.5 after
 | A raw `tokio::spawn` panics on the first DB call | Lint in R2; only `laravel::task::spawn` or `Context::scope` |
 | `sqlite-vec` crate is alpha | Pinned `=0.1.9`; upgrade only with the KNN check from spike 2 |
 | A terminal is a shell on the node | Two gates (node setting and device permission), off by default on a VPS |
-| Pushing branches and opening PRs needs the node's git credentials | `doctor` checks `gh` auth; a goal without credentials stops with one card, never a partial push |
+| Pushing branches and opening PRs needs the node's git credentials | `doctor` checks `gh auth status` and remote reachability; the push goes only to the recorded `remote_url`; a push may land without a PR, and `publish` retries |
 | Engines do not all report usage or cost | "Not reported" in the status bar; token budget for cost-less engines |
 | Tauri mobile is immature | Daemon-served PWA first (10.2) |

@@ -16,7 +16,7 @@ The PRD says **what and why**, the architecture says **how it is built**, this s
 | D6 | Logs | Replaced by D12: Home only | Activity log, run log and metrics as separate areas | See D12 |
 | D7 | Skills | P1 skill library (versioned `SKILL.md` folders, delivered through ACP `additionalDirectories`); P2 Skill Studio (edit, saved test inputs, compare versions); managed in Settings (D19) | Skills Store (catalog + company library), immutable versions, trust levels derived from files, Skill Studio with saved test runs | Engines already discover skills; Legos only has to store, version and attach them |
 | D8 | Client stack | Tauri 2 desktop shell + React + **TypeScript** (Vite, Tailwind v4, as the prototype). xterm.js terminal, CodeMirror 6 editor and diffs. `prototype/` is the visual spec and the seed of the real `web/` app. Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven. Kotlin Multiplatform / Compose is retired; `client/` is deleted once the web client reaches parity | — | One UI codebase for desktop, browser and phone |
-| D9 | Daemon language | Rust + Laravel Rust (`laravel-rust` crate, axum + sqlx, SQLite + sqlite-vec, single binary). The Go daemon in `daemon/` is the current implementation and the behavioural reference until cutover. Evidence: `daemon-rs/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md`. Rules: background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); `sqlite-vec` pinned `=0.1.9`; raw WebSocket via axum `ws` feature; long-lived child stdio via raw `tokio::process` (Laravel's process wrapper has no interactive stdin) | — | Single binary, no runtime to install on a VPS |
+| D9 | Daemon language | Rust + Laravel Rust (`laravel-rust` crate, axum + sqlx, SQLite + sqlite-vec, single binary). The Go daemon in `daemon/` is the current implementation and the behavioural reference until cutover. Evidence: `daemon-rs/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md`. Rules: background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); `sqlite-vec` pinned `=0.1.9`; raw WebSocket via axum `ws` feature; long-lived child stdio via raw `tokio::process` (Laravel's process wrapper has no interactive stdin). The spike verdict was "no-go for a full port now"; the owner chose Laravel Rust on 2026-12-07 anyway because one language across the stack is the goal, accepting the port cost | — | Single binary, no runtime to install on a VPS |
 | D10 | Code goal close-out | Code goals end in a **pull request**. The daemon pushes the candidate branch to the repo's remote and opens a PR with the node's git/GitHub credentials (e.g. `gh` auth). Review and merge happen on GitHub. **Legos never merges.** A repo with no remote ends with the branch ready and its diff. The worktree manager does not merge (it may push). Prototype `mergeMode` is legacy | — | Review stays where teams already review; no merge logic to own |
 | D11 | Coordination | Org chart (`title`, `reportsTo` human or agent) shown in the Agents view. Agents coordinate through typed **A2A packets** (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`) routed and stored by the daemon; escalation follows `reportsTo` up to the human. Issues and comments remain the goal's work items | — | Durable and auditable, works on any engine, no process-to-process agent chat |
 | D12 | Observability | **Home only**: spend cap, headline tiles, throughput, agent performance, spaces, MCP and skills, recent activity. No Metrics, Activity or Runs views. Session history lives in the inspector History tab. The daemon still records runs, spans and activity rows | — | One place to look; the store already has the data |
@@ -32,10 +32,10 @@ The PRD says **what and why**, the architecture says **how it is built**, this s
 
 Acceptance criteria for the web client and the Rust daemon:
 - The API, event names and WebSocket resume contract in [03-api-spec.md](03-api-spec.md) are the contract; clients and daemons are swappable on it.
-- WebSocket resume: a client that reconnects with `last_seq` receives every missed event once, in order, then continues live; a `last_seq` beyond the head gets `resync_required`.
+- WebSocket resume: a client that reconnects with `{op:"resume", after}` receives every missed event once, in order, then continues live; an `after` beyond the head gets `resync_required` (wire shape in [03-api-spec.md](03-api-spec.md) §4).
 - Chat, terminal and diff panes can be shown side by side and resized.
 - Device tokens live in the OS keychain on desktop and never appear in URLs or logs.
-- The Rust daemon passes the same headless handler tests and `e2e/live_goal.py` as the Go daemon before it becomes the default.
+- The Rust daemon passes the Go daemon's headless handler tests and `e2e/live_goal.py`, both ported to the v1 vocabulary (the e2e expects `review`, then accept, then `done`, and has a fakeengine mode), before it becomes the default.
 
 ## 2. Vocabulary
 
@@ -68,7 +68,7 @@ Keep the one-command start, the probe before "ready" and the chat-first ending. 
 | Secret key | Writes `<data>/secret.key` (32 random bytes, mode 0600). Used only to encrypt engine API keys a user stores in Legos (P1); subscription logins stay in each engine's own home |
 | Bind | `--bind tailnet` or `--bind lan` refuses to start without TLS or a private-network address (PRD CL-6) |
 | Pairing | Prints a one-time code and a QR (architecture §8). The first paired device receives the `terminal` permission (§3.8) |
-| `factory doctor` | Checks data dir permissions, migrations, sqlite-vec, each engine's `initialize`, port free; exits non-zero with one line per failure |
+| `factory doctor` | Checks data dir permissions, migrations, sqlite-vec, each engine's `initialize`, port free, `gh auth status` and remote reachability for repos with a remote (without them a push may land with no PR; `publish` retries); exits non-zero with one line per failure |
 | Service | `factory init --service` installs a launchd/systemd unit (P1) |
 
 **App wizard (first pairing only)**
@@ -107,7 +107,7 @@ A goal defines an outcome and the evidence that shows it was achieved. For code 
 
 | Rule | Decision |
 |---|---|
-| Goal status | `proposed`: waiting for you to start. `running`: issues executing. `review`: all issues done and the goal's checks or acceptance are pending. `done`: close-out complete (§3.3 below). `discarded`: closed without outcome; a code goal's candidate branch is kept unless you delete it |
+| Goal status | `proposed`: waiting for you to start. `running`: issues executing. `review`: every check passed and the goal waits for your accept (checks still running = `running` with phase `checking`). `done`: close-out complete (§3.3 below). `discarded`: closed without outcome; a code goal's candidate branch is kept unless you delete it |
 | Issue status from runs | `queued`/`starting`/`running`/`awaiting_permission` map to `in_progress` with a live run; a `failed` run makes the issue `blocked` with the run's error as the reason; an `end_turn` without `issue_report` (MCP engines) also blocks, with "no issue_report" |
 | `in_review` | An edit issue becomes `done` when its execution completes, releasing dependent issues. A review issue is `in_review` while its turn is active |
 | Checkout | An issue moves to `in_progress` only by taking the candidate lease (edit) or a run slot (read/review). Two agents never hold one issue |
@@ -140,14 +140,14 @@ For external writes the approved goal or a later explicit approval must cover th
 
 | Step | Rule |
 |---|---|
-| 1. Checks | All checks pass at `candidate_sha`; the goal is `review` until then |
+| 1. Checks | Checks run while the goal is `running` (phase `checking`); when all pass at `candidate_sha` the goal moves to `review` and waits for `POST /goals/{id}/accept`. There is no `running → done` |
 | 2. Push | The daemon pushes the candidate branch to the repo's remote using the node's git credentials; a push failure keeps the goal in `review` with the git error as one Needs-you card |
 | 3. Open PR | The daemon opens a PR against the base branch (title from the goal, body from the goal outcome and check results) using the node's GitHub credentials (e.g. `gh` auth) |
 | 4. Record | The PR number and URL are stored on the goal and shown on its card; the goal becomes `done` |
 | No remote | The repo has no remote: the goal becomes `done` with the candidate branch ready and its diff shown; no PR number; you merge outside Legos |
 | After close | Review, requested changes and merge happen on GitHub. Legos never runs `git merge`, squash or push to the base branch. A later push to the PR branch is outside the goal |
 
-**Accept:** a passing code goal stays in `review` with nothing pushed until you accept; after accept, in a repo with a remote it ends with the branch on the remote, a PR open and the PR number on the goal; with no remote it ends `done` with branch and diff and no PR number; no code path in the daemon merges into the base branch (a test greps the worktree manager and fails on `merge`); a failing push or PR creation leaves the goal in `review`, never `done`.
+**Accept:** a passing code goal stays in `review` with nothing pushed until you accept; after accept, in a repo with a remote it ends with the branch on the remote, a PR open and the PR number on the goal; with no remote it ends `done` with branch and diff and no PR number; no code path in the daemon merges into the base branch (the git/gh wrapper's test fake asserts that no `git merge` or `gh pr merge` argv is ever invoked); a failing push or PR creation leaves the goal in `review`, never `done`.
 
 ### 3.4 Agent turn and wakes (D4) — PRD GO-3, PM-2, R4
 
@@ -167,7 +167,7 @@ Take Paperclip's queue, wake reasons, per-issue session and wake payload; keep t
 | Rule | Decision |
 |---|---|
 | Queue | Per agent. Comments received before dispatch coalesce into the queued run. Comments arriving during a turn queue one follow-up when the successful turn completes. Comments added after an issue closes stay in its thread |
-| Admission | Refuse a new turn when the goal is over its minutes or tokens limit, the agent is paused, the engine failed its last test, or a monthly budget scope (§3.13) is at 100%. A refused issue goes `blocked` with the reason. Applies to every turn, including chat turns |
+| Admission | Refuse a new turn when the goal is over its minutes or tokens limit, the agent is paused, the engine failed its last test, or a monthly budget scope (§3.13) is at 100%. A goal-limit refusal sets the issue `blocked` with the reason; a monthly-budget refusal leaves the issue `queued` until the budget is raised or the month resets. Applies to every turn, including chat turns |
 | Concurrency | One executing issue per agent in P0. The node admits up to eight provider processes and can evict idle sessions to make room |
 | Session | One ACP session per (agent, issue), reused across wakes of that issue; closed when the issue ends |
 | Prompt | Composer (architecture §5.2) adds a **wake block**: reason, issue, new comments since the agent's last turn, unblocked dependencies, and packets addressed to the agent |
@@ -188,27 +188,29 @@ Take Paperclip's queue, wake reasons, per-issue session and wake payload; keep t
 | `from`, `to` | Agent ids (`to` may be the human for `ESCALATE_APPROVAL`) |
 | `goal_id` | The goal the packet belongs to; every packet has one |
 | `summary` | Short text the recipient sees |
-| `token_budget` | Cap on the recipient's tokens for work caused by this packet; counts against the goal's limits |
-| `status` | `delivered` (stored and routed) → `awaiting` (recipient has started and a reply is expected) → `completed` (the packet's outcome happened) |
+| `token_budget` | Cap on the recipient's tokens for work caused by this packet; counts against the goal's limits (the monthly budgets already count every run) |
+| `status` | Daemon-driven: `delivered` (stored and the recipient woken) → `awaiting` (the recipient's issue is running or a human answer is pending) → `completed` (the created issue reaches `done`, the human answers, or the notes are written). The human can also complete a packet with `POST /packets/{id}/complete` |
 
-| Type | Who may send | What it triggers | Completes when |
-|---|---|---|---|
-| `DELEGATE` | The human, or an agent with `can_delegate` (default on for lead, off for others); `to` is another agent in the space, never itself | Creates a sub-issue (or issue) assigned to `to` under the sender's issue; sender's issue gets `blocked_by` it; wake `packet` | The sub-issue is `done` or `blocked` |
-| `REVIEW_REQUEST` | The assignee of an edit issue on that goal | Creates a review issue for `to` on the same candidate; wake `packet` | The reviewer returns a verdict |
-| `CHANGE_REQUEST` | The reviewer of that review issue | Creates a fix issue for the last editor from the review note; checks re-run afterwards; wake `packet` | The fix issue is `done` |
-| `ESCALATE_APPROVAL` | Any agent on that goal, when blocked or when an action needs approval | Goes to the sender's `reportsTo`. An agent recipient is woken and may resolve it or send a new `ESCALATE_APPROVAL` to its own `reportsTo`. When the recipient is the human, one Needs-you card is created | The recipient resolves it; the card answer is stored on the packet |
-| `MEMORY_SYNC` | Any agent | Writes the referenced memory entries into the recipient's memory (agent or space) without starting a turn | The entries are written |
+Agents send packets with the `a2a_send` Factory MCP tool; the human sends one with `POST /packets`. Input per type:
+
+| Type | `a2a_send` input | Who may send | What it triggers | Completes when |
+|---|---|---|---|---|
+| `DELEGATE` | `{title, brief, kind}` | The human, or an agent with `can_delegate` (default on for lead, off for others); `to` is another agent in the space, never itself | Creates a sub-issue assigned to `to` under the sender's current issue (a human `DELEGATE` via `POST /packets` creates a top-level issue in the goal); the sender's issue gets `blocked_by` it; wake `packet` | The created issue is `done` |
+| `REVIEW_REQUEST` | `{issue_id}` | The assignee of that edit issue | Creates a review issue for `to` on the same candidate; wake `packet` | The review issue is `done` |
+| `CHANGE_REQUEST` | `{note_id}` | The reviewer of the issue that note belongs to | Creates a fix issue for the edit assignee from that note; checks re-run afterwards; wake `packet` | The fix issue is `done` |
+| `ESCALATE_APPROVAL` | `{question}` | Any agent on that goal, when blocked or when an action needs approval | The daemon ignores `to` and sets it to the sender's `reportsTo`. An agent recipient is woken (wake `packet`) and may resolve it or send a new `ESCALATE_APPROVAL`. When `reportsTo` is the human, one Needs-you card is created | The recipient resolves it, or the human answers the card; the answer is stored on the packet |
+| `MEMORY_SYNC` | `{note_ids, scope}` | Any agent | Writes those notes to the recipient's scope (agent or space) without starting a turn | The notes are written |
 
 | Rule | Decision |
 |---|---|
-| Escalation | Always along `reportsTo`, one hop at a time, up to the human. A packet cannot skip a level. If no agent can resolve it, the goal stays `running` with the blocked issue and the human gets one card |
-| Audit | Every packet is a durable row; every status change writes an activity row (`a2a.packet.delivered`, `.awaiting`, `.completed`) with actor `agent:<id>` or `daemon`; packets show in the goal's History and the Agents view. Packets are never deleted while the goal exists |
+| Escalation | Along `reportsTo`, one hop at a time, up to the human. Each hop is a new `ESCALATE_APPROVAL` packet with its own row and activity rows; no level is skipped. If no agent can resolve it, the goal stays `running` with the blocked issue and the human gets one card |
+| Audit | Every packet is a durable row; creation writes `packet.created` and every later status change writes `packet.updated` (names in [03-api-spec.md](03-api-spec.md)), with actor `agent:<id>` or `daemon`; packets show in the goal's History and the Agents view. Packets are never deleted while the goal exists |
 | Channel | No direct agent-to-agent messaging outside packets; issues and comments are the goal's work items and thread |
 | Mentions | `@agent` in a comment links context; it does not wake or assign |
 | Limits | Sub-issues count against the goal's limits; depth ≤ 2; no assigning to oneself or to an agent outside the space |
 | Visibility | An agent's prompt shows its issue, its parent chain up to the goal, its sub-issues' status and packets addressed to it; never other agents' raw sessions (PRD R4) |
 
-**Accept:** a builder sends `DELEGATE` to the tester, waits on the sub-issue and resumes when it is done; a `CHANGE_REQUEST` from a reviewer returns a fix issue to the last editor and checks re-run; an `ESCALATE_APPROVAL` from a worker to a lead (whose `reportsTo` is the human) reaches the lead first, and one forward reaches the human with exactly one card; a `MEMORY_SYNC` writes entries and starts no turn; a mention starts no turn; each packet has one row with the status sequence `delivered → awaiting → completed` and one activity row per change; setting a `reportsTo` that creates a cycle is rejected.
+**Accept:** a builder sends `DELEGATE` to the tester, waits on the sub-issue and resumes when it is done; a `CHANGE_REQUEST` from a reviewer returns a fix issue to the last editor and checks re-run; an `ESCALATE_APPROVAL` from a worker to a lead (whose `reportsTo` is the human) reaches the lead first, the lead's forward is a new packet to the human with exactly one card, and no level is skipped; a `MEMORY_SYNC` writes notes and starts no turn; a mention starts no turn; each packet has one row with the status sequence `delivered → awaiting → completed`, one `packet.created` and one `packet.updated` per later change; setting a `reportsTo` that creates a cycle is rejected.
 
 ### 3.6 Observability (D12) — PRD OB-1–OB-8
 
@@ -242,17 +244,17 @@ A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routin
 
 ### 3.8 Terminal (D13) — architecture §3 Terminal service
 
-A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the user's login shell in a PTY on the daemon's node, started in a chosen worktree or the node's home. Wire shapes: [03-api-spec.md](03-api-spec.md).
+A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [03-api-spec.md](03-api-spec.md).
 
 | Rule | Decision |
 |---|---|
 | Where it runs | On the active node (Local or VPS, §3.9) |
-| Gate A: node | Node setting `terminal.enabled`: `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens |
+| Gate A: node | Node setting `terminal.enabled`, stored only in the node's `config.toml` (`[terminal] enabled`): `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens. On a local node the API may turn it on or off; on a remote node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`) |
 | Gate B: device | Per-device `terminal` permission. Granted to the first paired device; any other device gets it only when granted from Settings on a device that already has it |
 | Both required | A PTY opens only when A and B are both true for the requesting device |
 | Revocation | Turning off `terminal.enabled`, or revoking a device's `terminal` permission, closes that scope's open terminals immediately (the node's for A, the device's for B) |
 | Output | Never stored: not in the event log, run rows or frames. Only open, close and the denied-open attempt (no content) are activity rows |
-| Auth | Terminal WebSocket uses a stream ticket bound to one terminal id (§3.12) |
+| Auth | Terminal WebSocket uses a stream ticket bound to `terminal:<id>` (§3.12) |
 | Panes | Split row or column, resize, maximize, close; layout is client state |
 | Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [03-api-spec.md](03-api-spec.md) |
 | Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
@@ -271,7 +273,7 @@ A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the 
 
 **Needs you** is one list with one source: permission requests, questions, `ESCALATE_APPROVAL` cards, budget cards, push or PR failures, and goals in `review` that wait on your accept action. Sidebar rows, tabs, Board, inspector and status bar show the same items and counts.
 
-**Accept:** usage for two engines refreshes on demand and after a reset; switching nodes never mixes events or tokens between nodes; the status-bar count equals the Board's needs-you count on every device.
+**Accept:** usage for two engines refreshes on demand and after a reset; switching nodes never mixes events or tokens between nodes; the Board's needs-you column (goals in `review` or `running` with a blocked issue) equals the goal subset of the Needs-you list on every device, and the status-bar count equals all Needs-you items.
 
 ### 3.10 Home dashboard and quick sessions (D12) — PRD OB-1–OB-8
 
@@ -288,7 +290,7 @@ A goal's `type` is `code`, `doc`, `research`, `decision`, `ops` or `data`. The t
 
 - Progress is quiet: a step count and the needs-you list, not a stream of updates in the chat.
 - An `ops` goal lists prepared actions; only ticked actions run.
-- A `code` goal's card shows its PR number once open.
+- A `code` goal's `goal_result` card shows its PR number only after you accept and the push succeeds.
 
 **Accept:** each type renders its deliverable; changing a goal's type does not change its status transitions; a goal card shows an icon for its type and the five statuses use the names in §3.3.
 
@@ -301,12 +303,12 @@ Browser WebSockets cannot send an `Authorization` header, so clients exchange th
 | Issue | `POST /stream-tickets` with the device bearer token returns `{ticket, expires_at}` |
 | Lifetime | 30 seconds from issue |
 | Single use | A ticket upgrades exactly one WebSocket; a second use is refused |
-| Binding | Bound to the issuing device and to one target: the event stream, or one terminal id. A ticket for one target is refused for another |
+| Binding | Bound to the issuing device and to one target: `stream` (the event stream) or `terminal:<id>`. A ticket for one target is refused for another |
 | Upgrade | The client passes `?ticket=` on the WebSocket upgrade; no bearer token in any URL |
-| Storage | Tickets are stored hashed and never logged |
+| Storage | Tickets are stored hashed and never logged at any level; access logs redact the query string on `/stream` and `/terminals/*/stream` |
 | Revocation | A revoked device's unexpired tickets are refused |
 
-**Accept:** a ticket works once, then is refused; an expired ticket (after 30 s) is refused; a ticket for the event stream is refused on a terminal upgrade and the reverse; a ticket issued to device A is refused for device B; a grep of the database and logs after a run finds no raw ticket and no bearer token in any URL.
+**Accept:** a ticket works once, then is refused; an expired ticket (after 30 s) is refused; a ticket for the event stream is refused on a terminal upgrade and the reverse; a ticket issued to device A is refused for device B; a grep of the database and logs after a run (including access logs for `/stream` and `/terminals/*/stream` requests) finds no raw ticket and no bearer token in any URL.
 
 ### 3.13 Budgets (D15) — PRD OB-4
 
@@ -322,7 +324,7 @@ Browser WebSockets cannot send an `Authorization` header, so clients exchange th
 | Hard stop | At 100% of a scope, no new agent turns for that scope (including chat turns); a running turn finishes. One Needs-you card is posted per scope per month |
 | Scope reach | A space at 100% stops turns in that space; an agent at 100% stops that agent everywhere; the workspace at 100% stops all agents |
 | No-cost engines | An engine that reports no cost counts tokens against the workspace `tokenBudget`; the same hard stop applies to it. USD scopes never include estimated cost |
-| Recovery | Raising the limit or a new month lifts the stop; refused issues become retryable |
+| Recovery | Issues refused by a budget stay `queued` and resume when the limit is raised or the month resets; they are never set `blocked` (that is for goal limits, §3.4) |
 | Removed | Daily token caps and daily cost budgets do not exist |
 
 **Accept:** a scope at 100% admits no new turn and produces exactly one Needs-you card for that month; raising the limit allows the next turn; a month rollover resets spend to zero; a no-cost engine's tokens count against `tokenBudget` and stop at 100%; Home's spend figure equals the sum of the month's runs.

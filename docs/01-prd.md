@@ -44,7 +44,7 @@ One headless daemon (Rust, single binary; the Go daemon in `daemon/` is the beha
 | **Engine** | The harness an agent runs on: `claude-agent-acp`, `codex-acp`, `pi-acp`, Antigravity (`agy acp`). Spawned as a process, spoken to over ACP. Swapping it keeps the agent's memory and skills. |
 | **Lead agent** | The agent a session chat talks to by default (Rhea in the prototype). It proposes goals and issues and routes work. Any agent with the planner role can lead. |
 | **Goals chat** | One chat per space with the lead agent. Goal proposals, quiet progress updates, questions and results appear here; opening a goal's work jumps to its session chat. |
-| **Session chat** | A chat thread in a space. Holds messages from you, agents and the system, and inline cards (goal proposal, permission request, review, goal met, cost). May be bound to a worktree. Several can be open as tabs. ("Session" in v0.2.) |
+| **Session chat** | A chat thread in a space. Holds messages from you, agents and the system, and inline cards (goal proposal, permission request, review, goal result, cost). May be bound to a worktree. Several can be open as tabs. ("Session" in v0.2.) |
 | **Agent chat** | A standing 1:1 chat with one agent, about the agent itself (soul, skills, memory, engine). No worktree; it can propose a goal into a session chat of a space but never edits. Onboarding ends here. |
 | **Goal** | Optional outcome that a session chat can grow into: a title, **done-when checks**, limits (time, tokens), and issues. Proposed by the lead agent, started by you. Ends with an open **pull request** (code goals; merge happens on the git host) or **accept** (others). Has a **type** (`code`, `doc`, `research`, `decision`, `ops`, `data`) and a status: `proposed`, `running`, `review`, `done`, `discarded`. |
 | **A2A packet** | A typed message between agents, routed and stored by the daemon: `DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`. Carries from, to, goal ref, summary, token budget and status `delivered`, `awaiting` or `completed`. Escalation follows `reports to` up to the human. Durable and auditable; agents never chat process to process. |
@@ -116,7 +116,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | SE-1 | Create session chats in a space; optionally bind to a repo worktree (new branch, or base branch read-only on engines with a read-only mode) | P0 |
 | SE-2 | Messages go to the lead agent by default; `@agent` routes to a specific agent | P0 |
 | SE-3 | Stream agent output: text, thoughts (collapsed), tool calls as compact rows | P0 |
-| SE-4 | Inline cards: goal proposal, permission request, review, goal met, cost, agent form | P0 |
+| SE-4 | Inline cards: goal proposal, permission request, review, goal result, cost, agent form | P0 |
 | SE-5 | Context-aware suggestion chips above the composer | P0 |
 | SE-6 | Slash commands: `/agent`, `/goal`, `/memory`, `/cost` | P0 |
 | SE-7 | Multiple session and agent chats open as tabs; session history per worktree / space / all | P0 |
@@ -132,7 +132,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | GO-3 | Issues run when their blockers are done. Editing issues share the candidate one at a time; read and review issues run in parallel (`max_parallel`) | P0 |
 | GO-4 | Daemon verifies checks on the candidate commit: `command` in a disposable checkout, `http` against a URL, `review` by an agent after the other checks pass. A failed `command`/`http` check creates a fix issue, up to 2 automatic rounds,, then asks you | P0 |
 | GO-5 | A review note can be sent back as a fix issue ("ask Kai to fix it") or accepted | P0 |
-| GO-6 | Code goal met → you review the diff and accept → the daemon pushes the candidate branch (exactly the checked commit) to the repo's remote and opens a pull request with the node's git/GitHub credentials (e.g. `gh` auth). The goal is done when its checks pass, you accept and the PR is open; the PR number shows on the goal. Legos never merges; humans or reviewer agents review and merge on GitHub. A repo with no remote ends with the branch ready and its diff; you merge outside Legos | P0 |
+| GO-6 | Code goal checks pass → the goal waits in `review` with nothing pushed → you review the diff and accept → the daemon pushes the candidate branch (exactly the checked commit) to the repo's remote and opens a pull request with the node's git/GitHub credentials (e.g. `gh` auth). The goal is done when its checks pass, you accept and the PR is open; the PR number shows on the goal. Legos never merges; humans or reviewer agents review and merge on GitHub. A repo with no remote ends with the branch ready and its diff; you merge outside Legos | P0 |
 | GO-6b | Goals without code changes end with **Accept**; no Git operation happens | P0 |
 | GO-7 | Limits: stop and ask when time or token budget is reached; tokens come from each turn's reported usage | P0 |
 | GO-8 | Cancel a goal or an issue; retry a blocked issue (with your answer) | P0 |
@@ -207,7 +207,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | ID | Requirement | Pri |
 |---|---|---|
 | ON-1 | `factory init`: data dir (default `~/.legos`), migrations, `config.toml` (port 7420, loopback), `secret.key` (0600) for stored engine API keys, engines detected on `PATH` with versions | P0 |
-| ON-2 | `factory doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port) | P0 |
+| ON-2 | `factory doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port, `gh auth status` and remote reachability for repos with a remote) | P0 |
 | ON-3 | A non-loopback bind refuses to start without TLS or a private-network address | P0 |
 | ON-4 | First-run wizard as in `prototype/src/components/Onboarding.tsx`: welcome → what you will hand off → where agents run (this Mac, detected, or a remote daemon paired by code) → engines found → first agent (name, engine, approval policy, monthly budget) → space (name, sources) → done. Replayable from the account menu | P0 |
 | ON-5 | No organization step | P0 |
@@ -239,8 +239,8 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 1. **First run.** `factory init` → pair the desktop app (or use this Mac) → engines found → name the first agent (Rhea, Claude) → create a space ("Payments platform") with payments-api → Rhea's agent chat opens with a welcome. Later attach a second repo and a runbook and add Kai (builder/Codex) and Iris (reviewer/Antigravity).
 2. **Ask → goal.** "Add a /healthz endpoint to payments-api, with tests." Rhea answers with a goal card: checks (`go test ./...` passes, `GET /healthz` returns 200, Iris approves) and issues (Kai implements in payments-api, Iris reviews). You say "go".
 3. **Approve inline.** Kai edits three files in the goal's candidate worktree (`goal/healthz`) and asks to run `go test ./...`. The card shows on desktop and phone; you allow it once from the phone.
-4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a fix issue for Kai in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass; a goal-met card shows the diff and the opened PR number.
-5. **PR and remember.** The daemon pushes `goal/healthz` and opens the PR; you or a reviewer merge it on GitHub. Kai and Iris save two notes to the space memory (shown as "new").
+4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a fix issue for Kai in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass and the goal moves to `review`; a `goal_result` card shows the diff and waits for your accept.
+5. **Accept, PR and remember.** You accept; the daemon pushes `goal/healthz` and opens the PR, and the card now shows the PR number; you or a reviewer merge it on GitHub. Kai and Iris save two notes to the space memory (shown as "new").
 6. **Ask about cost.** "What did this cost?" → inline card: wall time, waited on you, tokens, first-token per agent.
 7. **Just ask.** In a sourceless or read-only session ("Why is checkout slow on Fridays?") Iris reads the Grafana link and the runbook and answers; she offers to turn it into a goal. A research goal with no code ends with **Accept**, and its notes are saved then.
 8. **New agent.** `/agent new tester` → inline form → Vale (Tester, pi) joins the space.

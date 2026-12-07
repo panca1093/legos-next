@@ -3,7 +3,7 @@
 Sources: `github.com/laravel/rust` (app skeleton, pushed 2026-12-06, branch `0.x`) and the crate
 `laravel-rust-0.2.0`, which ships 70+ Markdown docs. laravel.com was NOT scraped.
 `DOCS` below = `~/.cargo/registry/src/*/laravel-rust-0.2.0/docs/` (scratch copy of the skeleton:
-`/private/tmp/claude-502/s/933572443891/scratchpad/lr-docs/repo/`, probe project `.../lr-docs/proj`).
+a local clone of `laravel/rust` and a scratch probe project, not kept).
 Docs are version-matched; the skeleton's `.agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs` prints the DOCS path via `cargo metadata`.
 
 ## Shape of the framework
@@ -52,7 +52,7 @@ Docs are version-matched; the skeleton's `.agents/skills/writing-laravel-rust-ap
 - **SSE: first-class.** `laravel::http::sse::EventStream::channel(async move |sender| { sender.send(Json(..)).await?; .. Ok(()) })`, with named events via `Event::new("name", payload)`; `EventStream::new(stream)` for any `Stream`; `sender.send` errors on client disconnect so `?` ends the loop; streams close on shutdown so browsers reconnect (`DOCS/responses.md:~520-560`, `deployment.md`). Also `Streamed::channel` (chunked text), `JsonStream`, `Download::try_stream`. `laravel::stream` re-exports `StreamExt`, `stream!`, `try_stream!`. There is no mention of last-event-id or heartbeat helpers, so test those.
 - **Broadcasting** (`DOCS/broadcasting.md`): `#[derive(Event)] #[event(broadcast(private = "orders.{order_id}"))]` pushes events to a Reverb server. Channel auth callbacks live in `src/routes/channels.rs` (`channel.private("name", async || true)`) and are served at `POST /broadcasting/auth`. `BROADCAST_CONNECTION=reverb|log|discard`. Broadcasts are delivered via the queue, so a worker must run unless "publish immediately" is used.
 - **Reverb** (`DOCS/websockets.md`): optional cargo feature `reverb`, command `laravel reverb:start` (default `0.0.0.0:8080`, `REVERB_APP_ID/KEY/SECRET`). It speaks the **Pusher protocol**, so clients need Echo or `pusher-js`, not a raw WebSocket. The docs frame it as **local dev only**, with Laravel Cloud managed Reverb for production. It is a separate process/command, not an in-app WS endpoint.
-- **Raw WebSocket handlers: not documented.** `grep WebSocketUpgrade` in the crates and docs finds nothing, and `laravel-rust`'s axum dependency enables only `original-uri` and `matched-path` (no `ws` feature). A handler can take "any Axum extractor" (`DOCS/handlers.md:144`), so enabling `axum = {features=["ws"]}` in our app may work through cargo feature unification. Unverified: needs a prototype.
+- **Raw WebSocket handlers: not documented.** `grep WebSocketUpgrade` in the crates and docs finds nothing, and `laravel-rust`'s axum dependency enables only `original-uri` and `matched-path` (no `ws` feature). A handler can take "any Axum extractor" (`DOCS/handlers.md:144`), so enabling `axum = {features=["ws"]}` in our app may work through cargo feature unification. Verified in spike 2: adding `axum = { version = "0.8", features = ["ws"] }` works and `WebSocketUpgrade` is a normal handler argument (`daemon-rs/src/hub.rs`).
 
 ## Config and env
 - `.env` read from the working directory (`.env.example` in the skeleton); process env wins over `.env`; `${VAR}` interpolation; unset `APP_ENV` means `production` (`DOCS/configuration.md`). Key vars: `APP_ENV/DEBUG/KEY/URL`, `SERVER_HOST/PORT/SHUTDOWN_TIMEOUT/MAX_CONNECTIONS`, `DATABASE_URL`, `QUEUE_CONNECTION`, `BROADCAST_CONNECTION`, `APP_BASE_PATH`.

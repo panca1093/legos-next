@@ -13,7 +13,7 @@
 | IDs | ULIDs with a type prefix: `spc_` space · `src_` source · `wt_` worktree · `agt_` agent · `eng_` engine · `ses_` session · `msg_` message · `gol_` goal · `chk_` check · `issue_` issue · `prm_` permission · `rul_` rule · `mem_` memory note · `dev_` device · `spn_` span · `trm_` terminal · `mcs_` MCP server · `pkt_` A2A packet · `gch_` goals chat |
 | Time | RFC 3339 UTC with ms; durations in ms (`duration_ms`); money in USD as a decimal string or number with 4 fractional digits (`cost_usd`) |
 | Pagination | `?limit=50&cursor=…` → `{"items":[…],"next_cursor":…}`; max 200 |
-| Idempotency | `Idempotency-Key` (1–128 chars) required on `POST /sessions/{id}/messages`, `POST /agents/{id}/chat/messages`, `POST /spaces/{id}/goals-chat/messages` and `POST /goals/{id}/publish`; kept 24 h per device. Same key with the same text replays the original response; with different text it is `409 idempotency_conflict` |
+| Idempotency | `Idempotency-Key` (1–128 chars) required on `POST /sessions/{id}/messages`, `POST /agents/{id}/chat/messages`, `POST /spaces/{id}/goals-chat/messages`, `POST /goals/{id}/accept` and `POST /goals/{id}/publish`; kept 24 h per device. Same key with the same text replays the original response; with different text it is `409 idempotency_conflict` |
 | Concurrency | Every `GET` of an agent, space, engine, memory note or goal returns an `ETag`; `PATCH` requires `If-Match` with it (412 on mismatch) |
 | Snapshot cursor | Every authenticated `GET` except `/stream` sets `X-Event-Seq: <seq>`, the newest event already reflected in the body. Resume the stream from it (§4) |
 | Commands | Non-CRUD state changes are sub-resource verbs: `POST /goals/{id}/start` |
@@ -30,12 +30,12 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `invalid_ticket
 |---|---|---|
 | GET | `/health` | Liveness, no auth |
 | GET | `/node` | Node info, engines ready, counts, `kind: local\|remote`. `id` and `name` identify the daemon; the client keys its stream cursor and token by `id`. The status bar's Local / VPS switch is a client-side list of node URLs (each with its own token and cursor), so the daemon needs no switch endpoint |
-| GET / PATCH | `/node/settings` | `{terminal:{enabled}}`. `terminal.enabled` defaults to `true` on a local node and `false` on a remote (VPS) node. Turning it on needs a device with the `terminal` permission; turning it off closes every open terminal (§2.10) |
+| GET / PATCH | `/node/settings` | `{terminal:{enabled}}`. `terminal.enabled` defaults to `true` on a local node and `false` on a remote (VPS) node. The value lives only in the node's `config.toml` (`[terminal] enabled`). On a local node `PATCH` may turn it on (needs a device with the `terminal` permission) or off; on a remote node `PATCH` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`). Turning it off closes every open terminal (§2.10) |
 | POST | `/pair` | One-time pairing code → device token (shown once). Each code pairs one device. The first device paired to a node gets the `terminal` permission |
 | POST | `/pairing-codes` | From a paired device: new one-time code (10 min) + QR payload, to pair another device |
 | GET / DELETE | `/devices`, `/devices/{device_id}` | List (each item has `permissions: ["terminal"]` or `[]`) / revoke |
 | PUT | `/devices/{device_id}/permissions` | `{terminal: boolean}`. Allowed only from a device that already holds `terminal` (so a new device gets it from Settings on an authorised one). Revoking closes that device's open terminals |
-| POST | `/stream-tickets` | Device bearer token → `201 {ticket, expires_at}`. Body `{target: "stream"}` or `{target: "terminal", terminal_id}`. The ticket is valid 30 s, single-use, bound to the device and to that target, stored hashed and never logged. A `terminal` target needs the terminal gates (§2.10) or `403` |
+| POST | `/stream-tickets` | Device bearer token → `201 {ticket, expires_at}`. Body `{target: "stream"}` or `{target: "terminal", terminal_id}`. The ticket is valid 30 s, single-use, bound to the device and to that target, stored hashed and never logged at any level; access logs redact the query string on `/stream` and `/terminals/*/stream`. A `terminal` target needs the terminal gates (§2.10) or `403` |
 
 ### 2.2 Engines (harnesses)
 | Method | Path | Description |
@@ -143,7 +143,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 
 **`type`** is the intended result: `code`, `doc`, `research`, `decision`, `ops`, `data` (wire value `doc`, not `document`). It labels the plan, the deliverable view and the close action ([07-spec §3.3 outcomes](07-spec.md#goal-types-evidence-and-accept-action)); the daemon does not change its state machine by type. The Board and goals chat show it as a small icon with quiet progress. A goal without `type` is shown by the client from its issues (edit issues → `code`).
 
-**`status`** is the product vocabulary and the Rust daemon's API value: `proposed | running | review | done | discarded`. While `running`, the read-only `phase` is `working`, `checking` or `blocked` (with the blocking question on the `needs` topic). The Board columns are planned = `proposed`, working = `running` (phase `working`/`checking`), needs you = `review` or `running` + `blocked`, done = `done`.
+**`status`** is the product vocabulary and the Rust daemon's API value: `proposed | running | review | done | discarded`. While `running`, the read-only `phase` is `working`, `checking` or `blocked` (with the blocking question on the `needs` topic). The Board columns are planned = `proposed`, working = `running` (phase `working`/`checking`), needs you = `review` or `running` + `blocked`, done = `done`. The status-bar Needs-you count is every Needs-you item (permissions, questions, budget stops, packets for the human and these goals); the Board's needs-you column must equal the goal subset of that list.
 
 | Go daemon `state` | Rust API `status` | Notes |
 |---|---|---|
@@ -151,7 +151,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | `active` | `running`, `phase: working` | |
 | `checking` | `running`, `phase: checking` | |
 | `blocked` | `running`, `phase: blocked` | |
-| `met` | `review` | Checks passed; every goal type waits for `accept`. For a code goal, accept starts delivery |
+| `met` | `review` | Every check passed; waiting for `accept` (nothing pushed). For a code goal, accept starts delivery. Checks still running are `running` with phase `checking` |
 | `done` (`outcome: merged`) | `done`, `outcome: pr_opened` or `branch_ready` | Local merge no longer exists |
 | `done` (`outcome: accepted`) | `done`, `outcome: accepted` | |
 | `declined`, `cancelled` | `discarded` | `outcome: declined` or `cancelled` |
@@ -160,15 +160,16 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 
 ```jsonc
 {"state":"pr_open|branch_ready|pending|failed",
- "branch":"job/healthz", "candidate_sha":"…", "remote_url":"https://github.com/acme/payments-api.git",
+ "branch":"goal/healthz", "candidate_sha":"…", "remote_url":"https://github.com/acme/payments-api.git",
  "pr_number":42, "pr_url":"https://github.com/acme/payments-api/pull/42",   // pr_open only
  "error":"…"}                                                                // failed only
 ```
 
 - `pr_open`: status `done`, `outcome: pr_opened`.
-- **No remote:** the repo has `remote_url: null`, so nothing is pushed. `state: branch_ready`, status `done`, `outcome: branch_ready`; the branch and its diff (`GET /worktrees/{id}/diff`) are what the user merges outside Legos.
+- **No remote:** the repo has `remote_url: null`, so nothing is pushed. `state: branch_ready`, status `done`, `outcome: branch_ready`; the daemon keeps the goal's worktree until the user discards the goal, so the branch and its diff (`GET /worktrees/{id}/diff`) stay readable and are what the user merges outside Legos.
 - `failed` (push rejected, no credentials, `gh` missing, PR creation error): status stays `review`, `error` has the reason, the branch is kept. `POST /goals/{id}/publish` retries; it is idempotent for a given `candidate_sha`.
 - The daemon never force-pushes and never pushes the base branch. If a PR for the branch already exists it is reused.
+- **Push security.** The daemon pushes by explicit URL to the `remote_url` recorded when the source was attached; if the repo's git config now differs it refuses (`delivery.state: failed`, reason `remote_changed`). Engine environments have `GH_TOKEN`, `GITHUB_TOKEN` and the gh config stripped, and any agent `git push` or `gh` command always asks for permission, whatever "always allow" rules exist.
 
 | Method | Path | Description |
 |---|---|---|
@@ -180,7 +181,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | POST | `/goals/{goal_id}/reopen` | From `review`: back to `running` with your follow-up as a new issue brief |
 | POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates an issue |
 | POST | `/goals/{goal_id}/publish` | Retry push and PR creation for a `review` code goal with `delivery.state: failed`; `Idempotency-Key`; `409 invalid_transition` otherwise. Returns the Goal |
-| POST | `/goals/{goal_id}/accept` | Accept a `review` goal. A goal with no candidate closes `done` (`outcome: accepted`). A code goal starts delivery (push and PR, below) and is `done` when it succeeds; `409 invalid_transition` unless the goal is in `review` with every check passed |
+| POST | `/goals/{goal_id}/accept` | Accept a `review` goal. A goal with no candidate closes `done` (`outcome: accepted`). A code goal starts delivery (push and PR, below) and is `done` when it succeeds; takes `Idempotency-Key`. `409 invalid_transition` unless the goal is in `review` with every check passed, and also once `delivery` is set (retry through `/publish`) |
 | GET | `/goals/{goal_id}/cost` | Wall time, time split, reported cost and tokens, and TTFT and turn durations per agent |
 | GET | `/goals/{goal_id}/timeline` | Chronological goal spans as `{spans}` |
 | POST | `/checks/{check_id}/rerun` | Re-run one check |
@@ -250,7 +251,7 @@ A terminal is a PTY running the user's login shell (`$SHELL -l`) on the node, sh
 
 **Two gates, both required** for every `/terminals` call and every terminal ticket or attach:
 
-1. Node setting `terminal.enabled` (§2.1): on by default for a local node, off by default for a remote (VPS) node.
+1. Node setting `terminal.enabled` (§2.1): on by default for a local node, off by default for a remote (VPS) node, where it can only be turned on from the node CLI.
 2. The calling device holds the `terminal` permission: the first paired device has it; any other device gets it only when granted from Settings on a device that already has it (`PUT /devices/{id}/permissions`).
 
 A call that fails a gate is `403 forbidden` with `detail` `terminal_disabled` or `terminal_forbidden`. **Revoking either gate closes open terminals:** turning `terminal.enabled` off closes all of them, revoking a device's `terminal` permission closes the terminals that device created and its attached sockets; the process group gets SIGHUP, then SIGKILL after 5 s. Attached sockets close with `4010` (setting turned off) or `4009` (this device's permission revoked); revoking the device itself still closes with `4003`.
@@ -314,13 +315,13 @@ Agents coordinate through typed **A2A packets**, routed and stored by the daemon
 
 | `type` | Meaning |
 |---|---|
-| `DELEGATE` | Hand a piece of work to another agent (`issue_create` emits one) |
+| `DELEGATE` | Hand a piece of work to another agent (`issue_create` emits one). A human `DELEGATE` via `POST /packets` creates a top-level issue in the goal |
 | `REVIEW_REQUEST` | Ask an agent to review a candidate |
 | `CHANGE_REQUEST` | A reviewer asks for changes |
-| `ESCALATE_APPROVAL` | Ask the sender's `reports_to` to decide; the packet moves up the chain until it reaches the human |
+| `ESCALATE_APPROVAL` | Ask the sender's `reports_to` to decide; each hop up the chain is a new packet until it reaches the human |
 | `MEMORY_SYNC` | Share a memory note with another agent |
 
-**Packet:** `{id: pkt_…, type, from:{kind: agent|human, agent_id?}, to:{kind: agent|human, agent_id?}, goal_id, space_id, summary, token_budget, status: delivered|awaiting|completed, created_at, updated_at}`. `token_budget` is the most the recipient may spend on the packet's work; it counts against the normal budgets (§2.14). `delivered` = stored and routed to the recipient; `awaiting` = the recipient must respond; `completed` = the recipient finished or answered.
+**Packet:** `{id: pkt_…, type, from:{kind: agent|human, agent_id?}, to:{kind: agent|human, agent_id?}, goal_id, space_id, summary, token_budget, status: delivered|awaiting|completed, created_at, updated_at}`. `token_budget` is the most the recipient may spend on the packet's work; it counts against the goal's limits (the monthly budgets already count every run, §2.14). Status moves are daemon-driven: `delivered` when stored and the recipient woken; `awaiting` when the recipient's issue is running or a human answer is pending; `completed` when the created issue reaches `done`, the human answers, or the notes are written.
 
 | Method | Path | Description |
 |---|---|---|
@@ -329,7 +330,7 @@ Agents coordinate through typed **A2A packets**, routed and stored by the daemon
 | POST | `/packets` | A human dispatch (Agents view "Dispatch handoff"): `{type, to_agent_id, goal_id, summary, token_budget?}`; `from` is the human. `201`; `422 outside_space` when the agent is not allowed in the goal's space |
 | POST | `/packets/{packet_id}/complete` | Complete a packet addressed to the human; for `ESCALATE_APPROVAL` the body carries the decision `{answer}` and resolves the escalated issue like `retry` with an answer |
 
-Agents send packets with the MCP tool `a2a_send` (§5). The daemon validates sender and recipient (both allowed in the goal's space, recipient `can_receive`), stores the packet in the same transaction as its event, and wakes the recipient. A packet addressed to the human is a Needs-you item (`GET /questions`). Events `packet.created` / `packet.updated` on `goal:<id>`, `space:<id>` and `node`.
+Agents send packets with the MCP tool `a2a_send` (§5). The daemon validates sender and recipient (both allowed in the goal's space, recipient `can_receive`), stores the packet in the same transaction as its event, and wakes the recipient (wake reason `packet`). A packet addressed to the human is a Needs-you item (`GET /questions`). Events `packet.created` / `packet.updated` on `goal:<id>`, `space:<id>` and `node`.
 
 ### 2.14 Workspace settings and budgets
 
@@ -341,7 +342,7 @@ Budgets are **monthly and in USD**: a workspace limit, a per-space budget and a 
 
 Space and agent objects carry `budget_monthly_usd` (`null` = no limit) and the read-only `spend` of §2.9. Daily token caps do not exist.
 
-**Hard stop at 100%.** When month-to-date cost reaches a scope's limit, the daemon starts **no new agent turns for that scope** and raises one Needs-you card. In-flight turns finish; nothing is killed. A scope is the workspace, a space or an agent; the workspace limit covers everything, a space budget its agents' turns in that space, an agent budget that agent anywhere. REST calls that would start a turn return `402 budget_exhausted` (§1); queued issues wait and resume when the limit is raised or the month rolls over. The card is a `GET /questions` item `{kind: "budget", scope, scope_id, limit, spent, resets_at}` and the event `budget.exhausted` on `needs` and `node`; it resolves when the limit is raised with `PATCH` or the month rolls over (`budget.cleared`).
+**Hard stop at 100%.** When month-to-date cost reaches a scope's limit, the daemon starts **no new agent turns for that scope** and raises one Needs-you card. In-flight turns finish; nothing is killed. A scope is the workspace, a space or an agent; the workspace limit covers everything, a space budget its agents' turns in that space, an agent budget that agent anywhere. REST calls that would start a turn return `402 budget_exhausted` (§1); issues refused by a monthly budget stay `queued` and resume when the limit is raised or the month rolls over (`blocked` is only for goal-limit refusals). The card is a `GET /questions` item `{kind: "budget", scope, scope_id, limit, spent, resets_at}` and the event `budget.exhausted` on `needs` and `node`; it resolves when the limit is raised with `PATCH` or the month rolls over (`budget.cleared`).
 
 **Engines that report no cost** (Codex and Antigravity today) cannot be priced, so their tokens count against the workspace `token_budget` for the month instead; the same hard stop applies with `unit: tokens`. A run's cost is `null` for those engines and never estimated.
 
@@ -449,7 +450,7 @@ goal_propose: {"title":"string","type":"code|doc|research|decision|ops|data?","c
 issue_comment: {"issue_id":"…","body":"…"}
 issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
 issue_create: {"title":"string","brief":"string?","assignee":"agent name or id","kind":"read|edit?"}   // returns {issue_id}; kind defaults to read
-a2a_send:     {"type":"DELEGATE|REVIEW_REQUEST|CHANGE_REQUEST|ESCALATE_APPROVAL|MEMORY_SYNC","to":"agent name or id or human","goal_id":"string","summary":"string","token_budget":"number?"}   // returns {packet_id, status}
+a2a_send:     {"type":"DELEGATE|REVIEW_REQUEST|CHANGE_REQUEST|ESCALATE_APPROVAL|MEMORY_SYNC","to":"agent name or id or human","goal_id":"string","summary":"string","token_budget":"number?","input":{}}   // returns {packet_id, status}; input per type below
 agent_goal_propose: goal_propose's input plus {"space_id":"string","session_id":"string"}   // agent chat only
 memory_search:{"query":"string","k":8}                      // k clamped to 1–8; returns {items:[{id,title,body,scope}]}
 memory_save:  {"title":"string","body":"string","scope":"space|user|agent"}   // returns {id,state}; default scope space
@@ -459,9 +460,17 @@ ask_user:     {"question":"string","options":["string"]}
 
 **`issue_create`** (L2 delegation) makes a sub-issue under the caller's running issue, appends its key to the caller's `blocked_by` and emits a `DELEGATE` packet to the assignee. The caller's turn can end without `issue_report`: the issue returns to `todo` and wakes with reason `unblocked` when the sub-issue is done; its wake block lists `parent_chain` (goal → issue → sub-issue) and `sub_issues` with status and summary. Sub-issues carry `parent_id`, share the goal's limits and candidate, and are `edit` or `read` only. Errors: `forbidden` (caller's `can_delegate` is off, or the assignee's `can_receive` is off), `depth_exceeded` (the caller is itself a sub-issue), `self_assign`, `outside_space` (unknown agent or an agent not allowed in the space), `limit_reached` (goal not running or over its limits), `invalid_transition` (caller's issue is not running). `can_delegate` omitted means on for the goal's lead (`proposed_by`) and off for others; `can_receive` omitted means on. An `@mention` in a comment never wakes anyone; coordination between agents is a packet.
 
-**`a2a_send`** validates like `issue_create` (`forbidden`, `outside_space`, `self_assign`). `to: "human"` is allowed only for `ESCALATE_APPROVAL`. The daemon sets `from` from the session token, never from the input.
+**`a2a_send`** validates like `issue_create` (`forbidden`, `outside_space`, `self_assign`). `to: "human"` is allowed only for `ESCALATE_APPROVAL`. The daemon sets `from` from the session token, never from the input. `input` per `type`:
 
-**Escalation.** When a sub-issue ends with `issue_report(blocked)`, the daemon sends an `ESCALATE_APPROVAL` packet from the assignee to the assignee's `reports_to` and adds one `read` issue for that agent (wake reason `escalated`) instead of blocking the goal. If that agent reports done, the sub-issue restarts with the summary appended to its brief and the packet is `completed`. If it reports blocked (or fails), the packet moves on to its own `reports_to`, and so on up the org chart until it reaches the human; at the human the goal's `phase` becomes `blocked` with the lead's reason as the one question. `POST /issues/{id}/retry` with an answer on the escalation issue (or `POST /packets/{id}/complete`) restarts the sub-issue and completes the packets. A sub-issue escalates once per level; a block when `reports_to` is `human`, the agent itself or cannot receive goes straight to the human.
+| `type` | `input` | Sender rule and effect |
+|---|---|---|
+| `DELEGATE` | `{title, brief, kind}` | Creates a sub-issue under the sender's current issue |
+| `REVIEW_REQUEST` | `{issue_id}` | Sender must be that edit issue's assignee; creates a review issue for the recipient |
+| `CHANGE_REQUEST` | `{note_id}` | Sender must be the reviewer of that issue; creates a fix issue for the edit assignee |
+| `MEMORY_SYNC` | `{note_ids, scope}` | Writes those notes to the recipient's scope |
+| `ESCALATE_APPROVAL` | `{question}` | The daemon ignores `to` and sets it to the sender's `reports_to` |
+
+**Escalation.** When a sub-issue ends with `issue_report(blocked)`, the daemon sends an `ESCALATE_APPROVAL` packet from the assignee to the assignee's `reports_to` and adds one `read` issue for that agent (wake reason `packet`) instead of blocking the goal. If that agent reports done, the sub-issue restarts with the summary appended to its brief and the packet is `completed`. If it reports blocked (or fails), the daemon sends a new `ESCALATE_APPROVAL` packet to that agent's own `reports_to` (one activity row per packet, no level skipped), and so on up the org chart until `reports_to` is `human`; at the human the goal's `phase` becomes `blocked` with the lead's reason as the one question. `POST /issues/{id}/retry` with an answer on the escalation issue (or `POST /packets/{id}/complete`) restarts the sub-issue and completes the packets; at the human the packet is a Needs-you card. A sub-issue escalates once per level; a block when `reports_to` is `human`, the agent itself or cannot receive goes straight to the human.
 
 **`agent_goal_propose`** is registered but only works inside an agent chat (otherwise `forbidden`). The agent names the `space_id` and the space's `session_id` that the user picked; the goal is created there exactly as `goal_propose` would, and the user starts it from that session's chat. It needs the agent's `can_lead` (`forbidden` otherwise) and that the agent is allowed in the space; a `session_id` outside the space is `outside_space`. The resulting goal carries `origin: {agent_chat_message_id}`, the newest user message of the agent chat. In a goals chat the lead uses plain `goal_propose` (§2.6).
 
