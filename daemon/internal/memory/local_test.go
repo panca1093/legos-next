@@ -160,3 +160,46 @@ func TestLocalModelUnloadsWhenIdleAndReloads(t *testing.T) {
 		t.Fatalf("OnReady fired %d times, want 2", ready.Load())
 	}
 }
+
+func TestFirstEmbedWaitsForOnReadyBackfill(t *testing.T) {
+	dir := os.Getenv("LEGOS_E2E_MODEL_DIR")
+	if dir == "" {
+		t.Skip("LEGOS_E2E_MODEL_DIR not set")
+	}
+	var backfilled atomic.Bool
+	l := NewLocal(dir)
+	l.OnReady = func() { time.Sleep(300 * time.Millisecond); backfilled.Store(true) }
+	defer l.Close()
+	l.Start(context.Background())
+	if _, err := l.EmbedQuery(context.Background(), "halo"); err != nil {
+		t.Fatal(err)
+	}
+	if !backfilled.Load() {
+		t.Fatal("first lookup returned before OnReady finished indexing")
+	}
+}
+
+func TestInferenceTimeDoesNotCountAsIdle(t *testing.T) {
+	dir := os.Getenv("LEGOS_E2E_MODEL_DIR")
+	if dir == "" {
+		t.Skip("LEGOS_E2E_MODEL_DIR not set")
+	}
+	l := NewLocal(dir)
+	l.IdleAfter = 300 * time.Millisecond
+	defer l.Close()
+	l.Start(context.Background())
+	if _, err := l.Embed(context.Background(), "halo"); err != nil {
+		t.Fatal(err)
+	}
+	l.run.Lock()
+	time.Sleep(2 * l.IdleAfter)
+	l.touch()
+	l.run.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	l.mu.Lock()
+	loaded := l.pipeline != nil
+	l.mu.Unlock()
+	if !loaded {
+		t.Fatal("model unloaded right after a long inference finished")
+	}
+}

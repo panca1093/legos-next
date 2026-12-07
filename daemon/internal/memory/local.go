@@ -99,7 +99,7 @@ func (l *Local) Start(ctx context.Context) {
 	}
 }
 
-// loadLocked starts one background load; OnReady fires after every successful load to index notes saved while unloaded.
+// loadLocked starts one background load. OnReady runs after every successful load, before waiters are released, so the first lookup sees notes saved while unloaded.
 func (l *Local) loadLocked() chan struct{} {
 	if l.loading != nil {
 		return l.loading
@@ -116,12 +116,18 @@ func (l *Local) loadLocked() chan struct{} {
 			l.armIdleLocked(l.IdleAfter)
 		}
 		l.mu.Unlock()
-		close(done)
 		if err == nil && !closed && l.OnReady != nil {
 			l.OnReady()
 		}
+		close(done)
 	}()
 	return done
+}
+
+func (l *Local) touch() {
+	l.mu.Lock()
+	l.lastUse = time.Now()
+	l.mu.Unlock()
 }
 
 func (l *Local) armIdleLocked(d time.Duration) {
@@ -296,6 +302,7 @@ func (l *Local) embed(ctx context.Context, prefix, text string) ([]float32, erro
 	}
 	l.run.Lock()
 	defer l.run.Unlock()
+	defer l.touch()
 	l.mu.Lock()
 	p, closed := l.pipeline, l.closed
 	l.mu.Unlock()
