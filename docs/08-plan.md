@@ -19,6 +19,7 @@
 | Row 11 | macOS workbench built from prototype v2. Pairing, streamed welcome, repo sessions, and the file viewer passed a native smoke test with the scripted engine. Android and the live-engine client gate are open. |
 | Row 12 | macOS Agents, Issue Board, Metrics, Activity, Runs, and Settings use the daemon APIs. Device-to-device acceptance is open. |
 | Row 13 | Not started |
+| Stack change (2026-12-07) | D8 accepted: clients move from KMP to Tauri + React (JavaScript). D9 proposed: Rust daemon. Spikes 1 and 2 passed on `spike/rust-daemon` (`de6b958`); see [M3W](#m3w-web-client-d8) and [MR](#mr-rust-daemon-port-d9-proposed) |
 
 ## 2. Milestones
 
@@ -69,6 +70,32 @@ Parallel: 8, 9 and 10 touch different packages (`memory`, `stream`, telemetry ha
 | 11 | Shell, tree, tabs, session chat + cards, panel, read-only editor; **onboarding wizard**; **agent chat**; [results for goals without a repo](07-spec.md#goal-outcomes-and-evidence) | Flows 1–7 on macOS + Android. From a space without a repo, accept sourced findings and a draft in their session. Verify the draft stays in Legos. Fresh install to welcome in < 5 min. |
 | 12 | Agents + Metrics pages; **issue board**; **Activity** and **Runs** views; light/dark | Board status equals cards on two devices; contrast check |
 
+### M3W Web client (D8)
+
+Replaces the KMP client. Rows 11 and 12 above stay as the acceptance criteria; the built Compose client (`client/`) is retired when W3 passes. Start from `prototype-v2/` and `prototype-v3/`.
+
+| # | Work | Verify |
+|---|---|---|
+| W1 | `web/` (Vite + React, JS) in a Tauri 2 shell: pairing, token in the keychain, WebSocket stream with `seq` resume, session chat with streamed welcome | Headless script flow (pair → space → agent → engine test → welcome) passes against the scripted engine; kill the socket mid-stream and no event is lost or repeated |
+| W2 | Resizable split panes with chat, xterm.js terminal and CodeMirror editor and diff | Open chat, terminal and a diff side by side; a 5k-line file scrolls without jank; syntax highlighting matches the Compose client's languages |
+| W3 | Remaining screens: tree, tabs, cards, Explorer, Agents, issue board, Metrics, Activity, Runs, light/dark | Rows 11 and 12 verify steps pass on the web client; DTO shapes validated against `api/` in tests |
+| W4 | Same bundle served by the daemon as a PWA; Tauri mobile decision | A phone approves a permission request over Tailscale from the PWA; record whether Tauri mobile is needed |
+
+Parallel: W2 with W3 after W1 (separate feature folders).
+
+### MR Rust daemon port (D9, proposed)
+
+Not started until D9 is confirmed. The Go daemon stays the reference and is not edited by the spike. Branch `spike/rust-daemon` holds `daemon-rs/`.
+
+| # | Work | Verify |
+|---|---|---|
+| R1 | Embedder: e5-small int8, 384 dims, via `ort` or `candle`, with model download and checksum | Top-5 for a fixed query set equals the Go embedder's on the same notes |
+| R2 | Port in slices with the Go handler tests as the oracle: store and migrations, auth and pairing, stream hub, ACP and MCP, memory, goals, issues, worktrees | After each slice `e2e/live_goal.py` and the headless handler tests pass against the Rust binary; `scripts/spike2.py` stays green |
+| R3 | clippy `disallowed_methods` bans raw `tokio::spawn`; `factory init`/`doctor` ported | Lint fails on a raw spawn; fresh-HOME `init` then `serve` is healthy |
+| R4 | Cutover: Rust becomes the default, Go daemon moves to `_legacy` for one milestone | M2.2 real-engine smoke passes on the Rust daemon with the same token accounting |
+
+Parallel: R1 with R2's store slice. Later slices touch shared tables, so run them in sequence.
+
 ### M4 Platforms (unchanged)
 
 | # | Work | Verify |
@@ -104,4 +131,8 @@ Parallel: 5.3 with 5.4 with 5.5; 5.2 after 5.1.
 | The M2.5 rename touches every goal file (~2.6k LOC, ~300 `job` references) | Do it right after the PR merges, before clients consume the API; one migration, no compatibility layer |
 | `PromptResponse.usage` is unstable in ACP | Optional field; "not reported" path tested with pi |
 | Engines differ in skill discovery through `additionalDirectories` | `engine:test` skill check (5.4) before any agent relies on a skill |
+| Rust port stalls: Laravel Rust is pre-1.0 (0.2) and about 12k Go lines are unported | Staged slices with Go as oracle; stop and keep Go if R1 or two slices fail; plain axum is the fallback for the HTTP layer |
+| Raw `tokio::spawn` panics on DB access in Laravel Rust | R3 lint plus `task::spawn` or `Context::scope` only |
+| Plain JavaScript lets DTO drift ship | Contract tests against `api/` in W3 |
+| Tauri mobile is immature | PWA first (W4) |
 | Agent chat and session chat confuse users | Different entry points (Agents page vs space tree) and different composer placeholder; usability check in M3 |

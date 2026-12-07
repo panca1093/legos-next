@@ -3,6 +3,7 @@
 > Status: Draft v0.3 · 2026-12-05 · Companion to [01-prd.md](01-prd.md)
 > Diagrams are Mermaid. v0.3 applies [07-spec.md](07-spec.md) D1–D7: jobs become **issues** (status) run by **agent turns** (run state) that **wakes** start; agent chats; issue comments; Activity and Runs; skill library; `factory init`. Code keeps v0.2 names (`jobs`, `job_report`) until [08-plan.md](08-plan.md) M2.5.
 > v0.2 replaced workflow runs with spaces, sessions, goals, jobs, worktrees and memory.
+> v0.4 (2026-12-07) replaces the KMP client with **Tauri + React** (accepted) and proposes a staged **Rust daemon** port (proposed, gated). See [§1 rows D8–D9](#1-decisions-at-a-glance) and [rust-spike notes](rust-spike/laravel-rust-notes.md).
 
 ## 1. Decisions at a glance
 
@@ -21,7 +22,8 @@
 | Onboarding | **`factory init` + `factory doctor`** on the node; a 4-step wizard in the app; no organization | One command to a working node; spaces are the context | — |
 | Done | **Checks verified by the daemon** against a pinned candidate commit (command / http / review) | "Done" is not the agent's opinion | P0 checks run in a disposable checkout, not an OS sandbox (§5.4) |
 | Client ↔ daemon | **REST + one WebSocket** with `seq` resume | Debuggable, low-latency fan-out | Own WS endpoint instead of Laravel Go broadcasting |
-| Clients | **Kotlin Multiplatform + Compose Multiplatform** | One UI and one design system for 4 platforms | Desktop on the JVM |
+| Clients (D8, accepted 2026-12-07) | **Tauri 2 shell + React web UI in plain JavaScript (JSX)**; xterm.js for the terminal, CodeMirror 6 for the editor and diffs. Replaces Kotlin Multiplatform + Compose Multiplatform (superseded) | Terminal, editor and diff views are mature on the web; prototypes v2/v3 are already HTML; the same bundle can be served by the daemon to any browser or phone | Two languages in the repo (Rust shell + JS). No compile-time types for DTOs, so response shapes are checked against `api/` in tests. Tauri mobile is young: phones use the daemon-served PWA until Tauri mobile is proven. The built Compose client (`client/`) is retired once web parity (plan M3W) passes |
+| Daemon language (D9, **proposed**, not yet confirmed) | **Rust + Laravel Rust** (`laravel-rust` 0.2, axum + sqlx), ported in stages with the Go daemon as the reference until the e2e gate passes | One backend language the owner wants to learn and maintain; one binary of about half the Go size (23.8 MB vs 46.7 MB measured) | Pre-1.0 framework; background work must use `laravel::task::spawn` (a raw `tokio::spawn` panics on the first DB call; add a clippy `disallowed_methods` lint); the e5-small embedder needs `ort` or `candle`; `sqlite-vec` pinned to `=0.1.9`; about 12k Go lines still to port. Spikes: `daemon-rs/` on branch `spike/rust-daemon` (ACP peer, SQLite, SSE, sqlite-vec through the pool, WebSocket hub with `seq` replay all passed) |
 | Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline dashboards, standard shape | Own small query layer |
 
 ## 2. System context
@@ -29,9 +31,9 @@
 ```mermaid
 flowchart LR
   dev([Developer])
-  subgraph Clients["Clients (KMP + Compose MP)"]
+  subgraph Clients["Clients (Tauri + React)"]
     desk[macOS / Windows<br/>workspace]
-    mob[Android / iOS<br/>needs-you + chat]
+    mob[Phone PWA from daemon<br/>needs-you + chat]
   end
   subgraph Node["Node (laptop or VPS)"]
     d[factory daemon]
@@ -448,25 +450,31 @@ Frames and spans go through the batched telemetry writer (never written from the
 - **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest.
 - Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.
 
-## 9. Client architecture (KMP)
+## 9. Client architecture (Tauri + React, D8)
+
+The KMP layout this section used to describe is superseded. The same feature folders carry over; only the stack changes.
 
 ```
-shared/
-  core/net        ApiClient, StreamClient (resume), DTOs
-  core/store      NodeStore, SecureTokenStore
-  designsystem/   tokens, theme (light + neutral dark), components (05-design-system.md)
-  feature/
-    shell/        Rail, theme switch, node switcher
-    spaces/       space tree (space → repo → worktree → sessions)
-    session/      tabs, session + agent chat stream, inline cards, composer, suggestions
-    onboarding/   first-pairing wizard (pair → space → agent → engine)
-    board/        issue board per space
-    editor/       read-only file viewer, diff
-    panel/        Explorer, History, Memory, Goal
-    agents/       agents page, agent form, skills (P1)
-    metrics/      Metrics, Activity and Runs views, cost card data
-    needs/        mobile needs-you
+web/                       Vite + React, JavaScript (JSX), no TypeScript
+  src/core/net             api client, stream client (WebSocket resume by seq); response shapes checked against api/ in tests
+  src/core/store           node store; device token kept in the OS keychain through Tauri, in IndexedDB-encrypted storage in the PWA
+  src/designsystem/        CSS-variable tokens, theme (light + neutral dark), components (05-design-system.md)
+  src/feature/
+    shell/                 Rail, theme switch, node switcher
+    spaces/                space tree (space → repo → worktree → sessions)
+    session/               tabs, resizable split panes, session + agent chat stream, inline cards, composer, suggestions
+    terminal/              xterm.js pane
+    onboarding/            first-pairing wizard (pair → space → agent → engine)
+    board/                 issue board per space
+    editor/                CodeMirror 6 file viewer and diff
+    panel/                 Explorer, History, Memory, Goal
+    agents/                agents page, agent form, skills (P1)
+    metrics/               Metrics, Activity and Runs views, cost card data
+    needs/                 mobile needs-you
+src-tauri/                 thin Rust shell: window, keychain, deep links; may launch the daemon as a sidecar
 ```
+- One web build, two hosts: Tauri on macOS and Windows, and the daemon serving the same bundle to browsers and phones (PWA).
+- Plain JavaScript is a deliberate choice for maintainability; the cost is that DTO drift is caught by tests against the OpenAPI document, not by a compiler.
 - Layout (desktop): Rail (60) · Space tree (264) · Tabs (flex) · Right panel (330). Medium widths collapse the right panel into a toggle; phones show one pane with a bottom bar.
 - Unidirectional data flow: commands over REST, truth from the stream.
 

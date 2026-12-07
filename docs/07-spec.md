@@ -17,6 +17,20 @@ How the documents split: the PRD says **what and why**, the architecture says **
 | D6 | Logs | One **Observability** area with three views: Metrics, Activity, Runs | Activity log = audit of every mutation; run log = per-heartbeat events + stdout; metrics are separate | They share one store but answer different questions (§3.6) |
 | D7 | Skills | P1 skill library (versioned `SKILL.md` folders, delivered through ACP `additionalDirectories`); P2 Skill Studio (edit, saved test inputs, compare versions) | Skills Store (catalog + company library), immutable versions, trust levels derived from files, Skill Studio with saved test runs | Engines already discover skills; Legos only has to store, version and attach them |
 
+### 1.1 Stack decisions (2026-12-07)
+
+| # | Topic | Decision | Status |
+|---|---|---|---|
+| D8 | Client stack | Tauri 2 shell with a React web UI in plain JavaScript (JSX); xterm.js terminal, CodeMirror 6 editor. Replaces Kotlin Multiplatform. Phones use the daemon-served PWA first | Accepted |
+| D9 | Daemon language | Rust + Laravel Rust, ported in stages against the Go daemon as the reference | Proposed |
+
+**Behaviour that must not change with the stack** (acceptance criteria for the web client and any Rust daemon):
+- The API, event names and WebSocket resume contract in [03-api-spec.md](03-api-spec.md) are unchanged; clients and daemons are swappable on that contract.
+- WebSocket resume: a client that reconnects with `last_seq` receives every missed event once, in order, then continues live; a `last_seq` beyond the head gets `resync_required`.
+- Chat, terminal and diff panes can be shown side by side and resized.
+- Device tokens live in the OS keychain on desktop and never appear in URLs or logs.
+- A Rust daemon passes the same headless handler tests and `e2e/live_goal.py` as the Go daemon before it becomes the default.
+
 ## 2. Vocabulary (v0.2 → v0.3)
 
 | v0.2 | v0.3 | Note |
