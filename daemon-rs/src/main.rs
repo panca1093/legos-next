@@ -1,4 +1,6 @@
 mod acp;
+mod hub;
+mod vecmem;
 
 use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
@@ -17,6 +19,7 @@ struct Daemon {
     live: AsyncMutex<HashMap<String, Arc<AsyncMutex<acp::Peer>>>>,
     busy: Mutex<HashSet<String>>,
     feed: broadcast::Sender<(String, Value)>,
+    changed: tokio::sync::watch::Sender<u64>,
 }
 
 fn new_id(prefix: &str) -> String {
@@ -158,9 +161,15 @@ fn api(route: &mut Router) {
     route.get("/sessions/{session_id}/messages", list_messages);
     route.post("/sessions/{session_id}/messages", send_message);
     route.get("/sessions/{session_id}/stream", stream);
+    route.get("/stream", hub::upgrade);
+    route.post("/events", hub::post_event);
+    route.post("/memory", vecmem::index);
+    route.post("/memory/search", vecmem::search);
+    route.get("/memory/diag", vecmem::diag);
 }
 
 fn main() -> ExitCode {
+    vecmem::register();
     Application::configure()
         .with_services(|app| {
             let (feed, _) = broadcast::channel(1024);
@@ -170,10 +179,11 @@ fn main() -> ExitCode {
                 live: Default::default(),
                 busy: Default::default(),
                 feed,
+                changed: tokio::sync::watch::channel(0).0,
             });
         })
         .booted(async |_| {
-            db::query!("CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, space_id TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id), data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS messages_session_seq ON messages(session_id,seq); CREATE TABLE IF NOT EXISTS idempotency(session_id TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(session_id,key));").unprepared().await?;
+            db::query!("CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, space_id TEXT NOT NULL, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id), data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS messages_session_seq ON messages(session_id,seq); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL); CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384]); CREATE TABLE IF NOT EXISTS idempotency(session_id TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(session_id,key));").unprepared().await?;
             Ok::<(), laravel::Error>(())
         })
         .with_routing(|routing, _| {

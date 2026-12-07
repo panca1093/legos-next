@@ -115,3 +115,58 @@ sh scripts/build-fakeengine.sh && cargo build
 sh scripts/run.sh &        # :8000, APP_URL in .env must match the host you curl
 sh scripts/smoke.sh        # expect passed=12 failed=0
 ```
+
+---
+
+# Spike 2: sqlite-vec and the WebSocket hub
+
+Run `python3 scripts/spike2.py` against `scripts/run.sh` (needs `pip install websockets`). **13/13 pass**, repeated 4 times on a growing events table. `smoke.sh` still passes 12/12.
+New code: `src/hub.rs` (95 lines, vs 327 in Go `hub.go`) and `src/vecmem.rs` (53 lines, vs 173 in Go `memory.go`).
+
+## 1. sqlite-vec through sqlx and the pool: works, with two sharp edges
+
+- **Loading.** Go calls `vec.Auto()`, which is `sqlite3_auto_extension`. I did the same: the `sqlite-vec` crate's `sqlite3_vec_init` is registered through `libsqlite3_sys::sqlite3_auto_extension` in `main()` before the pool opens.
+  sqlx's `libsqlite3-sys` 0.40 unifies with the crate's copy, so every pooled connection gets `vec0` with no connect hook.
+- **Evidence.** `GET /memory/diag` holds 8 native pooled connections at once and runs `vec_version()`, `PRAGMA busy_timeout` and `journal_mode` on each. All 8 reported a vec version, `wal` and `5000`, set in `DATABASE_URL` (`journal_mode=wal&busy_timeout=5000`).
+- **KNN.** The DDL is the same as Go migration 004 (`vec0(note_id INTEGER PRIMARY KEY, scope_key TEXT, embedding float[384])`).
+  100 random unit vectors were bound as little-endian f32 blobs in `db::query!("... MATCH {embedding} AND scope_key = {scope} AND k = {k}")`.
+  Top-5 equals a brute-force L2 in Python, distances ascend, the scope filter holds, and delete-then-insert reindexing works like Go's `Index`.
+- **Edge 1, packaging.** The newest `sqlite-vec` on crates.io (0.1.10-alpha.4) does not build: the published crate lacks `sqlite-vec-diskann.c`. I pinned `=0.1.9`. Go uses bindings v0.1.6, so versions drift either way, and an alpha FFI crate would need vendoring or pinning.
+- **Edge 2.** The init function pointer needs an `unsafe` transmute (the crate's own pattern). It is small, but it is the only `unsafe` in the codebase.
+- **Not tested, and where Go does more:**
+  - The embedder. Go's `Local` uses `hugot` (ONNX, e5-small, 384-d, model download with checksum, a "still loading" state). Rust would need `ort` or `candle` plus model management. This is the biggest cost of porting memory, not the vector store.
+  - Transactions. Go's `Index` takes an `Execer` so it joins the note-insert transaction. I did not test Laravel transactions with `vec0` writes, or rowid reuse after delete.
+  - Write contention. Go pins `MaxOpenConns(1)`. Rust runs the default 10-connection pool in WAL and relies on `busy_timeout`. 6 concurrent writers produced no `SQLITE_BUSY`, but that is light load.
+
+## 2. WebSocket hub with sequence replay: works
+
+- **Mechanism.** Same design as Go's `Hub.Serve`. The `events(seq AUTOINCREMENT, topic, type, data)` table is the log, and each connection tails it from a cursor in batches of 256.
+  A `tokio::sync::watch` bumped on every insert (Go's `Notify`) wakes the tail, with a 1 s poll as a backstop.
+- **Protocol.** It is a subset: `GET /api/v1/stream?topics=a,b&last_seq=N`. The server sends `welcome{seq}` and then `event{seq,topic,type,data}`. A `last_seq` beyond the head gets `resync_required` and a close.
+  There are no `subscribe`/`resume` ops, no `oldest_seq` pruning, no auth revocation and no slow-consumer close (4008).
+- **WS support.** `laravel::axum` has no `ws` feature on. Adding `axum = { version = "0.8", features = ["ws"] }` enables it on the same axum, and `WebSocketUpgrade` works as a Laravel handler argument. There was no Laravel-specific friction.
+- **Test.** 3 clients on one topic, and 6 concurrent HTTP writers (4 on the topic, 2 on a noise topic) producing 300 topic events and 80 noise events.
+  One client is aborted without a close frame after 90 events, then reconnects with `last_seq`. Merged, it equals the set of seqs the emit endpoint returned: no gap and no duplicate. The two always-live clients saw all 300 in order, with noise filtered out.
+- **A self-inflicted failure.** My first run failed because a careless `sed` removed `RETURNING seq`, so `insert_returning_id` returned wrong ids (0 and stale values). The hub was fine and the test caught it. That helper depends on the `RETURNING` clause on SQLite.
+  The client also hit a bug of mine when the server dropped the socket after `resync_required` without a close frame, so I now send one.
+- **Multi-writer ordering.** Seq is assigned inside SQLite's write lock. A writer holding seq N blocks other writers until commit, so N+1 cannot become visible first. I tested only single-statement inserts.
+- **Not tested:** slow consumers and backpressure, revocation, retention pruning, high event rates, and a daemon restart with clients resuming. The Go turn flow does not emit into this table yet; the SSE route still uses the in-memory broadcast.
+
+## 3. The task::spawn footgun, and "axum for HTTP" with Laravel for the rest
+
+- **Is it avoidable with a wrapper? Mostly, not fully.** Two one-liners cover it: `laravel::task::spawn(fut)` for your own spawns, and `Context::current().unwrap().scope(fut)` for third-party spawners.
+  I used the second inside axum's `on_upgrade`, where the socket task runs `db::` queries and works. The context must be captured in the handler, before the closure.
+  Nothing stops a raw `tokio::spawn`. That needs a lint (`clippy::disallowed_methods`), which I could not try because clippy is not installed here. A helper alone does not remove the footgun.
+- **Plain axum for HTTP, Laravel for models, migrations and queues?** Cleaner in one way, doubtful in another.
+  - Pro: no host-trust, CSRF or error-page layers on WS and SSE, and no 400 host surprise.
+  - Con: `db::`, models and queues all need the ambient `Context`. `Application::scope` and `into_router()` exist, so a hybrid needs an axum middleware running each request inside `app.scope(..)`.
+  - I did not build that. Done that way the footgun just moves into one middleware, a small gain. I would only choose it if the team wants Laravel's models and queue worker without its HTTP layer.
+
+## Go/no-go on the full port
+
+**No-go now; conditional go later.**
+
+- **Technical risk.** The two untested risks are retired for SQLite: the vec store and the replay hub both work, and both are smaller than the Go code.
+- **Remaining cost.** The ONNX embedder, goals, issues, MCP, worktrees, auth and the 35 handler files (about 12k Go lines) are most of the work, and none were exercised.
+- **Value.** The port gives nothing concrete that the Go daemon lacks. The framework is beta (0.2), `sqlite-vec` is alpha, and the ambient-context model adds a runtime failure class Go does not have.
+- **Reconsider if** there is a concrete driver, such as one language across the stack, or a smaller binary (23.8 MB vs 46.7 MB). Then port in separate timeboxes: store and migrations, hub, ACP, memory (decide the embedder first), then handlers.
