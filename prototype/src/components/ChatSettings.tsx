@@ -1,0 +1,172 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { Circle, CircleDot, Minus, Plus, RotateCcw, Settings } from 'lucide-react';
+
+export type ChatWidth = 'comfortable' | 'wide' | 'full';
+
+export interface ChatPrefs {
+  /** Reading size in px. Everything in the transcript and composer scales with it. */
+  textSize: number;
+  width: ChatWidth;
+}
+
+export const DEFAULT_CHAT_PREFS: ChatPrefs = { textSize: 13, width: 'comfortable' };
+export const TEXT_SIZE_MIN = 11;
+export const TEXT_SIZE_MAX = 18;
+
+const WIDTH_PX: Record<ChatWidth, number | null> = { comfortable: 768, wide: 1024, full: null };
+const WIDTH_OPTIONS: { id: ChatWidth; label: string }[] = [
+  { id: 'comfortable', label: 'Comfortable' },
+  { id: 'wide', label: 'Wide' },
+  { id: 'full', label: 'Full' },
+];
+const STORAGE_KEY = 'legos.chat.v1';
+
+export function clampTextSize(n: number): number {
+  return Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, Math.round(n)));
+}
+
+export function loadChatPrefs(): ChatPrefs {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    return {
+      textSize: clampTextSize(Number(saved.textSize) || DEFAULT_CHAT_PREFS.textSize),
+      width: WIDTH_OPTIONS.some((o) => o.id === saved.width) ? saved.width : DEFAULT_CHAT_PREFS.width,
+    };
+  } catch {
+    return DEFAULT_CHAT_PREFS;
+  }
+}
+
+export function saveChatPrefs(prefs: ChatPrefs) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+}
+
+/** Style for the transcript and composer columns. Zoom keeps every card in proportion. */
+export function chatSurfaceStyle(prefs: ChatPrefs): CSSProperties {
+  const zoom = prefs.textSize / DEFAULT_CHAT_PREFS.textSize;
+  const width = WIDTH_PX[prefs.width];
+  return { zoom, maxWidth: width ? width / zoom : undefined };
+}
+
+interface ChatSettingsButtonProps {
+  prefs: ChatPrefs;
+  onChange: (prefs: ChatPrefs) => void;
+}
+
+export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [open]);
+
+  const setSize = (n: number) => onChange({ ...prefs, textSize: clampTextSize(n) });
+  const isDefaultSize = prefs.textSize === DEFAULT_CHAT_PREFS.textSize;
+
+  const item =
+    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Conversation settings"
+        title="Conversation settings"
+        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+          open
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
+        }`}
+      >
+        <Settings className="h-3.5 w-3.5" />
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          aria-label="Conversation settings"
+          className="absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+            <span>Text size</span>
+            <span className="font-mono tabular-nums">{prefs.textSize} px</span>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={prefs.textSize >= TEXT_SIZE_MAX}
+            onClick={() => setSize(prefs.textSize + 1)}
+            className={item}
+          >
+            <Plus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <span className="flex-1">Increase font size</span>
+            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘=</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={prefs.textSize <= TEXT_SIZE_MIN}
+            onClick={() => setSize(prefs.textSize - 1)}
+            className={item}
+          >
+            <Minus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <span className="flex-1">Decrease font size</span>
+            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘-</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={isDefaultSize}
+            onClick={() => setSize(DEFAULT_CHAT_PREFS.textSize)}
+            className={item}
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+            <span className="flex-1">Reset</span>
+            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘0</span>
+          </button>
+
+          <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+
+          <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">Width</div>
+          {WIDTH_OPTIONS.map((o) => {
+            const selected = prefs.width === o.id;
+            return (
+              <button
+                key={o.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => onChange({ ...prefs, width: o.id })}
+                className={item}
+              >
+                {selected ? (
+                  <CircleDot className="h-3.5 w-3.5 text-[var(--accent)]" />
+                ) : (
+                  <Circle className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                )}
+                <span className={`flex-1 ${selected ? 'font-medium' : ''}`}>{o.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
