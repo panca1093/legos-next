@@ -53,6 +53,8 @@ type Local struct {
 	SHA256   map[string]string
 	// IdleAfter unloads the model after this long without an embed; zero keeps it loaded.
 	IdleAfter time.Duration
+	// RetryAfter is how long a failed load of an installed model is not retried; zero never retries.
+	RetryAfter time.Duration
 
 	closed   bool
 	mu       sync.Mutex
@@ -62,18 +64,20 @@ type Local struct {
 	loading  chan struct{}
 	idle     *time.Timer
 	lastUse  time.Time
+	failedAt time.Time
 	session  *hugot.Session
 	pipeline *pipelines.FeatureExtractionPipeline
 	run      sync.Mutex
 }
 
 const (
-	DefaultIdleAfter = 10 * time.Minute
-	loadWait         = 10 * time.Second
+	DefaultIdleAfter  = 10 * time.Minute
+	DefaultRetryAfter = time.Minute
+	loadWait          = 10 * time.Second
 )
 
 func NewLocal(dir string) *Local {
-	return &Local{Dir: dir, URL: ModelURL, SHA256: modelSHA256, IdleAfter: DefaultIdleAfter}
+	return &Local{Dir: dir, URL: ModelURL, SHA256: modelSHA256, IdleAfter: DefaultIdleAfter, RetryAfter: DefaultRetryAfter}
 }
 
 // Installed reports whether every model file is on disk.
@@ -110,6 +114,9 @@ func (l *Local) loadLocked() chan struct{} {
 		err := l.load(l.ctx)
 		l.mu.Lock()
 		l.err, l.loading = err, nil
+		if err != nil {
+			l.failedAt = time.Now()
+		}
 		closed := l.closed
 		if err == nil && !closed {
 			l.lastUse = time.Now()
@@ -141,21 +148,27 @@ func (l *Local) armIdleLocked(d time.Duration) {
 }
 
 func (l *Local) unloadIfIdle() {
+	if l.unload() {
+		// The Go runtime returns freed memory to the OS lazily; force it so the unload shows in RSS.
+		debug.FreeOSMemory()
+	}
+}
+
+func (l *Local) unload() bool {
 	l.run.Lock()
 	defer l.run.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.pipeline == nil || l.closed {
-		return
+		return false
 	}
 	if rest := l.IdleAfter - time.Since(l.lastUse); rest > 0 {
 		l.armIdleLocked(rest)
-		return
+		return false
 	}
 	l.session.Destroy()
 	l.session, l.pipeline = nil, nil
-	// The Go runtime returns freed memory to the OS lazily; force it so the unload shows in RSS.
-	debug.FreeOSMemory()
+	return true
 }
 
 // ready loads an installed model if it is unloaded and waits up to loadWait; a model still downloading returns ErrNotReady at once.
@@ -170,9 +183,17 @@ func (l *Local) ready(ctx context.Context) error {
 		l.mu.Unlock()
 		return nil
 	}
-	if !l.started || l.err != nil {
+	if !l.started {
 		l.mu.Unlock()
 		return ErrNotReady
+	}
+	if l.err != nil {
+		// Only a failed load of an installed model is retried; a failed download needs a restart.
+		if l.RetryAfter <= 0 || time.Since(l.failedAt) < l.RetryAfter || !l.Installed() {
+			l.mu.Unlock()
+			return ErrNotReady
+		}
+		l.err = nil
 	}
 	done := l.loadLocked()
 	l.mu.Unlock()

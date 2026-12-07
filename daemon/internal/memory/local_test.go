@@ -184,23 +184,52 @@ func TestInferenceTimeDoesNotCountAsIdle(t *testing.T) {
 	if dir == "" {
 		t.Skip("LEGOS_E2E_MODEL_DIR not set")
 	}
+	text := strings.Repeat("deploy ke production hanya hari Selasa. ", 40)
 	l := NewLocal(dir)
-	l.IdleAfter = 300 * time.Millisecond
+	l.IdleAfter = 20 * time.Millisecond
 	defer l.Close()
 	l.Start(context.Background())
-	if _, err := l.Embed(context.Background(), "halo"); err != nil {
+	start := time.Now()
+	if _, err := l.Embed(context.Background(), text); err != nil {
 		t.Fatal(err)
 	}
-	l.run.Lock()
-	time.Sleep(2 * l.IdleAfter)
-	l.touch()
-	l.run.Unlock()
-	time.Sleep(100 * time.Millisecond)
+	if took := time.Since(start); took < 4*l.IdleAfter {
+		t.Skipf("inference took %v, too fast to outlast IdleAfter", took)
+	}
+	time.Sleep(l.IdleAfter / 2)
 	l.mu.Lock()
 	loaded := l.pipeline != nil
 	l.mu.Unlock()
 	if !loaded {
 		t.Fatal("model unloaded right after a long inference finished")
+	}
+}
+
+func TestFailedLoadOfInstalledModelIsRetriedAfterBackoff(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range modelFiles {
+		path := filepath.Join(dir, f)
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte("x"), 0o600)
+	}
+	l := NewLocal(dir)
+	l.RetryAfter = 50 * time.Millisecond
+	l.Start(context.Background())
+	attempt := func() time.Time {
+		if _, err := l.Embed(context.Background(), "x"); !errors.Is(err, ErrNotReady) {
+			t.Fatalf("err = %v", err)
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.failedAt
+	}
+	first := attempt()
+	if again := attempt(); !again.Equal(first) {
+		t.Fatal("load retried before the backoff elapsed")
+	}
+	time.Sleep(80 * time.Millisecond)
+	if later := attempt(); !later.After(first) {
+		t.Fatal("load not retried after the backoff")
 	}
 }
 
