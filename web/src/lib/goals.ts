@@ -12,7 +12,7 @@ export const TYPE_NAME: Record<GoalType, string> = {
   code: 'Code', doc: 'Document', research: 'Research', decision: 'Decision', ops: 'Operation', data: 'Data',
 };
 export const ACCEPT_LABEL: Record<GoalType, string> = {
-  code: 'Accept and open PR', doc: 'Accept document', research: 'Accept findings', decision: 'Choose option', ops: 'Run ticked actions', data: 'Accept result',
+  code: 'Accept and open PR', doc: 'Accept document', research: 'Accept findings', decision: 'Accept', ops: 'Accept', data: 'Accept result',
 };
 
 export function column(goal: Goal): Column | null {

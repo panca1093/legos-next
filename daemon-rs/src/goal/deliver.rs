@@ -1,13 +1,25 @@
 use super::{view, *};
 
-pub(super) async fn deliverable(id: &str, publishing: bool) -> Result<Value> {
-    let goal = current(id).await?;
+/// A pending delivery fences cancel, reopen, rerun and note fixes until the push and PR finish or fail.
+pub(super) fn busy(goal: &Value) -> Result<()> {
+    if goal["delivery"]["state"] == "pending" {
+        return Err(Error::conflict("Delivery is running"));
+    }
+    Ok(())
+}
+
+/// In one transaction: check the goal is reviewable and mark delivery pending (or close a goal without a candidate).
+async fn claim(daemon: &Daemon, id: &str, publishing: bool) -> Result<(Value, bool)> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (before, _) = store::get(&mut tx, "goal", id).await?;
+    let goal = view(&mut tx, before.clone()).await?;
     if goal["status"] != "review" {
         return Err(Error::conflict("Only a goal in review can be accepted"));
     }
-    let sha = field(&goal["candidate"], "sha");
     let failed = goal["delivery"]["state"] == "failed";
     if goal["delivery"].is_object() && (!publishing || !failed) {
+        busy(&goal)?;
         return Err(Error::conflict(if failed {
             "Delivery failed; retry through publish"
         } else {
@@ -17,16 +29,44 @@ pub(super) async fn deliverable(id: &str, publishing: bool) -> Result<Value> {
     if publishing && !failed {
         return Err(Error::conflict("There is no failed delivery to retry"));
     }
-    let checks = goal["checks"].as_array().into_iter().flatten();
-    if checks.clone().any(|check| {
-        check["state"] != "passed"
-            || (goal["candidate"].is_object() && field(check, "candidate_sha") != sha)
-    }) {
+    let sha = field(&goal["candidate"], "sha");
+    let candidate = goal["candidate"].is_object();
+    if goal["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|check| {
+            check["state"] != "passed" || (candidate && field(check, "candidate_sha") != sha)
+        })
+    {
         return Err(Error::conflict(
             "Every check must pass at the current candidate",
         ));
     }
-    Ok(goal)
+    let mut after = before.clone();
+    if candidate {
+        let source = store::get(&mut tx, "source", field(&goal["candidate"], "source_id"))
+            .await?
+            .0;
+        after["delivery"] = json!({"state":"pending","branch":goal["candidate"]["branch"],
+            "candidate_sha":sha,"remote_url":source["remote_url"]});
+    } else {
+        after["status"] = json!("done");
+        after["outcome"] = json!("accepted");
+        after["closed_at"] = json!(store::now());
+        drive_state(&mut after, None, None);
+        say(
+            &mut tx,
+            &after,
+            words(&format!("Accepted: {}", field(&after, "title"))),
+        )
+        .await?;
+    }
+    store::save(&mut tx, &after).await?;
+    emit_changes(&mut tx, &before, &after).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok((after, !candidate))
 }
 
 pub(super) async fn accept(
@@ -34,8 +74,7 @@ pub(super) async fn accept(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
-    finish(daemon, id, false).await
+    finish(daemon, id, false, req).await
 }
 
 pub(super) async fn publish(
@@ -43,52 +82,63 @@ pub(super) async fn publish(
     Params(id): Params<String>,
     req: Request,
 ) -> Result<Response> {
-    auth(req.headers()).await?;
-    finish(daemon, id, true).await
+    finish(daemon, id, true, req).await
 }
 
-pub(super) async fn finish(
+async fn finish(
     daemon: Inject<Daemon>,
     id: String,
     publishing: bool,
+    req: Request,
 ) -> Result<Response> {
-    let lock = format!("deliver:{id}");
-    if !daemon
-        .drivers
-        .lock()
-        .is_ok_and(|mut live| live.insert(lock.clone()))
-    {
-        return Err(Error::conflict("Delivery is already running"));
-    }
-    let _release = Release(Arc::from(daemon.clone()), lock);
-    let goal = deliverable(&id, publishing).await?;
-    if goal["candidate"].is_object() {
-        deliver(&daemon, &goal).await?;
-    } else {
-        let goal = update_goal(
-            &daemon,
-            &id,
-            Some("done"),
-            &["goal.status_changed"],
-            |goal| {
-                goal["outcome"] = json!("accepted");
-                goal["closed_at"] = json!(store::now());
-                drive_state(goal, None, None);
-            },
-        )
-        .await?;
+    let (device, _) = auth(req.headers()).await?;
+    let key = req
+        .headers()
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|key| !key.trim().is_empty() && key.len() <= 128)
+        .map(str::to_owned);
+    let path = format!(
+        "goal-{}:{id}",
+        if publishing { "publish" } else { "accept" }
+    );
+    if let Some(key) = &key {
         let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        say(
-            &mut tx,
-            &goal,
-            words(&format!("Accepted: {}", field(&goal, "title"))),
+        let replay: Option<(String, String)> = sqlx::query_as(
+            "SELECT path,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()",
         )
+        .bind(&device)
+        .bind(key)
+        .fetch_optional(&mut *db)
         .await?;
-        tx.commit().await?;
-        hub::notify(&daemon);
+        if let Some((target, response)) = replay {
+            if target != path {
+                return Err(Error::new(
+                    StatusCode::CONFLICT,
+                    "idempotency_conflict",
+                    "This key was used for a different request",
+                ));
+            }
+            return Ok(json_response(StatusCode::OK, store::parse(&response)?));
+        }
     }
-    Ok(json_response(StatusCode::OK, current(&id).await?))
+    let (goal, closed) = claim(&daemon, &id, publishing).await?;
+    if !closed {
+        deliver(&daemon, &goal).await?;
+    }
+    let body = current(&id).await?;
+    if let Some(key) = key {
+        let mut db = store::connection().await?;
+        sqlx::query("INSERT OR IGNORE INTO idempotency VALUES (?,?,?,?,?,unixepoch()+86400)")
+            .bind(device)
+            .bind(key)
+            .bind(path)
+            .bind("")
+            .bind(body.to_string())
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(json_response(StatusCode::OK, body))
 }
 
 pub(super) fn pr_number(url: &str) -> Option<i64> {
@@ -135,27 +185,12 @@ pub(super) async fn open_pr(
         field(&goal["candidate"], "sha"),
         checks.join("\n")
     );
-    let (created, output) = crate::exec::text(
-        "gh",
-        &[
-            "pr",
-            "create",
-            "-R",
-            remote,
-            "--head",
-            branch,
-            "--base",
-            base,
-            "--title",
-            field(goal, "title"),
-            "--body",
-            &body,
-        ],
-        repo,
-        60,
-        true,
-    )
-    .await;
+    let mut args = vec!["pr", "create", "-R", remote, "--head", branch];
+    if !base.is_empty() {
+        args.extend(["--base", base]);
+    }
+    args.extend(["--title", field(goal, "title"), "--body", &body]);
+    let (created, output) = crate::exec::text("gh", &args, repo, 60, true).await;
     let url = output.lines().last().unwrap_or_default().to_owned();
     match (created, pr_number(&url)) {
         (true, Some(number)) => Ok((number, url)),
@@ -197,7 +232,7 @@ pub(super) async fn deliver(daemon: &Inject<Daemon>, goal: &Value) -> Result<()>
             let (pushed, output) =
                 crate::exec::text("git", &["push", remote, &refspec], &repo, 120, true).await;
             if pushed {
-                open_pr(&repo, remote, goal, branch, field(&source, "base_branch")).await
+                open_pr(&repo, remote, goal, branch, field(candidate, "base")).await
             } else {
                 Err(format!("git push failed: {output}"))
             }
@@ -212,7 +247,7 @@ pub(super) async fn deliver(daemon: &Inject<Daemon>, goal: &Value) -> Result<()>
             Err(error) => {
                 delivery["state"] = json!("failed");
                 delivery["error"] = json!(error);
-                let goal = update_goal(daemon, id, None, &["goal.delivery_updated"], |goal| {
+                let goal = update_goal(daemon, id, None, |goal| {
                     goal["delivery"] = delivery;
                 })
                 .await?;
@@ -231,28 +266,24 @@ pub(super) async fn deliver(daemon: &Inject<Daemon>, goal: &Value) -> Result<()>
         }
     }
     let opened = delivery["state"] == "pr_open";
-    let goal = update_goal(
-        daemon,
-        id,
-        Some("done"),
-        &["goal.delivery_updated", "goal.status_changed"],
-        |goal| {
-            goal["outcome"] = json!(if opened { "pr_opened" } else { "branch_ready" });
-            goal["closed_at"] = json!(store::now());
-            goal["delivery"] = delivery;
-            drive_state(goal, None, None);
-        },
-    )
+    let goal = update_goal(daemon, id, Some("done"), |goal| {
+        goal["outcome"] = json!(if opened { "pr_opened" } else { "branch_ready" });
+        goal["closed_at"] = json!(store::now());
+        goal["delivery"] = delivery;
+        drive_state(goal, None, None);
+    })
     .await?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    say(&mut tx, &goal, words(&message)).await?;
     if opened {
         let _ = workspace::git(
             &repo,
             &["worktree", "remove", "--force", "--", field(&tree, "path")],
         )
         .await;
+    }
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    say(&mut tx, &goal, words(&message)).await?;
+    if opened {
         sqlx::query("DELETE FROM entities WHERE id = ?")
             .bind(field(&tree, "id"))
             .execute(&mut *tx)

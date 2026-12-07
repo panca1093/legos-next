@@ -1,4 +1,4 @@
-use super::{view, *};
+use super::*;
 
 pub(super) fn tokens(usage: &Value) -> i64 {
     let cached = usage["cachedReadTokens"].as_f64().unwrap_or(0.0) as i64;
@@ -29,7 +29,7 @@ pub(super) fn limit_reached(goal: &Value) -> Option<String> {
 }
 
 pub(super) async fn block(daemon: &Daemon, id: &str, reason: &str) -> Result<()> {
-    let goal = update_goal(daemon, id, None, &["goal.status_changed"], |goal| {
+    let goal = update_goal(daemon, id, None, |goal| {
         if goal["status"] == "running" {
             drive_state(goal, Some("blocked"), Some(reason));
         }
@@ -57,9 +57,28 @@ pub(super) enum Next {
     Stop,
 }
 
+/// Adds the time since `last` to the goal's running minutes; review and blocked time never counts.
+async fn tick(daemon: &Daemon, id: &str, last: &mut std::time::Instant) -> Result<()> {
+    let minutes = last.elapsed().as_secs_f64() / 60.0;
+    *last = std::time::Instant::now();
+    update_goal(daemon, id, None, |goal| {
+        goal["used"]["minutes"] = json!(goal["used"]["minutes"].as_f64().unwrap_or(0.0) + minutes);
+    })
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn drive(daemon: &Arc<Daemon>, id: &str) -> Result<()> {
+    let mut last = std::time::Instant::now();
+    let result = drive_loop(daemon, id, &mut last).await;
+    let _ = tick(daemon, id, &mut last).await;
+    result
+}
+
+async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instant) -> Result<()> {
     prepare(daemon, id).await?;
     loop {
+        tick(daemon, id, last).await?;
         let goal = current(id).await?;
         if goal["status"] != "running" {
             return Ok(());
@@ -84,7 +103,7 @@ pub(super) async fn drive(daemon: &Arc<Daemon>, id: &str) -> Result<()> {
         });
         if let Some(issue) = runnable {
             if goal["phase"] != "working" {
-                update_goal(daemon, id, None, &["goal.status_changed"], |goal| {
+                update_goal(daemon, id, None, |goal| {
                     drive_state(goal, Some("working"), None);
                 })
                 .await?;
@@ -114,15 +133,9 @@ pub(super) async fn drive(daemon: &Arc<Daemon>, id: &str) -> Result<()> {
             Next::Stop => return Ok(()),
             Next::Blocked(reason) => return block(daemon, id, &reason).await,
             Next::Review => {
-                let goal = update_goal(
-                    daemon,
-                    id,
-                    Some("review"),
-                    &["goal.status_changed"],
-                    |goal| {
-                        drive_state(goal, None, None);
-                    },
-                )
+                let goal = update_goal(daemon, id, Some("review"), |goal| {
+                    drive_state(goal, None, None);
+                })
                 .await?;
                 let mut db = store::connection().await?;
                 let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -176,6 +189,10 @@ pub(super) async fn prepare(daemon: &Daemon, id: &str) -> Result<()> {
         "" => "HEAD".to_owned(),
         name => format!("refs/heads/{name}"),
     };
+    let base_name = match field(&source, "base_branch") {
+        "" => workspace::git(&repo, &["branch", "--show-current"]).await?,
+        name => name.to_owned(),
+    };
     let sha = workspace::git(
         &repo,
         &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
@@ -196,10 +213,8 @@ pub(super) async fn prepare(daemon: &Daemon, id: &str) -> Result<()> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     store::add(&mut tx, "worktree", &source_id, &tree).await?;
     let (mut goal, _) = store::get(&mut tx, "goal", id).await?;
-    goal["candidate"] =
-        json!({"source_id":source_id,"worktree_id":worktree,"branch":branch,"sha":null});
+    goal["candidate"] = json!({"source_id":source_id,"worktree_id":worktree,"branch":branch,"base":base_name,"sha":null});
     store::save(&mut tx, &goal).await?;
-    announce(&mut tx, &goal, &["goal.updated"]).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(())
@@ -239,7 +254,7 @@ pub(super) async fn commit_candidate(
     }
     let sha = workspace::git(&path, &["rev-parse", "HEAD"]).await?;
     let id = field(goal, "id");
-    update_goal(daemon, id, None, &["goal.updated"], |goal| {
+    update_goal(daemon, id, None, |goal| {
         goal["candidate"]["sha"] = json!(sha);
     })
     .await?;
@@ -330,6 +345,8 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             "agent_id":agent["id"],"state":"running","wake_reason":"assigned","engine":engine.key,
             "stop_reason":null,"usage":null,"started_at":store::now()});
         store::add(&mut tx, "run", &id, &record).await?;
+        let data = json!({"issue_id":id,"run_id":run,"from":"queued","to":"running"});
+        emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
         tx.commit().await?;
     }
     let outcome = match turn::can_start(&engine, chat.read_only()) {
@@ -370,6 +387,8 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         });
         record["usage"] = outcome["usage"].clone();
         store::save(&mut tx, &record).await?;
+        let data = json!({"issue_id":id,"run_id":run,"from":"running","to":record["state"]});
+        emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
         let (mut stored, _) = store::get(&mut tx, "goal", field(goal, "id")).await?;
         stored["used"]["tokens"] = json!(stored["used"]["tokens"].as_i64().unwrap_or(0) + used);
         store::save(&mut tx, &stored).await?;
@@ -414,7 +433,7 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
     } else {
         String::new()
     };
-    let goal = update_goal(daemon, id, None, &["goal.status_changed"], |goal| {
+    let goal = update_goal(daemon, id, None, |goal| {
         drive_state(goal, Some("checking"), None);
     })
     .await?;
@@ -588,16 +607,10 @@ pub(super) async fn autofix(
             "no editing agent to fix the failed check".into(),
         ));
     };
-    update_goal(
-        daemon,
-        field(goal, "id"),
-        None,
-        &["goal.status_changed"],
-        |goal| {
-            goal["fix_rounds"] = json!(rounds + 1);
-            drive_state(goal, Some("working"), None);
-        },
-    )
+    update_goal(daemon, field(goal, "id"), None, |goal| {
+        goal["fix_rounds"] = json!(rounds + 1);
+        drive_state(goal, Some("working"), None);
+    })
     .await?;
     add_issue(
         daemon,

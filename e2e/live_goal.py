@@ -2,9 +2,13 @@
 """F1 acceptance: goal propose → run → accept → PR opened, on the Rust daemon with the scripted fake ACP engine and a fake `gh`."""
 
 import argparse
+import concurrent.futures
+import urllib.error
+import urllib.request
 import json
 import os
 import re
+import subprocess
 import stat
 import tempfile
 import time
@@ -15,20 +19,25 @@ from f0 import Studio, command
 CHECKS = [{"kind": "command", "spec": {"run": "test -f hello.txt"}}, {"kind": "review", "spec": {"agent": "Iris"}}]
 
 
-def plan(title, source, checks=CHECKS):
+def plan(title, source, checks=CHECKS, builder="Kai"):
     return {"title": title, "type": "code", "checks": checks, "limits": {"minutes": 5, "tokens": 100000},
-            "issues": [{"key": "impl", "agent": "Kai", "kind": "edit", "source": source, "title": title,
+            "issues": [{"key": "impl", "agent": builder, "kind": "edit", "source": source, "title": title,
                         "brief": "Create hello.txt, then call issue_report.", "blocked_by": []}]}
 
 
 def script(directory):
-    propose = lambda title, source, checks=CHECKS: [{"mcp": "goal_propose", "args": plan(title, source, checks)}, {"text": "Proposed."}]
+    propose = lambda title, source, checks=CHECKS, builder="Kai": [{"mcp": "goal_propose", "args": plan(title, source, checks, builder)}, {"text": "Proposed."}]
     marker = directory / "first-run"
     flaky = [{"kind": "command", "spec": {"run": f"[ -f {marker} ] || {{ touch {marker}; echo first run fails; exit 1; }}; test -f hello.txt"}}, CHECKS[1]]
     return {
         "Rhea": [propose("Add hello", "fixture")],
         "Remy": [propose("Add hello locally", "local", flaky)],
         "Rory": [propose("Discard me", "fixture")],
+        "Rita": [propose("Cancel me mid-run", "fixture", builder="Sam")],
+        "Ross": [propose("Survive a restart", "fixture", builder="Sam")],
+        "Rex": [propose("Race the delivery", "fixture")],
+        "Sam": [[{"sleep_ms": 5000}, {"write": {"path": "hello.txt", "content": "hello\n"}},
+                 {"mcp": "issue_report", "args": {"status": "done", "summary": "hello.txt added"}}]],
         "Kai": [[{"write": {"path": "hello.txt", "content": "hello\n"}},
                  {"mcp": "issue_report", "args": {"status": "done", "summary": "hello.txt added"}}]],
         "Iris": [[{"mcp": "issue_report", "args": {"status": "done", "summary": "Looks right", "verdict": "approve"}}]],
@@ -52,6 +61,16 @@ def propose(studio, space, text, key):
     return goals[-1]
 
 
+def status(studio, path, method="POST", payload=None):
+    request = urllib.request.Request(f"http://127.0.0.1:{studio.port}/api/v1{path}", json.dumps(payload).encode() if payload else None,
+                                     {"Authorization": f"Bearer {studio.token}", "Content-Type": "application/json"}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
 def git(studio, *args):
     return command(["git", *args], studio.env).strip()
 
@@ -59,12 +78,13 @@ def git(studio, *args):
 def acceptance(studio, directory):
     studio.start()
     studio.token = studio.pair(re.search(r"Pairing code \(10 minutes\): ([A-Z0-9]{6})", studio.init)[1])["token"]
-    spaces = [studio.call("/spaces", "POST", {"name": name}, 201)[1]["id"] for name in ("Remote", "Local", "Discard")]
+    names = ("Remote", "Local", "Discard", "Cancel", "Restart", "Race")
+    spaces = [studio.call("/spaces", "POST", {"name": name}, 201)[1]["id"] for name in names]
     agents = {}
-    for name, space in (("Rhea", spaces[0]), ("Remy", spaces[1]), ("Rory", spaces[2])):
+    for name, space in zip(("Rhea", "Remy", "Rory", "Rita", "Ross", "Rex"), spaces):
         agents[name] = studio.call("/agents", "POST", {"name": name, "engine_id": "eng_codex", "can_lead": True,
                                                        "space_ids": [space]}, 201)[1]["id"]
-    for name in ("Kai", "Iris"):
+    for name in ("Kai", "Iris", "Sam"):
         agents[name] = studio.call("/agents", "POST", {"name": name, "engine_id": "eng_codex", "space_ids": spaces}, 201)[1]["id"]
     space = spaces[0]
     assert studio.call("/engines/eng_codex/test", "POST", {"agent_id": agents["Rhea"], "space_id": space})[1]["mcp_http"]
@@ -147,10 +167,57 @@ def acceptance(studio, directory):
     declined = studio.call(f"/goals/{third['id']}/decline", "POST")[1]
     assert declined["status"] == "discarded" and declined["outcome"] == "declined"
     board = studio.call("/goals")[1]["items"]
-    assert [g["status"] for g in board] == ["done", "done", "discarded"]
+    assert [g["status"] for g in board if g["space_id"] in spaces[:3]] == ["done", "done", "discarded"]
     assert [g["id"] for g in studio.call(f"/goals?space_id={space}")[1]["items"]] == [third["id"]]
     assert [g["id"] for g in studio.call("/goals?status=discarded")[1]["items"]] == [third["id"]]
     print("PASS decline discards a proposal and the Board list filters by status", flush=True)
+
+    running = lambda data: data["issues"][0]["status"] == "in_progress"
+    started = lambda index, text, key: (propose(studio, spaces[index], text, key), None)[0]
+
+    cancelled = started(3, "Propose the cancel goal", "propose-4")
+    studio.call(f"/goals/{cancelled['id']}/start", "POST", expected=202)
+    wait(studio, f"/goals/{cancelled['id']}", running)
+    stopped = studio.call(f"/goals/{cancelled['id']}/cancel", "POST", expected=202)[1]
+    assert stopped["status"] == "discarded" and stopped["outcome"] == "cancelled"
+    after = wait(studio, f"/goals/{cancelled['id']}", lambda data: data["issues"][0]["status"] == "cancelled")
+    assert after["status"] == "discarded" and not git(studio, "-C", str(remote), "branch", "--list", "goal/*cancel*")
+    print("PASS cancel during a run stops the turn, cancels the issue and keeps the goal discarded", flush=True)
+
+    survivor = started(4, "Propose the restart goal", "propose-5")
+    studio.call(f"/goals/{survivor['id']}/start", "POST", expected=202)
+    wait(studio, f"/goals/{survivor['id']}", running)
+    studio.stop()
+    studio.start()
+    hurt = studio.call(f"/goals/{survivor['id']}")[1]
+    assert hurt["status"] == "running" and hurt["phase"] == "blocked" and "restart" in hurt["reason"], hurt
+    assert hurt["issues"][0]["status"] == "blocked"
+    studio.call(f"/issues/{hurt['issues'][0]['id']}/retry", "POST", {}, 202)
+    wait(studio, f"/goals/{survivor['id']}", lambda data: data["status"] == "review")
+    print("PASS a restart mid-run blocks the goal as interrupted; retrying the issue brings it to review", flush=True)
+
+    racing = started(5, "Propose the race goal", "propose-6")
+    studio.call(f"/goals/{racing['id']}/start", "POST", expected=202)
+    wait(studio, f"/goals/{racing['id']}", lambda data: data["status"] == "review")
+    subprocess.run(["chmod", "-R", "a-w", str(remote)], check=True)
+    refused = studio.call(f"/goals/{racing['id']}/accept", "POST", expected=200, key="race-accept")[1]
+    subprocess.run(["chmod", "-R", "u+w", str(remote)], check=True)
+    assert refused["status"] == "review" and refused["delivery"]["state"] == "failed" and "git push failed" in refused["delivery"]["error"], refused
+    assert studio.call(f"/goals/{racing['id']}/accept", "POST", expected=200, key="race-accept")[1] == refused
+    Path(str(gh_log) + ".slow").touch()
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        first = pool.submit(status, studio, f"/goals/{racing['id']}/publish")
+        second = pool.submit(status, studio, f"/goals/{racing['id']}/publish")
+        time.sleep(0.8)
+        guarded = sorted([status(studio, f"/goals/{racing['id']}/cancel"), status(studio, f"/goals/{racing['id']}/reopen", payload={"text": "again"}),
+                          status(studio, f"/checks/{refused['checks'][0]['id']}/rerun")])
+        codes = sorted([first.result(), second.result()])
+    assert guarded == [409, 409, 409] and codes == [200, 409], (guarded, codes)
+    final = studio.call(f"/goals/{racing['id']}")[1]
+    assert final["status"] == "done" and final["delivery"]["state"] == "pr_open"
+    assert status(studio, f"/checks/{final['checks'][0]['id']}/rerun") == 409
+    assert studio.call(f"/spaces/{spaces[5]}/goals?status=done")[1]["items"][0]["id"] == racing["id"]
+    print("PASS a rejected push stays in review and replays on the same key; two publishes yield one PR; cancel, reopen and rerun get 409 while delivery is pending", flush=True)
 
     studio.stop()
     studio.start()
@@ -172,7 +239,7 @@ def main():
         (bin_dir / "codex-acp").symlink_to(options.fakeengine.resolve())
         gh = bin_dir / "gh"
         gh.write_text('#!/bin/sh\necho "$@" >> "$GH_LOG"\n'
-                      'case "$1 $2" in\n"pr view") exit 1;;\n"pr create") if [ ! -f "$GH_LOG.failed" ]; then touch "$GH_LOG.failed"; echo "gh: not logged in" >&2; exit 1; fi; echo "https://github.com/acme/fixture/pull/42";;\n*) exit 2;;\nesac\n')
+                      'case "$1 $2" in\n"pr view") exit 1;;\n"pr create") [ ! -f "$GH_LOG.slow" ] || sleep 2; if [ ! -f "$GH_LOG.failed" ]; then touch "$GH_LOG.failed"; echo "gh: not logged in" >&2; exit 1; fi; echo "https://github.com/acme/fixture/pull/42";;\n*) exit 2;;\nesac\n')
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         turns = directory / "turns.json"
         turns.write_text(json.dumps(script(directory)))

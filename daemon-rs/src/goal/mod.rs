@@ -24,7 +24,7 @@ mod drive;
 mod plan;
 
 pub use plan::{propose, report};
-pub(self) use {api::*, deliver::*, drive::*, plan::*};
+use {deliver::busy, drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/goals", api::workspace_goals);
@@ -118,42 +118,75 @@ pub(super) async fn view(db: &mut SqliteConnection, mut goal: Value) -> Result<V
     checks.sort_by_key(|check| check["n"].as_i64().unwrap_or_default());
     goal["checks"] = json!(checks.into_iter().map(public).collect::<Vec<_>>());
     goal["issues"] = json!(issues.into_iter().map(public).collect::<Vec<_>>());
-    if let Some(started) = goal["started_at"].as_str().and_then(parse_time) {
-        let end = goal["closed_at"]
-            .as_str()
-            .and_then(parse_time)
-            .unwrap_or_else(chrono::Utc::now);
-        goal["used"]["minutes"] =
-            json!(((end - started).num_seconds().max(0) as f64 / 6.0).round() / 10.0);
-    }
     Ok(goal)
 }
 
-pub(super) fn parse_time(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|time| time.to_utc())
-}
-
-pub(super) async fn announce(
+pub(super) async fn emit_goal(
     db: &mut SqliteConnection,
     goal: &Value,
-    events: &[&str],
+    event: &str,
+    data: &Value,
 ) -> Result<()> {
-    let payload = view(db, goal.clone()).await?;
     let chat_topic = if field(goal, "session_id").is_empty() {
         format!("goals:{}", field(goal, "space_id"))
     } else {
         format!("session:{}", field(goal, "session_id"))
     };
-    for event in events {
-        for topic in [
-            format!("goal:{}", field(goal, "id")),
-            format!("space:{}", field(goal, "space_id")),
-            chat_topic.clone(),
-        ] {
-            hub::emit(db, &topic, event, &payload).await?;
+    for topic in [
+        format!("goal:{}", field(goal, "id")),
+        format!("space:{}", field(goal, "space_id")),
+        chat_topic,
+    ] {
+        hub::emit(db, &topic, event, data).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn status_payload(before: &Value, after: &Value) -> Value {
+    let delivery = &after["delivery"];
+    let mut data = json!({"goal_id":after["id"],"from":before["status"],"to":after["status"],"phase":after["phase"]});
+    for (key, value) in [
+        ("outcome", after["outcome"].clone()),
+        ("candidate_sha", after["candidate"]["sha"].clone()),
+        ("pr_number", delivery["pr_number"].clone()),
+        ("pr_url", delivery["pr_url"].clone()),
+    ] {
+        if !value.is_null() {
+            data[key] = value;
         }
+    }
+    data
+}
+
+/// Emits the contracted goal events for what changed between two versions of a goal.
+pub(super) async fn emit_changes(
+    db: &mut SqliteConnection,
+    before: &Value,
+    after: &Value,
+) -> Result<()> {
+    if before["status"] != after["status"] || before["phase"] != after["phase"] {
+        let data = status_payload(before, after);
+        emit_goal(db, after, "goal.status_changed", &data).await?;
+    }
+    if before["delivery"] != after["delivery"] {
+        let data = json!({"goal_id":after["id"],"delivery":after["delivery"]});
+        emit_goal(db, after, "goal.delivery_updated", &data).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn emit_issue(
+    db: &mut SqliteConnection,
+    issue: &Value,
+    event: &str,
+    data: &Value,
+) -> Result<()> {
+    for topic in [
+        format!("issue:{}", field(issue, "id")),
+        format!("goal:{}", field(issue, "goal_id")),
+        format!("space:{}", field(issue, "space_id")),
+    ] {
+        hub::emit(db, &topic, event, data).await?;
     }
     Ok(())
 }
@@ -180,19 +213,22 @@ pub(super) async fn update_goal(
     daemon: &Daemon,
     id: &str,
     to: Option<&str>,
-    events: &[&str],
     change: impl FnOnce(&mut Value),
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut goal, _) = store::get(&mut tx, "goal", id).await?;
+    let (before, _) = store::get(&mut tx, "goal", id).await?;
+    let mut goal = before.clone();
     if let Some(to) = to {
         transition(&goal, to)?;
         goal["status"] = json!(to);
     }
     change(&mut goal);
+    if before["delivery"]["state"] == "pending" && goal["delivery"]["state"] == "pending" {
+        return Err(Error::conflict("Delivery is running"));
+    }
     store::save(&mut tx, &goal).await?;
-    announce(&mut tx, &goal, events).await?;
+    emit_changes(&mut tx, &before, &goal).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(goal)
@@ -209,20 +245,17 @@ pub(super) fn transition(goal: &Value, to: &str) -> Result<()> {
     }
 }
 
+/// Rerun and note fixes only make sense while the goal still works or waits for review.
+pub(super) fn editable(goal: &Value) -> Result<()> {
+    if !matches!(field(goal, "status"), "running" | "review") {
+        return Err(Error::conflict("The goal is not running or in review"));
+    }
+    busy(goal)
+}
+
 pub(super) fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
     goal["phase"] = json!(phase);
     goal["reason"] = json!(reason);
-}
-
-pub(super) async fn announce_issue(db: &mut SqliteConnection, issue: &Value) -> Result<()> {
-    for topic in [
-        format!("goal:{}", field(issue, "goal_id")),
-        format!("space:{}", field(issue, "space_id")),
-    ] {
-        hub::emit(db, &topic, "issue.updated", &public(issue.clone())).await?;
-    }
-    let (goal, _) = store::get(db, "goal", field(issue, "goal_id")).await?;
-    announce(db, &goal, &["goal.updated"]).await
 }
 
 pub(super) async fn set_issue(
@@ -240,10 +273,12 @@ pub(super) async fn set_issue(
             field(&issue, "status")
         )));
     }
+    let from = field(&issue, "status").to_owned();
     issue["status"] = json!(to);
     change(&mut issue);
     store::save(&mut tx, &issue).await?;
-    announce_issue(&mut tx, &issue).await?;
+    let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"]});
+    emit_issue(&mut tx, &issue, "issue.state_changed", &data).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(issue)
@@ -263,7 +298,8 @@ pub(super) async fn set_check(
         &mut tx,
         &format!("goal:{}", field(&check, "goal_id")),
         "check.updated",
-        &check,
+        &json!({"check_id":check["id"],"state":check["state"],
+            "candidate_sha":check["candidate_sha"],"evidence":check["evidence"]}),
     )
     .await?;
     tx.commit().await?;
@@ -288,7 +324,7 @@ pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Res
             "report":null,"review_notes":[],"blocked_by":[]}),
     );
     store::add(&mut tx, "issue", field(goal, "id"), &issue).await?;
-    announce_issue(&mut tx, &issue).await?;
+    emit_issue(&mut tx, &issue, "issue.created", &public(issue.clone())).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(issue)
@@ -303,16 +339,31 @@ pub(super) async fn current(id: &str) -> Result<Value> {
 
 pub fn spawn(daemon: Arc<Daemon>, id: String) {
     laravel::task::spawn(async move {
-        if !daemon
-            .drivers
-            .lock()
-            .is_ok_and(|mut live| live.insert(id.clone()))
         {
-            return;
+            let Ok(mut live) = daemon.drivers.lock() else {
+                return;
+            };
+            if let Some(again) = live.get_mut(&id) {
+                *again = true;
+                return;
+            }
+            live.insert(id.clone(), false);
         }
         let _release = Release(daemon.clone(), id.clone());
-        if let Err(error) = drive(&daemon, &id).await {
-            let _ = block(&daemon, &id, &error.to_string()).await;
+        loop {
+            if let Err(error) = drive(&daemon, &id).await {
+                let _ = block(&daemon, &id, &error.to_string()).await;
+            }
+            let Ok(mut live) = daemon.drivers.lock() else {
+                return;
+            };
+            match live.get_mut(&id) {
+                Some(again) if *again => *again = false,
+                _ => {
+                    live.remove(&id);
+                    return;
+                }
+            }
         }
     });
 }
@@ -328,11 +379,12 @@ impl Drop for Release {
 
 pub(super) async fn begin(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
     transition(&goal, "running")?;
+    let before = goal.clone();
     goal["status"] = json!("running");
     goal["started_at"] = json!(store::now());
     drive_state(&mut goal, Some("working"), None);
     store::save(db, &goal).await?;
-    announce(db, &goal, &["goal.status_changed"]).await?;
+    emit_changes(db, &before, &goal).await?;
     let title = field(&goal, "title").to_owned();
     say(db, &goal, words(&format!("Started: {title}"))).await?;
     Ok(goal)
@@ -387,6 +439,8 @@ pub async fn recover() -> Result<()> {
         .execute(&mut *tx).await?;
     sqlx::query("UPDATE entities SET data=json_set(data,'$.state','failed') WHERE kind='run' AND json_extract(data,'$.state')='running'")
         .execute(&mut *tx).await?;
+    sqlx::query("UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'")
+        .execute(&mut *tx).await?;
     sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running'")
         .execute(&mut *tx).await?;
     tx.commit().await?;
@@ -439,8 +493,22 @@ mod tests {
 
     #[test]
     fn pull_request_number_comes_from_the_url() {
+        use super::deliver::pr_number;
         assert_eq!(pr_number("https://github.com/acme/api/pull/42\n"), Some(42));
         assert_eq!(pr_number("created"), None);
+    }
+
+    #[test]
+    fn status_payload_follows_the_contract() {
+        let before = json!({"status":"review"});
+        let after = json!({"id":"gol_1","status":"done","phase":null,"outcome":"pr_opened",
+            "candidate":{"sha":"abc"},"delivery":{"pr_number":42,"pr_url":"https://x/pull/42"}});
+        let data = status_payload(&before, &after);
+        assert_eq!(data["from"], "review");
+        assert_eq!(data["to"], "done");
+        assert_eq!(data["pr_number"], 42);
+        assert_eq!(data["candidate_sha"], "abc");
+        assert!(data.get("goal_id").is_some());
     }
 
     #[test]

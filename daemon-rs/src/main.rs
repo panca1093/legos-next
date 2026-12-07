@@ -32,7 +32,7 @@ struct Daemon {
     turns: turn::Turns,
     peers: turn::Peers,
     mcp: Mutex<HashMap<String, mcp::Scope>>,
-    drivers: Mutex<std::collections::HashSet<String>>,
+    drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
 }
 

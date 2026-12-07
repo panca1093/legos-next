@@ -73,7 +73,6 @@ pub(super) async fn edit_goal(
         goal[key] = plan[key].clone();
     }
     store::save(&mut tx, &goal).await?;
-    announce(&mut tx, &goal, &["goal.updated"]).await?;
     let (_, version) = store::get(&mut tx, "goal", &id).await?;
     let body = view(&mut tx, goal).await?;
     tx.commit().await?;
@@ -98,17 +97,11 @@ pub(super) async fn start(
 }
 
 pub(super) async fn discard(daemon: &Daemon, id: &str, outcome: &str) -> Result<Value> {
-    let goal = update_goal(
-        daemon,
-        id,
-        Some("discarded"),
-        &["goal.status_changed"],
-        |goal| {
-            goal["outcome"] = json!(outcome);
-            goal["closed_at"] = json!(store::now());
-            drive_state(goal, None, None);
-        },
-    )
+    let goal = update_goal(daemon, id, Some("discarded"), |goal| {
+        goal["outcome"] = json!(outcome);
+        goal["closed_at"] = json!(store::now());
+        drive_state(goal, None, None);
+    })
     .await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -176,7 +169,7 @@ pub(super) async fn limits(
         }
     }
     let resume = goal["status"] == "running" && goal["phase"] == "blocked";
-    update_goal(&daemon, &id, None, &["goal.updated"], |goal| {
+    update_goal(&daemon, &id, None, |goal| {
         goal["limits"] = limits;
         if resume {
             drive_state(goal, Some("working"), None);
@@ -237,13 +230,7 @@ pub(super) async fn comment(
     let seq = store::list(&mut tx, "comment", Some(&id)).await?.len() + 1;
     let comment = json!({"id":store::id("cmt"),"seq":seq,"issue_id":id,"author":"user","body":body,"created_at":store::now()});
     store::add(&mut tx, "comment", &id, &comment).await?;
-    hub::emit(
-        &mut tx,
-        &format!("goal:{}", field(&issue, "goal_id")),
-        "issue.comment_added",
-        &comment,
-    )
-    .await?;
+    emit_issue(&mut tx, &issue, "issue.comment_added", &comment).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(json_response(StatusCode::CREATED, comment))
@@ -291,7 +278,7 @@ pub(super) async fn retry_issue(
 }
 
 pub(super) async fn resume(daemon: &Inject<Daemon>, goal: &str) -> Result<()> {
-    let running = update_goal(daemon, goal, None, &["goal.updated"], |goal| {
+    let running = update_goal(daemon, goal, None, |goal| {
         if goal["status"] == "running" {
             drive_state(goal, Some("working"), None);
         }
@@ -313,6 +300,7 @@ pub(super) async fn rerun(
     let (check, _) = store::get(&mut db, "check", &id).await?;
     let goal = field(&check, "goal_id").to_owned();
     drop(db);
+    editable(&current(&goal).await?)?;
     set_check(&daemon, &id, |check| {
         check["state"] = json!("pending");
         check["candidate_sha"] = Value::Null;
@@ -320,15 +308,9 @@ pub(super) async fn rerun(
     .await?;
     let status = current(&goal).await?["status"].clone();
     if status == "review" {
-        update_goal(
-            &daemon,
-            &goal,
-            Some("running"),
-            &["goal.status_changed"],
-            |goal| {
-                drive_state(goal, Some("working"), None);
-            },
-        )
+        update_goal(&daemon, &goal, Some("running"), |goal| {
+            drive_state(goal, Some("working"), None);
+        })
         .await?;
     }
     resume(&daemon, &goal).await?;
@@ -353,15 +335,9 @@ pub(super) async fn reopen(
         .or_else(|| last_editor(&goal))
         .unwrap_or_else(|| field(&goal, "proposed_by").to_owned());
     let candidate = goal["candidate"].is_object();
-    update_goal(
-        &daemon,
-        &id,
-        Some("running"),
-        &["goal.status_changed"],
-        |goal| {
-            drive_state(goal, Some("working"), None);
-        },
-    )
+    update_goal(&daemon, &id, Some("running"), |goal| {
+        drive_state(goal, Some("working"), None);
+    })
     .await?;
     add_issue(
         &daemon,
@@ -396,6 +372,7 @@ pub(super) async fn resolve_note(
         return Err(Error::invalid("action must be fix or accept"));
     }
     let goal = current(&id).await?;
+    editable(&goal)?;
     let (mut holder, text) = goal["issues"]
         .as_array()
         .into_iter()
@@ -417,7 +394,6 @@ pub(super) async fn resolve_note(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     store::save(&mut tx, &holder).await?;
-    announce_issue(&mut tx, &holder).await?;
     tx.commit().await?;
     drop(db);
     let mut fix = Value::Null;
@@ -434,15 +410,9 @@ pub(super) async fn resolve_note(
         )
         .await?;
         if goal["status"] == "review" {
-            update_goal(
-                &daemon,
-                &id,
-                Some("running"),
-                &["goal.status_changed"],
-                |goal| {
-                    drive_state(goal, Some("working"), None);
-                },
-            )
+            update_goal(&daemon, &id, Some("running"), |goal| {
+                drive_state(goal, Some("working"), None);
+            })
             .await?;
         }
         resume(&daemon, &id).await?;

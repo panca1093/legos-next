@@ -84,6 +84,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
+  const goalsRef = useRef(goals);
+  goalsRef.current = goals;
   const tabRef = useRef<Tab | undefined>(tab);
   tabRef.current = tab;
 
@@ -103,7 +105,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     }
     return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq, ...trees.map(({ seq }) => seq)), agents: agentSnapshot.data.items || [] };
   }, [api]);
-  const spaceTopics = trees.flatMap(({ space }) => space?.id ? [`space:${space.id}`] : []).join(',');
+  const spaceTopics = [...trees.flatMap(({ space }) => space?.id ? [`space:${space.id}`] : []),
+    ...goals.filter((goal) => goal.status && ['proposed', 'running', 'review'].includes(goal.status)).map((goal) => `goal:${goal.id}`)].join(',');
   const workspaceTopics = useRef(spaceTopics);
   const streamRef = useRef<StreamClient | undefined>(undefined);
 
@@ -144,6 +147,14 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     let workspaceFloor = 0;
     setMessages([]);
     setBusy(false);
+    const goalRequests = new Map<string, number>();
+    const refreshGoal = (id: string) => {
+      const request = (goalRequests.get(id) || 0) + 1;
+      goalRequests.set(id, request);
+      api.request<Goal>(`/goals/${id}`).then(({ data }) => {
+        if (alive && goalRequests.get(id) === request) setGoals((items) => upsert(items, data));
+      }).catch(() => undefined);
+    };
     const reload = async () => {
       const [needs, current, workspace, board] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
@@ -182,8 +193,14 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
         if (frame.type === 'message.delta') setMessages((items) => applyDelta(items, frame.data as Parameters<typeof applyDelta>[1]));
         if (frame.type === 'session.typing') setBusy(Boolean((frame.data as { on: boolean }).on));
       }
-      if (frame.seq > workspaceFloor && /^goal\.(proposed|updated|status_changed|delivery_updated)$/.test(frame.type)) {
-        setGoals((items) => upsert(items, frame.data as Goal));
+      if (frame.seq > workspaceFloor) {
+        const data = (frame.data || {}) as { goal_id?: string; issue_id?: string; check_id?: string };
+        if (frame.type === 'goal.proposed') setGoals((items) => upsert(items, frame.data as Goal));
+        else if (/^(goal\.(status_changed|delivery_updated)|issue\.(created|state_changed)|check\.updated)$/.test(frame.type)) {
+          const id = data.goal_id || goalsRef.current.find((goal) => goal.issues?.some((issue) => issue.id === data.issue_id)
+            || goal.checks?.some((check) => check.id === data.check_id))?.id;
+          if (id) refreshGoal(id);
+        }
       }
       if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type)) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });

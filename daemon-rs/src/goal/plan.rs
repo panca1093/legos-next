@@ -31,6 +31,56 @@ pub(super) async fn agent_for(
     Ok(agent)
 }
 
+/// Dependencies must exist, must not cycle, and a review issue must need every edit issue.
+pub(super) fn check_graph(planned: &[Value]) -> Result<()> {
+    let needs = |key: &str| {
+        planned
+            .iter()
+            .find(|issue| field(issue, "key") == key)
+            .map(|issue| strings(&issue["blocked_by"]))
+    };
+    let mut reach: Vec<(String, Vec<String>)> = vec![];
+    for issue in planned {
+        let mut seen: Vec<String> = vec![];
+        let mut stack = strings(&issue["blocked_by"]);
+        while let Some(next) = stack.pop() {
+            let Some(deps) = needs(&next) else {
+                return Err(plan_error(format!(
+                    "issue {} needs unknown issue {next:?}",
+                    field(issue, "key")
+                )));
+            };
+            if next == field(issue, "key") {
+                return Err(plan_error(format!(
+                    "needs form a cycle through {}",
+                    field(issue, "key")
+                )));
+            }
+            if !seen.contains(&next) {
+                seen.push(next);
+                stack.extend(deps);
+            }
+        }
+        reach.push((field(issue, "key").to_owned(), seen));
+    }
+    for review in planned.iter().filter(|issue| issue["kind"] == "review") {
+        let (_, seen) = reach
+            .iter()
+            .find(|(key, _)| key == field(review, "key"))
+            .ok_or_else(Error::internal)?;
+        for edit in planned.iter().filter(|issue| issue["kind"] == "edit") {
+            if !seen.iter().any(|key| key == field(edit, "key")) {
+                return Err(plan_error(format!(
+                    "review issue {} must need editing issue {}",
+                    field(review, "key"),
+                    field(edit, "key")
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn normalize(db: &mut SqliteConnection, space_id: &str, input: &Value) -> Result<Value> {
     let (space, _) = workspace::get_space(db, space_id).await?;
     let title = input["title"].as_str().map(str::trim).unwrap_or_default();
@@ -127,52 +177,13 @@ pub async fn normalize(db: &mut SqliteConnection, space_id: &str, input: &Value)
             "title":issue["title"].as_str().unwrap_or(key),"brief":field(issue, "brief"),
             "blocked_by":strings(&issue["blocked_by"])}));
     }
-    let needs = |key: &str| {
-        planned
-            .iter()
-            .find(|issue| field(issue, "key") == key)
-            .map(|issue| strings(&issue["blocked_by"]))
-    };
-    let mut reach: Vec<(String, Vec<String>)> = vec![];
-    for issue in &planned {
-        let mut seen: Vec<String> = vec![];
-        let mut stack = strings(&issue["blocked_by"]);
-        while let Some(next) = stack.pop() {
-            let Some(deps) = needs(&next) else {
-                return Err(plan_error(format!(
-                    "issue {} needs unknown issue {next:?}",
-                    field(issue, "key")
-                )));
-            };
-            if next == field(issue, "key") {
-                return Err(plan_error(format!(
-                    "needs form a cycle through {}",
-                    field(issue, "key")
-                )));
-            }
-            if !seen.contains(&next) {
-                seen.push(next);
-                stack.extend(deps);
-            }
-        }
-        reach.push((field(issue, "key").to_owned(), seen));
-    }
-    for review in planned.iter().filter(|issue| issue["kind"] == "review") {
-        let (_, seen) = reach
-            .iter()
-            .find(|(key, _)| key == field(review, "key"))
-            .ok_or_else(Error::internal)?;
-        for edit in planned.iter().filter(|issue| issue["kind"] == "edit") {
-            if !seen.iter().any(|key| key == field(edit, "key")) {
-                return Err(plan_error(format!(
-                    "review issue {} must need editing issue {}",
-                    field(review, "key"),
-                    field(edit, "key")
-                )));
-            }
-        }
-    }
+    check_graph(&planned)?;
     let has_edit = !edit_source.is_empty();
+    if !has_edit && checks.iter().any(|check| check["kind"] != "review") {
+        return Err(plan_error(
+            "command and http checks need an edit issue; a goal without a candidate has none",
+        ));
+    }
     let kind = match field(input, "type") {
         kind @ ("code" | "doc" | "research" | "decision" | "ops" | "data") => kind,
         _ if has_edit => "code",
@@ -239,7 +250,8 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
         "completed",
     )
     .await?;
-    announce(&mut tx, &goal, &["goal.proposed"]).await?;
+    let data = view(&mut tx, goal.clone()).await?;
+    emit_goal(&mut tx, &goal, "goal.proposed", &data).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({"goal_id":goal["id"],"status":"proposed"}))
@@ -267,8 +279,51 @@ pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Valu
         "verdict":field(args,"verdict")});
     issue["review_notes"] = json!(notes);
     store::save(&mut tx, &issue).await?;
-    announce_issue(&mut tx, &issue).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({"recorded":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(key: &str, kind: &str, needs: &[&str]) -> Value {
+        json!({"key":key,"kind":kind,"blocked_by":needs})
+    }
+
+    #[test]
+    fn unknown_dependency_is_rejected() {
+        assert!(check_graph(&[issue("a", "edit", &["ghost"])]).is_err());
+    }
+
+    #[test]
+    fn cycles_are_rejected() {
+        let plan = [issue("a", "edit", &["b"]), issue("b", "edit", &["a"])];
+        assert!(check_graph(&plan).is_err());
+        assert!(check_graph(&[issue("a", "edit", &["a"])]).is_err());
+    }
+
+    #[test]
+    fn review_must_need_every_edit_issue() {
+        let edits = [issue("a", "edit", &[]), issue("b", "edit", &[])];
+        let partial = [
+            edits[0].clone(),
+            edits[1].clone(),
+            issue("r", "review", &["a"]),
+        ];
+        assert!(check_graph(&partial).is_err());
+        let full = [
+            edits[0].clone(),
+            edits[1].clone(),
+            issue("r", "review", &["a", "b"]),
+        ];
+        assert!(check_graph(&full).is_ok());
+        let transitive = [
+            issue("a", "edit", &[]),
+            issue("b", "read", &["a"]),
+            issue("r", "review", &["b"]),
+        ];
+        assert!(check_graph(&transitive).is_ok());
+    }
 }
