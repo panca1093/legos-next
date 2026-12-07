@@ -3,6 +3,7 @@
 mod acp;
 mod attachments;
 mod chat;
+mod exec;
 mod goal;
 mod http;
 mod hub;

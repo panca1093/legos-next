@@ -120,22 +120,7 @@ impl Peer {
     pub fn spawn(engine: &Engine, cwd: &Path, read_only: bool) -> Result<Self> {
         let mut cmd = Command::new(&engine.command);
         cmd.args(&engine.args).current_dir(cwd).kill_on_drop(true);
-        let scratch_root = cwd
-            .ancestors()
-            .find(|path| path.file_name().is_some_and(|name| name == "scratch"))
-            .unwrap_or(cwd);
-        cmd.env("GH_CONFIG_DIR", scratch_root.join(".legos-gh-disabled"));
-        for (key, _) in std::env::vars_os() {
-            let name = key.to_string_lossy();
-            if name.starts_with("FACTORY_")
-                || matches!(
-                    name.as_ref(),
-                    "GH_TOKEN" | "GITHUB_TOKEN" | "GH_ENTERPRISE_TOKEN" | "GITHUB_ENTERPRISE_TOKEN"
-                )
-            {
-                cmd.env_remove(key);
-            }
-        }
+        crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
         if read_only && engine.key == "codex" {
             cmd.env("INITIAL_AGENT_MODE", "read-only");
         }
