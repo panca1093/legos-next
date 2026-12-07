@@ -199,8 +199,13 @@ async fn settle_tx(tx: &mut SqliteConnection, goal: &str, done: bool) -> Result<
 }
 
 // `done` promotes a goal's pending notes; any other end of the goal deletes them. F1 calls this when a goal ends.
-#[allow(dead_code)]
-pub async fn settle(daemon: &Daemon, goal: &str, done: bool) -> Result<()> {
+pub async fn settle(daemon: &Daemon, goal: &str, done: bool) {
+    if let Err(error) = try_settle(daemon, goal, done).await {
+        eprintln!("memory settle for {goal} failed: {error}");
+    }
+}
+
+async fn try_settle(daemon: &Daemon, goal: &str, done: bool) -> Result<()> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let ids = settle_tx(&mut tx, goal, done).await?;
@@ -466,6 +471,21 @@ async fn run(daemon: &Daemon, scope: &mcp::Scope, name: &str, args: &Value) -> R
             ));
         }
     };
+    // Inside a goal the note stays pending until the goal is done; a discarded goal accepts none.
+    let goal = match field(&scope.chat.data, "goal_id") {
+        "" => None,
+        id => {
+            let mut db = store::connection().await?;
+            match field(&store::get(&mut db, "goal", id).await?.0, "status") {
+                "discarded" => {
+                    return Err(Error::conflict(
+                        "goal_closed: the goal was discarded, so this note cannot be saved",
+                    ));
+                }
+                status => Some((id.to_string(), status == "done")),
+            }
+        }
+    };
     let by = format!("agent:{}", scope.agent);
     let input = Input {
         scope_key: &key,
@@ -473,7 +493,7 @@ async fn run(daemon: &Daemon, scope: &mcp::Scope, name: &str, args: &Value) -> R
         body: field(args, "body"),
         by: &by,
         pinned: false,
-        goal: None,
+        goal: goal.as_ref().map(|(id, done)| Goal { id, done: *done }),
     };
     let note = save(daemon, input).await?;
     Ok(json!({"id":note["id"],"state":note["state"]}))
