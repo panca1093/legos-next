@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Blocks, CircleAlert, Moon, PanelLeft, PanelRight, Plus, Sun, X } from 'lucide-react';
+import { CircleAlert, Moon, Sun, X } from 'lucide-react';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
 import { NavRail } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
+import { WorkbenchBar } from './components/WorkbenchBar';
 import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import { ApiError, Client, clearPairing, errorText, loadPairing, type Page, type Pairing, type Schema } from './lib/client';
 import { applyDelta, endpoint, mergeMessage, topic, type Message, type Tab } from './lib/conversations';
@@ -58,6 +59,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   const api = useMemo(() => new Client(pairing.origin, pairing.token), [pairing]);
   const [trees, setTrees] = useState<Tree[]>([]);
   const [agents, setAgents] = useState<Schema['Agent'][]>([]);
+  const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -78,13 +80,15 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   tabRef.current = tab;
 
   const loadWorkspace = useCallback(async () => {
-    const [spaceSnapshot, agentSnapshot] = await Promise.all([
+    const [spaceSnapshot, agentSnapshot, engineSnapshot] = await Promise.all([
       api.request<Page<Schema['Space']>>('/spaces'), api.request<Page<Schema['Agent']>>('/agents'),
+      api.request<Page<Schema['Engine']>>('/engines'),
     ]);
     const trees = await Promise.all((spaceSnapshot.data.items || []).filter((space) => space.id).map(async (space) =>
       (await api.request<Tree>(`/spaces/${space.id}/tree`)).data));
     setTrees(trees);
     setAgents(agentSnapshot.data.items || []);
+    setEngines(engineSnapshot.data.items || []);
     return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq), agents: agentSnapshot.data.items || [] };
   }, [api]);
 
@@ -214,66 +218,99 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   }
 
   const needs = permissions.filter((item) => item.state === 'pending');
+  const needsSessions = new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : []));
   const defaultWidth = (token: string) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
-  const visibleLabel = tab?.kind === 'session'
-    ? trees.flatMap((tree) => [...(tree.loose_sessions || []), ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || []))])
-        .find((session) => session.id === tab.id)?.title || tab.label
-    : tab?.label;
+  const sessions = trees.flatMap((tree) => [
+    ...(tree.loose_sessions || []),
+    ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
+  ]);
+  const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
+  const lead = agents.find((agent) => agent.id === tab?.agentId);
+  const engine = engines.find((engine) => engine.id === lead?.engine_id);
+  const repo = tab?.kind === 'session' ? trees.flatMap((tree) => tree.repos || [])
+    .find((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((session) => session.id === tab.id))) : undefined;
+  const branch = repo?.worktrees?.find((worktree) => worktree.sessions?.some((session) => session.id === tab?.id))?.branch;
 
-  return <main className="workbench">
-    <header className="workbench-header">
-      <div className="flex items-center gap-1 px-2">
-        <Blocks size={20} aria-hidden /><strong className="mx-2">Legos</strong>
-        <button className="icon-button" aria-label="Toggle sidebar" aria-expanded={left} onClick={() => setLeft(!left)}><PanelLeft size={16} /></button>
-        <button className="icon-button" aria-label="Back" disabled={!back.length} onClick={() => navigate('back')}><ArrowLeft size={15} /></button>
-        <button className="icon-button" aria-label="Forward" disabled={!forward.length} onClick={() => navigate('forward')}><ArrowRight size={15} /></button>
+  return <main className="studio-frame">
+    <div className="workbench">
+      <div className="workbench-body">
+        <NavRail needsCount={needs.length} accountOpen={account} onToggleAccount={() => setAccount(!account)} />
+        {account && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
+          <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
+            {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
+            {dark ? 'Light theme' : 'Dark theme'}
+          </button>
+          <button className="account-action" type="button" onClick={() => void disconnect().catch((error) => setError(errorText(error)))}>
+            Forget paired node
+          </button>
+        </div>}
+        <div className="workbench-main">
+          <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
+            needsCount={needs.length} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
+            canBack={back.some((key) => tabs.some((item) => item.key === key))}
+            canForward={forward.some((key) => tabs.some((item) => item.key === key))}
+            label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
+            onNavigate={navigate} onOpen={open} onClose={close} />
+          <div className="workbench-body">
+            {left && <>
+              <WorkspaceSidebar trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
+                onOpen={open} onNew={(spaceId) => setModal({ kind: 'session', spaceId })} onSpace={() => setModal({ kind: 'space' })} />
+              <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
+                defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
+                onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
+            </>}
+            <div className="conversation">
+              {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
+              {tab ? <ChatThread key={tab.key} label={tab.kind === 'agent' ? 'Home Chat' : tabLabel(tab)}
+                kind={tab.kind} lead={lead} repo={repo?.source?.name} branch={branch || undefined}
+                messages={messages} agents={agents} permissions={permissions} busy={busy} onSend={send} onAnswer={answer}
+                engineControl={tab.kind !== 'goals' && <ModelPicker key={tab.key} api={api}
+                  path={tab.kind === 'agent' ? `/agents/${tab.id}/chat/model` : `/sessions/${tab.id}/model`}
+                  engineName={engine?.name || 'Model'} busy={busy} />}
+                onStop={() => void api.request(`/sessions/${tab.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
+                : <div className="startup">Open a conversation from the workspace tree.</div>}
+            </div>
+            {right && <>
+              <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={420}
+                defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
+                onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
+              <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
+                <header className="inspector-header">
+                  <h2>Needs you &amp; goals</h2>
+                  {needs.length > 0 && <span className="text-[var(--warn)]">{needs.length} need you</span>}
+                </header>
+                <div className="inspector-content">
+                  {needs.length ? <>
+                    <div className="inspector-section-heading"><h3>Needs you</h3><span>{needs.length}</span></div>
+                    {needs.map((item) => {
+                      const session = sessions.find((session) => session.id === item.session_id);
+                      const command = item.tool_call?.title;
+                      return <details className="inspector-approval" key={item.id}>
+                        <summary>
+                          <CircleAlert size={14} aria-hidden />
+                          <span>
+                            <strong>{session?.title || 'Permission requested'}</strong>
+                            {typeof command === 'string' && <small>{command}</small>}
+                          </span>
+                        </summary>
+                        <PermissionCard value={item} onAnswer={answer} />
+                      </details>;
+                    })}
+                  </> : <p>Nothing needs you right now.</p>}
+                </div>
+              </aside>
+            </>}
+          </div>
+        </div>
       </div>
-      <div className="tabs" aria-label="Open conversations">
-        {tabs.map((item) => <div className="tab" data-active={item.key === active} key={item.key}>
-          <button type="button" className="truncate" aria-current={item.key === active ? 'page' : undefined} onClick={() => open(item)}>{item.key === active ? visibleLabel : item.label}</button>
-          <button type="button" className="icon-button" aria-label={`Close ${item.label}`} onClick={() => close(item.key)}><X size={13} aria-hidden /></button>
-        </div>)}
-        <button type="button" className="icon-button" aria-label="New session" disabled={!trees[0]?.space?.id}
-          onClick={() => { const id = trees[0]?.space?.id; if (id) setModal({ kind: 'session', spaceId: id }); }}><Plus size={16} /></button>
-      </div>
-      <div className="flex items-center gap-1 px-2">
-        <button className="icon-button" aria-label={dark ? 'Use light theme' : 'Use dark theme'} onClick={toggleTheme}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
-        <button className="icon-button" aria-label="Toggle inspector" aria-expanded={right} onClick={() => setRight(!right)}><PanelRight size={16} /></button>
-      </div>
-    </header>
-    <div className="workbench-body">
-      <NavRail needsCount={needs.length} accountOpen={account} onToggleAccount={() => setAccount(!account)} />
-      {account && <div className="account-menu"><button className="secondary-button" onClick={() => void disconnect().catch((error) => setError(errorText(error)))}>Forget paired node</button></div>}
-      {left && <>
-        <WorkspaceSidebar trees={trees} agents={agents} active={active} width={width} onOpen={open} onNew={(spaceId) => setModal({ kind: 'session', spaceId })} onSpace={() => setModal({ kind: 'space' })} />
-        <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
-          defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar" onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
-      </>}
-      <div className="conversation">
-        {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-        {tab ? <ChatThread key={tab.key} label={visibleLabel || tab.label} messages={messages} agents={agents} permissions={permissions}
-          busy={busy} canStop={tab.kind === 'session'} canAttach={tab.kind !== 'goals'} onSend={send} onAnswer={answer}
-          headerAction={tab.kind !== 'goals' && <ModelPicker key={tab.key} api={api}
-            path={tab.kind === 'agent' ? `/agents/${tab.id}/chat/model` : `/sessions/${tab.id}/model`} busy={busy} />}
-          onStop={() => void api.request(`/sessions/${tab.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
-          : <div className="startup">Open a conversation from the workspace tree.</div>}
-      </div>
-      {right && <>
-        <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={420}
-          defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
-        <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Needs you">
-          <h2>Needs you</h2>
-          {needs.length ? needs.map((item) => <PermissionCard key={item.id} value={item} onAnswer={answer} />) : <p>Nothing needs you right now.</p>}
-        </aside>
-      </>}
+      <footer className="status-bar" aria-label="Status bar">
+        <span className="flex items-center gap-2"><span aria-hidden className="status-dot" data-connected={connection === 'connected'} />
+          {new URL(pairing.origin).hostname === '127.0.0.1' ? 'Local' : new URL(pairing.origin).hostname}
+          {connection !== 'connected' && ` · ${connection}`}</span>
+        {needs.length > 0 && <button className="icon-button ml-auto status-needs" type="button" onClick={() => setRight(true)}
+          aria-label={`${needs.length} pending permissions`}><CircleAlert size={14} aria-hidden /> {needs.length} need you</button>}
+      </footer>
     </div>
-    <footer className="status-bar" aria-label="Status bar">
-      <span className="flex items-center gap-2"><span aria-hidden className="status-dot" data-connected={connection === 'connected'} />
-        {new URL(pairing.origin).hostname === '127.0.0.1' ? 'Local' : new URL(pairing.origin).hostname} · {connection}</span>
-      <button className="icon-button ml-auto" type="button" onClick={() => setRight(!right)} aria-label={`${needs.length} pending permissions`}>
-        <CircleAlert size={14} aria-hidden /> {needs.length}
-      </button>
-    </footer>
     {modal && <CreateDialog key={modal.kind} modal={modal} trees={trees} api={api} onClose={() => setModal(null)} onCreate={(tab) => { open(tab); void loadWorkspace(); }} />}
   </main>;
 }
@@ -351,7 +388,7 @@ function CreateDialog({ modal, trees, api, onClose, onCreate }: {
 }
 
 
-function ModelPicker({ api, path, busy }: { api: Client; path: string; busy: boolean }) {
+function ModelPicker({ api, path, busy, engineName }: { api: Client; path: string; busy: boolean; engineName: string }) {
   const [models, setModels] = useState<Schema['ChatModels']>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -369,7 +406,7 @@ function ModelPicker({ api, path, busy }: { api: Client; path: string; busy: boo
   return <details className="model-picker" onToggle={(event) => {
     if (event.currentTarget.open && !busy && !models && !loading) void request();
   }}>
-    <summary>{models?.items?.find((model) => model.id === models.current_model_id)?.name || 'Model'}</summary>
+    <summary>{models?.items?.find((model) => model.id === models.current_model_id)?.name || engineName}</summary>
     <div>
       {busy ? <p>Wait for the current turn to finish.</p> : loading ? <p role="status">Loading models</p> : error ? <>
         <p role="alert" className="form-error">{error}</p><button type="button" className="secondary-button" onClick={() => void request()}>Retry</button>

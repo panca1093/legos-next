@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
-import { ArrowRight, Blocks, CircleCheck, Loader2 } from 'lucide-react';
+import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { Client, daemonUrl, errorText, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
 
 type Props = { initial: Pairing | null; onFinish: (pairing: Pairing, agentId?: string) => void };
@@ -106,40 +106,51 @@ export function Onboarding({ initial, onFinish }: Props) {
   }
 
   return (
-    <main className="onboarding">
-      <section className="onboarding-aside">
-        <div className="flex items-center gap-2 font-semibold"><Blocks aria-hidden size={20} /> Legos Studio</div>
-        <ol className="space-y-4">
-          {steps.map((label, index) => (
-            <li key={label} aria-current={index === step ? 'step' : undefined} className="flex items-center gap-3">
-              {index < step ? <CircleCheck aria-hidden size={16} /> : <span className="step-marker" aria-hidden>{index + 1}</span>}
-              {label}
-            </li>
-          ))}
-        </ol>
-      </section>
-      <form className="onboarding-form" onSubmit={advance}>
-        <h1 ref={heading} tabIndex={-1}>{steps[step]}</h1>
-        {step === 0 && <>
-          <p>Run <code>factory init</code> and <code>factory serve</code> on your node. Enter the pairing code printed by <code>factory init</code>, or open its pairing link.</p>
-          <label>Daemon URL<input value={address} onChange={(event) => setAddress(event.target.value)} required /></label>
-          <label>Pairing code<input className="font-mono uppercase" value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} minLength={6} maxLength={6} autoComplete="off" required /></label>
-        </>}
-        {step === 1 && <>
-          <label>Space name<input value={spaceName} maxLength={64} onChange={(event) => setSpaceName(event.target.value)} required readOnly={!!spaceId} /></label>
-          <label>Repository path <span className="text-[var(--muted)]">optional</span><input value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="~/projects/my-repo" /></label>
-        </>}
-        {step === 2 && <label>Agent name<input value={agentName} maxLength={32} onChange={(event) => setAgentName(event.target.value)} required /></label>}
-        {step === 3 && <label>Engine<select value={engineId} onChange={(event) => setEngineId(event.target.value)} required>
-          {engines.map((engine) => <option value={engine.id} key={engine.id}>{engine.name}</option>)}
-        </select></label>}
-        {step === 4 && <p>{agentName} is ready in {spaceName}.</p>}
-        {error && <p role="alert" className="form-error">{error}</p>}
-        <button className="primary-button self-start" type="submit" disabled={pending}>
-          {pending ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <ArrowRight size={16} aria-hidden />}
-          {['Pair device', 'Create space', 'Choose engine', error ? 'Retry engine test' : 'Test engine', 'Open agent chat'][step]}
-        </button>
-      </form>
+    <main className="studio-frame">
+      <div className="onboarding">
+        <aside className="onboarding-aside" aria-label="Setup steps">
+          <div className="onboarding-wordmark">Legos Studio</div>
+          <ol className="onboarding-steps">
+            {steps.map((label, index) => (
+              <li key={label} aria-current={index === step ? 'step' : undefined} data-complete={index < step}>
+                <span className="step-marker" aria-hidden>{index < step ? <Check size={13} strokeWidth={3} /> : index + 1}</span>
+                {label}
+              </li>
+            ))}
+          </ol>
+        </aside>
+        <div className="onboarding-page">
+          <form className="onboarding-form" onSubmit={advance}>
+            <p className="onboarding-progress">Step {step + 1} of {steps.length}</p>
+            <h1 ref={heading} tabIndex={-1}>{steps[step]}</h1>
+            {step === 0 && <>
+              <p>Run <code>factory init</code> and <code>factory serve</code> on your node. Enter the pairing code printed by <code>factory init</code>, or open its pairing link.</p>
+              <label>Daemon URL<input className="font-mono" value={address} onChange={(event) => setAddress(event.target.value)} required /></label>
+              <label>Pairing code
+                <div className="pair-code">
+                  <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                    minLength={6} maxLength={6} autoComplete="off" autoCapitalize="characters" spellCheck={false} required />
+                  {Array.from({ length: 6 }, (_, index) => <span key={index} aria-hidden>{code[index]}</span>)}
+                </div>
+              </label>
+            </>}
+            {step === 1 && <>
+              <label>Space name<input value={spaceName} maxLength={64} onChange={(event) => setSpaceName(event.target.value)} required readOnly={!!spaceId} /></label>
+              <label>Repository path <span className="text-[var(--muted)]">optional</span><input value={repo} onChange={(event) => setRepo(event.target.value)} placeholder="~/projects/my-repo" /></label>
+            </>}
+            {step === 2 && <label>Agent name<input value={agentName} maxLength={32} onChange={(event) => setAgentName(event.target.value)} required /></label>}
+            {step === 3 && <label>Engine<select value={engineId} onChange={(event) => setEngineId(event.target.value)} required>
+              {engines.map((engine) => <option value={engine.id} key={engine.id}>{engine.name}</option>)}
+            </select></label>}
+            {step === 4 && <p>{agentName} is ready in {spaceName}.</p>}
+            {error && <p role="alert" className="form-error">{error}</p>}
+            <button className="primary-button onboarding-continue" type="submit" disabled={pending}>
+              {['Pair device', 'Create space', 'Choose engine', error ? 'Retry engine test' : 'Test engine', 'Open agent chat'][step]}
+              {pending ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <ArrowRight size={16} aria-hidden />}
+            </button>
+          </form>
+        </div>
+      </div>
     </main>
   );
 }

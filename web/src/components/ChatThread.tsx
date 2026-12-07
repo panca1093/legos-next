@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CircleAlert, FolderOpen, Loader2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, CircleAlert, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
-import type { Message } from '../lib/conversations';
+import type { Message, Tab } from '../lib/conversations';
 
 export function PermissionCard({ value, onAnswer }: {
   value: Schema['PermissionRequest']; onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
@@ -43,21 +44,26 @@ function read(file: File) {
 
 type Props = {
   label: string;
+  kind: Tab['kind'];
+  lead?: Schema['Agent'];
+  repo?: string;
+  branch?: string;
   messages: Message[];
   agents: Schema['Agent'][];
   permissions: Schema['PermissionRequest'][];
   busy: boolean;
-  canStop: boolean;
-  canAttach: boolean;
-  headerAction?: React.ReactNode;
+  engineControl?: React.ReactNode;
   onSend: (text: string, key: string, files: Attachment[]) => Promise<boolean>;
   onStop: () => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
 };
 
-export function ChatThread({ label, messages, agents, permissions, busy, canStop, canAttach, headerAction, onSend, onStop, onAnswer }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, busy, engineControl, onSend, onStop, onAnswer }: Props) {
   const [draft, setDraft] = useState('');
+  const [prefs, setPrefs] = useState(loadChatPrefs);
+  useEffect(() => saveChatPrefs(prefs), [prefs]);
   const [sending, setSending] = useState(false);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [files, setFiles] = useState<Selection[]>([]);
   const [fileError, setFileError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -113,66 +119,109 @@ export function ChatThread({ label, messages, agents, permissions, busy, canStop
   }
 
   return <section className="chat-thread" aria-label={label}>
-    <header className="chat-header"><h1 className="flex-1">{label}</h1>{headerAction}</header>
+    <header className="chat-header">
+      <div className="flex min-w-0 items-center gap-3">
+        <h1 className="truncate">{label}</h1>
+        <span className="text-[var(--line-strong)]" aria-hidden>/</span>
+        <span className="thread-context">{kind === 'goals' ? 'Space goals' : 'Exploration · no goal'}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        {lead && <AgentIcon agent={lead} size="sm" />}
+        <ChatSettingsButton prefs={prefs} onChange={setPrefs} />
+      </div>
+    </header>
     <div className="chat-scroll" ref={scrollRef} onScroll={(event) => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
     }}>
-      <div className="chat-column">
+      <div className="chat-column" style={chatSurfaceStyle(prefs)}>
         {messages.map((message) => {
           const sender = agents.find((agent) => agent.id === message.author.agent_id);
           const who = message.author.kind === 'user' ? 'You' : message.author.kind === 'system' ? 'Legos' : sender?.name || 'Agent';
-          return <article className={message.author.kind === 'user' ? 'message user-message' : 'message'} key={message.id}>
-            <header>
-              {sender && <AgentIcon agent={sender} size="sm" showTooltip={false} />}
-              <strong>{who}</strong>
-              {sender?.role && <span>{sender.role}</span>}
-              {message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
-            </header>
-            {message.parts.map((part, index) => {
-              if (part.type === 'text') return <p className="message-text" key={index}>{part.text}</p>;
-              if (part.type === 'attachment') return <p className="tool-row" key={index}>
-                <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
-                {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
-              </p>;
-              if (part.type === 'thought') return <details key={index}><summary>Thoughts</summary><p className="message-text">{part.text}</p></details>;
-              if (part.type === 'tool') return <p className="tool-row" key={index}>{part.title || part.kind} <span>{part.status?.replaceAll('_', ' ')}</span></p>;
-              if (part.type === 'card' && part.card === 'permission') {
-                const permission = permissions.find((value) => value.id === part.ref);
-                return permission && <PermissionCard key={part.ref} value={permission} onAnswer={onAnswer} />;
-              }
-              return null;
-            })}
-            {message.state === 'streaming' && <span role="status" className="working"><Loader2 size={14} className="animate-spin" aria-hidden /> Responding</span>}
-            {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}
-            {message.state === 'cancelled' && <p className="text-[var(--muted)]">Stopped</p>}
+          const time = message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>;
+          const user = message.author.kind === 'user';
+          const system = message.author.kind === 'system';
+          return <article className={`message ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} key={message.id}>
+            {sender && <AgentIcon agent={sender} size="md" showTooltip={false} />}
+            <div className="message-body">
+              <header className={user ? 'sr-only' : undefined}>
+                <strong>{who}</strong>
+                {sender?.role && <span>{sender.role}</span>}
+                {time}
+              </header>
+              {message.parts.map((part, index) => {
+                if (part.type === 'text') return <p className="message-text" key={index}>{part.text}</p>;
+                if (part.type === 'attachment') return <p className="tool-row" key={index}>
+                  <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
+                  {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
+                </p>;
+                if (part.type === 'thought') return <details key={index}><summary>Thoughts</summary><p className="message-text">{part.text}</p></details>;
+                if (part.type === 'tool') return <p className="tool-row" key={index}>{part.title || part.kind} <span>{part.status?.replaceAll('_', ' ')}</span></p>;
+                if (part.type === 'card' && part.card === 'permission') {
+                  const permission = permissions.find((value) => value.id === part.ref);
+                  return permission && <PermissionCard key={part.ref} value={permission} onAnswer={onAnswer} />;
+                }
+                return null;
+              })}
+              {message.state === 'streaming' && <span role="status" className="working"><Loader2 size={14} className="animate-spin" aria-hidden /> Responding</span>}
+              {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}
+              {message.state === 'cancelled' && <p className="text-[var(--muted)]">Stopped</p>}
+            </div>
           </article>;
         })}
       </div>
     </div>
-    <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message" placeholder="Message the agent…"
-        rows={2} maxLength={20_000} onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
-        }} />
-      {fileError && <p role="alert" className="form-error">{fileError}</p>}
-      {files.length > 0 && <ul className="flex flex-wrap gap-2">
-        {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
-          <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
-            onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
-        </li>)}
-      </ul>}
-      <div className="flex gap-2">
-        {canAttach && <>
-          <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
-          <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
-          <button type="button" className="icon-button" aria-label="Attach files" disabled={sending} onClick={() => fileInput.current?.click()}><Paperclip size={15} aria-hidden /></button>
-          <button type="button" className="icon-button" aria-label="Attach a folder" disabled={sending} onClick={() => folderInput.current?.click()}><FolderOpen size={15} aria-hidden /></button>
-        </>}
-        <span className="flex-1" />
-        {busy && canStop && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
-        <button type="submit" className="send-button" aria-label="Send message" disabled={sending || (!draft.trim() && !files.length)}><ArrowUp size={16} aria-hidden /></button>
+    <div className="composer-region">
+      <div className="composer-wrap" style={chatSurfaceStyle(prefs)}>
+        <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+            placeholder={kind === 'session' ? 'Ask anything, @ to mention agents, / for commands' : 'Ask anything, / for commands'}
+            rows={2} maxLength={20_000} onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
+            }} />
+          {fileError && <p role="alert" className="form-error">{fileError}</p>}
+          {files.length > 0 && <ul className="flex flex-wrap gap-2">
+            {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
+              <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
+                onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
+            </li>)}
+          </ul>}
+          <div className="composer-toolbar">
+            {kind !== 'goals' && <>
+              <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
+              <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
+              <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
+                disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
+                <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
+              </button>
+              {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
+                if (event.key === 'Escape') setAttachmentsOpen(false);
+              }}>
+                <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
+                  <Paperclip size={14} aria-hidden />Attach files
+                </button>
+                <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
+                  <FolderOpen size={14} aria-hidden />Attach a folder
+                </button>
+              </div>}
+            </>}
+            <details className="guardrail">
+              <summary className="icon-button" aria-label="Chat permissions"><ShieldCheck size={15} aria-hidden /></summary>
+              <p>{kind === 'session' ? 'The agent pauses for gated edits and commands.' : 'This chat runs in read-only mode.'}</p>
+            </details>
+            <span className="flex-1" />
+            {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
+            {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
+            <button type="submit" className="send-button" aria-label="Send message" disabled={sending || (!draft.trim() && !files.length)}><ArrowUp size={16} strokeWidth={2.2} aria-hidden /></button>
+          </div>
+        </form>
+        <div className="thread-breadcrumb">
+          {kind === 'agent' && lead ? <><AgentIcon agent={lead} size="xs" showTooltip={false} /> Direct · {lead.name}</>
+            : repo ? <><FolderGit2 size={13} aria-hidden />{repo}
+              {branch && <><GitBranch size={13} aria-hidden />{branch}</>}</>
+              : kind === 'session' ? 'No worktree' : 'Space goals'}
+        </div>
       </div>
-    </form>
+    </div>
   </section>;
 }
