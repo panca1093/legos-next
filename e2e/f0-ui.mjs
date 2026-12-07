@@ -30,6 +30,12 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [
 ] }));
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), LEGOS_FAKE_PROMPT_LOG: join(dir, 'prompts') };
 
+const repo = join(dir, 'repo');
+mkdirSync(repo);
+const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: repo, env, stdio: 'ignore' });
+git('init', '-b', 'main');
+git('commit', '--allow-empty', '-m', 'init');
+
 const daemonPort = await freePort();
 const webPort = await freePort();
 const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
@@ -78,6 +84,8 @@ try {
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-agent.png') });
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('heading', { name: 'Open a space' }).waitFor();
+  await page.getByRole('button', { name: /A repo/ }).click();
+  await page.getByLabel('Repository path').fill(repo);
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-space.png') });
   await page.getByRole('button', { name: 'Create space' }).click();
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
@@ -92,7 +100,15 @@ try {
   // New session: prototype's full form, then an approval round trip.
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   await page.getByRole('heading', { name: 'Start a new session' }).waitFor();
+  await page.getByText('Branch / worktree').waitFor();
+  await page.getByRole('tab', { name: 'New isolated worktree' }).waitFor();
+  assert.equal(await page.getByRole('tab', { name: 'Existing worktree' }).isDisabled(), true, 'no worktree exists yet');
   await page.screenshot({ path: join(shots, 'f0-ui-new-session.png') });
+  await page.getByRole('tab', { name: 'Active checkout' }).click();
+  assert.equal(await page.getByRole('button', { name: 'main', exact: true }).getAttribute('aria-pressed'), 'true');
+  await sleep(300);
+  await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout.png') });
+  await page.getByRole('tab', { name: 'New isolated worktree' }).click();
   await page.getByLabel(/What should the team accomplish/).fill('run the session command');
   await page.getByRole('button', { name: /^Start session/ }).click();
   await page.getByText('Permission requested').first().waitFor();
@@ -101,10 +117,15 @@ try {
   await page.getByRole('button', { name: 'Allow once' }).first().click();
   await page.getByText('Permission resolved').waitFor();
   await page.getByText('the F0 test space.').waitFor();
-  step('new session → approval card → allow once → reply completes');
+  step('repo card → worktree modes → new worktree session → approval card → allow once → reply completes');
 
   const reopen = async () => {
-    await page.getByRole('complementary', { name: 'Workspace tree' }).getByText('run the session command').first().click();
+    const tree = page.getByRole('complementary', { name: 'Workspace tree' });
+    const expand = tree.getByRole('button', { name: /^Expand conversations/ }).first();
+    const row = tree.getByRole('button', { name: /run the session command/ }).first();
+    await expand.or(row).first().waitFor();
+    if (await expand.count()) await expand.click();
+    await row.click();
     await page.getByText('Permission resolved').waitFor();
   };
   await page.reload();

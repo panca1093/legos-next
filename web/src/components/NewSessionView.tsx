@@ -13,7 +13,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
 }) {
   const [full, setFull] = useState(false);
   const [spaceId, setSpaceId] = useState(target.spaceId);
-  const [sourceId, setSourceId] = useState(target.sourceId || '');
+  const [sourceId, setSourceId] = useState(target.sourceId || trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id || '');
   const [catalog, setCatalog] = useState<BranchList>();
   const [mode, setMode] = useState<Mode>('branch');
   const [branch, setBranch] = useState('');
