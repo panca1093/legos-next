@@ -24,7 +24,7 @@ export function MemoryPanel({ api, target, agents, refresh, onError }: {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '' });
   const [open, setOpen] = useState('');
-  const [editing, setEditing] = useState('');
+  const [editing, setEditing] = useState<{ id: string; etag: string }>();
   const [undo, setUndo] = useState<{ note: Note; timer: ReturnType<typeof setTimeout> }>();
   const undoRef = useRef(undo);
   undoRef.current = undo;
@@ -52,10 +52,15 @@ export function MemoryPanel({ api, target, agents, refresh, onError }: {
       .then((ok) => { if (ok) { setDraft({ title: '', body: '' }); setAdding(false); } });
   };
 
-  const patch = (note: Note, change: Partial<Pick<Note, 'title' | 'body' | 'pinned'>>) => run(async () => {
-    const { etag } = await api.request<Note>(`/memory/${note.id}`);
-    await api.request(`/memory/${note.id}`, 'PATCH', change, { 'If-Match': etag || '' });
+  const patch = (note: Note, change: Partial<Pick<Note, 'title' | 'body' | 'pinned'>>, etag?: string) => run(async () => {
+    const tag = etag ?? (await api.request<Note>(`/memory/${note.id}`)).etag;
+    await api.request(`/memory/${note.id}`, 'PATCH', change, { 'If-Match': tag || '' });
   });
+
+  // The editor keeps the ETag from when it opened, so an edit made elsewhere meanwhile is refused with a 412 instead of overwritten.
+  async function edit(note: Note) {
+    try { setEditing({ id: note.id, etag: (await api.request<Note>(`/memory/${note.id}`)).etag || '' }); } catch (error) { onError(errorText(error)); }
+  }
 
   async function remove(note: Note) {
     if (undo) { clearTimeout(undo.timer); await api.request(`/memory/${undo.note.id}`, 'DELETE').catch(() => undefined); }
@@ -72,7 +77,7 @@ export function MemoryPanel({ api, target, agents, refresh, onError }: {
     <div className="flex items-center justify-between">
       <div>
         <div className="font-display text-sm font-semibold text-[var(--ink)]">{target.label}</div>
-        <div className="text-[11px] text-[var(--ink-muted)]">{visible.length} {visible.length === 1 ? 'note' : 'notes'}</div>
+        <div className="text-xs text-[var(--ink-muted)]">{visible.length} {visible.length === 1 ? 'note' : 'notes'}</div>
       </div>
       <button type="button" aria-expanded={adding} onClick={() => setAdding(!adding)}
         className="flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
@@ -108,22 +113,22 @@ export function MemoryPanel({ api, target, agents, refresh, onError }: {
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-semibold text-[var(--ink)]">{note.title}</span>
                 {note.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />}
-                {note.state === 'pending' && <span className="text-[11px] font-medium text-[var(--warn)]">Pending</span>}
+                {note.state === 'pending' && <span className="text-xs font-medium text-[var(--warn)]">Pending</span>}
               </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{target.scope === 'space' ? 'Space' : 'Agent'} · {ago(note.created_at)}</div>
+              <div className="mt-0.5 text-xs text-[var(--ink-muted)]">{target.scope === 'space' ? 'Space' : 'Agent'} · {ago(note.created_at)}</div>
             </div>
           </button>
           {isOpen && <div className="space-y-2.5 border-t border-[var(--border-subtle)] px-3 py-3">
-            {editing === note.id ? <NoteEditor note={note} onCancel={() => setEditing('')}
-              onSave={(title, body) => void patch(note, { title, body }).then((ok) => ok && setEditing(''))} /> : <>
+            {editing?.id === note.id ? <NoteEditor note={note} onCancel={() => setEditing(undefined)}
+              onSave={(title, body) => void patch(note, { title, body }, editing.etag).then((ok) => ok && setEditing(undefined))} /> : <>
               <p className="whitespace-pre-wrap text-xs leading-5 text-[var(--ink-secondary)]">{note.body}</p>
-              <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--ink-muted)]">
+              <div className="flex items-center justify-between pt-1 text-xs text-[var(--ink-muted)]">
                 <span>By {author?.name || 'you'} · used {note.uses}×</span>
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => void patch(note, { pinned: !note.pinned })} className="flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink)]">
                     <Pin className="h-3 w-3" aria-hidden />{note.pinned ? 'Unpin' : 'Pin'}
                   </button>
-                  <button type="button" onClick={() => setEditing(note.id)} className="flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+                  <button type="button" onClick={() => void edit(note)} className="flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink)]">
                     <Pencil className="h-3 w-3" aria-hidden />Edit
                   </button>
                   <button type="button" onClick={() => void remove(note)} className="flex items-center gap-1 text-[var(--danger)] hover:underline">

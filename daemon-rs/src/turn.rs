@@ -397,16 +397,7 @@ async fn compose(
     )
     .await
     .unwrap_or_default();
-    if !notes.is_empty() {
-        prompt.push_str("Memory\n");
-        for note in notes {
-            prompt.push_str(&format!(
-                "- {}: {}\n",
-                field(&note, "title"),
-                field(&note, "body")
-            ));
-        }
-    }
+    prompt.push_str(&crate::memory::prompt_block(&notes));
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
         for message in history {

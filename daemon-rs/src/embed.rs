@@ -151,7 +151,12 @@ impl Embedder {
         let idle = state
             .last_use
             .is_none_or(|at| at.elapsed() >= self.idle_after);
-        if state.loaded.is_none() || !idle {
+        // An in-flight embed still holds the model; unloading now would let a reload briefly double the memory.
+        let in_use = state
+            .loaded
+            .as_ref()
+            .is_some_and(|l| Arc::strong_count(l) > 1);
+        if state.loaded.is_none() || !idle || in_use {
             return false;
         }
         state.loaded = None;
@@ -179,7 +184,10 @@ impl Embedder {
                         state.loaded = Some(Arc::new(loaded));
                         state.last_use = Some(Instant::now());
                     }
-                    Err(error) => state.failed = Some((Instant::now(), error)),
+                    Err(error) => {
+                        eprintln!("memory embedder failed to load: {error}");
+                        state.failed = Some((Instant::now(), error));
+                    }
                 }
             }
             // Runs before waiters are released so the first lookup sees notes saved while unloaded.
@@ -195,31 +203,38 @@ impl Embedder {
         self.download()
             .await
             .map_err(|e| format!("download: {e}"))?;
-        let dir = self.dir.clone();
+        let (dir, sums) = (self.dir.clone(), self.sums.clone());
         laravel::task::spawn_blocking(move || {
-            let env = ENV.get_or_init(|| {
-                ort::init()
-                    .with_name("legos")
-                    .with_telemetry(false)
-                    .build()
-                    .map_err(|e| e.to_string())
-            });
-            let env = env.as_ref().map_err(Clone::clone)?;
-            let session = Session::builder(env)
-                .and_then(|mut b| b.commit_from_file(dir.join(MODEL_FILE)))
-                .map_err(|e| e.to_string())?;
-            let mut tokenizer =
-                Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
-            tokenizer
-                .with_truncation(Some(TruncationParams {
-                    max_length: MAX_TOKENS,
-                    ..Default::default()
-                }))
-                .map_err(|e| e.to_string())?;
-            Ok(Loaded {
-                session: Mutex::new(session),
-                tokenizer,
-            })
+            let result = (|| {
+                let env = ENV.get_or_init(|| {
+                    ort::init()
+                        .with_name("legos")
+                        .with_telemetry(false)
+                        .build()
+                        .map_err(|e| e.to_string())
+                });
+                let env = env.as_ref().map_err(Clone::clone)?;
+                let session = Session::builder(env)
+                    .and_then(|mut b| b.commit_from_file(dir.join(MODEL_FILE)))
+                    .map_err(|e| e.to_string())?;
+                let mut tokenizer =
+                    Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
+                tokenizer
+                    .with_truncation(Some(TruncationParams {
+                        max_length: MAX_TOKENS,
+                        ..Default::default()
+                    }))
+                    .map_err(|e| e.to_string())?;
+                Ok(Loaded {
+                    session: Mutex::new(session),
+                    tokenizer,
+                })
+            })();
+            // A corrupt file on disk would fail every retry; drop it so the next load downloads it again.
+            if result.is_err() {
+                purge_corrupt(&dir, &sums);
+            }
+            result
         })
         .await
         .map_err(|e| e.to_string())?
@@ -340,6 +355,23 @@ fn encode(loaded: &Loaded, text: &str) -> Result<Vec<f32>, String> {
     Ok(pooled)
 }
 
+fn purge_corrupt(dir: &Path, sums: &[(String, String)]) {
+    for (file, want) in sums {
+        let path = dir.join(file);
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let got: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if got != *want {
+            eprintln!("memory model file {file} failed its checksum; removing it");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 async fn fetch(url: &str, path: &Path, want_sum: &str, max: u64) -> Result<(), String> {
     let part = path.with_extension("part");
     let result = fetch_part(url, &part, want_sum, max).await;
@@ -355,7 +387,12 @@ async fn fetch(url: &str, path: &Path, want_sum: &str, max: u64) -> Result<(), S
 }
 
 async fn fetch_part(url: &str, part: &Path, want_sum: &str, max: u64) -> Result<(), String> {
-    let mut response = reqwest::get(url).await.map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("status {}", response.status().as_u16()));
     }
@@ -377,6 +414,7 @@ async fn fetch_part(url: &str, part: &Path, want_sum: &str, max: u64) -> Result<
         out.write_all(&chunk).await.map_err(|e| e.to_string())?;
     }
     out.flush().await.map_err(|e| e.to_string())?;
+    out.sync_all().await.map_err(|e| e.to_string())?;
     if expected.is_some_and(|n| n != total) {
         return Err("unexpected EOF".into());
     }
@@ -418,6 +456,18 @@ mod tests {
             .iter()
             .map(|(file, _)| (file.to_string(), sum.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn corrupt_model_files_are_removed_so_they_download_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("good"), "x").unwrap();
+        std::fs::write(dir.path().join("bad"), "tampered").unwrap();
+        purge_corrupt(
+            dir.path(),
+            &[("good".into(), X_SUM.into()), ("bad".into(), X_SUM.into())],
+        );
+        assert!(dir.path().join("good").exists() && !dir.path().join("bad").exists());
     }
 
     const X_SUM: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";

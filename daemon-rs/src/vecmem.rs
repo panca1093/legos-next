@@ -58,7 +58,7 @@ pub async fn retrieve(
     query: Option<&[f32]>,
     k: usize,
 ) -> Result<Vec<Value>> {
-    let k = if (1..=TOP_K).contains(&k) { k } else { TOP_K };
+    let k = k.clamp(1, TOP_K);
     let scopes_json = json!(scopes).to_string();
     let mut notes: Vec<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE kind = 'memory' AND json_extract(data, '$.state') = 'saved' AND parent IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.pinned') = 1 ORDER BY id")
         .bind(&scopes_json)

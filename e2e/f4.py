@@ -48,7 +48,13 @@ async def acceptance(studio, wait_unload):
     pinned = studio.call("/memory", "POST", {**scope, "title": "Always", "body": "Reply in Bahasa Indonesia", "pinned": True}, 201)[1]
     studio.call("/memory", "POST", {"scope": "space", "scope_id": other["id"], "title": "Elsewhere", "body": "Deploy ke production pakai blue pipeline"}, 201)
     studio.call("/memory", "POST", {"scope": "user", "title": "Prefs", "body": "Short answers"}, 201)
-    time.sleep(3)
+    for _ in range(80):
+        if rss_mb(studio.proc) > rss["before load"] + 150:
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("the embedder never loaded (RSS did not grow by 150 MB in 40 s)")
+    time.sleep(1)
     rss["after load"] = rss_mb(studio.proc)
 
     listed = studio.call(f"/memory?scope=space&scope_id={space['id']}")[1]["items"]
@@ -72,7 +78,7 @@ async def acceptance(studio, wait_unload):
             break
         time.sleep(0.1)
     prompt = log.read_text().split("Task\nkapan boleh deploy ke production?")[0]
-    memory = prompt.split("Memory\n")[-1]
+    memory = prompt.split("<memory>\n")[-1]
     assert "Deploy window: Deploy ke production hanya hari Selasa dan Kamis" in memory, prompt
     assert "Always: Reply in Bahasa Indonesia" in memory, "pinned notes are always included"
     assert "blue pipeline" not in prompt, "another space's note must never reach the prompt"
@@ -97,7 +103,7 @@ async def acceptance(studio, wait_unload):
     studio.call(turns, "POST", {"text": "second question about deploy"}, 202, key="ask-2")
     time.sleep(2)
     last = (studio.directory / "prompts").read_text().split("Task\nsecond question about deploy")[0][-800:]
-    assert "Memory\n" not in last.split("Agent:")[-1], "memory off must inject nothing"
+    assert "<memory>" not in last.split("Agent:")[-1], "memory off must inject nothing"
     print("PASS memory off injects nothing", flush=True)
 
     events = await events_until(ws, lambda e: e["type"] == "memory.deleted")
@@ -109,8 +115,12 @@ async def acceptance(studio, wait_unload):
 
     rss["after unload"] = None
     if wait_unload:
-        time.sleep(11 * 60)
-        rss["after unload"] = rss_mb(studio.proc)
+        trace = []
+        for minute in range(1, 12):
+            time.sleep(60)
+            trace.append(round(rss_mb(studio.proc)))
+        print("RSS MB per idle minute", trace, flush=True)
+        rss["after unload"] = trace[-1]
     print("RSS MB", json.dumps({k: round(v) if v else v for k, v in rss.items()}), flush=True)
 
 
