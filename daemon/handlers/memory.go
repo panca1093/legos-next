@@ -26,7 +26,7 @@ func (d *Server) initMemory() {
 	d.mcp.Handle("memory_save", "Save a short durable fact. During a goal it stays pending until the goal is met.", memorySaveSchema, d.memorySave)
 }
 
-// StartMemory loads the local embedder in the background; tests and `factory init` never call it.
+// StartMemory enables the local embedder: it downloads a missing model now and loads an installed one on first use; tests and `factory init` never call it.
 func (d *Server) StartMemory() {
 	if l, ok := d.memory.embed.(*memory.Local); ok {
 		l.OnReady = d.reindexMemory
