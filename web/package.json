@@ -33,6 +33,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "openapi-typescript": "7.13.0",
+    "playwright-core": "^1.65.2",
     "tailwindcss": "^4.3.3",
     "typescript": "5.9.3"
   }

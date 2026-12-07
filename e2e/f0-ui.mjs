@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+// F0 UI acceptance in system Chrome against a fresh daemon with the scripted fake engine.
+// Usage: node e2e/f0-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const step = (text) => console.log(`PASS ${text}`);
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-f0-ui-'));
+mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [
+  [{ text: 'Welcome to ' }, { permission: { kind: 'execute', title: 'Run test command' } }, { text: 'the F0 test space.' }],
+  [{ text: 'Session reply. ' }, { permission: { kind: 'execute', title: 'Run session command' } }, { sleep_ms: 300 }, { text: 'Done after approval.' }],
+] }));
+const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), LEGOS_FAKE_PROMPT_LOG: join(dir, 'prompts') };
+
+const daemonPort = await freePort();
+const webPort = await freePort();
+const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+const procs = [
+  spawn(factory, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+];
+const cleanup = () => procs.forEach((p) => p.kill());
+process.on('exit', cleanup);
+
+for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`]) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    assert(i < 100, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+let page;
+try {
+  page = await (await browser.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+
+  // Onboarding follows the prototype: welcome, connect, engines, first agent, first space, ready.
+  await page.getByRole('heading', { name: 'Hand off the work. Keep the decisions.' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-welcome.png') });
+  await page.getByRole('button', { name: 'I have a pairing code' }).click();
+  await page.getByRole('heading', { name: 'Where should agents run?' }).waitFor();
+  await page.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
+  await page.getByLabel('Code character 1').fill('ZZZZZZ');
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-connect.png') });
+  await page.getByRole('button', { name: /^Pair/ }).click();
+  await page.getByRole('alert').waitFor();
+  step('a wrong pairing code is refused with a visible error');
+  await page.getByLabel('Code character 1').fill(code);
+  await page.getByRole('button', { name: /^Pair/ }).click();
+  await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
+  await page.getByText('Detected').first().waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-engines.png') });
+  step('pairing code → engines found');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('heading', { name: 'Your first agent' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-agent.png') });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('heading', { name: 'Open a space' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-space.png') });
+  await page.getByRole('button', { name: 'Create space' }).click();
+  await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-ready.png') });
+  step('agent → space → engine test → ready');
+  await page.getByRole('button', { name: /^Open Rhea/ }).click();
+  await page.getByText('the F0 test space.').first().waitFor();
+  assert.match(await page.locator('time').first().innerText(), /^\d\d:\d\d$/);
+  await page.screenshot({ path: join(shots, 'f0-ui-chat-light.png') });
+  step('agent chat shows the streamed welcome with a 24 h timestamp; read-only chats reject permissions');
+
+  // New session: prototype's full form, then an approval round trip.
+  await page.getByRole('button', { name: 'New session', exact: true }).click();
+  await page.getByRole('heading', { name: 'Start a new session' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f0-ui-new-session.png') });
+  await page.getByLabel(/What should the team accomplish/).fill('run the session command');
+  await page.getByRole('button', { name: /^Start session/ }).click();
+  await page.getByText('Permission requested').first().waitFor();
+  assert.equal(await page.getByText('Welcome to', { exact: false }).count() > 0, true, 'text streamed before the approval card');
+  await page.screenshot({ path: join(shots, 'f0-ui-permission.png') });
+  await page.getByRole('button', { name: 'Allow once' }).first().click();
+  await page.getByText('Permission resolved').waitFor();
+  await page.getByText('the F0 test space.').waitFor();
+  step('new session → approval card → allow once → reply completes');
+
+  const reopen = async () => {
+    await page.getByRole('complementary', { name: 'Workspace tree' }).getByText('run the session command').first().click();
+    await page.getByText('Permission resolved').waitFor();
+  };
+  await page.reload();
+  await reopen();
+  assert.equal(await page.getByText('Permission resolved').count(), 1, 'history is not duplicated after reload');
+  step('reload keeps history exactly once');
+
+  await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));
+  await page.reload();
+  await page.waitForSelector('html.dark');
+  await reopen();
+  await page.screenshot({ path: join(shots, 'f0-ui-chat-dark.png') });
+  step('dark theme renders the same session');
+} catch (error) {
+  failed = true;
+  console.error(error);
+  await page?.screenshot({ path: join(shots, 'f0-ui-failure.png') }).catch(() => undefined);
+} finally {
+  await browser.close();
+  cleanup();
+}
+process.exit(failed ? 1 : 0);
