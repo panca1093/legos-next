@@ -178,7 +178,7 @@ export function StatusBar({
   })();
 
   return (
-    <footer aria-label="Status bar" className="status-bar">
+    <footer role="contentinfo" aria-label="Status bar" className="status-bar">
       <div className="status-segment">
         <button
           type="button"
