@@ -138,7 +138,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         {messages.map((message) => {
           const sender = agents.find((agent) => agent.id === message.author.agent_id);
           const who = message.author.kind === 'user' ? 'You' : message.author.kind === 'system' ? 'Legos' : sender?.name || 'Agent';
-          const time = message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>;
+          const time = message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}</time>;
           const user = message.author.kind === 'user';
           const system = message.author.kind === 'system';
           return <article className={`message ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} key={message.id}>
@@ -175,7 +175,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
       <div className="composer-wrap" style={chatSurfaceStyle(prefs)}>
         <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
-            placeholder={kind === 'session' ? 'Ask anything, @ to mention agents, / for commands' : 'Ask anything, / for commands'}
+            placeholder="Ask anything, @ to mention agents, / for commands"
             rows={2} maxLength={20_000} onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
             }} />
