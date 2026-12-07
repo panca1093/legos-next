@@ -35,15 +35,29 @@ pub async fn migrate(config: &Config) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
         .execute(&mut *tx)
         .await?;
-    let applied: bool =
+    let applied_v1: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 1)")
             .fetch_one(&mut *tx)
             .await?;
-    if !applied {
+    if !applied_v1 {
         sqlx::raw_sql(include_str!("../database/migrations/0001_workspace.sql"))
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations VALUES (1)")
+            .execute(&mut *tx)
+            .await?;
+    }
+    let applied_v2: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 2)")
+            .fetch_one(&mut *tx)
+            .await?;
+    if !applied_v2 {
+        sqlx::raw_sql(include_str!(
+            "../database/migrations/0002_mcp_skills_routines.sql"
+        ))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO schema_migrations VALUES (2)")
             .execute(&mut *tx)
             .await?;
     }
@@ -143,6 +157,69 @@ pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
 }
 
 use sqlx::Connection;
+
+pub async fn record_activity(
+    db: &mut SqliteConnection,
+    space_id: &str,
+    actor: &str,
+    action: &str,
+    entity: &str,
+    entity_id: &str,
+    data: Option<&Value>,
+) -> Result<()> {
+    let encoded = data.map(ToString::to_string);
+    sqlx::query(
+        "INSERT INTO activity(id, space_id, actor, action, entity, entity_id, at, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id("act"))
+    .bind(space_id)
+    .bind(actor)
+    .bind(action)
+    .bind(entity)
+    .bind(entity_id)
+    .bind(now())
+    .bind(encoded)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn save_run(
+    db: &mut SqliteConnection,
+    issue_id: Option<&str>,
+    session_id: Option<&str>,
+    agent_id: &str,
+    wake_reason: &str,
+    engine: &str,
+    stop_reason: Option<&str>,
+    usage: Option<&Value>,
+    skills: &[Value],
+    elapsed_ms: i64,
+) -> Result<String> {
+    let run_id = id("run");
+    let usage_json = usage.map(ToString::to_string);
+    let skills_json = serde_json::to_string(skills)?;
+    sqlx::query(
+        "INSERT INTO runs(id, issue_id, session_id, agent_id, wake_reason, engine, stop_reason, usage, skills, elapsed_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&run_id)
+    .bind(issue_id)
+    .bind(session_id)
+    .bind(agent_id)
+    .bind(wake_reason)
+    .bind(engine)
+    .bind(stop_reason)
+    .bind(usage_json)
+    .bind(skills_json)
+    .bind(elapsed_ms)
+    .bind(now())
+    .execute(db)
+    .await?;
+    Ok(run_id)
+}
 
 pub async fn recover() -> Result<()> {
     let mut db = connection().await?;

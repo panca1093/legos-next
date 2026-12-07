@@ -32,6 +32,10 @@ pub fn routes(route: &mut Router) {
     route.post("/spaces/{id}/sources", attach_source);
     route.delete("/sources/{id}", detach_source);
     route.get("/sources/{id}/branches", branches);
+    route.get("/workspace/settings", workspace_settings);
+    route.patch("/workspace/settings", update_workspace_settings);
+    route.get("/runs", list_runs);
+    route.get("/activity", list_activity);
 }
 
 use super::device::auth;
@@ -107,7 +111,7 @@ async fn test_engine(
         return Err(Error::invalid("Expected a JSON object"));
     }
     let engine = daemon.engine(&id)?;
-    let (agent, space) = {
+    let (agent, space, skill_refs) = {
         let mut db = store::connection().await?;
         let agent = match input["agent_id"].as_str() {
             Some(id) => Some(store::get(&mut db, "agent", id).await?.0),
@@ -117,8 +121,13 @@ async fn test_engine(
             Some(id) => Some(store::get(&mut db, "space", id).await?.0),
             None => None,
         };
-        (agent, space)
+        let refs = match &agent {
+            Some(a) => crate::skills::agent_skills(&mut db, field(a, "id")).await?,
+            None => vec![],
+        };
+        (agent, space, refs)
     };
+    let skill_dirs = crate::skills::skill_dirs(&daemon.config.data, &skill_refs);
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
         let at = Instant::now();
@@ -127,11 +136,28 @@ async fn test_engine(
         let at = Instant::now();
         let caps = peer.initialize(tmp.path(), false).await?;
         let initialize = at.elapsed().as_millis();
-        peer.session(engine,tmp.path(),false,json!([]),None).await?;
+        peer.session(engine, tmp.path(), false, json!([]), &skill_dirs, None)
+            .await?;
+        let commands = if !skill_dirs.is_empty() {
+            peer.collect_available_commands(std::time::Duration::from_secs(3))
+                .await
+        } else {
+            vec![]
+        };
+        let listed = crate::skills::skill_listing(&skill_refs, &commands);
         let agent_caps = caps["agentCapabilities"].clone();
-        anyhow::Ok(json!({"ok":true,"protocol_version":1,"agent_capabilities":agent_caps,"mcp_http":agent_caps["mcpCapabilities"]["http"] == true,
-            "available_commands":[],"skills":[],"timings_ms":{"spawn":spawn,"initialize":initialize},"welcome_started":false}))
-    }.await;
+        anyhow::Ok(json!({
+            "ok": true,
+            "protocol_version": 1,
+            "agent_capabilities": agent_caps,
+            "mcp_http": agent_caps["mcpCapabilities"]["http"] == true,
+            "available_commands": commands,
+            "skills": listed,
+            "timings_ms": {"spawn": spawn, "initialize": initialize},
+            "welcome_started": false,
+        }))
+    }
+    .await;
     let result = match &run {
         Ok(result) => result.clone(),
         Err(error) => json!({"ok":false,"detail":error.to_string()}),
@@ -733,4 +759,215 @@ async fn tree(
         seq,
         None,
     ))
+}
+
+fn default_workspace_settings() -> Value {
+    json!({
+        "id": "workspace_settings",
+        "monthly_spend_limit_usd": 500,
+        "token_budget": 80000,
+        "default_policy": "ask",
+        "auto_memory": true,
+        "auto_clean_worktrees": true,
+    })
+}
+
+fn workspace_settings_view(mut data: Value) -> Value {
+    if let Some(obj) = data.as_object_mut() {
+        obj.remove("id");
+    }
+    data["spend"] = json!({
+        "today": {"tokens": 0, "cost": null},
+        "month": {"tokens": 0, "cost": null},
+    });
+    data
+}
+
+async fn ensure_workspace_settings(db: &mut SqliteConnection) -> Result<(Value, i64)> {
+    match store::get(db, "workspace_settings", "workspace_settings").await {
+        Ok(found) => Ok(found),
+        Err(Error(StatusCode::NOT_FOUND, _, _)) => {
+            let defaults = default_workspace_settings();
+            store::add(db, "workspace_settings", "", &defaults).await?;
+            Ok((defaults, 1))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn workspace_settings(req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let seq = store::head(&mut tx).await?;
+    let (data, version) = ensure_workspace_settings(&mut tx).await?;
+    tx.commit().await?;
+    Ok(snapshot(workspace_settings_view(data), seq, Some(version)))
+}
+
+async fn update_workspace_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let input = body(&req)?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (mut data, version) = ensure_workspace_settings(&mut tx).await?;
+    assert_etag(req.headers(), version)?;
+    if let Some(policy) = input.get("default_policy") {
+        if !matches!(policy.as_str(), Some("ask" | "allow-tests" | "read-only")) {
+            return Err(Error::invalid(
+                "default_policy must be ask, allow-tests, or read-only",
+            ));
+        }
+        data["default_policy"] = policy.clone();
+    }
+    if let Some(limit) = input.get("monthly_spend_limit_usd") {
+        if !limit.is_null() && limit.as_f64().is_none_or(|v| v < 0.0 || !v.is_finite()) {
+            return Err(Error::invalid(
+                "monthly_spend_limit_usd must be a non-negative number or null",
+            ));
+        }
+        data["monthly_spend_limit_usd"] = limit.clone();
+    }
+    if let Some(budget) = input.get("token_budget") {
+        if !budget.is_null() && budget.as_i64().is_none_or(|v| v < 0) {
+            return Err(Error::invalid(
+                "token_budget must be a non-negative integer or null",
+            ));
+        }
+        data["token_budget"] = budget.clone();
+    }
+    if let Some(auto_mem) = input.get("auto_memory") {
+        if !auto_mem.is_boolean() {
+            return Err(Error::invalid("auto_memory must be a boolean"));
+        }
+        data["auto_memory"] = auto_mem.clone();
+    }
+    if let Some(auto_clean) = input.get("auto_clean_worktrees") {
+        if !auto_clean.is_boolean() {
+            return Err(Error::invalid("auto_clean_worktrees must be a boolean"));
+        }
+        data["auto_clean_worktrees"] = auto_clean.clone();
+    }
+    store::save(&mut tx, &data).await?;
+    let view = workspace_settings_view(data);
+    hub::emit(&mut tx, "node", "workspace.settings_changed", &view).await?;
+    let seq = store::head(&mut tx).await?;
+    tx.commit().await?;
+    hub::notify(&daemon);
+    Ok(snapshot(view, seq, Some(version + 1)))
+}
+
+type RunRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    String,
+);
+
+async fn list_runs(req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let agent_id = super::query(&req, "agent_id");
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let seq = store::head(&mut tx).await?;
+    let rows: Vec<RunRow> = sqlx::query_as(
+        "SELECT id, issue_id, session_id, agent_id, wake_reason, engine, stop_reason, usage, skills, elapsed_ms, created_at
+         FROM runs WHERE (? IS NULL OR agent_id = ?) ORDER BY created_at DESC, id DESC LIMIT 200",
+    )
+    .bind(&agent_id)
+    .bind(&agent_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (
+        id,
+        issue_id,
+        session_id,
+        agent_id,
+        wake_reason,
+        engine,
+        stop_reason,
+        usage,
+        skills,
+        elapsed_ms,
+        created_at,
+    ) in rows
+    {
+        let usage = usage
+            .as_deref()
+            .map(store::parse)
+            .transpose()?
+            .unwrap_or(Value::Null);
+        let skills = skills
+            .as_deref()
+            .map(store::parse)
+            .transpose()?
+            .unwrap_or_else(|| json!([]));
+        out.push(json!({
+            "id": id,
+            "issue_id": issue_id,
+            "session_id": session_id,
+            "agent_id": agent_id,
+            "wake_reason": wake_reason,
+            "engine": engine,
+            "stop_reason": stop_reason,
+            "usage": usage,
+            "skills": skills,
+            "elapsed_ms": elapsed_ms,
+            "created_at": created_at,
+        }));
+    }
+    Ok(snapshot(items(out), seq, None))
+}
+
+type ActivityRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+);
+
+async fn list_activity(req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let seq = store::head(&mut tx).await?;
+    let rows: Vec<ActivityRow> = sqlx::query_as(
+        "SELECT seq, id, space_id, actor, action, entity, entity_id, at, data
+         FROM activity ORDER BY seq DESC LIMIT 200",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (row_seq, id, space_id, actor, action, entity, entity_id, at, data) in rows {
+        let data = data
+            .as_deref()
+            .map(store::parse)
+            .transpose()?
+            .unwrap_or(Value::Null);
+        out.push(json!({
+            "seq": row_seq,
+            "id": id,
+            "space_id": space_id,
+            "actor": actor,
+            "action": action,
+            "entity": entity,
+            "entity_id": entity_id,
+            "at": at,
+            "data": data,
+        }));
+    }
+    Ok(snapshot(items(out), seq, None))
 }

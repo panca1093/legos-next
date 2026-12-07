@@ -13,7 +13,11 @@ mod memory;
 mod model;
 mod node;
 mod permission;
+mod routines;
+mod skills;
 mod store;
+#[cfg(test)]
+mod tests;
 mod turn;
 mod usage;
 mod vecmem;
@@ -21,6 +25,7 @@ mod vecmem;
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 use axum::http::{HeaderName, Method, header};
 use laravel::prelude::*;
@@ -39,6 +44,7 @@ struct Daemon {
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
     usage: usage::UsageService,
+    shutting_down: AtomicBool,
 }
 
 impl Daemon {
@@ -58,6 +64,9 @@ fn api(route: &mut Router) {
     model::routes(route);
     memory::routes(route);
     permission::routes(route);
+    mcp::routes(route);
+    skills::routes(route);
+    routines::routes(route);
     route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
     usage::routes(route);
@@ -114,6 +123,7 @@ async fn run() -> anyhow::Result<()> {
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
                 usage: Default::default(),
+                shutting_down: AtomicBool::new(false),
             });
         })
         .booted(move |_| async move {
@@ -147,7 +157,10 @@ async fn run() -> anyhow::Result<()> {
             app.scope(goal::recover).await?;
             app.scope(async || serve_embedder.start()).await;
             let daemon = app.resolve::<Daemon>().await;
-            app.scope(async || usage::spawn_poller(daemon.into())).await;
+            app.scope(async || usage::spawn_poller(daemon.clone().into()))
+                .await;
+            app.scope(async || routines::spawn_ticker(daemon.into()))
+                .await;
             let allowed = AllowOrigin::predicate(|origin, _| {
                 matches!(
                     origin.as_bytes(),

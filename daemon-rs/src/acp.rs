@@ -20,6 +20,8 @@ pub struct Engine {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default)]
+    pub read_only: Option<bool>,
     #[serde(skip)]
     pub custom: bool,
 }
@@ -29,7 +31,8 @@ impl Engine {
         format!("eng_{}", self.key)
     }
     pub fn read_only(&self) -> bool {
-        matches!(self.key.as_str(), "claude" | "codex")
+        self.read_only
+            .unwrap_or(matches!(self.key.as_str(), "claude" | "codex"))
     }
     pub fn install_hint(&self) -> &'static str {
         match self.key.as_str() {
@@ -63,6 +66,7 @@ pub fn presets() -> Vec<Engine> {
         name: name.into(),
         command: command.into(),
         args: args.iter().map(|a| (*a).into()).collect(),
+        read_only: None,
         custom: false,
     })
     .collect()
@@ -114,6 +118,7 @@ pub struct Peer {
     next_id: u64,
     pub native_id: String,
     pub models: crate::model::Models,
+    pub available_commands: Vec<String>,
 }
 
 impl Peer {
@@ -139,6 +144,7 @@ impl Peer {
             next_id: 0,
             native_id: String::new(),
             models: Default::default(),
+            available_commands: Vec::new(),
         })
     }
 
@@ -183,7 +189,9 @@ impl Peer {
                 bail!("engine sent an invalid ACP version");
             }
             if frame["method"] == "session/update" {
-                self.models.observe(&frame["params"]["update"]);
+                let update = &frame["params"]["update"];
+                self.models.observe(update);
+                self.observe_commands(update);
             }
             if frame["method"].is_string() {
                 let request_id = frame.get("id").cloned();
@@ -224,15 +232,52 @@ impl Peer {
         Ok(result)
     }
 
+    fn observe_commands(&mut self, update: &Value) {
+        if update["sessionUpdate"] == "available_commands_update"
+            && let Some(cmds) = update["availableCommands"].as_array()
+        {
+            self.available_commands = cmds
+                .iter()
+                .filter_map(|c| c["name"].as_str().map(ToOwned::to_owned))
+                .collect();
+        }
+    }
+
+    pub async fn collect_available_commands(&mut self, wait: Duration) -> Vec<String> {
+        if !self.available_commands.is_empty() {
+            return self.available_commands.clone();
+        }
+        let deadline = tokio::time::Instant::now() + wait;
+        while let Ok(Ok(Some(line))) =
+            tokio::time::timeout_at(deadline, self.lines.next_line()).await
+        {
+            if let Ok(frame) = serde_json::from_str::<Value>(&line)
+                && frame["method"] == "session/update"
+            {
+                let update = &frame["params"]["update"];
+                self.models.observe(update);
+                self.observe_commands(update);
+                if !self.available_commands.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.available_commands.clone()
+    }
+
     pub async fn session(
         &mut self,
         engine: &Engine,
         cwd: &Path,
         read_only: bool,
         mcp: Value,
+        additional_dirs: &[std::path::PathBuf],
         resume: Option<&str>,
     ) -> Result<()> {
         let mut input = json!({"cwd":cwd,"mcpServers":mcp});
+        if !additional_dirs.is_empty() {
+            input["additionalDirectories"] = json!(additional_dirs);
+        }
         if engine.key == "claude" {
             let permissions = if read_only {
                 json!({"deny":["Edit","Write","NotebookEdit","Bash","PowerShell"]})
