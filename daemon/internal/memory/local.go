@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
+	"time"
 
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/pipelines"
@@ -49,17 +51,30 @@ type Local struct {
 	Dir, URL string
 	OnReady  func()
 	SHA256   map[string]string
+	// IdleAfter unloads the model after this long without an embed; zero keeps it loaded.
+	IdleAfter time.Duration
 
 	closed   bool
 	mu       sync.Mutex
 	started  bool
 	err      error
+	ctx      context.Context
+	loading  chan struct{}
+	idle     *time.Timer
+	lastUse  time.Time
 	session  *hugot.Session
 	pipeline *pipelines.FeatureExtractionPipeline
 	run      sync.Mutex
 }
 
-func NewLocal(dir string) *Local { return &Local{Dir: dir, URL: ModelURL, SHA256: modelSHA256} }
+const (
+	DefaultIdleAfter = 10 * time.Minute
+	loadWait         = 10 * time.Second
+)
+
+func NewLocal(dir string) *Local {
+	return &Local{Dir: dir, URL: ModelURL, SHA256: modelSHA256, IdleAfter: DefaultIdleAfter}
+}
 
 // Installed reports whether every model file is on disk.
 func (l *Local) Installed() bool {
@@ -71,25 +86,101 @@ func (l *Local) Installed() bool {
 	return true
 }
 
-// Start downloads the model if missing and loads it in the background; Embed returns ErrNotReady until then.
+// Start enables loading. A missing model is downloaded and loaded now; an installed one loads on the first Embed.
 func (l *Local) Start(ctx context.Context) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.started {
-		l.mu.Unlock()
 		return
 	}
-	l.started = true
-	l.mu.Unlock()
+	l.started, l.ctx = true, ctx
+	if !l.Installed() {
+		l.loadLocked()
+	}
+}
+
+// loadLocked starts one background load; OnReady fires after every successful load to index notes saved while unloaded.
+func (l *Local) loadLocked() chan struct{} {
+	if l.loading != nil {
+		return l.loading
+	}
+	done := make(chan struct{})
+	l.loading = done
 	go func() {
-		err := l.load(ctx)
+		err := l.load(l.ctx)
 		l.mu.Lock()
-		l.err = err
+		l.err, l.loading = err, nil
 		closed := l.closed
+		if err == nil && !closed {
+			l.lastUse = time.Now()
+			l.armIdleLocked(l.IdleAfter)
+		}
 		l.mu.Unlock()
+		close(done)
 		if err == nil && !closed && l.OnReady != nil {
 			l.OnReady()
 		}
 	}()
+	return done
+}
+
+func (l *Local) armIdleLocked(d time.Duration) {
+	switch {
+	case l.IdleAfter <= 0:
+	case l.idle == nil:
+		l.idle = time.AfterFunc(d, l.unloadIfIdle)
+	default:
+		l.idle.Reset(d)
+	}
+}
+
+func (l *Local) unloadIfIdle() {
+	l.run.Lock()
+	defer l.run.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.pipeline == nil || l.closed {
+		return
+	}
+	if rest := l.IdleAfter - time.Since(l.lastUse); rest > 0 {
+		l.armIdleLocked(rest)
+		return
+	}
+	l.session.Destroy()
+	l.session, l.pipeline = nil, nil
+	// The Go runtime returns freed memory to the OS lazily; force it so the unload shows in RSS.
+	debug.FreeOSMemory()
+}
+
+// ready loads the model if it is unloaded and waits for it, up to loadWait.
+func (l *Local) ready(ctx context.Context) error {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return ErrClosed
+	}
+	l.lastUse = time.Now()
+	if l.pipeline != nil {
+		l.mu.Unlock()
+		return nil
+	}
+	if !l.started || l.err != nil {
+		l.mu.Unlock()
+		return ErrNotReady
+	}
+	done := l.loadLocked()
+	l.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(loadWait):
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.pipeline == nil {
+		return ErrNotReady
+	}
+	return nil
 }
 
 func (l *Local) Err() error {
@@ -104,6 +195,9 @@ func (l *Local) Close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	if l.idle != nil {
+		l.idle.Stop()
+	}
 	if l.session != nil {
 		l.session.Destroy()
 		l.session, l.pipeline = nil, nil
@@ -197,6 +291,11 @@ func fetch(ctx context.Context, url, path, wantSum string, max int64) error {
 }
 
 func (l *Local) embed(ctx context.Context, prefix, text string) ([]float32, error) {
+	if err := l.ready(ctx); err != nil {
+		return nil, err
+	}
+	l.run.Lock()
+	defer l.run.Unlock()
 	l.mu.Lock()
 	p, closed := l.pipeline, l.closed
 	l.mu.Unlock()
@@ -205,14 +304,6 @@ func (l *Local) embed(ctx context.Context, prefix, text string) ([]float32, erro
 	}
 	if p == nil {
 		return nil, ErrNotReady
-	}
-	l.run.Lock()
-	defer l.run.Unlock()
-	l.mu.Lock()
-	closed = l.closed
-	l.mu.Unlock()
-	if closed {
-		return nil, ErrClosed
 	}
 	out, err := p.RunPipeline(ctx, []string{prefix + text})
 	if err != nil {

@@ -57,6 +57,7 @@ Parallel: 2.6.1 with 2.6.2 (CLI vs handlers); 2.6.3 after both.
 | # | Work | Verify |
 |---|---|---|
 | 8 | Memory pending → saved, retrieval (unchanged from skeleton) | Notes injected into the next prompt |
+| 8.1 | Memory embedder loads on first use and unloads after 10 idle minutes (`IdleAfter`); a missing model still downloads and loads at start | Daemon start leaves the e5 model unloaded; the first `Embed` loads it in under `loadWait`; after the idle time it unloads and the next `Embed` reloads it, with `OnReady` indexing notes saved meanwhile. Built; `TestLocalModelUnloadsWhenIdleAndReloads` with `LEGOS_E2E_MODEL_DIR` |
 | 9 | Stream resume (unchanged) | 500 events after disconnect arrive in order |
 | 10 | Telemetry + **Activity** + **Runs** (spec §3.6); cost from the `usage_update.cost` change | Every state change has one activity row; run tokens match `PromptResponse.usage`; Metrics cost = sum of runs |
 

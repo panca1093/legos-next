@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -108,5 +110,53 @@ func TestLocalModelRanksIndonesianAndEnglish(t *testing.T) {
 	food := dot(q, embed(l.Embed, "Resep nasi goreng pakai kecap manis"))
 	if !(id > food && en > food) {
 		t.Fatalf("ranking id=%.3f en=%.3f food=%.3f", id, en, food)
+	}
+}
+
+func TestInstalledModelLoadsOnFirstEmbedNotOnStart(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range modelFiles {
+		path := filepath.Join(dir, f)
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte("x"), 0o600)
+	}
+	l := NewLocal(dir)
+	l.Start(context.Background())
+	if l.loading != nil || l.Err() != nil {
+		t.Fatal("Start loaded an installed model")
+	}
+	if _, err := l.Embed(context.Background(), "x"); !errors.Is(err, ErrNotReady) || l.Err() == nil {
+		t.Fatalf("Embed did not trigger a load: err=%v loadErr=%v", err, l.Err())
+	}
+}
+
+func TestLocalModelUnloadsWhenIdleAndReloads(t *testing.T) {
+	dir := os.Getenv("LEGOS_E2E_MODEL_DIR")
+	if dir == "" {
+		t.Skip("LEGOS_E2E_MODEL_DIR not set")
+	}
+	var ready atomic.Int32
+	l := NewLocal(dir)
+	l.IdleAfter, l.OnReady = 300*time.Millisecond, func() { ready.Add(1) }
+	defer l.Close()
+	l.Start(context.Background())
+	loaded := func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.pipeline != nil }
+	if loaded() {
+		t.Fatal("model loaded before first use")
+	}
+	for i := range 2 {
+		if v, err := l.Embed(context.Background(), "halo"); err != nil || len(v) != Dims {
+			t.Fatalf("embed %d: %v", i, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for loaded() && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if loaded() {
+			t.Fatalf("model still loaded after idle (round %d)", i)
+		}
+	}
+	if ready.Load() != 2 {
+		t.Fatalf("OnReady fired %d times, want 2", ready.Load())
 	}
 }
