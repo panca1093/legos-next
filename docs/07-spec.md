@@ -22,7 +22,7 @@ How the documents split: the PRD says **what and why**, the architecture says **
 | # | Topic | Decision | Status |
 |---|---|---|---|
 | D8 | Client stack | Tauri 2 shell with a React web UI in plain JavaScript (JSX); xterm.js terminal, CodeMirror 6 editor. Replaces Kotlin Multiplatform. Phones use the daemon-served PWA first | Accepted |
-| D9 | Daemon language | Rust + Laravel Rust, ported in stages against the Go daemon as the reference | Proposed |
+| D9 | Daemon language | Rust + Laravel Rust, ported in stages against the Go daemon as the reference | Accepted |
 
 **Behaviour that must not change with the stack** (acceptance criteria for the web client and any Rust daemon):
 - The API, event names and WebSocket resume contract in [03-api-spec.md](03-api-spec.md) are unchanged; clients and daemons are swappable on that contract.

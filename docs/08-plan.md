@@ -19,7 +19,7 @@
 | Row 11 | macOS workbench built from prototype v2. Pairing, streamed welcome, repo sessions, and the file viewer passed a native smoke test with the scripted engine. Android and the live-engine client gate are open. |
 | Row 12 | macOS Agents, Issue Board, Metrics, Activity, Runs, and Settings use the daemon APIs. Device-to-device acceptance is open. |
 | Row 13 | Not started |
-| Stack change (2026-12-07) | D8 accepted: clients move from KMP to Tauri + React (JavaScript). D9 proposed: Rust daemon. Spikes 1 and 2 passed on `spike/rust-daemon` (`de6b958`); see [M3W](#m3w-web-client-d8) and [MR](#mr-rust-daemon-port-d9-proposed) |
+| Stack change (2026-12-07) | D8 accepted: clients move from KMP to Tauri + React (JavaScript). D9 accepted: Rust daemon, staged. Spikes 1 and 2 passed (`daemon-rs/`); see [M3W](#m3w-web-client-d8) and [MR](#mr-rust-daemon-port-d9) |
 
 ## 2. Milestones
 
@@ -83,9 +83,9 @@ Replaces the KMP client. Rows 11 and 12 above stay as the acceptance criteria; t
 
 Parallel: W2 with W3 after W1 (separate feature folders).
 
-### MR Rust daemon port (D9, proposed)
+### MR Rust daemon port (D9)
 
-Not started until D9 is confirmed. The Go daemon stays the reference and is not edited by the spike. Branch `spike/rust-daemon` holds `daemon-rs/`.
+Accepted 2026-12-07. The Go daemon stays the reference and is not edited by the port until R4. `daemon-rs/` holds the spike code that R2 starts from.
 
 | # | Work | Verify |
 |---|---|---|
