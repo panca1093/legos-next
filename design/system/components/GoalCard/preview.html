@@ -1,0 +1,12 @@
+<!-- @dsCard group="Goals" height=330 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>GoalCard — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:560}},h(L.GoalCard,{title:'Idempotent POST /repayments',state:'queued',stateLabel:'Proposed',summary:'Retried client calls create duplicate repayments. Store a key per request and replay the first response.',checks:[{text:'Duplicate POST with same Idempotency-Key returns first response',by:'test'},{text:'go test ./... passes',by:'ci'},{text:'Reviewer approves the diff',by:'Iris'}],jobs:[{agent:'Kai',role:'builder',task:'Key store + middleware',branch:'wt/idem-key'},{agent:'Iris',role:'reviewer',task:'Review and test edge cases',branch:'wt/idem-key'}],budget:{used:0,max:2},actions:[h(L.Button,{key:1,variant:'accent',size:'sm',icon:'play'},'Start goal'),h(L.Button,{key:2,size:'sm'},'Edit'),h('span',{key:3,style:{flex:1}}),h('span',{key:4,className:'lx-mono lx-muted',style:{fontSize:11}},'≈ 12 min · $1.20')]})));
+</script>
+</body>
+</html>

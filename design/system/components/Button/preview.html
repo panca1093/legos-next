@@ -1,0 +1,12 @@
+<!-- @dsCard group="Actions" height=120 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Button — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'lx-col'},h('div',{className:'lx-row'},h(L.Button,{variant:'primary',icon:'play'},'Start goal'),h(L.Button,{variant:'accent',icon:'merge'},'Merge to main'),h(L.Button,null,'Edit plan'),h(L.Button,{variant:'ghost',icon:'eye'},'Watch'),h(L.Button,{variant:'danger'},'Deny')),h('div',{className:'lx-row'},h(L.Button,{variant:'primary',size:'lg',trailing:'arrowRight'},'Continue'),h(L.Button,{size:'sm',icon:'plus'},'Add repo'),h(L.Button,{variant:'primary',disabled:true},'Waiting for checks'))));
+</script>
+</body>
+</html>

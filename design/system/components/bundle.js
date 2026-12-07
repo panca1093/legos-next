@@ -1,0 +1,284 @@
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+(function () {
+  var R = window.React, h = R.createElement;
+  function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
+
+  var P = {
+    home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+    inbox: "M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z",
+    spaces: "M12 3 3 7.5l9 4.5 9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5",
+    agents: "M9 3h6M12 3v3M6 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9 11v2M15 11v2M2 12h2M20 12h2",
+    settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+    sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+    moon: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+    plus: "M12 5v14M5 12h14",
+    check: "M5 12.5l4.5 4.5L19 7.5",
+    x: "M6 6l12 12M18 6 6 18",
+    alert: "M12 9v4M12 17h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+    play: "M7 4.5v15l12-7.5z",
+    pause: "M8 5v14M16 5v14",
+    branch: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
+    merge: "M6 21V9a9 9 0 0 0 9 9M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
+    terminal: "M4 17l6-5-6-5M12 19h8",
+    apple: "M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06zM10 2c1 .5 2 2 2 5",
+    compass: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM15.5 8.5l-2 5-5 2 2-5z",
+    shield: "M12 21s8-3.5 8-10V5l-8-3-8 3v6c0 6.5 8 10 8 10zM9 12l2 2 4-4",
+    feather: "M20 4c-6 0-12 4-13 13l-3 3M16 8 4 20M7 17h7c3 0 6-3 6-7",
+    hammer: "M14 12 5 21l-2-2 9-9M13 4l7 7-3 3-7-7zM13 4l2-2 3 3",
+    arrowUp: "M12 19V5M6 11l6-6 6 6",
+    arrowRight: "M5 12h14M13 6l6 6-6 6",
+    arrowLeft: "M19 12H5M11 6l-6 6 6 6",
+    chevronRight: "M9 6l6 6-6 6",
+    chevronDown: "M6 9l6 6 6-6",
+    clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+    coins: "M9 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM15.5 9.2A6 6 0 1 1 10 21a6 6 0 0 1-3.2-1",
+    brain: "M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a3 3 0 0 0-3-1zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1",
+    link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+    server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+    plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
+    paperclip: "M20 11.5 12 19.5a5 5 0 0 1-7-7l8-8a3.3 3.3 0 0 1 4.7 4.7l-8 8a1.7 1.7 0 0 1-2.4-2.4L14.5 7.5",
+    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    more: "M5 12h.01M12 12h.01M19 12h.01",
+    command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
+    target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01",
+    flag: "M5 21V4M5 4h11l-2 4 2 4H5",
+    refresh: "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",
+    lock: "M6 11h12v10H6zM8 11V7a4 4 0 1 1 8 0v4",
+    user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+    sidebar: "M4 4h16v16H4zM9 4v16",
+    panelRight: "M4 4h16v16H4zM15 4v16",
+    sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
+    book: "M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2zM4 19a2 2 0 0 1 2-2h14",
+    globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9S9.5 5.5 12 3z",
+    wifi: "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 19.5h.01",
+    copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+    board: "M4 4h4.5v16H4zM10 4h4.5v10H10zM16 4h4v13h-4z",
+    table: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
+    scale: "M12 3v18M7 21h10M5 7h14M5 7l-3 7c0 1.7 1.3 3 3 3s3-1.3 3-3zM19 7l-3 7c0 1.7 1.3 3 3 3s3-1.3 3-3z",
+    zap: "M13 2 4 14h7l-1 8 9-12h-7z",
+    pr: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v12M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 15V9a3 3 0 0 0-3-3h-4M13 3l-2 3 2 3",
+    send: "M22 2 11 13M22 2l-7 20-4-9-9-4z"
+  };
+
+  function Icon(p) {
+    var size = p.size || 16;
+    if (p.name === "spinner") {
+      return h("svg", { className: cx("lx-icon lx-spin", p.className), width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": p.label ? undefined : true, "aria-label": p.label, role: p.label ? "img" : undefined },
+        h("circle", { cx: 12, cy: 12, r: 9, stroke: "currentColor", strokeOpacity: 0.25, strokeWidth: 2.5 }),
+        h("path", { d: "M21 12a9 9 0 0 0-9-9", stroke: "currentColor", strokeWidth: 2.5, strokeLinecap: "round" }));
+    }
+    if (p.name === "dot") {
+      return h("svg", { className: cx("lx-icon", p.className), width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": true }, h("circle", { cx: 12, cy: 12, r: 5, fill: "currentColor" }));
+    }
+    return h("svg", { className: cx("lx-icon", p.className), width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: p.stroke || 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": p.label ? undefined : true, "aria-label": p.label, role: p.label ? "img" : undefined },
+      h("path", { d: P[p.name] || P.more }));
+  }
+  Icon.names = Object.keys(P).concat(["spinner", "dot"]);
+
+  function Button(p) {
+    var v = p.variant || "quiet", s = p.size || "md";
+    return h("button", { type: p.type || "button", className: cx("lx-btn", "lx-btn-" + v, s !== "md" && "lx-btn-" + s, p.className), onClick: p.onClick, disabled: p.disabled, title: p.title, style: p.style },
+      p.icon && h(Icon, { name: p.icon, size: s === "sm" ? 13 : 15 }), p.children, p.trailing && h(Icon, { name: p.trailing, size: s === "sm" ? 13 : 15 }));
+  }
+
+  function IconButton(p) {
+    return h("button", { type: "button", className: cx("lx-ibtn", p.size === "md" && "lx-ibtn-md", p.dot && "lx-ibtn-dot", p.className), "aria-label": p.label, title: p.label, "aria-pressed": p.pressed == null ? undefined : !!p.pressed, onClick: p.onClick, style: p.style },
+      h(Icon, { name: p.icon, size: p.size === "md" ? 17 : 15 }));
+  }
+
+  var STATUS = {
+    working: { icon: "spinner", word: "Working" },
+    needs: { icon: "alert", word: "Needs you" },
+    done: { icon: "check", word: "Done" },
+    failed: { icon: "x", word: "Failed" },
+    queued: { icon: "clock", word: "Queued" }
+  };
+  function Status(p) {
+    var s = STATUS[p.state] || STATUS.queued;
+    return h("span", { className: cx("lx-status", "lx-status-" + (p.state || "queued"), p.className), title: p.compact ? (p.children || s.word) : undefined },
+      h(Icon, { name: s.icon, size: 13, stroke: 2.2, label: p.compact ? (p.children || s.word) : undefined }), !p.compact && (p.children || s.word));
+  }
+
+  var ROLES = { planner: "compass", builder: "terminal", reviewer: "shield", writer: "feather", researcher: "globe" };
+  function AgentMark(p) {
+    return h("span", { className: cx("lx-agent", p.size && "lx-agent-" + p.size, p.active && "lx-agent-active", p.className), title: p.name + (p.engine ? " · " + p.engine : "") },
+      h("span", { className: "lx-agent-glyph" }, h(Icon, { name: ROLES[p.role] || "agents", size: p.size === "sm" ? 11 : p.size === "lg" ? 17 : 13, stroke: 2 })),
+      !p.iconOnly && h("span", { style: { display: "flex", flexDirection: "column", minWidth: 0 } },
+        h("span", { className: "lx-agent-name" }, p.name),
+        p.engine && p.size === "lg" && h("span", { className: "lx-agent-meta" }, p.engine)));
+  }
+
+  function Field(p) {
+    var id = p.id || ("f-" + String(p.label || "").replace(/\W+/g, "-").toLowerCase());
+    return h("label", { className: cx("lx-field", p.error && "lx-field-error", p.className), htmlFor: id, style: p.style },
+      p.label && h("span", { className: "lx-field-label" }, p.label),
+      h("span", { className: cx("lx-input", p.mono && "lx-input-mono") },
+        p.icon && h(Icon, { name: p.icon, size: 14 }),
+        h("input", { id: id, value: p.value, defaultValue: p.defaultValue, placeholder: p.placeholder, onChange: p.onChange, autoFocus: p.autoFocus, maxLength: p.maxLength, inputMode: p.inputMode, "aria-invalid": p.error ? true : undefined }),
+        p.trailing),
+      (p.error || p.hint) && h("span", { className: "lx-field-hint" }, p.error || p.hint));
+  }
+
+  function Segmented(p) {
+    return h("div", { className: cx("lx-seg", p.className), role: "group", "aria-label": p.label },
+      p.options.map(function (o) {
+        var val = o.value || o, lab = o.label || o;
+        return h("button", { key: val, type: "button", "aria-pressed": p.value === val, onClick: function () { p.onChange && p.onChange(val); } }, o.icon && h(Icon, { name: o.icon, size: 13 }), lab);
+      }));
+  }
+
+  var TYPES = { code: ["branch", "Code"], doc: ["file", "Document"], research: ["globe", "Research"], decision: ["scale", "Decision"], ops: ["zap", "Ops"], data: ["table", "Data"] };
+  function TypeTag(p) {
+    var t = TYPES[p.type] || TYPES.code;
+    return h("span", { className: cx("lx-type", p.className), title: t[1] + " goal" }, h(Icon, { name: t[0], size: 12, stroke: 2 }), !p.iconOnly && t[1]);
+  }
+  TypeTag.types = TYPES;
+
+  function Kbd(p) { return h("kbd", { className: "lx-kbd" }, p.children); }
+
+  function Meter(p) {
+    var pct = Math.max(0, Math.min(100, (p.value / (p.max || 1)) * 100));
+    return h("div", { className: cx("lx-meter", pct >= (p.warnAt || 80) && "lx-meter-warn", p.className) },
+      (p.label || p.detail) && h("div", { className: "lx-meter-head" }, h("span", null, p.label), h("span", { className: "lx-mono" }, p.detail)),
+      h("div", { className: "lx-meter-track", role: "progressbar", "aria-valuenow": Math.round(pct), "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": p.label }, h("div", { className: "lx-meter-fill", style: { width: pct + "%" } })));
+  }
+
+  function Checklist(p) {
+    return h("ul", { className: "lx-checks" }, p.items.map(function (c, i) {
+      var st = c.state || "pending";
+      var ic = st === "met" ? h(Icon, { name: "check", size: 11, stroke: 3 }) : st === "failed" ? h(Icon, { name: "x", size: 11, stroke: 3 }) : st === "running" ? h(Icon, { name: "spinner", size: 11 }) : null;
+      return h("li", { key: i, className: cx("lx-check", "lx-check-" + st) },
+        h("span", { className: "lx-check-box", "aria-label": st }, ic),
+        h("span", { className: "lx-check-text" }, c.text),
+        c.by && h("span", { className: "lx-check-by" }, c.by));
+    }));
+  }
+
+  function ApprovalCard(p) {
+    var decided = p.decision;
+    return h("div", { className: cx("lx-card", !decided && "lx-card-needs") },
+      h("div", { className: "lx-card-head" },
+        decided ? h(Status, { state: decided === "deny" ? "failed" : "done" }, decided === "deny" ? "Denied" : decided === "always" ? "Allowed for this goal" : "Allowed once") : h(Status, { state: "needs" }),
+        h("span", { className: "lx-card-title" }, p.title || "Run a shell command"),
+        p.agent && h(AgentMark, { name: p.agent.name, role: p.agent.role, size: "sm" })),
+      h("div", { className: "lx-card-body" },
+        h("div", { className: "lx-cmd" }, h("b", null, "$ "), p.command),
+        p.reason && h("div", { style: { fontSize: 12.5, lineHeight: "18px", color: "var(--ink-2)" } }, p.reason),
+        p.cwd && h("div", { className: "lx-mono lx-muted", style: { fontSize: 11 } }, p.cwd)),
+      !decided && h("div", { className: "lx-card-foot" },
+        h(Button, { variant: "accent", size: "sm", icon: "check", onClick: function () { p.onDecide && p.onDecide("once"); } }, "Allow once"),
+        h(Button, { variant: "quiet", size: "sm", onClick: function () { p.onDecide && p.onDecide("always"); } }, p.alwaysLabel || "Always for this goal"),
+        h("span", { style: { flex: 1 } }),
+        h(Button, { variant: "danger", size: "sm", onClick: function () { p.onDecide && p.onDecide("deny"); } }, "Deny")));
+  }
+
+  function GoalCard(p) {
+    return h("div", { className: "lx-card" },
+      h("div", { className: "lx-card-head" },
+        h(Icon, { name: "target", size: 15, className: "lx-muted" }),
+        h("span", { className: "lx-card-title" }, p.title),
+        p.state && h(Status, { state: p.state }, p.stateLabel)),
+      h("div", { className: "lx-card-body" },
+        p.summary && h("div", { style: { fontSize: 12.5, lineHeight: "18px", color: "var(--ink-2)" } }, p.summary),
+        h("div", { className: "lx-field-label" }, "Done when"),
+        h(Checklist, { items: p.checks || [] }),
+        p.jobs && h(R.Fragment, null,
+          h("div", { className: "lx-field-label", style: { marginTop: 2 } }, "Jobs"),
+          p.jobs.map(function (j, i) {
+            return h("div", { key: i, style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 } },
+              h(AgentMark, { name: j.agent, role: j.role, size: "sm" }),
+              h("span", { style: { flex: 1, minWidth: 0, color: "var(--ink-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, j.task),
+              h("span", { className: "lx-mono lx-muted", style: { fontSize: 11 } }, j.branch));
+          })),
+        p.budget && h(Meter, { label: "Budget", value: p.budget.used, max: p.budget.max, detail: "$" + p.budget.used.toFixed(2) + " / $" + p.budget.max.toFixed(2) })),
+      p.actions && h("div", { className: "lx-card-foot" }, p.actions));
+  }
+
+  function Timeline(p) {
+    return h("ol", { className: "lx-tl" }, p.items.map(function (it, i) {
+      var st = it.state || "done";
+      var ic = st === "done" ? "check" : st === "working" ? "spinner" : st === "needs" ? "alert" : st === "failed" ? "x" : "dot";
+      return h("li", { key: i, className: cx("lx-tl-item", "lx-tl-" + st) },
+        h("span", { className: "lx-tl-dot" }, h(Icon, { name: ic, size: st === "queued" ? 8 : 13, stroke: 2.4 })),
+        h("span", { className: "lx-tl-text" }, it.text),
+        h("span", { className: "lx-tl-time" }, it.time || ""));
+    }));
+  }
+
+  function DiffView(p) {
+    var add = 0, del = 0;
+    p.lines.forEach(function (l) { if (l.t === "+") add++; if (l.t === "-") del++; });
+    return h("div", { className: "lx-diff" },
+      h("div", { className: "lx-diff-head" }, h(Icon, { name: "file", size: 13 }), h("span", { style: { flex: 1 } }, p.path), h("span", { className: "lx-add" }, "+" + add), h("span", { className: "lx-del" }, "−" + del)),
+      p.lines.map(function (l, i) {
+        return h(R.Fragment, { key: i },
+          h("div", { className: cx("lx-diff-line", l.t === "+" && "lx-diff-add", l.t === "-" && "lx-diff-del") },
+            h("span", { className: "lx-diff-n" }, l.n || ""), h("span", { className: "lx-diff-s" }, l.t === "+" ? "+" : l.t === "-" ? "−" : " "),
+            h("span", { dangerouslySetInnerHTML: { __html: l.html || esc(l.code || "") } })),
+          l.note && h("div", { className: "lx-diff-note" }, h(AgentMark, { name: l.note.agent, role: l.note.role || "reviewer", size: "sm", iconOnly: true }), h("span", null, l.note.text)));
+      }));
+  }
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  function Composer(p) {
+    var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0];
+    function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
+    function send() { if (!v.trim()) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
+    return h("div", { className: "lx-composer" },
+      h("textarea", { value: v, placeholder: p.placeholder || "Describe a goal, or ask an agent…", rows: p.rows || 2, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }, "aria-label": "Message" }),
+      h("div", { className: "lx-composer-bar" },
+        h(IconButton, { icon: "paperclip", label: "Attach context" }),
+        (p.context || []).map(function (c) { return h("span", { key: c.label, className: "lx-composer-ctx" }, h(Icon, { name: c.icon || "folder", size: 12 }), c.label); }),
+        p.agent && h("span", { style: { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--muted)" } }, h(AgentMark, { name: p.agent.name, role: p.agent.role, size: "sm" })),
+        h("button", { className: "lx-send", style: p.agent ? { marginLeft: 8 } : null, disabled: !v.trim(), onClick: send, "aria-label": "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 }))));
+  }
+
+  function Stepper(p) {
+    return h("ol", { className: cx("lx-stepper", p.horizontal && "lx-stepper-h") }, p.steps.map(function (s, i) {
+      var st = i < p.current ? "done" : i === p.current ? "current" : "todo", can = p.onSelect && (p.freeNav || i <= p.current);
+      return h("li", { key: i, className: cx("lx-step", "lx-step-" + st), "aria-current": st === "current" ? "step" : undefined, onClick: can ? function () { p.onSelect(i); } : undefined, style: can ? { cursor: "pointer" } : null },
+        h("span", { className: "lx-step-n" }, st === "done" ? h(Icon, { name: "check", size: 11, stroke: 3 }) : i + 1), s);
+    }));
+  }
+
+  function PromptBar(p) {
+    var clean = !p.modified;
+    return h("div", { className: "lx-prompt", role: "img", "aria-label": p.dir + " on branch " + p.branch + (clean ? ", clean" : ", " + p.modified + " modified") },
+      h("span", { className: "lx-prompt-seg lx-prompt-os" }, h(Icon, { name: "apple", size: 12 })),
+      h("span", { className: "lx-prompt-seg lx-prompt-dir" }, p.prefix || "~/", h("b", null, p.dir)),
+      h("span", { className: cx("lx-prompt-seg", clean ? "lx-prompt-clean" : "lx-prompt-dirty") }, h(Icon, { name: "branch", size: 11 }), p.branch, !clean && " !" + p.modified));
+  }
+
+  function UsageList(p) {
+    var st = R.useState(p.defaultOpen === undefined ? p.items[0] && p.items[0].name : p.defaultOpen), open = st[0], setOpen = st[1];
+    return h("div", { className: "lx-usage" },
+      h("div", { className: "lx-usage-head" }, h("span", null, h("b", null, "Usage"), " · all agents"), h(Icon, { name: "refresh", size: 12 })),
+      p.items.map(function (u) {
+        var o = open === u.name;
+        return h("div", { key: u.name },
+          h("button", { type: "button", className: "lx-usage-row", "aria-expanded": o, onClick: function () { setOpen(o ? null : u.name); } },
+            h("span", { className: "lx-usage-name" }, h("b", null, u.name), u.plan && h("span", null, u.plan)),
+            h("span", { className: "lx-usage-reset" }, u.reset),
+            h("span", { className: "lx-usage-bar" }, h("span", { style: { width: Math.max(u.pct, 2) + "%" } })),
+            h("b", { className: "lx-usage-pct" }, u.pct + "%"),
+            h(Icon, { name: o ? "chevronDown" : "chevronRight", size: 12 })),
+          o && u.windows && h("div", { className: "lx-usage-windows" }, u.windows.map(function (w) {
+            return h("div", { key: w.label }, h("div", { className: "lx-usage-whead" }, h("span", null, h("b", null, w.label), " · resets in " + w.reset), h("b", null, w.pct + "%")), h("div", { className: "lx-usage-wtrack" }, h("div", { style: { width: Math.max(w.pct, 2) + "%" } })));
+          })));
+      }));
+  }
+
+  function StatusBar(p) {
+    return h("footer", { className: "lx-statusbar", "aria-label": "Status bar" },
+      h("span", null, "Used ", (p.usage || []).map(function (u) { return h("span", { key: u.name, className: "lx-sb-use" }, u.mark + " " + u.pct + "%"); })),
+      h("span", { className: "lx-sb-host" }, h("i", null), p.host),
+      h("span", { style: { flex: 1 } }),
+      p.needs > 0 && h("button", { type: "button", className: "lx-sb-needs", onClick: p.onNeeds }, h(Icon, { name: "alert", size: 12 }), p.needs + (p.needs === 1 ? " needs you" : " need you")),
+      h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
+  }
+
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+})();

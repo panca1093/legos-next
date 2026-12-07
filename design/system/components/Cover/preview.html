@@ -1,0 +1,35 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Legos Studio — cover</title>
+<style>
+  body { margin: 0; padding: 0; width: 960px; height: 288px; position: relative; overflow: hidden; background: var(--canvas); }
+  svg { position: absolute; left: 480px; top: 0; }
+  .deep { fill: var(--deep); } .mint { fill: var(--deep-muted); } .bright { fill: var(--accent-bright); } .foam { fill: var(--on-deep); } .acc { fill: var(--accent); }
+  .ring { fill: none; stroke: var(--deep-muted); stroke-width: 6; }
+  .tile { rx: var(--radius-lg); } .slab { rx: var(--radius-lg); }
+  .name { position: absolute; left: 40px; bottom: 64px; max-width: 440px; margin: 0; font: 600 96px/0.95 var(--font-sans); letter-spacing: -0.03em; color: var(--ink); }
+  .tag { position: absolute; left: 40px; bottom: 32px; max-width: 440px; margin: 0; font: 400 13.5px/20px var(--font-sans); color: var(--muted); }
+</style></head>
+<body>
+<!--
+  blocks: deep slab 360×312 (bleeds top/right), tiles 72×72 in deep-muted, accent-bright ×2, on-deep, one merged 2-wide 160×72 in accent
+  arrangement: one tall slab with a stacked tile column, echoing the app icon's block stack
+  pattern: geometric modular tiles cut by radius-lg, one ringed tile with a dot — "agents as blocks on one board", from the README's compact, modular workbench
+  scales: tile 72 = space-6 ×3, pitch 88 = tile + space-4, inset space-6; corners radius-lg
+-->
+<svg width="480" height="288" viewBox="0 0 480 288" aria-hidden="true">
+  <rect class="deep slab" x="120" y="-24" width="384" height="336"/>
+  <rect class="mint tile" x="160" y="24" width="72" height="72"/>
+  <rect class="bright tile" x="160" y="112" width="72" height="72"/>
+  <rect class="foam tile" x="160" y="200" width="72" height="72"/>
+  <rect class="ring tile" x="251" y="115" width="66" height="66"/>
+  <circle class="foam" cx="284" cy="148" r="11"/>
+  <rect class="bright tile" x="248" y="200" width="72" height="72"/>
+  <rect class="acc tile" x="336" y="24" width="160" height="72"/>
+  <rect class="mint tile" x="24" y="200" width="72" height="72"/>
+</svg>
+<h1 class="name">Legos<br>Studio</h1>
+<p class="tag">Compact, calm workbench for running a team of coding agents.</p>
+</body>
+</html>

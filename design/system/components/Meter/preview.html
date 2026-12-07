@@ -1,0 +1,12 @@
+<!-- @dsCard group="Feedback" height=96 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Meter — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'lx-col',style:{gap:14,maxWidth:360}},h(L.Meter,{label:'Budget',value:0.42,max:2,detail:'$0.42 / $2.00'}),h(L.Meter,{label:'Checks met',value:2,max:3,detail:'2 / 3'}),h(L.Meter,{label:'Daily spend',value:8.6,max:10,detail:'$8.60 / $10.00'})));
+</script>
+</body>
+</html>

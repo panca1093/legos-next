@@ -1,0 +1,13 @@
+<!-- @dsCard group="Inputs" height=72 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Segmented — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(D));
+  function D(){var s=React.useState('ask');var t=React.useState('Split');return h('div',{className:'lx-col'},h(L.Segmented,{label:'Shell policy',value:s[0],onChange:s[1],options:[{value:'ask',label:'Ask first',icon:'shield'},{value:'tests',label:'Allow tests'},{value:'ro',label:'Read-only',icon:'lock'}]}),h(L.Segmented,{label:'Diff',value:t[0],onChange:t[1],options:['Split','Unified']}))}
+</script>
+</body>
+</html>

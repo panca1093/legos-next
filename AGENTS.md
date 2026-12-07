@@ -1,0 +1,67 @@
+# AGENTS.md — how to work in this repo
+
+Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi over ACP) work on goals in spaces. A daemon runs on the user's machine or VPS; a desktop/web client talks to it.
+
+## Read first
+
+1. `docs/08-plan.md`: where we are and the feature you were given (§2, rows F0–F11).
+2. `docs/02-architecture.md` §1 (decisions), `docs/07-spec.md` (behaviour and acceptance criteria), `docs/03-api-spec.md` (contract), `docs/04-skeleton.md` (code layout and conventions).
+3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/05-design-system.md`.
+
+## State of the code
+
+| Path | Status |
+|---|---|
+| `daemon-rs/` | The Rust daemon (Laravel Rust). All new daemon work goes here. Becomes `daemon/` at cutover |
+| `daemon/` | Go daemon. **Frozen**: bug fixes only. It is the behavioural reference: port its tests, don't extend it |
+| `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
+| `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
+| `prototype/` | UI spec with mock data. Read-only |
+| `design/system/` | Copy of the design system artifact. Read-only (design changes go through the artifact) |
+| `client/` | Retired Kotlin client. Don't touch; deleted in F10 |
+
+## How to work
+
+- **One feature row = one branch = one PR.** Branch `<agent>/<feature-id>-<slug>`, e.g. `codex/f1-goals-pr`.
+- **Own git worktree per feature.** Never work in another agent's checkout.
+- Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
+- The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
+- Update your row's status in `docs/08-plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
+- Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
+- Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
+- Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
+
+## Code layout and no redundancy
+
+The code is organized by module as in `docs/04-skeleton.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
+
+- Search before you write. If a helper, type, hook, component, query or error already exists, use or extend it. Two functions doing the same job is a bug.
+- One source per concept: one API client (types generated from `api/openapi.yaml`), one stream client, one store per entity, one git/`gh` wrapper, one token stylesheet, one icon set.
+- Delete the code you replace in the same PR. No dead code, no commented-out code, no "v2" copies.
+- Files stay flat until about 500 lines; split by responsibility, not by feature.
+- Match the surrounding style. No new dependency for something a few lines or an existing dependency can do.
+
+## Rust rules (`daemon-rs/`)
+
+From `daemon-rs/SPIKE.md` and `docs/rust-spike/laravel-rust-notes.md`:
+
+- Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
+- ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
+- WebSockets via axum's `ws` feature. `sqlite-vec` pinned to `=0.1.9`.
+- Stream tickets and tokens are never logged at any level; access logs redact the query on stream URLs.
+- Checks before a PR: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+
+## UI rules (`web/`)
+
+- **Screens, layout, navigation and flows match `prototype/`.** Move its components into `web/` and wire them to the API; don't redesign or rewrite them.
+- **Visual style follows the design system**: colours, type, spacing, radii, shadows and motion come only from the tokens (`tokens.css`, generated from `tokens.json`). No hex colours or pixel values written directly in components; where the prototype hard-codes a width, use the token.
+- If the prototype and the design system disagree: features and layout follow the prototype and the docs; visual style follows the design system.
+- Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
+- Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
+- Checks before a PR: `npm run lint`, type check, `npm run build`, and the Tauri build when the shell changes.
+
+## Never
+
+- Commit secrets, `.env` files or tokens.
+- Merge code inside Legos' own logic (code goals end in a PR; Legos never merges).
+- Change a decision in `docs/02-architecture.md` §1 without the owner.

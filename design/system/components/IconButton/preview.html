@@ -1,0 +1,12 @@
+<!-- @dsCard group="Actions" height=72 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>IconButton — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'lx-row',style:{background:'var(--surface)',padding:8,borderRadius:10,border:'1px solid var(--line)',width:'fit-content'}},h(L.IconButton,{icon:'sidebar',label:'Toggle sidebar'}),h(L.IconButton,{icon:'search',label:'Search'}),h(L.IconButton,{icon:'target',label:'Goal',pressed:true}),h(L.IconButton,{icon:'brain',label:'Memory',pressed:false}),h(L.IconButton,{icon:'panelRight',label:'Inspector',dot:true}),h(L.IconButton,{icon:'settings',label:'Settings',size:'md'})));
+</script>
+</body>
+</html>

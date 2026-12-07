@@ -1,0 +1,12 @@
+<!-- @dsCard group="Goals" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Checklist — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:440,background:'var(--surface)',border:'1px solid var(--line)',borderRadius:10,padding:8}},h(L.Checklist,{items:[{text:'go test ./internal/repayment/... passes',state:'met',by:'ci'},{text:'Duplicate POST returns the first response',state:'running',by:'Kai'},{text:'golangci-lint is clean',state:'pending',by:'ci'},{text:'No change to public API',state:'failed',by:'Iris'}]})));
+</script>
+</body>
+</html>

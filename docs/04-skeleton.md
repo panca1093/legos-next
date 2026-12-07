@@ -30,8 +30,8 @@ legos-factory-next/
 │   ├── database/migrations/          # forward-only Rust migrations compiled into the binary
 │   ├── scripts/                      # smoke.sh, fakeengine build overlay, run.sh
 │   └── tests/                        # #[laravel::test] suites and the shared e2e gate
-├── daemon/                           # Go daemon: current implementation and behavioural reference until cutover; deleted after (plan M7)
-├── web/                              # Vite + React + TypeScript client, seeded from prototype/ (plan M8)
+├── daemon/                           # Go daemon: current implementation and behavioural reference until cutover; deleted after (plan F10)
+├── web/                              # Vite + React + TypeScript client, seeded from prototype/ (plan F0)
 ├── src-tauri/                        # Thin Tauri 2 shell: window, keychain, deep links
 ├── client/                           # Compose Multiplatform build, deleted when the web client reaches parity
 ├── e2e/                              # Live daemon smoke tests, run against either daemon
@@ -39,7 +39,7 @@ legos-factory-next/
 └── spikes/                           # M0 probes and evidence
 ```
 
-Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` is renamed `daemon/` and the Go tree is removed (plan [M7](08-plan.md#m7--rust-daemon-core-d9)). `client/` goes once the web client reaches parity (plan [M8](08-plan.md#m8--web-client-d8)).
+Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` is renamed `daemon/` and the Go tree is removed (plan [F10](08-plan.md#2-whats-next-in-order)). `client/` goes once the web client reaches parity (plan [F10](08-plan.md#2-whats-next-in-order)).
 
 **Current reference (Go).** `daemon/` holds the Go implementation, a Laravel Go app (`handlers/`, `internal/acp|chat|git|store|stream`, `testdata/fakeengine`) with migrations through M2.6. Read it for behaviour the Rust port must match (handlers, `daemon/handlers/*_test.go`, the migrations); its code listings are no longer reproduced here.
 
@@ -51,10 +51,10 @@ See [current spike evidence](../spikes/README.md) and the Rust spike in [`daemon
 |---|---|---|
 | **S1** | SQLite with sqlite-vec loaded through the pool | Go: `go run . migrate`, `SELECT vec_version()`. Rust: `sqlite3_auto_extension` registration in `vecmem.rs`, KNN through `db::query!` (done) |
 | **S2** | ACP handshake with every engine | `engine:test claude\|codex\|antigravity\|pi` prints capabilities |
-| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan M8 W1) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA) |
+| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan F0) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA) |
 | **S4** | `git worktree` lifecycle | Create, commit, diff, push the candidate branch to a bare remote, remove a worktree on a test repo; no leftovers |
 | **S5** | Factory MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
-| **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (open work in plan [M7](08-plan.md#m7--rust-daemon-core-d9) R1) |
+| **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (plan [F4](08-plan.md#2-whats-next-in-order)) |
 
 Antigravity via `agy acp` is the Google harness for P0.
 
@@ -421,11 +421,11 @@ New contract items (03 §9) are built in the Rust daemon only; the Go daemon is 
 | 10.2 | `term` + `/terminals` + node setting and device permission gates (§3.15) | Shell opens in a worktree, resize and close work, two attached clients see the same output, gate and revocation cases in §3.15 |
 | 10.3 | `/mcp-servers` incl. stdio confirmation, passed in `session/new` ([03 §2.12](03-api-spec.md#212-mcp-servers)) | A fake `sse` server is listed, tested and seen by the fakeengine; an unconfirmed `stdio` server is never started or passed |
 | 10.4 | A2A packets and escalation along `reports_to` (§3.12) | `DELEGATE` from `issue_create`; escalation reaches the human; packets survive a restart |
-| 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [M8](08-plan.md#m8--web-client-d8) W1–W3) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
-| 12 | Agents (org chart, A2A), Home dashboard, Board, goals chats, Settings (mcp, skills), light/dark (plan M8 W3) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
+| 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [F0–F3](08-plan.md#2-whats-next-in-order)) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
+| 12 | Agents (org chart, A2A), Home dashboard, Board, goals chats, Settings (mcp, skills), light/dark (plan F6–F8) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
 | 13 | Windows + phone PWA, VPS deploy (terminals off by default there) | Flow 3 approved from a phone over Tailscale |
 
-Rows 2–10 exist first in Go and are ported under plan [M7](08-plan.md#m7--rust-daemon-core-d9) in this order: store, stream hub + tickets, ACP/MCP/chats, goals + PR. "Same tests as Go" means ported tests in the v1 vocabulary: `e2e/live_goal.py` is ported (expect `review`, then accept, then `done`) with a fakeengine mode and gates M7 R5, not R4. They are the cutover gate.
+Rows 2–10 exist first in Go and are ported under plan [F0–F1](08-plan.md#2-whats-next-in-order) in this order: store, stream hub + tickets, ACP/MCP/chats, goals + PR. "Same tests as Go" means ported tests in the v1 vocabulary: `e2e/live_goal.py` is ported (expect `review`, then accept, then `done`) with a fakeengine mode and gates F1. They are the cutover gate.
 
 ### M1 headless verification
 

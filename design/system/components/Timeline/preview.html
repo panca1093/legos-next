@@ -1,0 +1,12 @@
+<!-- @dsCard group="Runs" height=190 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Timeline — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:480}},h(L.Timeline,{items:[{text:h('span',null,'Created worktree ',h('code',null,'wt/idem-key')),time:'0:02'},{text:'Read 6 files in internal/repayment',time:'0:18'},{text:h('span',null,'Edited ',h('code',null,'handler.go'),' and ',h('code',null,'store.go')),time:'2:41'},{text:'Waiting for you to approve go test',state:'needs',time:'2:44'},{text:'Run checks',state:'queued'}]})));
+</script>
+</body>
+</html>

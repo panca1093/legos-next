@@ -1,0 +1,12 @@
+<!-- @dsCard group="Runs" height=260 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>DiffView — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:640}},h(L.DiffView,{path:'internal/repayment/handler.go',lines:[{n:41,code:'func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {'},{n:42,t:'+',html:'\tkey := r.Header.Get(<span class="tk-str">"Idempotency-Key"</span>)'},{n:43,t:'+',html:'\t<span class="tk-kw">if</span> res, ok := h.keys.<span class="tk-fn">Get</span>(key); ok {',note:{agent:'Iris',text:'Empty key hits the store too. Guard key != "" first.'}},{n:44,t:'+',html:'\t\t<span class="tk-kw">return</span> <span class="tk-fn">replay</span>(w, res)'},{n:45,t:'+',code:'\t}'},{n:46,t:'-',code:'\treq, err := decode(r)'},{n:46,t:'+',code:'\treq, err := decode(r.Body)'}]})));
+</script>
+</body>
+</html>

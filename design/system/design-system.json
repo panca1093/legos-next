@@ -1,0 +1,52 @@
+{
+  "v": 3,
+  "assetGroups": {
+    "Logos": {
+      "files": {
+        "legos-studio-app-icon.png": {
+          "blob": "555bd3a32759c2e68c86daa06391ac7b",
+          "name": "legos-studio-app-icon.png",
+          "size": 135595,
+          "type": "image/png"
+        }
+      },
+      "name": "Logos",
+      "order": [
+        "legos-studio-app-icon.png"
+      ],
+      "tile": "l"
+    }
+  },
+  "blobs": {},
+  "createdOnFiles": {
+    "at": "2026-12-06T09:30:00Z",
+    "v": 1
+  },
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "groups": [
+    "Logos"
+  ],
+  "lastChange": {
+    "by": "Saifullah Panca",
+    "at": "2026-12-07T13:00:00+07:00",
+    "via": "Claude Code",
+    "note": "Match the consolidated prototype: terminal prompt tokens, PromptBar, UsageList, StatusBar, README workspace section, Prototype preview is the real app"
+  },
+  "layout": "files",
+  "libraries": [
+    {
+      "name": "react",
+      "version": "18"
+    },
+    {
+      "name": "react-dom",
+      "version": "18"
+    }
+  ],
+  "namespace": "Legos",
+  "sections": {},
+  "title": "Legos Studio Design System"
+}

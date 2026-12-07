@@ -1,0 +1,13 @@
+<!-- @dsCard group="Goals" height=210 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ApprovalCard — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(D));
+  function D(){var s=React.useState(null);return h('div',{style:{maxWidth:520}},h(L.ApprovalCard,{agent:{name:'Kai',role:'builder'},title:'Run tests in worktree',command:'go test ./internal/repayment/... -run Idempotency',reason:'Checks the new idempotency key path before I hand off to review.',cwd:'~/code/billing-api/.legos/wt/idem-key',decision:s[0],onDecide:s[1]}))}
+</script>
+</body>
+</html>
