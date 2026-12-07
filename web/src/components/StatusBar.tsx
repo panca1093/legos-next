@@ -95,6 +95,181 @@ function Popover({
   );
 }
 
+export interface NodeSwitcherProps {
+  nodes: PairedNode[];
+  activeNode: PairedNode;
+  connection?: 'connecting' | 'connected' | 'offline';
+  onSwitchNode: (nodeId: string) => void;
+  onAddNode: (node: PairedNode) => Promise<void>;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+export function NodeSwitcher({
+  nodes,
+  activeNode,
+  connection,
+  onSwitchNode,
+  onAddNode,
+  open: controlledOpen,
+  onOpenChange,
+}: NodeSwitcherProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const [addingNode, setAddingNode] = useState(false);
+  const [nodeAddress, setNodeAddress] = useState('');
+  const [nodeCode, setNodeCode] = useState('');
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState('');
+
+  const hostOpen = controlledOpen ?? uncontrolledOpen;
+  const setHostOpen = (next: boolean) => {
+    if (onOpenChange) onOpenChange(next);
+    else setUncontrolledOpen(next);
+  };
+
+  async function handlePairNode(event: FormEvent) {
+    event.preventDefault();
+    if (pairingBusy) return;
+    setPairingError('');
+    setPairingBusy(true);
+    try {
+      const paired = await pairNode(nodeAddress.trim(), nodeCode.trim());
+      await onAddNode(paired);
+      setNodeAddress('');
+      setNodeCode('');
+      setAddingNode(false);
+      setHostOpen(false);
+    } catch (error) {
+      setPairingError(errorText(error));
+    } finally {
+      setPairingBusy(false);
+    }
+  }
+
+  const activeHost = (() => {
+    try {
+      return new URL(activeNode.origin).host;
+    } catch {
+      return activeNode.origin;
+    }
+  })();
+
+  return (
+    <div className="status-segment">
+      <button
+        type="button"
+        className="status-button"
+        aria-expanded={hostOpen}
+        title={`Daemon · ${activeHost}`}
+        onClick={() => {
+          setHostOpen(!hostOpen);
+          setAddingNode(false);
+          setPairingError('');
+        }}
+      >
+        <span aria-hidden="true" className="status-dot" data-connected={connection ? connection === 'connected' : true} />
+        <span>{activeNode.name}</span>
+        {connection && connection !== 'connected' ? <span>· {connection}</span> : null}
+      </button>
+
+      <Popover
+        open={hostOpen}
+        onClose={() => {
+          setHostOpen(false);
+          setAddingNode(false);
+          setPairingError('');
+        }}
+        label="Run agents on"
+        className="status-popover-host"
+      >
+        <div className="status-popover-header">
+          <strong className="status-popover-title">Run agents on</strong>
+        </div>
+
+        <div className="node-list">
+          {nodes.map((node) => {
+            const host = (() => {
+              try {
+                return new URL(node.origin).host;
+              } catch {
+                return node.origin;
+              }
+            })();
+            const isActive = node.id === activeNode.id;
+            return (
+              <button
+                key={node.id}
+                type="button"
+                className="node-option"
+                aria-current={isActive ? 'true' : undefined}
+                onClick={() => {
+                  if (!isActive) onSwitchNode(node.id);
+                  setHostOpen(false);
+                }}
+              >
+                <span className="node-option-text">
+                  <span className="node-option-name">{node.name}</span>
+                  <span className="node-option-host">{host}</span>
+                </span>
+                {isActive ? <Check size={14} className="node-option-check" aria-label="Active" /> : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="node-divider" />
+
+        {addingNode ? (
+          <form className="node-pair-form" onSubmit={(event) => void handlePairNode(event)}>
+            <label className="node-pair-field">
+              <span>Node address</span>
+              <input
+                type="text"
+                required
+                placeholder="https://vps.tailnet:7420"
+                value={nodeAddress}
+                onChange={(event) => setNodeAddress(event.target.value)}
+              />
+            </label>
+            <label className="node-pair-field">
+              <span>Pairing code</span>
+              <input
+                type="text"
+                required
+                maxLength={6}
+                placeholder="ABC123"
+                value={nodeCode}
+                onChange={(event) => setNodeCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+              />
+            </label>
+            {pairingError ? <p role="alert" className="node-pair-error">{pairingError}</p> : null}
+            <div className="node-pair-actions">
+              <button type="button" className="secondary-button" onClick={() => { setAddingNode(false); setPairingError(''); }}>
+                Cancel
+              </button>
+              <button type="submit" className="primary-button" disabled={pairingBusy || !nodeAddress.trim() || nodeCode.length !== 6}>
+                {pairingBusy ? 'Pairing…' : 'Pair node'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="node-add-button"
+            onClick={() => {
+              setAddingNode(true);
+              setPairingError('');
+            }}
+          >
+            <Plus size={13} aria-hidden="true" />
+            <span>Pair another node</span>
+          </button>
+        )}
+      </Popover>
+    </div>
+  );
+}
+
 /** Bottom edge of the app frame: subscription usage per engine, Local/VPS node switch, needs you. */
 export function StatusBar({
   usage,
@@ -113,11 +288,6 @@ export function StatusBar({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState('');
-  const [addingNode, setAddingNode] = useState(false);
-  const [nodeAddress, setNodeAddress] = useState('');
-  const [nodeCode, setNodeCode] = useState('');
-  const [pairingBusy, setPairingBusy] = useState(false);
-  const [pairingError, setPairingError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -149,33 +319,6 @@ export function StatusBar({
       setRefreshing(false);
     }
   }
-
-  async function handlePairNode(event: FormEvent) {
-    event.preventDefault();
-    if (pairingBusy) return;
-    setPairingError('');
-    setPairingBusy(true);
-    try {
-      const paired = await pairNode(nodeAddress.trim(), nodeCode.trim());
-      await onAddNode(paired);
-      setNodeAddress('');
-      setNodeCode('');
-      setAddingNode(false);
-      setHostOpen(false);
-    } catch (error) {
-      setPairingError(errorText(error));
-    } finally {
-      setPairingBusy(false);
-    }
-  }
-
-  const activeHost = (() => {
-    try {
-      return new URL(activeNode.origin).host;
-    } catch {
-      return activeNode.origin;
-    }
-  })();
 
   return (
     <footer role="contentinfo" aria-label="Status bar" className="status-bar">
@@ -324,119 +467,18 @@ export function StatusBar({
         </Popover>
       </div>
 
-      <div className="status-segment">
-        <button
-          type="button"
-          className="status-button"
-          aria-expanded={hostOpen}
-          title={`Daemon · ${activeHost}`}
-          onClick={() => {
-            setUsageOpen(false);
-            setHostOpen((open) => !open);
-            setAddingNode(false);
-            setPairingError('');
-          }}
-        >
-          <span aria-hidden="true" className="status-dot" data-connected={connection === 'connected'} />
-          <span>{activeNode.name}</span>
-          {connection !== 'connected' ? <span>· {connection}</span> : null}
-        </button>
-
-        <Popover
-          open={hostOpen}
-          onClose={() => {
-            setHostOpen(false);
-            setAddingNode(false);
-            setPairingError('');
-          }}
-          label="Run agents on"
-          className="status-popover-host"
-        >
-          <div className="status-popover-header">
-            <strong className="status-popover-title">Run agents on</strong>
-          </div>
-
-          <div className="node-list">
-            {nodes.map((node) => {
-              const host = (() => {
-                try {
-                  return new URL(node.origin).host;
-                } catch {
-                  return node.origin;
-                }
-              })();
-              const isActive = node.id === activeNode.id;
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  className="node-option"
-                  aria-current={isActive ? 'true' : undefined}
-                  onClick={() => {
-                    if (!isActive) onSwitchNode(node.id);
-                    setHostOpen(false);
-                  }}
-                >
-                  <span className="node-option-text">
-                    <span className="node-option-name">{node.name}</span>
-                    <span className="node-option-host">{host}</span>
-                  </span>
-                  {isActive ? <Check size={14} className="node-option-check" aria-label="Active" /> : null}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="node-divider" />
-
-          {addingNode ? (
-            <form className="node-pair-form" onSubmit={(event) => void handlePairNode(event)}>
-              <label className="node-pair-field">
-                <span>Node address</span>
-                <input
-                  type="text"
-                  required
-                  placeholder="https://vps.tailnet:7420"
-                  value={nodeAddress}
-                  onChange={(event) => setNodeAddress(event.target.value)}
-                />
-              </label>
-              <label className="node-pair-field">
-                <span>Pairing code</span>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  placeholder="ABC123"
-                  value={nodeCode}
-                  onChange={(event) => setNodeCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                />
-              </label>
-              {pairingError ? <p role="alert" className="node-pair-error">{pairingError}</p> : null}
-              <div className="node-pair-actions">
-                <button type="button" className="secondary-button" onClick={() => { setAddingNode(false); setPairingError(''); }}>
-                  Cancel
-                </button>
-                <button type="submit" className="primary-button" disabled={pairingBusy || !nodeAddress.trim() || nodeCode.length !== 6}>
-                  {pairingBusy ? 'Pairing…' : 'Pair node'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <button
-              type="button"
-              className="node-add-button"
-              onClick={() => {
-                setAddingNode(true);
-                setPairingError('');
-              }}
-            >
-              <Plus size={13} aria-hidden="true" />
-              <span>Pair another node</span>
-            </button>
-          )}
-        </Popover>
-      </div>
+      <NodeSwitcher
+        nodes={nodes}
+        activeNode={activeNode}
+        connection={connection}
+        onSwitchNode={onSwitchNode}
+        onAddNode={onAddNode}
+        open={hostOpen}
+        onOpenChange={(next) => {
+          if (next) setUsageOpen(false);
+          setHostOpen(next);
+        }}
+      />
 
       <span className="flex-1" />
 

@@ -16,7 +16,6 @@ export class StreamClient {
     private event: (event: StreamEvent) => void,
     private state: (state: ConnectionState) => void,
     private resync: () => Promise<number>,
-    private onSeq?: (seq: number) => void,
   ) {}
 
   async connect() {
@@ -45,13 +44,11 @@ export class StreamClient {
           this.resync().then((seq) => {
             if (this.stopped || socket !== this.socket || socket.readyState !== WebSocket.OPEN) return;
             this.seq = seq;
-            this.onSeq?.(seq);
             socket.send(JSON.stringify({ op: 'resume', after: seq }));
           }).catch(() => socket.close());
         } else if (frame.op === 'event' && frame.seq > this.seq) {
           this.event(frame);
           this.seq = frame.seq;
-          this.onSeq?.(frame.seq);
         }
       };
       socket.onclose = () => { if (socket === this.socket) this.reconnect(); };

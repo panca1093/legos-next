@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// F5 UI acceptance in system Chrome against two fresh daemons (Local + VPS) with scripted usage engines.
+// F5 UI acceptance in system Chrome against fresh daemons (Local + VPS + Unconfigured VPS)
+// with scripted `codex app-server` JSON-RPC usage responders.
 // Usage: node e2e/f5-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -26,15 +27,23 @@ const freePort = () => new Promise((done) => {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const step = (text) => console.log(`PASS ${text}`);
 
-function makeUsageWrapper(binPath, usageFile, fallbackExe) {
+function makeCodexAppServer(binPath, rateLimitsFile) {
   const script = `#!/bin/sh
-for arg in "$@"; do
-  if [ "$arg" = "--usage" ]; then
-    cat "${usageFile}"
-    exit 0
-  fi
+if [ "$1" != "app-server" ]; then
+  exit 2
+fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":1,"result":{"userAgent":"legos-fake-codex"}}\\n'
+      ;;
+    *'"method":"account/rateLimits/read"'*)
+      payload=$(cat "${rateLimitsFile}")
+      printf '{"jsonrpc":"2.0","id":2,"result":%s}\\n' "$payload"
+      exit 0
+      ;;
+  esac
 done
-exec "${fallbackExe}" "$@"
 `;
   writeFileSync(binPath, script);
   chmodSync(binPath, 0o755);
@@ -63,23 +72,25 @@ async function apiReq(origin, token, path, method = 'GET', body, headers = {}) {
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'legos-f5-ui-'));
-const now = Date.now();
-const isoIn = (ms) => new Date(now + ms).toISOString();
+const nowSec = Math.floor(Date.now() / 1000);
+const unixIn = (secs) => nowSec + secs;
 
-// Node A (Local): claude reports two windows (5h + weekly), codex reports none (fakeengine).
+// Node A (Local): codex reports two windows via `codex app-server` (5h 54% + weekly 39%, Pro);
+// claude has no supported non-prompt usage reader ("not reported").
 const dirA = join(dir, 'node-a');
 mkdirSync(join(dirA, 'home'), { recursive: true });
 mkdirSync(join(dirA, 'bin'), { recursive: true });
-const usageFileA = join(dirA, 'claude-usage.json');
+const usageFileA = join(dirA, 'codex-ratelimits.json');
 writeFileSync(usageFileA, JSON.stringify({
-  plan: 'Max',
-  windows: [
-    { window: '5h', percent: 54, resets_at: isoIn(2 * 3600e3 + 34 * 60e3) },
-    { window: 'weekly', percent: 39, resets_at: isoIn((5 * 24 + 21) * 3600e3) },
-  ],
+  rateLimits: {
+    planType: 'pro',
+    primary: { usedPercent: 54, resetsAt: unixIn(2 * 3600 + 34 * 60), windowDurationMins: 300 },
+    secondary: { usedPercent: 39, resetsAt: unixIn((5 * 24 + 21) * 3600), windowDurationMins: 10080 },
+  },
 }));
-makeUsageWrapper(join(dirA, 'bin/claude-agent-acp'), usageFileA, fakeengine);
+symlinkSync(fakeengine, join(dirA, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dirA, 'bin/codex-acp'));
+makeCodexAppServer(join(dirA, 'bin/codex'), usageFileA);
 writeFileSync(join(dirA, 'turns.json'), JSON.stringify({
   Rhea: [
     [{ text: 'Hello from Local node.' }],
@@ -93,19 +104,20 @@ const envA = {
   LEGOS_FAKE_SCRIPT: join(dirA, 'turns.json'),
 };
 
-// Node B (VPS Jakarta): codex reports two windows (Plus, 11% / 6%).
+// Node B (VPS Jakarta): codex reports two windows via `codex app-server` (Plus, 11% / 6%).
 const dirB = join(dir, 'node-b');
 mkdirSync(join(dirB, 'home'), { recursive: true });
 mkdirSync(join(dirB, 'bin'), { recursive: true });
-const usageFileB = join(dirB, 'codex-usage.json');
+const usageFileB = join(dirB, 'codex-ratelimits.json');
 writeFileSync(usageFileB, JSON.stringify({
-  plan: 'Plus',
-  windows: [
-    { window: '5h', percent: 11, resets_at: isoIn(3 * 3600e3 + 35 * 60e3) },
-    { window: 'weekly', percent: 6, resets_at: isoIn((6 * 24 + 2) * 3600e3) },
-  ],
+  rateLimits: {
+    planType: 'plus',
+    primary: { usedPercent: 11, resetsAt: unixIn(3 * 3600 + 35 * 60), windowDurationMins: 300 },
+    secondary: { usedPercent: 6, resetsAt: unixIn((6 * 24 + 2) * 3600), windowDurationMins: 10080 },
+  },
 }));
-makeUsageWrapper(join(dirB, 'bin/codex-acp'), usageFileB, fakeengine);
+symlinkSync(fakeengine, join(dirB, 'bin/codex-acp'));
+makeCodexAppServer(join(dirB, 'bin/codex'), usageFileB);
 writeFileSync(join(dirB, 'turns.json'), JSON.stringify({
   Kai: [
     [{ text: 'Hello from VPS Jakarta.' }],
@@ -119,8 +131,20 @@ const envB = {
   LEGOS_FAKE_SCRIPT: join(dirB, 'turns.json'),
 };
 
+// Node C (VPS Unconfigured): fresh daemon with no ready agents, to verify node switcher stays reachable in setup.
+const dirC = join(dir, 'node-c');
+mkdirSync(join(dirC, 'home'), { recursive: true });
+mkdirSync(join(dirC, 'bin'), { recursive: true });
+symlinkSync(fakeengine, join(dirC, 'bin/codex-acp'));
+const envC = {
+  ...process.env,
+  HOME: join(dirC, 'home'),
+  PATH: `${join(dirC, 'bin')}:/usr/bin:/bin`,
+};
+
 const portA = await freePort();
 const portB = await freePort();
+const portC = await freePort();
 const webPort = await freePort();
 
 const initA = execFileSync(factory, ['init', '--port', String(portA), '--name', 'Local', '--kind', 'local'], { env: envA, encoding: 'utf8' });
@@ -129,9 +153,13 @@ const codeA = initA.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const initB = execFileSync(factory, ['init', '--port', String(portB), '--name', 'VPS Jakarta', '--kind', 'remote'], { env: envB, encoding: 'utf8' });
 const codeB = initB.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
+const initC = execFileSync(factory, ['init', '--port', String(portC), '--name', 'VPS Staging', '--kind', 'remote'], { env: envC, encoding: 'utf8' });
+const codeC = initC.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+
 const procs = [
   spawn(factory, ['serve'], { env: envA, stdio: 'ignore' }),
   spawn(factory, ['serve'], { env: envB, stdio: 'ignore' }),
+  spawn(factory, ['serve'], { env: envC, stdio: 'ignore' }),
   spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
@@ -139,8 +167,10 @@ process.on('exit', cleanup);
 
 const originA = `http://127.0.0.1:${portA}`;
 const originB = `http://127.0.0.1:${portB}`;
+const originC = `http://127.0.0.1:${portC}`;
 await waitForUrl(`${originA}/api/v1/health`);
 await waitForUrl(`${originB}/api/v1/health`);
+await waitForUrl(`${originC}/api/v1/health`);
 await waitForUrl(`http://127.0.0.1:${webPort}/`);
 
 // Pre-seed Node B (VPS Jakarta) with a space and ready agent Kai using a CLI-paired helper device,
@@ -176,12 +206,11 @@ try {
     const url = req.url();
     const auth = req.headers()['authorization'];
     if (!auth) return;
-    if (url.startsWith(originA)) {
-      if (!seenTokensByOrigin.has(originA)) seenTokensByOrigin.set(originA, new Set());
-      seenTokensByOrigin.get(originA).add(auth);
-    } else if (url.startsWith(originB)) {
-      if (!seenTokensByOrigin.has(originB)) seenTokensByOrigin.set(originB, new Set());
-      seenTokensByOrigin.get(originB).add(auth);
+    for (const origin of [originA, originB, originC]) {
+      if (url.startsWith(origin)) {
+        if (!seenTokensByOrigin.has(origin)) seenTokensByOrigin.set(origin, new Set());
+        seenTokensByOrigin.get(origin).add(auth);
+      }
     }
   });
 
@@ -200,9 +229,9 @@ try {
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
   await page.getByRole('button', { name: /^Open Rhea/ }).click();
   await page.getByText('Hello from Local node.').first().waitFor();
-  step('onboarded Local node with scripted Claude (2 windows) and Codex (none)');
+  step('onboarded Local node with Codex app-server (2 windows) and Claude (not reported)');
 
-  // 2. Verify StatusBar summary + Usage popover (2 windows + "not reported").
+  // 2. Verify StatusBar summary + Usage popover (Codex 2 windows + Claude "not reported").
   const statusBar = page.getByRole('contentinfo', { name: 'Status bar' });
   const usageBtn = statusBar.getByRole('button', { name: /Used/ });
   await usageBtn.waitFor();
@@ -212,23 +241,23 @@ try {
 
   const usageDialog = page.getByRole('dialog', { name: 'Subscription usage' });
   await usageDialog.waitFor();
-  await usageDialog.getByText('Claude Code').waitFor();
-  await usageDialog.getByText('Max').waitFor();
+  await usageDialog.getByText('Codex').waitFor();
+  await usageDialog.getByText('Pro').waitFor();
   await usageDialog.getByText('5h').waitFor();
   await usageDialog.getByText('Weekly').waitFor();
   await usageDialog.getByText('39%').waitFor();
-  await usageDialog.getByText('Codex').waitFor();
+  await usageDialog.getByText('Claude Code').waitFor();
   await usageDialog.getByText('not reported').waitFor();
   await page.screenshot({ path: join(shots, 'f5-usage-light.png') });
-  step('usage popover shows Claude 5h (54%) and Weekly (39%) windows and Codex "not reported"');
+  step('usage popover shows Codex 5h (54%) and Weekly (39%) windows and Claude "not reported"');
 
-  // 3. Update scripted usage file, click Refresh, verify updated percent + 429 cooldown on immediate second click.
+  // 3. Update scripted codex rateLimits file, click Refresh, verify updated percent + 429 cooldown on second click.
   writeFileSync(usageFileA, JSON.stringify({
-    plan: 'Max',
-    windows: [
-      { window: '5h', percent: 62, resets_at: isoIn(2 * 3600e3 + 10 * 60e3) },
-      { window: 'weekly', percent: 41, resets_at: isoIn((5 * 24 + 20) * 3600e3) },
-    ],
+    rateLimits: {
+      planType: 'pro',
+      primary: { usedPercent: 62, resetsAt: unixIn(2 * 3600 + 10 * 60), windowDurationMins: 300 },
+      secondary: { usedPercent: 41, resetsAt: unixIn((5 * 24 + 20) * 3600), windowDurationMins: 10080 },
+    },
   }));
   await usageDialog.getByRole('button', { name: 'Refresh usage' }).click();
   await usageDialog.getByText('62%').first().waitFor();
@@ -288,19 +317,43 @@ try {
   await page.getByText('Local follow-up reply.').first().waitFor();
   assert.equal(await page.getByText('VPS isolated reply from Kai.').count(), 0, 'VPS messages must not leak back into Local');
   assert.match(await statusBar.getByRole('button', { name: /Used/ }).innerText(), /62%/);
-  step('switching back to Local restores Local state, usage, and cursor cleanly');
+  step('switching back to Local restores Local state and usage cleanly');
 
-  // 7. Verify zero token mixing and separate per-node cursors.
+  // 7. Pair an unconfigured node (VPS Staging, no ready agents), reload into setup,
+  // and verify the user can switch back to the healthy Local node from setup.
+  await statusBar.getByRole('button', { name: /Local/ }).click();
+  await hostDialog.waitFor();
+  await hostDialog.getByRole('button', { name: 'Pair another node' }).click();
+  await hostDialog.getByLabel('Node address').fill(originC);
+  await hostDialog.getByLabel('Pairing code').fill(codeC);
+  await hostDialog.getByRole('button', { name: 'Pair node' }).click();
+  await statusBar.getByRole('button', { name: /VPS Staging/ }).waitFor();
+
+  await page.reload();
+  await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
+  const setupBar = page.getByRole('contentinfo', { name: 'Status bar' });
+  await setupBar.getByRole('button', { name: /VPS Staging/ }).click();
+  await hostDialog.waitFor();
+  await hostDialog.getByRole('button', { name: /Local/ }).click();
+  await page.getByText('Local follow-up reply.').first().waitFor();
+  await statusBar.getByRole('button', { name: /Local/ }).waitFor();
+  assert.match(await statusBar.getByRole('button', { name: /Used/ }).innerText(), /62%/);
+  step('reloading on an unconfigured node keeps node switcher reachable in setup and recovers Local');
+
+  // 8. Verify zero token mixing and no unused cursor persistence in localStorage.
   const tokensA = seenTokensByOrigin.get(originA) || new Set();
   const tokensB = seenTokensByOrigin.get(originB) || new Set();
+  const tokensC = seenTokensByOrigin.get(originC) || new Set();
   assert.equal(tokensA.size, 1, `Expected 1 unique token for Local, got ${tokensA.size}`);
-  assert.equal(tokensB.size, 1, `Expected 1 unique token for VPS, got ${tokensB.size}`);
+  assert.equal(tokensB.size, 1, `Expected 1 unique token for VPS Jakarta, got ${tokensB.size}`);
+  assert.equal(tokensC.size, 1, `Expected 1 unique token for VPS Staging, got ${tokensC.size}`);
   assert.notEqual([...tokensA][0], [...tokensB][0], 'Local and VPS tokens must be distinct and never mixed');
+  assert.notEqual([...tokensA][0], [...tokensC][0], 'Local and Staging tokens must be distinct and never mixed');
   const cursorKeys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('legos.cursor.')));
-  assert.equal(cursorKeys.length, 2, `Expected 2 distinct per-node cursors, got ${cursorKeys.join(', ')}`);
-  step('verified zero token mixing and separate per-node stream cursors');
+  assert.equal(cursorKeys.length, 0, `Expected no write-only cursor keys, got ${cursorKeys.join(', ')}`);
+  step('verified zero token mixing and clean snapshot-based stream isolation');
 
-  // 8. Dark theme screenshots for usage popover and node switcher.
+  // 9. Dark theme screenshots for usage popover and node switcher.
   await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));
   await page.reload();
   await page.waitForSelector('html.dark');

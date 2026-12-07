@@ -59,7 +59,6 @@ export class Client {
 }
 
 const PAIRING_KEY = 'legos.pairing';
-const CURSOR_PREFIX = 'legos.cursor.';
 
 export function attachRepository(api: Client, spaceId: string, path: string, name = '') {
   const root = path.trim();
@@ -115,7 +114,6 @@ export async function upsertNode(node: PairedNode): Promise<NodeStore> {
 }
 
 export async function removeNode(nodeId: string): Promise<NodeStore | null> {
-  clearCursor(nodeId);
   const current = await loadNodes();
   if (!current) return null;
   const remaining = current.nodes.filter((item) => item.id !== nodeId);
@@ -162,21 +160,6 @@ export async function savePairing(value: Pairing) {
 export async function clearPairing() {
   if (isTauri()) await invoke('clear_pairing');
   else sessionStorage.removeItem(PAIRING_KEY);
-}
-
-export function loadCursor(nodeId: string): number {
-  const raw = Number(localStorage.getItem(`${CURSOR_PREFIX}${nodeId}`));
-  return Number.isFinite(raw) && raw > 0 ? raw : 0;
-}
-
-export function saveCursor(nodeId: string, seq: number) {
-  if (Number.isFinite(seq) && seq >= 0) {
-    localStorage.setItem(`${CURSOR_PREFIX}${nodeId}`, String(seq));
-  }
-}
-
-export function clearCursor(nodeId: string) {
-  localStorage.removeItem(`${CURSOR_PREFIX}${nodeId}`);
 }
 
 export function errorText(error: unknown) {

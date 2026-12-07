@@ -19,7 +19,6 @@ import {
   loadNodes,
   normalizeNode,
   removeNode,
-  saveCursor,
   saveNodes,
   upsertNode,
   type NodeStore,
@@ -85,12 +84,22 @@ export default function App() {
 
   async function switchNode(nodeId: string) {
     if (!nodeStore || nodeStore.activeId === nodeId) return;
-    if (!nodeStore.nodes.some((node) => node.id === nodeId)) return;
+    const target = nodeStore.nodes.find((node) => node.id === nodeId);
+    if (!target) return;
     const next = { ...nodeStore, activeId: nodeId };
     await saveNodes(next);
     setNodeStore(next);
     setPreferred('');
     setError('');
+    if (wizard) {
+      try {
+        const { data } = await new Client(target.origin, target.token).request<Page<Schema['Agent']>>('/agents');
+        setWizard(!data.items?.some((agent) => agent.ready));
+      } catch (reason) {
+        setWizard(false);
+        setError(errorText(reason));
+      }
+    }
   }
 
   async function addNode(node: PairedNode) {
@@ -104,12 +113,19 @@ export default function App() {
   if (starting) return <main className="startup" role="status">Connecting to Legos</main>;
   if (wizard || !activeNode || !nodeStore) return <>
     {error && <p className="startup-error" role="alert">{error}</p>}
-    <Onboarding initial={activeNode} onFinish={async (value, agent) => {
-      const next = await upsertNode(normalizeNode(value));
-      setNodeStore(next);
-      setPreferred(agent || '');
-      setWizard(false);
-    }} />
+    <Onboarding
+      key={activeNode?.id || 'new'}
+      initial={activeNode}
+      nodes={nodeStore?.nodes}
+      onSwitchNode={(id) => void switchNode(id)}
+      onAddNode={addNode}
+      onFinish={async (value, agent) => {
+        const next = await upsertNode(normalizeNode(value));
+        setNodeStore(next);
+        setPreferred(agent || '');
+        setWizard(false);
+      }}
+    />
   </>;
   return <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} preferred={preferred} dark={dark}
     toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
@@ -249,9 +265,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       messageFloor = current?.seq ?? needs.seq;
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
-      const nextSeq = Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor);
-      saveCursor(node.id, nextSeq);
-      return nextSeq;
+      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor);
     };
     function event(frame: StreamEvent) {
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
@@ -296,12 +310,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     }
     reload().then((seq) => {
       if (!alive) return;
-      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload, (nextSeq) => saveCursor(node.id, nextSeq));
+      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload);
       streamRef.current = stream;
       void stream.connect();
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
-  }, [api, channel, path, loadWorkspace, streamTopics, node.id]);
+  }, [api, channel, path, loadWorkspace, streamTopics]);
 
   function open(next: Tab | null) {
     if (!next) return;

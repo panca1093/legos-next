@@ -3,9 +3,16 @@ import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowLeft, ArrowRight, Check, Folder, Loader2, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
-import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
+import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
+import { NodeSwitcher } from './StatusBar';
 
-type Props = { initial: Pairing | null; onFinish: (pairing: Pairing, agentId?: string) => void };
+type Props = {
+  initial: PairedNode | null;
+  nodes?: PairedNode[];
+  onSwitchNode?: (nodeId: string) => void;
+  onAddNode?: (node: PairedNode) => Promise<void>;
+  onFinish: (pairing: Pairing, agentId?: string) => void;
+};
 type Created<T> = T & { id: string };
 type Access = NonNullable<Schema['Agent']['access']>;
 
@@ -49,8 +56,8 @@ function Label({ children }: { children: ReactNode }) {
   return <div className="mb-1.5 text-xs font-medium text-[var(--ink-secondary)]">{children}</div>;
 }
 
-export function Onboarding({ initial, onFinish }: Props) {
-  const [pairing, setPairing] = useState(initial);
+export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }: Props) {
+  const [pairing, setPairing] = useState<Pairing | null>(initial);
   const [step, setStep] = useState(initial ? 2 : 0);
   const [where, setWhere] = useState<'local' | 'remote'>('local');
   const [probe, setProbe] = useState<'checking' | 'found' | 'missing'>('checking');
@@ -78,6 +85,19 @@ export function Onboarding({ initial, onFinish }: Props) {
     new Client(LOCAL).request('/health').then(() => alive && setProbe('found')).catch(() => alive && setProbe('missing'));
     return () => { alive = false; };
   }, [step, where]);
+  useEffect(() => {
+    if (step !== 2 || !pairing || engines.length) return;
+    let alive = true;
+    new Client(pairing.origin, pairing.token).request<Page<Schema['Engine']>>('/engines')
+      .then((list) => {
+        if (!alive) return;
+        const items = list.data.items || [];
+        setEngines(items);
+        setEngineId(items.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
+      })
+      .catch((reason) => { if (alive) setError(errorText(reason)); });
+    return () => { alive = false; };
+  }, [step, pairing, engines.length]);
   useEffect(() => {
     if (!isTauri() || initial) return;
     let alive = true;
@@ -302,40 +322,52 @@ export function Onboarding({ initial, onFinish }: Props) {
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
-      <div className="flex h-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
-        <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex" aria-label="Setup steps">
-          <div className="font-display text-[15px] font-semibold">Legos Studio</div>
-          <ol className="space-y-1">
-            {STEP_NAMES.map((n, i) => {
-              const state = step === 5 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
-              return (
-                <li key={n} aria-current={state === 'current' ? 'step' : undefined}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] ${state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'}`}>
-                  <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
-                    {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
-                  </span>
-                  {n}
-                </li>
-              );
-            })}
-          </ol>
-          <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
-        </aside>
-        <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <form key={step} onSubmit={(e) => { e.preventDefault(); if (step > 0 && canContinue || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
-            {body}
-            {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
-            {step > 0 && (
-              <div className="flex items-center gap-2 pt-2">
-                {step > 1 && step < 5 && !(step === 2 && initial) && !agentId && <button type="button" className={ghost} onClick={() => setStep(step - 1)}><ArrowLeft className="h-4 w-4" /> Back</button>}
-                <span className="flex-1" />
-                <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
-                  {label} {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-                </button>
-              </div>
-            )}
-          </form>
+      <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex" aria-label="Setup steps">
+            <div className="font-display text-[15px] font-semibold">Legos Studio</div>
+            <ol className="space-y-1">
+              {STEP_NAMES.map((n, i) => {
+                const state = step === 5 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
+                return (
+                  <li key={n} aria-current={state === 'current' ? 'step' : undefined}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] ${state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'}`}>
+                    <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
+                      {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
+                    </span>
+                    {n}
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
+          </aside>
+          <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
+            <form key={step} onSubmit={(e) => { e.preventDefault(); if (step > 0 && canContinue || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
+              {body}
+              {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
+              {step > 0 && (
+                <div className="flex items-center gap-2 pt-2">
+                  {step > 1 && step < 5 && !(step === 2 && initial) && !agentId && <button type="button" className={ghost} onClick={() => setStep(step - 1)}><ArrowLeft className="h-4 w-4" /> Back</button>}
+                  <span className="flex-1" />
+                  <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
+                    {label} {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
         </div>
+        {initial && nodes && nodes.length > 1 && onSwitchNode && onAddNode && (
+          <footer role="contentinfo" aria-label="Status bar" className="status-bar">
+            <NodeSwitcher
+              nodes={nodes}
+              activeNode={initial}
+              onSwitchNode={onSwitchNode}
+              onAddNode={onAddNode}
+            />
+          </footer>
+        )}
       </div>
     </div>
   );
