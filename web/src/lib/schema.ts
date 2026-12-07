@@ -225,7 +225,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Confirms the version the agent's entry resolves to now. A new hash of an exec skill needs a new confirmation; until then it is not passed in additionalDirectories. */
+        /** @description Confirms the exact skill version hash displayed to the user. A new hash of an exec skill needs a new confirmation; until then it is not passed in additionalDirectories. */
         post: operations["confirmAgentSkill"];
         delete?: never;
         options?: never;
@@ -1668,7 +1668,9 @@ export interface paths {
     "/mcp-servers/{server_id}/confirm": {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+            };
             path: {
                 server_id: string;
             };
@@ -1676,6 +1678,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Confirms the exact stdio command displayed to the user. Returns 409 if endpoint/transport changed or 412 if If-Match is stale. */
         post: operations["confirmMcpServer"];
         delete?: never;
         options?: never;
@@ -2639,7 +2642,7 @@ export interface components {
         McpServerInput: {
             name?: string;
             /** @enum {string} */
-            transport?: "stdio" | "sse";
+            transport?: "stdio" | "http" | "sse";
             endpoint?: string;
             description?: string;
             enabled?: boolean;
@@ -3165,7 +3168,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    hash: string;
+                };
+            };
+        };
         responses: {
             /** @description Confirmed */
             200: {
@@ -3176,7 +3185,9 @@ export interface operations {
                     "application/json": components["schemas"]["AgentSkill"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listSkills: {
@@ -6172,13 +6183,23 @@ export interface operations {
     confirmMcpServer: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+            };
             path: {
                 server_id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    endpoint: string;
+                    /** @enum {string} */
+                    transport?: "stdio" | "http" | "sse";
+                };
+            };
+        };
         responses: {
             /** @description Stdio command confirmed */
             200: {
@@ -6190,7 +6211,10 @@ export interface operations {
                     "application/json": components["schemas"]["McpServer"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
         };
     };
     testMcpServer: {

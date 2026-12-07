@@ -199,25 +199,31 @@ pub async fn save_run(
     elapsed_ms: i64,
 ) -> Result<String> {
     let run_id = id("run");
-    let usage_json = usage.map(ToString::to_string);
-    let skills_json = serde_json::to_string(skills)?;
-    sqlx::query(
-        "INSERT INTO runs(id, issue_id, session_id, agent_id, wake_reason, engine, stop_reason, usage, skills, elapsed_ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&run_id)
-    .bind(issue_id)
-    .bind(session_id)
-    .bind(agent_id)
-    .bind(wake_reason)
-    .bind(engine)
-    .bind(stop_reason)
-    .bind(usage_json)
-    .bind(skills_json)
-    .bind(elapsed_ms)
-    .bind(now())
-    .execute(db)
-    .await?;
+    let now = now();
+    let state = match stop_reason {
+        Some("end_turn") => "ended",
+        Some("cancelled") => "cancelled",
+        _ => "failed",
+    };
+    let parent = issue_id.or(session_id).unwrap_or(agent_id);
+    let record = json!({
+        "id": run_id,
+        "issue_id": issue_id,
+        "goal_id": Value::Null,
+        "space_id": Value::Null,
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "state": state,
+        "wake_reason": wake_reason,
+        "engine": engine,
+        "stop_reason": stop_reason,
+        "usage": usage.cloned().unwrap_or(Value::Null),
+        "skills": skills,
+        "elapsed_ms": elapsed_ms,
+        "started_at": now,
+        "created_at": now,
+    });
+    add(db, "run", parent, &record).await?;
     Ok(run_id)
 }
 

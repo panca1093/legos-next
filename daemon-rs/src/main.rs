@@ -25,7 +25,7 @@ mod vecmem;
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use axum::http::{HeaderName, Method, header};
 use laravel::prelude::*;
@@ -45,6 +45,7 @@ struct Daemon {
     embedder: std::sync::Arc<embed::Embedder>,
     usage: usage::UsageService,
     shutting_down: AtomicBool,
+    config_rev: AtomicU64,
 }
 
 impl Daemon {
@@ -53,6 +54,15 @@ impl Daemon {
             .iter()
             .find(|engine| engine.id() == id)
             .ok_or_else(http::Error::not_found)
+    }
+
+    pub fn config_rev(&self) -> u64 {
+        self.config_rev.load(Ordering::SeqCst)
+    }
+
+    pub fn invalidate_peers(&self) {
+        self.config_rev.fetch_add(1, Ordering::SeqCst);
+        self.peers.clear();
     }
 }
 fn api(route: &mut Router) {
@@ -124,6 +134,7 @@ async fn run() -> anyhow::Result<()> {
                 embedder: embedder.clone(),
                 usage: Default::default(),
                 shutting_down: AtomicBool::new(false),
+                config_rev: AtomicU64::new(0),
             });
         })
         .booted(move |_| async move {

@@ -74,7 +74,7 @@ export function SettingsView({
   const [testErrors, setTestErrors] = useState<Record<string, string>>({});
   const [addingMcp, setAddingMcp] = useState(false);
   const [mcpName, setMcpName] = useState('');
-  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'sse'>('sse');
+  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http' | 'sse'>('http');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
   const [mcpDesc, setMcpDesc] = useState('');
 
@@ -174,13 +174,14 @@ export function SettingsView({
   }
 
   async function handleConfirmMcp(srv: Schema['McpServer']) {
-    if (!srv.id) return;
+    if (!srv.id || !srv.endpoint) return;
     setError('');
     setNotice('');
     try {
       const { data } = await api.request<Schema['McpServer']>(
         `/mcp-servers/${srv.id}/confirm`,
-        'POST'
+        'POST',
+        { endpoint: srv.endpoint, transport: srv.transport }
       );
       setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
       setNotice(`Confirmed stdio command for "${data.name}".`);
@@ -338,12 +339,13 @@ export function SettingsView({
     }
   }
 
-  async function handleConfirmAgentSkill(slug: string, agentId: string) {
+  async function handleConfirmAgentSkill(slug: string, agentId: string, hash: string) {
     setError('');
     try {
       await api.request<Schema['AgentSkill']>(
         `/agents/${agentId}/skills/${slug}/confirm`,
-        'POST'
+        'POST',
+        { hash }
       );
       setNotice(`Confirmed exec skill "${slug}" for agent.`);
       await loadAll();
@@ -652,10 +654,11 @@ export function SettingsView({
                     <span className="text-xs text-[var(--muted)]">Transport</span>
                     <select
                       value={mcpTransport}
-                      onChange={(e) => setMcpTransport(e.target.value as 'stdio' | 'sse')}
+                      onChange={(e) => setMcpTransport(e.target.value as 'stdio' | 'http' | 'sse')}
                       className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     >
-                      <option value="sse">SSE / Streamable HTTP</option>
+                      <option value="http">Streamable HTTP</option>
+                      <option value="sse">Legacy SSE (HTTP+SSE)</option>
                       <option value="stdio">Local stdio command</option>
                     </select>
                   </label>
@@ -663,7 +666,7 @@ export function SettingsView({
 
                 <label className="block space-y-1">
                   <span className="text-xs text-[var(--muted)]">
-                    {mcpTransport === 'sse' ? 'Endpoint URL' : 'Shell command'}
+                    {mcpTransport === 'stdio' ? 'Shell command' : 'Endpoint URL'}
                   </span>
                   <input
                     type="text"
@@ -671,9 +674,11 @@ export function SettingsView({
                     value={mcpEndpoint}
                     onChange={(e) => setMcpEndpoint(e.target.value)}
                     placeholder={
-                      mcpTransport === 'sse'
-                        ? 'https://mcp.sentry.dev/sse'
-                        : 'npx -y @modelcontextprotocol/server-filesystem ~/code'
+                      mcpTransport === 'http'
+                        ? 'https://mcp.sentry.dev/mcp'
+                        : mcpTransport === 'sse'
+                          ? 'https://mcp.sentry.dev/sse'
+                          : 'npx -y @modelcontextprotocol/server-filesystem ~/code'
                     }
                     className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
@@ -1090,10 +1095,12 @@ export function SettingsView({
                                 {assigned ? <Check className="h-3 w-3" aria-hidden /> : null}
                                 {ag.name}
                               </button>
-                              {needsConfirm ? (
+                              {needsConfirm && resolved?.hash ? (
                                 <button
                                   type="button"
-                                  onClick={() => void handleConfirmAgentSkill(slug, agId)}
+                                  onClick={() =>
+                                    void handleConfirmAgentSkill(slug, agId, resolved.hash!)
+                                  }
                                   className="rounded-md border border-[var(--warn)] bg-[var(--warn-tint)] px-2 py-1 text-[11px] font-medium text-[var(--warn)] hover:opacity-90"
                                 >
                                   Confirm exec

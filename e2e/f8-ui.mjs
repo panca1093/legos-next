@@ -45,8 +45,9 @@ done
 );
 chmodSync(stdioScript, 0o755);
 
-// Mock SSE/HTTP MCP server
+// Mock Streamable HTTP MCP server enforcing notifications/initialized
 const mockMcpPort = await freePort();
+let mockHttpInitialized = false;
 const mockMcp = createHttpServer((req, res) => {
   let body = '';
   req.on('data', (chunk) => { body += chunk; });
@@ -55,8 +56,16 @@ const mockMcp = createHttpServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     if (parsed.method === 'initialize') {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }));
+    } else if (parsed.method === 'notifications/initialized') {
+      mockHttpInitialized = true;
+      res.statusCode = 202;
+      res.end('');
     } else if (parsed.method === 'tools/list') {
-      res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: [{ name: 'query_metrics' }, { name: 'list_alerts' }] } }));
+      if (!mockHttpInitialized) {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32002, message: 'notifications/initialized required' } }));
+      } else {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: [{ name: 'query_metrics' }, { name: 'list_alerts' }] } }));
+      }
     } else {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: {} }));
     }
@@ -137,13 +146,17 @@ try {
   await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
   step('opened Workspace settings from Account menu');
 
-  // TAB 1: General & Guardrails
+  // TAB 1: General & Guardrails (verify read-only guardrail and allow-tests persistence)
+  await page.getByRole('button', { name: /Read-only inspection/ }).click();
+  await sleep(200);
+  const wsRo = await api('/workspace/settings');
+  assert.equal(wsRo.default_policy, 'read-only');
   await page.getByRole('button', { name: /Auto-allow test suites/ }).click();
   await sleep(200);
   const wsAfter = await api('/workspace/settings');
   assert.equal(wsAfter.default_policy, 'allow-tests');
   await page.screenshot({ path: join(shots, 'f8-general-light.png') });
-  step('General & Guardrails policy update persisted');
+  step('General & Guardrails policy update (read-only + allow-tests) persisted');
 
   // TAB 2: MCP Connections (stdio confirmation + SSE probe)
   await page.getByRole('tab', { name: /MCP Connections/ }).click();
@@ -161,11 +174,11 @@ try {
   assert.equal(await testBtn.isDisabled(), true, 'Test button must be disabled before confirm');
   step('unconfirmed stdio server shows confirmation banner, disables Test, and never starts');
 
-  // Add SSE server too so both show nicely in screenshot
+  // Add Streamable HTTP server too so both show nicely in screenshot
   await page.getByRole('button', { name: 'Add MCP server' }).click();
   await page.getByLabel('Server name').fill('Grafana Telemetry');
-  await page.getByLabel('Transport').selectOption('sse');
-  await page.getByLabel('Endpoint URL').fill(`http://127.0.0.1:${mockMcpPort}/sse`);
+  await page.getByLabel('Transport').selectOption('http');
+  await page.getByLabel('Endpoint URL').fill(`http://127.0.0.1:${mockMcpPort}/mcp`);
   await page.getByLabel('Description').fill('Metrics and alerts over Streamable HTTP');
   await page.getByRole('button', { name: 'Connect server' }).click();
   await page.getByText('Grafana Telemetry').waitFor();

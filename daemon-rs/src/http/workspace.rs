@@ -136,9 +136,21 @@ async fn test_engine(
         let at = Instant::now();
         let caps = peer.initialize(tmp.path(), false).await?;
         let initialize = at.elapsed().as_millis();
-        peer.session(engine, tmp.path(), false, json!([]), &skill_dirs, None)
-            .await?;
-        let commands = if !skill_dirs.is_empty() {
+        let active_skill_dirs = if peer.supports_additional_directories() {
+            &skill_dirs[..]
+        } else {
+            &[]
+        };
+        peer.session(
+            engine,
+            tmp.path(),
+            false,
+            json!([]),
+            active_skill_dirs,
+            None,
+        )
+        .await?;
+        let commands = if !active_skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
                 .await
         } else {
@@ -783,6 +795,20 @@ fn workspace_settings_view(mut data: Value) -> Value {
     data
 }
 
+pub async fn is_read_only(db: &mut SqliteConnection) -> Result<bool> {
+    let data = match store::get(db, "workspace_settings", "workspace_settings").await {
+        Ok((data, _)) => data,
+        Err(Error(StatusCode::NOT_FOUND, _, _)) => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    Ok(field(&data, "default_policy") == "read-only")
+}
+
+pub async fn is_read_only_now() -> Result<bool> {
+    let mut db = store::connection().await?;
+    is_read_only(&mut db).await
+}
+
 async fn ensure_workspace_settings(db: &mut SqliteConnection) -> Result<(Value, i64)> {
     match store::get(db, "workspace_settings", "workspace_settings").await {
         Ok(found) => Ok(found),
@@ -853,23 +879,10 @@ async fn update_workspace_settings(daemon: Inject<Daemon>, req: Request) -> Resu
     hub::emit(&mut tx, "node", "workspace.settings_changed", &view).await?;
     let seq = store::head(&mut tx).await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(snapshot(view, seq, Some(version + 1)))
 }
-
-type RunRow = (
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-    String,
-);
 
 async fn list_runs(req: Request) -> Result<Response> {
     auth(req.headers()).await?;
@@ -877,52 +890,27 @@ async fn list_runs(req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let rows: Vec<RunRow> = sqlx::query_as(
-        "SELECT id, issue_id, session_id, agent_id, wake_reason, engine, stop_reason, usage, skills, elapsed_ms, created_at
-         FROM runs WHERE (? IS NULL OR agent_id = ?) ORDER BY created_at DESC, id DESC LIMIT 200",
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT data FROM entities
+         WHERE kind = 'run'
+           AND (? IS NULL OR json_extract(data, '$.agent_id') = ?)
+         ORDER BY COALESCE(json_extract(data, '$.created_at'), json_extract(data, '$.started_at')) DESC, id DESC
+         LIMIT 200",
     )
     .bind(&agent_id)
     .bind(&agent_id)
     .fetch_all(&mut *tx)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
-    for (
-        id,
-        issue_id,
-        session_id,
-        agent_id,
-        wake_reason,
-        engine,
-        stop_reason,
-        usage,
-        skills,
-        elapsed_ms,
-        created_at,
-    ) in rows
-    {
-        let usage = usage
-            .as_deref()
-            .map(store::parse)
-            .transpose()?
-            .unwrap_or(Value::Null);
-        let skills = skills
-            .as_deref()
-            .map(store::parse)
-            .transpose()?
-            .unwrap_or_else(|| json!([]));
-        out.push(json!({
-            "id": id,
-            "issue_id": issue_id,
-            "session_id": session_id,
-            "agent_id": agent_id,
-            "wake_reason": wake_reason,
-            "engine": engine,
-            "stop_reason": stop_reason,
-            "usage": usage,
-            "skills": skills,
-            "elapsed_ms": elapsed_ms,
-            "created_at": created_at,
-        }));
+    for raw in rows {
+        let mut run = store::parse(&raw)?;
+        if run.get("skills").is_none() {
+            run["skills"] = json!([]);
+        }
+        if run.get("created_at").is_none() {
+            run["created_at"] = run["started_at"].clone();
+        }
+        out.push(run);
     }
     Ok(snapshot(items(out), seq, None))
 }

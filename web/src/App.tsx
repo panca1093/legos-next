@@ -181,7 +181,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [error, setError] = useState('');
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
-  const [view, setView] = useState<'sessions' | 'settings'>('sessions');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);

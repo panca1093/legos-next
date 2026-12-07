@@ -338,18 +338,27 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         prompt.push_str("\nReview the candidate in the current directory without changing it. Report verdict approve, or changes with notes.\n");
     }
     prompt.push_str("\nBefore you end your turn, call issue_report: status done with a short summary, or status blocked with the reason. The issue fails if you end without it.\n");
+    let wake_reason = match field(issue, "wake_reason") {
+        "" => "assigned",
+        other => other,
+    };
+    let started_at = store::now();
+    let started = std::time::Instant::now();
     {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         let record = json!({"id":run,"issue_id":id,"goal_id":goal["id"],"space_id":goal["space_id"],"session_id":null,
-            "agent_id":agent["id"],"state":"running","wake_reason":"assigned","engine":engine.key,
-            "stop_reason":null,"usage":null,"started_at":store::now()});
+            "agent_id":agent["id"],"state":"running","wake_reason":wake_reason,"engine":engine.key,
+            "stop_reason":null,"usage":null,"skills":[],"elapsed_ms":null,"started_at":started_at,"created_at":started_at});
         store::add(&mut tx, "run", &id, &record).await?;
         let data = json!({"issue_id":id,"run_id":run,"from":"queued","to":"running"});
         emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
         tx.commit().await?;
     }
-    let outcome = match turn::can_start(&engine, chat.read_only()) {
+    let effective_ro = turn::effective_read_only(&chat)
+        .await
+        .unwrap_or(chat.read_only());
+    let outcome = match turn::can_start(&engine, effective_ro) {
         Err(error) => json!({"state":"failed","error":error.to_string()}),
         Ok(()) => {
             let mut tries = 0;
@@ -370,8 +379,14 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             }
         }
     };
+    let elapsed_ms = started.elapsed().as_millis() as i64;
     let used = tokens(&outcome["usage"]);
     let state = field(&outcome, "state").to_owned();
+    let delivered_skills = outcome
+        .get("delivered_skills")
+        .filter(|v| v.is_array())
+        .cloned()
+        .unwrap_or_else(|| json!([]));
     {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -386,6 +401,8 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             state.as_str()
         });
         record["usage"] = outcome["usage"].clone();
+        record["skills"] = delivered_skills;
+        record["elapsed_ms"] = json!(elapsed_ms);
         store::save(&mut tx, &record).await?;
         let data = json!({"issue_id":id,"run_id":run,"from":"running","to":record["state"]});
         emit_issue(&mut tx, issue, "run.state_changed", &data).await?;

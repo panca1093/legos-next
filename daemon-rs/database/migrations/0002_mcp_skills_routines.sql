@@ -35,21 +35,6 @@ CREATE TABLE IF NOT EXISTS skill_inputs (
 );
 CREATE INDEX IF NOT EXISTS skill_inputs_slug ON skill_inputs(slug);
 
-CREATE TABLE IF NOT EXISTS runs (
-    id TEXT PRIMARY KEY,
-    issue_id TEXT,
-    session_id TEXT,
-    agent_id TEXT NOT NULL,
-    wake_reason TEXT,
-    engine TEXT,
-    stop_reason TEXT,
-    usage TEXT,
-    skills TEXT,
-    elapsed_ms INTEGER,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS runs_agent_id ON runs(agent_id, created_at);
-
 CREATE TABLE IF NOT EXISTS activity (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT UNIQUE NOT NULL,

@@ -291,12 +291,15 @@ pub fn spawn_ticker(daemon: Arc<Daemon>) {
             {
                 break;
             }
-            let _ = fire_routines(Local::now()).await;
+            let _ = fire_routines(&daemon, Local::now()).await;
         }
     });
 }
 
-pub async fn fire_routines<Tz: chrono::TimeZone>(now: DateTime<Tz>) -> Result<()> {
+pub async fn fire_routines<Tz: chrono::TimeZone>(
+    daemon: &Arc<Daemon>,
+    now: DateTime<Tz>,
+) -> Result<()> {
     let occurrence = now
         .with_second(0)
         .and_then(|t| t.with_nanosecond(0))
@@ -318,12 +321,12 @@ pub async fn fire_routines<Tz: chrono::TimeZone>(now: DateTime<Tz>) -> Result<()
         if !spec.matches(&occurrence) {
             continue;
         }
-        let _ = fire_routine(&rt, &at).await;
+        let _ = fire_routine(daemon, &rt, &at).await;
     }
     Ok(())
 }
 
-async fn fire_routine(rt: &Value, at: &str) -> Result<()> {
+async fn fire_routine(daemon: &Arc<Daemon>, rt: &Value, at: &str) -> Result<()> {
     let space_id = field(rt, "space_id");
     let agent_id = field(rt, "agent_id");
     let routine_id = field(rt, "id");
@@ -362,27 +365,42 @@ async fn fire_routine(rt: &Value, at: &str) -> Result<()> {
         "type": "research",
         "status": "running",
         "phase": "working",
+        "reason": Value::Null,
         "proposed_by": agent_id,
         "limits": {},
         "used": {"minutes": 0, "tokens": 0},
         "progress": 0,
+        "candidate": Value::Null,
+        "delivery": Value::Null,
         "outcome": Value::Null,
         "origin": {"routine_id": routine_id},
         "started_at": now,
         "closed_at": Value::Null,
         "created_at": now,
     });
-    let issue_id = store::id("issue");
+    let issue_id = store::id("iss");
     let issue = json!({
         "id": issue_id,
         "goal_id": goal_id,
+        "space_id": space_id,
+        "n": 0,
         "key": "run",
+        "parent_id": Value::Null,
+        "escalates": Value::Null,
+        "source_id": Value::Null,
+        "worktree_id": Value::Null,
         "wake_reason": "schedule",
         "agent_id": agent_id,
         "kind": "read",
         "title": rt["title"],
         "brief": rt["brief"],
         "status": "todo",
+        "run_id": Value::Null,
+        "reason": Value::Null,
+        "attempt": 0,
+        "report": Value::Null,
+        "review_notes": [],
+        "blocked_by": [],
         "created_at": now,
     });
     store::add(&mut tx, "goal", space_id, &goal).await?;
@@ -398,5 +416,7 @@ async fn fire_routine(rt: &Value, at: &str) -> Result<()> {
     )
     .await?;
     tx.commit().await?;
+    crate::hub::notify(daemon);
+    crate::goal::spawn(daemon.clone(), goal_id);
     Ok(())
 }

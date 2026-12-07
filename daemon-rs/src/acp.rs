@@ -119,6 +119,7 @@ pub struct Peer {
     pub native_id: String,
     pub models: crate::model::Models,
     pub available_commands: Vec<String>,
+    supports_skill_dirs: bool,
 }
 
 impl Peer {
@@ -145,7 +146,12 @@ impl Peer {
             native_id: String::new(),
             models: Default::default(),
             available_commands: Vec::new(),
+            supports_skill_dirs: false,
         })
+    }
+
+    pub fn supports_additional_directories(&self) -> bool {
+        self.supports_skill_dirs
     }
 
     pub fn alive(&mut self) -> bool {
@@ -229,6 +235,9 @@ impl Peer {
         if result["protocolVersion"] != 1 {
             bail!("engine did not negotiate ACP v1");
         }
+        self.supports_skill_dirs = result["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"]
+            == true
+            || result["sessionCapabilities"]["additionalDirectories"] == true;
         Ok(result)
     }
 
@@ -275,7 +284,7 @@ impl Peer {
         resume: Option<&str>,
     ) -> Result<()> {
         let mut input = json!({"cwd":cwd,"mcpServers":mcp});
-        if !additional_dirs.is_empty() {
+        if self.supports_skill_dirs && !additional_dirs.is_empty() {
             input["additionalDirectories"] = json!(additional_dirs);
         }
         if engine.key == "claude" {

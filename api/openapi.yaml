@@ -197,10 +197,21 @@ paths:
     post:
       tags: [skills]
       operationId: confirmAgentSkill
-      description: "Confirms the version the agent's entry resolves to now. A new hash of an exec skill needs a new confirmation; until then it is not passed in additionalDirectories."
+      description: "Confirms the exact skill version hash displayed to the user. A new hash of an exec skill needs a new confirmation; until then it is not passed in additionalDirectories."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash]
+              properties:
+                hash: {type: string}
       responses:
         "200": {description: Confirmed, content: {application/json: {schema: {$ref: "#/components/schemas/AgentSkill"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /skills:
     get:
       tags: [skills]
@@ -1280,13 +1291,29 @@ paths:
         "204": {description: Deleted}
         "404": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}/confirm:
-    parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
+    parameters:
+      - {name: server_id, in: path, required: true, schema: {type: string}}
+      - {$ref: "#/components/parameters/IfMatch"}
     post:
       tags: [mcp-servers]
       operationId: confirmMcpServer
+      description: "Confirms the exact stdio command displayed to the user. Returns 409 if endpoint/transport changed or 412 if If-Match is stale."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint: {type: string}
+                transport: {type: string, enum: [stdio, http, sse]}
       responses:
         "200": {description: Stdio command confirmed, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}/test:
     parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
     post:
@@ -2115,7 +2142,7 @@ components:
       type: object
       properties:
         name: {type: string}
-        transport: {type: string, enum: [stdio, sse]}
+        transport: {type: string, enum: [stdio, http, sse]}
         endpoint: {type: string}
         description: {type: string}
         enabled: {type: boolean}

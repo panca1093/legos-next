@@ -1028,12 +1028,19 @@ async fn confirm_skill(
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
+    let input = body(&req)?;
+    let expected_hash = crate::http::required(&input, "hash", 128)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let refs = agent_skills(&mut tx, &agent_id).await?;
     for mut r in refs {
         if r.slug != slug {
             continue;
+        }
+        if r.hash != expected_hash {
+            return Err(Error::conflict(
+                "Skill version changed since it was displayed; reload and confirm the current version",
+            ));
         }
         sqlx::query(
             "INSERT OR IGNORE INTO skill_confirmations(agent_id, slug, hash) VALUES (?, ?, ?)",
@@ -1057,6 +1064,7 @@ async fn confirm_skill(
         let view = r.view();
         hub::emit(&mut tx, "node", "agent.updated", &json!({"id": agent_id})).await?;
         tx.commit().await?;
+        daemon.invalidate_peers();
         hub::notify(&daemon);
         return Ok(json_response(StatusCode::OK, view));
     }
@@ -1169,7 +1177,13 @@ impl SkillTestCtx {
             .tempdir()?;
         let cwd = scratch.path();
         let started = Instant::now();
-        let dirs = if skill.delivered() {
+        let mut peer =
+            acp::Peer::spawn(&self.engine, cwd, true).map_err(|e| Error::engine(e.to_string()))?;
+        peer.initialize(cwd, true)
+            .await
+            .map_err(|e| Error::engine(e.to_string()))?;
+        let delivered = skill.delivered() && peer.supports_additional_directories();
+        let dirs = if delivered {
             vec![
                 daemon
                     .config
@@ -1181,11 +1195,6 @@ impl SkillTestCtx {
         } else {
             vec![]
         };
-        let mut peer =
-            acp::Peer::spawn(&self.engine, cwd, true).map_err(|e| Error::engine(e.to_string()))?;
-        peer.initialize(cwd, true)
-            .await
-            .map_err(|e| Error::engine(e.to_string()))?;
         peer.session(&self.engine, cwd, true, json!([]), &dirs, None)
             .await
             .map_err(|e| Error::engine(e.to_string()))?;
@@ -1239,7 +1248,6 @@ impl SkillTestCtx {
             let u = &v["usage"];
             if u.is_null() { None } else { Some(u.clone()) }
         });
-        let delivered = skill.delivered();
         let recorded_skills = if delivered {
             vec![json!({"slug": skill.slug, "hash": skill.hash})]
         } else {

@@ -36,25 +36,36 @@ pub struct Scope {
 
 pub struct Lease {
     daemon: Weak<Daemon>,
-    digest: String,
+    digest: Option<String>,
     pub servers: Value,
 }
 impl Lease {
-    pub fn issue(daemon: &std::sync::Arc<Daemon>, scope: Scope, extra: Vec<Value>) -> Result<Self> {
-        let token = device::token()?;
-        let digest = device::hash(&token);
-        daemon
-            .mcp
-            .lock()
-            .map_err(|_| Error::internal())?
-            .insert(digest.clone(), scope);
-        let url = format!("http://127.0.0.1:{}/mcp", daemon.config.port);
-        let mut servers = vec![json!({
-            "type": "http",
-            "name": "legos",
-            "url": url,
-            "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
-        })];
+    pub fn issue(
+        daemon: &std::sync::Arc<Daemon>,
+        scope: Scope,
+        include_legos_http: bool,
+        extra: Vec<Value>,
+    ) -> Result<Self> {
+        let mut servers = Vec::new();
+        let digest = if include_legos_http {
+            let token = device::token()?;
+            let digest = device::hash(&token);
+            daemon
+                .mcp
+                .lock()
+                .map_err(|_| Error::internal())?
+                .insert(digest.clone(), scope);
+            let url = format!("http://127.0.0.1:{}/mcp", daemon.config.port);
+            servers.push(json!({
+                "type": "http",
+                "name": "legos",
+                "url": url,
+                "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
+            }));
+            Some(digest)
+        } else {
+            None
+        };
         servers.extend(extra);
         Ok(Self {
             daemon: std::sync::Arc::downgrade(daemon),
@@ -65,10 +76,11 @@ impl Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(daemon) = self.daemon.upgrade()
+        if let Some(digest) = &self.digest
+            && let Some(daemon) = self.daemon.upgrade()
             && let Ok(mut scopes) = daemon.mcp.lock()
         {
-            scopes.remove(&self.digest);
+            scopes.remove(digest);
         }
     }
 }
@@ -299,17 +311,19 @@ fn split_command(input: &str) -> Result<(String, Vec<String>)> {
 
 fn validate_endpoint(transport: &str, endpoint: &str) -> Result<()> {
     match transport {
-        "sse" => {
+        "http" | "sse" => {
             if !url::Url::parse(endpoint)
                 .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
             {
-                return Err(Error::invalid("SSE endpoint must be a valid HTTP(S) URL"));
+                return Err(Error::invalid(
+                    "HTTP/SSE endpoint must be a valid HTTP(S) URL",
+                ));
             }
         }
         "stdio" => {
             split_command(endpoint)?;
         }
-        _ => return Err(Error::invalid("transport must be stdio or sse")),
+        _ => return Err(Error::invalid("transport must be stdio, http, or sse")),
     }
     Ok(())
 }
@@ -336,7 +350,11 @@ fn server_view(mut data: Value) -> Value {
     data
 }
 
-pub async fn enabled_acp_servers(db: &mut SqliteConnection) -> Result<Vec<Value>> {
+pub async fn enabled_acp_servers(
+    db: &mut SqliteConnection,
+    allow_http: bool,
+    allow_sse: bool,
+) -> Result<Vec<Value>> {
     let rows = store::list(db, "mcp_server", None).await?;
     let mut out = Vec::new();
     for srv in rows {
@@ -347,7 +365,15 @@ pub async fn enabled_acp_servers(db: &mut SqliteConnection) -> Result<Vec<Value>
         let transport = field(&srv, "transport");
         let endpoint = field(&srv, "endpoint");
         match transport {
-            "sse" => {
+            "http" if allow_http => {
+                out.push(json!({
+                    "type": "http",
+                    "name": name,
+                    "url": endpoint,
+                    "headers": [],
+                }));
+            }
+            "sse" if allow_sse => {
                 out.push(json!({
                     "type": "sse",
                     "name": name,
@@ -406,7 +432,7 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
         return Err(Error::invalid("description must be at most 500 characters"));
     }
     let enabled = input["enabled"].as_bool().unwrap_or(true);
-    let confirmed = transport == "sse";
+    let confirmed = matches!(transport, "http" | "sse");
     let id = store::id("mcs");
     let data = json!({
         "id": id,
@@ -438,6 +464,7 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
     .await?;
     hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     let mut res = json_response(StatusCode::CREATED, view);
     if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
@@ -494,7 +521,9 @@ async fn update_server(
         after["latency_ms"] = Value::Null;
         after["tools"] = json!([]);
         after["last_error"] = json!(false);
-    } else if transport == "sse" && transport_changed {
+    } else if matches!(transport.as_str(), "http" | "sse")
+        && (endpoint_changed || transport_changed)
+    {
         after["confirmed"] = json!(true);
         after["confirmed_at"] = json!(store::now());
         after["latency_ms"] = Value::Null;
@@ -516,6 +545,7 @@ async fn update_server(
     hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
     let seq = store::head(&mut tx).await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(snapshot(view, seq, Some(version + 1)))
 }
@@ -551,6 +581,7 @@ async fn delete_server(
     )
     .await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -561,9 +592,26 @@ async fn confirm_server(
     req: Request,
 ) -> Result<Response> {
     device::auth(req.headers()).await?;
+    let input = body(&req)?;
+    let expected_endpoint = required(&input, "endpoint", 4096)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut data, version) = store::get(&mut tx, "mcp_server", &id).await?;
+    if req.headers().get("if-match").is_some() {
+        assert_etag(req.headers(), version)?;
+    }
+    if field(&data, "endpoint") != expected_endpoint {
+        return Err(Error::conflict(
+            "MCP server command changed since it was displayed; reload and confirm again",
+        ));
+    }
+    if let Some(expected_transport) = input["transport"].as_str()
+        && field(&data, "transport") != expected_transport
+    {
+        return Err(Error::conflict(
+            "MCP server transport changed since it was displayed; reload and confirm again",
+        ));
+    }
     data["confirmed"] = json!(true);
     data["confirmed_at"] = json!(store::now());
     store::save(&mut tx, &data).await?;
@@ -575,12 +623,13 @@ async fn confirm_server(
         "mcp_server.updated",
         "mcp_server",
         &id,
-        Some(&json!({"confirmed": true})),
+        Some(&json!({"confirmed": true, "endpoint": expected_endpoint})),
     )
     .await?;
     hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
     let seq = store::head(&mut tx).await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(snapshot(view, seq, Some(version + 1)))
 }
@@ -605,6 +654,7 @@ async fn test_server(
     let started = Instant::now();
     let probe = match field(&server, "transport") {
         "stdio" => probe_stdio(field(&server, "endpoint")).await,
+        "http" => probe_http(field(&server, "endpoint")).await,
         "sse" => probe_sse(field(&server, "endpoint")).await,
         _ => Err(anyhow::anyhow!("Unsupported MCP transport")),
     };
@@ -722,7 +772,7 @@ async fn read_rpc_response(
     anyhow::bail!("MCP stdio server closed stdout")
 }
 
-async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
+async fn probe_http(endpoint: &str) -> anyhow::Result<Vec<String>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()?;
@@ -752,11 +802,23 @@ async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
         .map(ToOwned::to_owned);
     let _ = parse_mcp_http_body(&resp.text().await?)?;
 
+    let mut notif = client
+        .post(endpoint)
+        .header("Accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    if let Some(sid) = &session_id {
+        notif = notif.header("Mcp-Session-Id", sid);
+    }
+    let notif_resp = notif.send().await?;
+    if !notif_resp.status().is_success() {
+        anyhow::bail!("HTTP {} on notifications/initialized", notif_resp.status());
+    }
+
     let mut req = client
         .post(endpoint)
         .header("Accept", "application/json, text/event-stream")
         .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}));
-    if let Some(sid) = session_id {
+    if let Some(sid) = &session_id {
         req = req.header("Mcp-Session-Id", sid);
     }
     let list_resp = req.send().await?;
@@ -765,6 +827,171 @@ async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
     }
     let result = parse_mcp_http_body(&list_resp.text().await?)?;
     Ok(extract_tools(&result))
+}
+
+struct SseReader {
+    resp: reqwest::Response,
+    buf: String,
+    event_name: String,
+    data_lines: Vec<String>,
+}
+
+impl SseReader {
+    fn new(resp: reqwest::Response) -> Self {
+        Self {
+            resp,
+            buf: String::new(),
+            event_name: String::new(),
+            data_lines: Vec::new(),
+        }
+    }
+
+    async fn next_event(&mut self) -> anyhow::Result<Option<(String, String)>> {
+        loop {
+            while let Some(pos) = self.buf.find('\n') {
+                let mut line = self.buf.drain(..=pos).collect::<String>();
+                if line.ends_with('\n') {
+                    line.pop();
+                }
+                if line.ends_with('\r') {
+                    line.pop();
+                }
+                if line.is_empty() {
+                    if !self.data_lines.is_empty() {
+                        let ev = if self.event_name.is_empty() {
+                            "message".to_owned()
+                        } else {
+                            std::mem::take(&mut self.event_name)
+                        };
+                        let data = std::mem::take(&mut self.data_lines).join("\n");
+                        return Ok(Some((ev, data)));
+                    }
+                    self.event_name.clear();
+                    continue;
+                }
+                if line.starts_with(':') {
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("event:") {
+                    self.event_name = rest.trim().to_owned();
+                } else if let Some(rest) = line.strip_prefix("data:") {
+                    self.data_lines
+                        .push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
+                }
+            }
+            match self.resp.chunk().await? {
+                Some(chunk) => self.buf.push_str(&String::from_utf8_lossy(&chunk)),
+                None => {
+                    if !self.data_lines.is_empty() {
+                        let ev = if self.event_name.is_empty() {
+                            "message".to_owned()
+                        } else {
+                            std::mem::take(&mut self.event_name)
+                        };
+                        let data = std::mem::take(&mut self.data_lines).join("\n");
+                        return Ok(Some((ev, data)));
+                    }
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    async fn read_rpc_response(&mut self, want_id: i64) -> anyhow::Result<Value> {
+        while let Some((event, data)) = self.next_event().await? {
+            if event != "message" {
+                continue;
+            }
+            let Ok(frame) = serde_json::from_str::<Value>(data.trim()) else {
+                continue;
+            };
+            if frame["id"].as_i64() == Some(want_id)
+                || frame["id"].as_str().and_then(|s| s.parse::<i64>().ok()) == Some(want_id)
+            {
+                if let Some(err) = frame.get("error") {
+                    anyhow::bail!(
+                        "MCP error: {}",
+                        err["message"].as_str().unwrap_or("unknown error")
+                    );
+                }
+                return Ok(frame["result"].clone());
+            }
+        }
+        anyhow::bail!("MCP SSE stream closed before response {want_id}")
+    }
+}
+
+async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let client = reqwest::Client::new();
+        let stream_resp = client
+            .get(endpoint)
+            .header("Accept", "text/event-stream")
+            .send()
+            .await?;
+        if !stream_resp.status().is_success() {
+            anyhow::bail!("HTTP {} on SSE stream", stream_resp.status());
+        }
+        let mut reader = SseReader::new(stream_resp);
+        let post_target = loop {
+            let Some((event, data)) = reader.next_event().await? else {
+                anyhow::bail!("SSE stream closed before endpoint event");
+            };
+            if event == "endpoint" && !data.trim().is_empty() {
+                break data.trim().to_owned();
+            }
+        };
+        let base_url = url::Url::parse(endpoint)?;
+        let post_url = base_url.join(&post_target)?.to_string();
+
+        let init = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "legos", "version": env!("CARGO_PKG_VERSION")}
+            }
+        });
+        let init_resp = client.post(&post_url).json(&init).send().await?;
+        if !init_resp.status().is_success() {
+            anyhow::bail!("HTTP {} on SSE initialize", init_resp.status());
+        }
+        let init_body = init_resp.text().await?;
+        if parse_mcp_http_body(&init_body).is_err() {
+            reader.read_rpc_response(1).await?;
+        }
+
+        let notif_resp = client
+            .post(&post_url)
+            .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .send()
+            .await?;
+        if !notif_resp.status().is_success() {
+            anyhow::bail!(
+                "HTTP {} on SSE notifications/initialized",
+                notif_resp.status()
+            );
+        }
+
+        let list_resp = client
+            .post(&post_url)
+            .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
+            .send()
+            .await?;
+        if !list_resp.status().is_success() {
+            anyhow::bail!("HTTP {} on SSE tools/list", list_resp.status());
+        }
+        let list_body = list_resp.text().await?;
+        let result = match parse_mcp_http_body(&list_body) {
+            Ok(val) => val,
+            Err(_) => reader.read_rpc_response(2).await?,
+        };
+        anyhow::Ok(extract_tools(&result))
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("MCP SSE probe timed out"))?
 }
 
 fn parse_mcp_http_body(body: &str) -> anyhow::Result<Value> {

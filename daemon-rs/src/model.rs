@@ -152,7 +152,8 @@ async fn model(
             .next()
             .ok_or_else(Error::not_found)?;
         let engine = daemon.engine(field(&agent, "engine_id"))?;
-        turn::can_start(engine, chat.read_only())?;
+        let read_only = chat.read_only() || crate::http::workspace::is_read_only(&mut tx).await?;
+        turn::can_start(engine, read_only)?;
         let reservation = daemon.turns.reserve(&chat, &agent, engine)?;
         tx.commit().await?;
         (chat, agent, reservation)
