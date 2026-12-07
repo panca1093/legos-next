@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Moon, Sun, X } from 'lucide-react';
+import { AddSpaceModal } from './components/AddSpaceModal';
+import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
 import { NavRail } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { WorkbenchBar } from './components/WorkbenchBar';
-import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
+import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import { ApiError, Client, clearPairing, errorText, loadPairing, type Page, type Pairing, type Schema } from './lib/client';
-import { applyDelta, endpoint, mergeMessage, topic, type Message, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 export default function App() {
@@ -53,7 +55,7 @@ export default function App() {
 }
 
 type WorkbenchProps = { pairing: Pairing; preferred: string; dark: boolean; toggleTheme: () => void; disconnect: () => Promise<void> };
-type Modal = { kind: 'space' } | { kind: 'session'; spaceId: string } | null;
+type SpaceModal = { defaultSpaceId?: string };
 
 function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(pairing.origin, pairing.token), [pairing]);
@@ -72,25 +74,33 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   const [account, setAccount] = useState(false);
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
-  const [modal, setModal] = useState<Modal>(null);
+  const [spaceModal, setSpaceModal] = useState<SpaceModal>();
+  const [sessionTarget, setSessionTarget] = useState<SessionTarget>();
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
   const tabRef = useRef<Tab | undefined>(tab);
   tabRef.current = tab;
 
+  const workspaceRequest = useRef(0);
   const loadWorkspace = useCallback(async () => {
+    const request = ++workspaceRequest.current;
     const [spaceSnapshot, agentSnapshot, engineSnapshot] = await Promise.all([
       api.request<Page<Schema['Space']>>('/spaces'), api.request<Page<Schema['Agent']>>('/agents'),
       api.request<Page<Schema['Engine']>>('/engines'),
     ]);
     const trees = await Promise.all((spaceSnapshot.data.items || []).filter((space) => space.id).map(async (space) =>
-      (await api.request<Tree>(`/spaces/${space.id}/tree`)).data));
-    setTrees(trees);
-    setAgents(agentSnapshot.data.items || []);
-    setEngines(engineSnapshot.data.items || []);
-    return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq), agents: agentSnapshot.data.items || [] };
+      api.request<Tree>(`/spaces/${space.id}/tree`)));
+    if (request === workspaceRequest.current) {
+      setTrees(trees.map(({ data }) => data));
+      setAgents(agentSnapshot.data.items || []);
+      setEngines(engineSnapshot.data.items || []);
+    }
+    return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq, ...trees.map(({ seq }) => seq)), agents: agentSnapshot.data.items || [] };
   }, [api]);
+  const spaceTopics = trees.flatMap(({ space }) => space?.id ? [`space:${space.id}`] : []).join(',');
+  const workspaceTopics = useRef(spaceTopics);
+  const streamRef = useRef<StreamClient | undefined>(undefined);
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +125,12 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
 
   const channel = tab && topic(tab);
   const path = tab && endpoint(tab);
+  const streamTopics = useCallback(() => [...new Set(['node', 'needs', ...(channel ? [channel] : []),
+    ...workspaceTopics.current.split(',').filter(Boolean)])].slice(0, 128), [channel]);
+  useEffect(() => {
+    workspaceTopics.current = spaceTopics;
+    streamRef.current?.setTopics(streamTopics());
+  }, [spaceTopics, streamTopics]);
   useEffect(() => {
     let alive = true;
     let stream: StreamClient | undefined;
@@ -159,21 +175,23 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
         if (frame.type === 'message.delta') setMessages((items) => applyDelta(items, frame.data as Parameters<typeof applyDelta>[1]));
         if (frame.type === 'session.typing') setBusy(Boolean((frame.data as { on: boolean }).on));
       }
-      if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached)$/.test(frame.type)) {
+      if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type)) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
       }
     }
-    const topics = ['node', 'needs', ...(channel ? [channel] : [])];
     reload().then((seq) => {
       if (!alive) return;
-      stream = new StreamClient(api, topics, seq, event, setConnection, reload);
+      stream = new StreamClient(api, streamTopics(), seq, event, setConnection, reload);
+      streamRef.current = stream;
       void stream.connect();
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
-    return () => { alive = false; stream?.close(); };
-  }, [api, channel, path, loadWorkspace]);
+    return () => { alive = false; stream?.close(); streamRef.current = undefined; };
+  }, [api, channel, path, loadWorkspace, streamTopics]);
 
   function open(next: Tab | null) {
-    if (!next || next.key === active) return;
+    if (!next) return;
+    setSessionTarget(undefined);
+    if (next.key === active) return;
     setTabs((items) => items.some((item) => item.key === next.key) ? items : [...items, next]);
     if (active) setBack((items) => [...items, active]);
     setForward([]);
@@ -253,15 +271,18 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && <>
-              <WorkspaceSidebar trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
-                onOpen={open} onNew={(spaceId) => setModal({ kind: 'session', spaceId })} onSpace={() => setModal({ kind: 'space' })} />
+              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
+                onOpen={open} onNew={setSessionTarget}
+                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
                 onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {tab ? <ChatThread key={tab.key} label={tab.kind === 'agent' ? 'Home Chat' : tabLabel(tab)}
+              {sessionTarget ? <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents}
+                target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />
+                : tab ? <ChatThread key={tab.key} label={tab.kind === 'agent' ? 'Home Chat' : tabLabel(tab)}
                 kind={tab.kind} lead={lead} repo={repo?.source?.name} branch={branch || undefined}
                 messages={messages} agents={agents} permissions={permissions} busy={busy} onSend={send} onAnswer={answer}
                 engineControl={tab.kind !== 'goals' && <ModelPicker key={tab.key} api={api}
@@ -311,82 +332,10 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
           aria-label={`${needs.length} pending permissions`}><CircleAlert size={14} aria-hidden /> {needs.length} need you</button>}
       </footer>
     </div>
-    {modal && <CreateDialog key={modal.kind} modal={modal} trees={trees} api={api} onClose={() => setModal(null)} onCreate={(tab) => { open(tab); void loadWorkspace(); }} />}
+    {spaceModal && <AddSpaceModal api={api} trees={trees} agents={agents} defaultSpaceId={spaceModal.defaultSpaceId}
+      onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
   </main>;
 }
-
-function CreateDialog({ modal, trees, api, onClose, onCreate }: {
-  modal: NonNullable<Modal>; trees: Tree[]; api: Client; onClose: () => void; onCreate: (tab: Tab | null) => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [name, setName] = useState('');
-  const [space, setSpace] = useState(modal.kind === 'session' ? modal.spaceId : '');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [source, setSource] = useState('');
-  const [mode, setMode] = useState('branch');
-  const [branch, setBranch] = useState('');
-  const [branches, setBranches] = useState<{ name: string; current: boolean }[]>([]);
-  const repos = trees.find((tree) => tree.space?.id === space)?.repos || [];
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  useEffect(() => {
-    if (!source) return;
-    let alive = true;
-    api.request<{ items: { name: string; current: boolean }[] }>(`/sources/${source}/branches`).then(({ data }) => {
-      if (!alive) return;
-      setBranches(data.items);
-      setBranch(data.items.find((item) => item.current)?.name || data.items[0]?.name || '');
-    }).catch((error) => { if (alive) setError(errorText(error)); });
-    return () => { alive = false; };
-  }, [api, source]);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setSaving(true);
-    try {
-      if (modal.kind === 'space') {
-        await api.request('/spaces', 'POST', { name: name.trim() });
-        onCreate(null);
-      } else {
-        const { data } = await api.request<Schema['Session']>(`/spaces/${space}/sessions`, 'POST', {
-          title: name.trim(), mode: source ? mode : 'none', source_id: source || undefined,
-          branch: source && mode === 'checkout' ? branch : undefined, from_branch: source && mode === 'branch' ? branch : undefined,
-        });
-        onCreate(sessionTab(data));
-      }
-      onClose();
-    } catch (error) { setError(errorText(error)); }
-    finally { setSaving(false); }
-  }
-
-  return <dialog ref={dialog} onCancel={onClose} aria-labelledby="create-heading">
-    <form onSubmit={submit}>
-      <h2 id="create-heading">{modal.kind === 'space' ? 'Add space' : 'New session'}</h2>
-      <label>{modal.kind === 'space' ? 'Space name' : 'Session title'}<input value={name} maxLength={modal.kind === 'space' ? 64 : 120} onChange={(event) => setName(event.target.value)} required={modal.kind === 'space'} /></label>
-      {modal.kind === 'session' && <>
-        <label>Space<select value={space} onChange={(event) => { setSpace(event.target.value); setSource(''); }} required>
-          {trees.map(({ space }) => <option value={space?.id} key={space?.id}>{space?.name}</option>)}
-        </select></label>
-        {repos.length > 0 && <label>Repository<select value={source} onChange={(event) => { setSource(event.target.value); setBranches([]); setBranch(''); }}>
-          <option value="">No repository</option>
-          {repos.map(({ source }) => <option value={source?.id} key={source?.id}>{source?.name}</option>)}
-        </select></label>}
-        {source && <>
-          <label>Checkout<select value={mode} onChange={(event) => { setMode(event.target.value); setBranch(branches.find((branch) => branch.current)?.name || ''); }}>
-            <option value="branch">New worktree</option><option value="checkout">Active checkout</option>
-          </select></label>
-          <label>Branch<select value={branch} onChange={(event) => setBranch(event.target.value)} required>
-            {branches.filter((branch) => mode === 'branch' || branch.current).map(({ name }) => <option value={name} key={name}>{name}</option>)}
-          </select></label>
-        </>}
-      </>}
-      {error && <p role="alert" className="form-error">{error}</p>}
-      <div className="flex justify-end gap-2"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
-        <button type="submit" className="primary-button" disabled={saving}>{modal.kind === 'space' ? 'Add space' : 'Create session'}</button></div>
-    </form>
-  </dialog>;
-}
-
 
 function ModelPicker({ api, path, busy, engineName }: { api: Client; path: string; busy: boolean; engineName: string }) {
   const [models, setModels] = useState<Schema['ChatModels']>();

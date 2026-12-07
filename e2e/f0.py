@@ -184,6 +184,19 @@ async def acceptance(studio):
     tree = studio.call(f"/spaces/{space['id']}/tree")[1]["repos"][0]["worktrees"][0]
     assert tree["id"] == session["worktree_id"] and Path(tree["path"], "fixture.txt").read_text() == "Worktree fixture"
     assert command(["git", "-C", str(repo), "branch", "--show-current"], studio.env).strip() == "main"
+    sessions = f"/spaces/{space['id']}/sessions"
+    catalog = studio.call(f"/sources/{source['id']}/branches")[1]
+    assert catalog["current_branch"] == "main"
+    assert next(branch for branch in catalog["items"] if branch["name"] == tree["branch"])["worktree_id"] == tree["id"]
+    reused = studio.call(sessions, "POST", {"mode": "reuse", "source_id": source["id"], "worktree_id": tree["id"]}, 201)[1]
+    assert reused["id"] != session["id"] and reused["worktree_id"] == tree["id"]
+    checkout = {"mode": "checkout", "source_id": source["id"], "branch": "main"}
+    first_checkout, second_checkout = [result[1] for result in await asyncio.gather(*(
+        asyncio.to_thread(studio.call, sessions, "POST", checkout, 201) for _ in range(2)
+    ))]
+    assert first_checkout["id"] != second_checkout["id"]
+    assert first_checkout["worktree_id"] == second_checkout["worktree_id"] != tree["id"]
+    print("PASS branch catalog, isolated worktree reuse and concurrent active checkout creation", flush=True)
     topic = f"session:{session['id']}"
     path = f"/sessions/{session['id']}/messages"
     seq = int(studio.call(path)[2]["X-Event-Seq"])
@@ -204,11 +217,24 @@ async def acceptance(studio):
     ws.transport.abort()
     await ws.wait_closed()
     answer = f"/permissions/{permission['id']}/answer"
-    studio.call(answer, "POST", {"option_id": "yes"})
-    studio.call(answer, "POST", {"option_id": "yes"}, 409)
-    ws = await studio.subscribe(studio.ticket(), [topic], before[-1]["seq"])
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text('#!/bin/sh\ntouch "$F0_GIT_STARTED"\nuntil test -f "$F0_GIT_RELEASE"; do sleep 0.05; done\n')
+    hook.chmod(0o755)
+    git_started = Path(studio.env["F0_GIT_STARTED"])
+    git_release = Path(studio.env["F0_GIT_RELEASE"])
+    slow = asyncio.create_task(asyncio.to_thread(
+        studio.call, f"/spaces/{space['id']}/sessions", "POST",
+        {"mode": "branch", "source_id": source["id"], "from_branch": "main", "branch": "job/slow-fixture"}, 201,
+    ))
     try:
+        async with asyncio.timeout(5):
+            while not git_started.exists():
+                await asyncio.sleep(0.05)
+        await asyncio.to_thread(studio.call, answer, "POST", {"option_id": "yes"})
+        studio.call(answer, "POST", {"option_id": "yes"}, 409)
+        ws = await studio.subscribe(studio.ticket(), [topic], before[-1]["seq"])
         after = await events_until(ws, lambda event: event["type"] == "message.completed")
+        assert not slow.done(), "The turn must complete while Git still waits for its hook"
         assert any(frame["type"] == "permission.resolved" and frame["data"]["option_id"] == "yes" for frame in after)
         combined = before + after
         assert len({frame["seq"] for frame in combined}) == len(combined)
@@ -220,8 +246,31 @@ async def acceptance(studio):
             while json.loads(await ws.recv())["op"] != "resync_required":
                 pass
     finally:
+        git_release.touch()
         await ws.close()
+        await slow
+    print("PASS permission and streamed reply complete while Git is blocked in worktree creation", flush=True)
     print("PASS permission round trip, first-answer wins, idempotent send and exact-once WebSocket resume", flush=True)
+
+    detached_source = studio.call(f"/spaces/{space['id']}/sources", "POST",
+                                  {"kind": "repo", "name": "detached fixture", "path": str(repo)}, 201)[1]
+    git_started.unlink()
+    git_release.unlink()
+    losing_request = asyncio.create_task(asyncio.to_thread(
+        studio.call, sessions, "POST",
+        {"mode": "branch", "source_id": detached_source["id"], "branch": "job/detached-fixture", "title": "Detached fixture"}, 404,
+    ))
+    try:
+        async with asyncio.timeout(5):
+            while not git_started.exists():
+                await asyncio.sleep(0.05)
+        await asyncio.to_thread(studio.call, f"/sources/{detached_source['id']}", "DELETE", expected=204)
+    finally:
+        git_release.touch()
+        await losing_request
+    assert not command(["git", "-C", str(repo), "branch", "--list", "job/detached-fixture"], studio.env).strip()
+    assert all(session["title"] != "Detached fixture" for session in studio.call(sessions)[1]["items"])
+    print("PASS source detached during Git work discards the uncommitted session and removes its branch", flush=True)
 
     goals = f"/spaces/{space['id']}/goals-chat/messages"
     studio.call(goals, "POST", {"text": "Discuss the next goal"}, 202, key="goals-one")
@@ -279,7 +328,8 @@ def main():
             {"permission": {"kind": "execute", "title": "Run test command"}},
             {"text": "the F0 test space."},
         ]]}))
-        env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(fixture), "LEGOS_FAKE_PROMPT_LOG": str(directory / "prompts")}
+        env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(fixture), "LEGOS_FAKE_PROMPT_LOG": str(directory / "prompts"),
+               "F0_GIT_STARTED": str(directory / "git-started"), "F0_GIT_RELEASE": str(directory / "git-release")}
         studio = Studio(str(options.factory.resolve()), directory, env)
         try:
             asyncio.run(acceptance(studio))

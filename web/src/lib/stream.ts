@@ -57,6 +57,15 @@ export class StreamClient {
     }
   }
 
+  setTopics(topics: string[]) {
+    const removed = this.topics.filter((topic) => !topics.includes(topic));
+    const added = topics.filter((topic) => !this.topics.includes(topic));
+    this.topics = topics;
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    if (removed.length) this.socket.send(JSON.stringify({ op: 'unsubscribe', topics: removed }));
+    if (added.length) this.socket.send(JSON.stringify({ op: 'subscribe', topics: added }));
+  }
+
   private reconnect() {
     if (this.stopped) return;
     this.state('offline');

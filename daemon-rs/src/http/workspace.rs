@@ -686,23 +686,30 @@ async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> 
     )
     .await?;
     let branches = refs.lines().map(|name| {
-        let worktree = worktrees.iter().find(|item| item["branch"] == name && item["external"] != true);
+        let worktree = worktrees.iter().find(|item| item["branch"] == name && item["external"] != true && item["state"] == "active");
         json!({"name":name,"current":name == current,"branch":name,"worktree_id":worktree.map(|value| value["id"].clone())})
     }).collect::<Vec<_>>();
     Ok(snapshot(
-        json!({"items":branches,"current":current,"checked_out_branch":current}),
+        json!({"items":branches,"current_branch":current,"current":current,"checked_out_branch":current}),
         seq,
         None,
     ))
 }
 
-async fn tree(Params(id): Params<String>, req: Request) -> Result<Response> {
+async fn tree(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let (space, _) = get_space(&mut tx, &id).await?;
-    let sessions = store::list(&mut tx, "session", Some(&id)).await?;
+    let mut sessions = store::list(&mut tx, "session", Some(&id)).await?;
+    for session in &mut sessions {
+        *session = super::session::summary(&mut tx, &daemon, session.take()).await?;
+    }
     let mut repos = vec![];
     let mut other = vec![];
     for source in store::list(&mut tx, "source", Some(&id)).await? {

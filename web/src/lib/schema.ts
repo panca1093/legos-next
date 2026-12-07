@@ -3994,7 +3994,7 @@ export interface operations {
                         current_branch?: string;
                         items?: {
                             name: string;
-                            worktree_id?: string;
+                            worktree_id?: string | null;
                         }[];
                     };
                 };

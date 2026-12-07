@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
 import { ArrowRight, Check, Loader2 } from 'lucide-react';
-import { Client, daemonUrl, errorText, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
+import { attachRepository, Client, daemonUrl, errorText, savePairing, type Page, type Pairing, type Schema } from '../lib/client';
 
 type Props = { initial: Pairing | null; onFinish: (pairing: Pairing, agentId?: string) => void };
 type Created<T> = T & { id: string };
@@ -68,10 +68,7 @@ export function Onboarding({ initial, onFinish }: Props) {
           id = data.id;
           setSpaceId(id);
         }
-        if (repo.trim()) {
-          const path = repo.trim();
-          await api.request(`/spaces/${id}/sources`, 'POST', { kind: 'repo', name: path.split('/').filter(Boolean).at(-1), path });
-        }
+        if (repo.trim()) await attachRepository(api, id, repo);
         setStep(2);
       } else if (step === 2) {
         const { data } = await api.request<Page<Schema['Engine']>>('/engines');

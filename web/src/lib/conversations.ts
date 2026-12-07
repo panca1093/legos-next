@@ -1,4 +1,8 @@
 import type { Schema } from './client';
+import type { operations } from './schema';
+
+export type BranchList = operations['listLocalBranches']['responses'][200]['content']['application/json'];
+export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string };
 
 export type Message = Schema['Message'] | Schema['AgentChatMessage'];
 export type Tab = {

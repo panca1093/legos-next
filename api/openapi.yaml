@@ -484,7 +484,7 @@ paths:
                       required: [name]
                       properties:
                         name: {type: string}
-                        worktree_id: {type: string}
+                        worktree_id: {type: [string, "null"]}
         "409": {$ref: "#/components/responses/Problem"}
   /sources/{source_id}/worktrees:
     parameters: [{$ref: "#/components/parameters/SourceId"}]

@@ -23,16 +23,23 @@ pub fn routes(route: &mut Router) {
     route.patch("/sessions/{id}", update);
 }
 
-async fn summary(db: &mut SqliteConnection, daemon: &Daemon, mut row: Value) -> Result<Value> {
+pub(super) async fn summary(
+    db: &mut SqliteConnection,
+    daemon: &Daemon,
+    mut row: Value,
+) -> Result<Value> {
     let id = field(&row, "id").to_owned();
     let (count,snippet,time): (i64, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT count(*),(SELECT json_extract(data,'$.parts[0].text') FROM messages WHERE chat_id=? ORDER BY seq DESC LIMIT 1),
          (SELECT json_extract(data,'$.created_at') FROM messages WHERE chat_id=? ORDER BY seq DESC LIMIT 1) FROM messages WHERE chat_id=?")
-        .bind(&id).bind(&id).bind(&id).fetch_one(db).await?;
+        .bind(&id).bind(&id).bind(&id).fetch_one(&mut *db).await?;
     row["session_id"] = row["id"].clone();
     row["messages"] = json!(count);
     row["snippet"] = json!(snippet.map(|text| text.chars().take(240).collect::<String>()));
     row["last_message_at"] = json!(time);
+    let needs: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind='permission' AND parent=? AND json_extract(data,'$.state')='pending'")
+        .bind(&id).fetch_one(db).await?;
+    row["needs"] = json!(needs);
     row["busy"] = json!(daemon.turns.busy(&id));
     Ok(row)
 }
@@ -110,49 +117,50 @@ async fn create(
     if title.chars().count() > 120 {
         return Err(Error::invalid("Title is limited to 120 characters"));
     }
-    let session_id = store::id("ses");
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (space, _) = workspace::get_space(&mut tx, &id).await?;
-    let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead(&space,input["lead_agent_id"].as_str())?,
-        "worktree_id":null,"participants":space["agent_ids"],"goal_id":null,"updated_at":store::now(),
-        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty()});
-    let mut cleanup = None;
-    let result = async {
-        if mode != "none" {
-            let (worktree, created) =
-                worktree(&mut tx, &daemon, &input, &id, &session_id, mode).await?;
-            cleanup = created;
-            session["worktree_id"] = worktree["id"].clone();
-            session["source_id"] = worktree["source_id"].clone();
-        }
-        store::add(&mut tx, "session", &id, &session).await?;
-        hub::emit(&mut tx, &format!("space:{id}"), "session.created", &session).await?;
-        tx.commit().await?;
-        Ok::<_, Error>(())
-    }
-    .await;
-    if let (Err(_), Some((repo, path, branch))) = (&result, cleanup) {
-        let _ = git(Path::new(&repo), &["worktree", "remove", "--", &path]).await;
-        let _ = git(Path::new(&repo), &["branch", "-D", "--", &branch]).await;
-    }
-    result?;
-    hub::notify(&daemon);
+    let session = laravel::task::spawn(async move { create_session(&daemon, &id, &input).await })
+        .await
+        .map_err(|_| Error::internal())??;
     Ok(json_response(StatusCode::CREATED, session))
 }
 
-type Cleanup = Option<(String, String, String)>;
+async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Result<Value> {
+    let session_id = store::id("ses");
+    let mode = field(input, "mode");
+    let source = if mode == "none" {
+        None
+    } else {
+        let mut db = store::connection().await?;
+        let (space, _) = workspace::get_space(&mut db, space_id).await?;
+        lead(&space, input["lead_agent_id"].as_str())?;
+        let source_id = required(input, "source_id", 64)?;
+        Some(repository(&mut db, space_id, source_id).await?)
+    };
+    let prepared = match source.as_ref() {
+        Some(source) => Some(prepare_worktree(daemon, source, input, &session_id, mode).await?),
+        None => None,
+    };
 
-async fn worktree(
-    db: &mut SqliteConnection,
-    daemon: &Daemon,
-    input: &Value,
-    space: &str,
-    session: &str,
-    mode: &str,
-) -> Result<(Value, Cleanup)> {
-    let source_id = required(input, "source_id", 64)?;
-    let (source, _) = store::get(db, "source", source_id).await?;
+    let result = commit_session(
+        space_id,
+        &session_id,
+        input,
+        source.as_ref(),
+        prepared.as_ref(),
+    )
+    .await;
+    if result.is_err()
+        && let (Some(source), Some(PreparedWorktree::Branch(tree))) = (&source, &prepared)
+    {
+        remove_new_worktree(Path::new(field(source, "path")), tree).await;
+    }
+    if result.is_ok() {
+        hub::notify(daemon);
+    }
+    result
+}
+
+async fn repository(db: &mut SqliteConnection, space: &str, source: &str) -> Result<Value> {
+    let (source, _) = store::get(db, "source", source).await?;
     if source["space_id"] != space || source["kind"] != "repo" {
         return Err(Error::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -160,48 +168,54 @@ async fn worktree(
             "Pick a repository attached to this space",
         ));
     }
+    Ok(source)
+}
+
+enum PreparedWorktree {
+    Reuse(String),
+    Checkout(Value),
+    Branch(Value),
+}
+
+async fn prepare_worktree(
+    daemon: &Daemon,
+    source: &Value,
+    input: &Value,
+    session: &str,
+    mode: &str,
+) -> Result<PreparedWorktree> {
     if mode == "reuse" {
-        let (worktree, _) = store::get(db, "worktree", required(input, "worktree_id", 64)?).await?;
-        if worktree["source_id"] != source_id
-            || worktree["external"] == true
-            || worktree["state"] != "active"
-        {
-            return Err(Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "outside_space",
-                "Pick an active worktree from this repository",
-            ));
-        }
-        return Ok((worktree, None));
+        return Ok(PreparedWorktree::Reuse(
+            required(input, "worktree_id", 64)?.to_owned(),
+        ));
     }
-    let repo = field(&source, "path");
+    let repo = field(source, "path");
     let repo_path = Path::new(repo);
     let id = store::id("wt");
-    let (branch, path, base, cleanup) = if mode == "checkout" {
+    let external = mode == "checkout";
+    let branch = if external {
         let branch = required(input, "branch", 255)?.to_owned();
         if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));
         }
-        for tree in store::list(db, "worktree", Some(source_id)).await? {
-            if tree["external"] == true && tree["branch"] == branch {
-                return Ok((tree, None));
-            }
-        }
-        (
-            branch,
-            repo.to_owned(),
-            git(repo_path, &["rev-parse", "HEAD"]).await?,
-            None,
-        )
+        branch
     } else {
         let branch = input["branch"]
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("legos/{session}"));
         git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
+        branch
+    };
+    let (base, path) = if external {
+        (
+            git(repo_path, &["rev-parse", "HEAD"]).await?,
+            repo.to_owned(),
+        )
+    } else {
         let base = input["from_branch"]
             .as_str()
-            .unwrap_or_else(|| field(&source, "base_branch"));
+            .unwrap_or_else(|| field(source, "base_branch"));
         let reference = if base.is_empty() {
             "HEAD".to_owned()
         } else {
@@ -219,25 +233,112 @@ async fn worktree(
         .await?;
         let parent = daemon.config.data.join("worktrees");
         tokio::fs::create_dir_all(&parent).await?;
-        let path = parent.join(&id).to_string_lossy().into_owned();
-        git(
-            repo_path,
-            &["worktree", "add", "-b", &branch, "--", &path, &sha],
-        )
-        .await?;
-        let cleanup = Some((repo.to_owned(), path.clone(), branch.clone()));
-        (branch, path, sha, cleanup)
+        (sha, parent.join(&id).to_string_lossy().into_owned())
     };
-    let tree = json!({"id":id,"source_id":source_id,"kind":"session","session_id":session,"branch":branch,
-        "path":path,"external":mode=="checkout","state":"active","base_sha":base,"changed_files":0});
-    if let Err(error) = store::add(db, "worktree", source_id, &tree).await {
-        if let Some((repo, path, branch)) = cleanup {
-            let _ = git(Path::new(&repo), &["worktree", "remove", "--", &path]).await;
-            let _ = git(Path::new(&repo), &["branch", "-D", "--", &branch]).await;
+    let tree = json!({"id":id,"source_id":source["id"],"kind":"session","session_id":session,"branch":branch,
+        "path":path,"external":external,"state":"active","base_sha":base,"changed_files":0});
+    if external {
+        return Ok(PreparedWorktree::Checkout(tree));
+    }
+    if let Err(error) = git(
+        repo_path,
+        &["worktree", "add", "-b", &branch, "--", &path, &base],
+    )
+    .await
+    {
+        if Path::new(&path).is_dir() {
+            remove_new_worktree(repo_path, &tree).await;
         }
         return Err(error);
     }
-    Ok((tree, cleanup))
+    Ok(PreparedWorktree::Branch(tree))
+}
+
+async fn remove_new_worktree(repo: &Path, tree: &Value) {
+    if git(repo, &["worktree", "remove", "--", field(tree, "path")])
+        .await
+        .is_ok()
+    {
+        let reference = format!("refs/heads/{}", field(tree, "branch"));
+        let _ = git(
+            repo,
+            &["update-ref", "-d", &reference, field(tree, "base_sha")],
+        )
+        .await;
+    }
+}
+
+async fn commit_session(
+    id: &str,
+    session_id: &str,
+    input: &Value,
+    source: Option<&Value>,
+    prepared: Option<&PreparedWorktree>,
+) -> Result<Value> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (space, _) = workspace::get_space(&mut tx, id).await?;
+    let title = field(input, "title").trim();
+    let mode = field(input, "mode");
+    let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead(&space,input["lead_agent_id"].as_str())?,
+        "worktree_id":null,"participants":space["agent_ids"],"goal_id":null,"updated_at":store::now(),
+        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty()});
+    if let (Some(source), Some(prepared)) = (source, prepared) {
+        let source_id = field(source, "id");
+        let current = repository(&mut tx, id, source_id).await?;
+        if current["path"] != source["path"] {
+            return Err(Error::conflict(
+                "The repository path changed during session creation",
+            ));
+        }
+        let tree = persist_worktree(&mut tx, source_id, prepared).await?;
+        session["worktree_id"] = tree["id"].clone();
+        session["source_id"] = tree["source_id"].clone();
+    }
+    store::add(&mut tx, "session", id, &session).await?;
+    hub::emit(&mut tx, &format!("space:{id}"), "session.created", &session).await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+async fn persist_worktree(
+    db: &mut SqliteConnection,
+    source_id: &str,
+    prepared: &PreparedWorktree,
+) -> Result<Value> {
+    let new = match prepared {
+        PreparedWorktree::Reuse(id) => {
+            let (worktree, _) = store::get(db, "worktree", id).await?;
+            if worktree["source_id"] != source_id
+                || worktree["external"] == true
+                || worktree["state"] != "active"
+            {
+                return Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "outside_space",
+                    "Pick an active worktree from this repository",
+                ));
+            }
+            return Ok(worktree);
+        }
+        PreparedWorktree::Checkout(tree) => {
+            if let Some(existing) = store::list(db, "worktree", Some(source_id))
+                .await?
+                .into_iter()
+                .find(|item| {
+                    item["external"] == true
+                        && item["branch"] == tree["branch"]
+                        && item["state"] == "active"
+                })
+            {
+                return Ok(existing);
+            }
+            tree
+        }
+        PreparedWorktree::Branch(tree) => tree,
+    };
+    store::add(db, "worktree", source_id, new).await?;
+    Ok(new.clone())
 }
 
 async fn update(
