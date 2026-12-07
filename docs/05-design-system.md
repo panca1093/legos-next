@@ -127,7 +127,7 @@ The nav rail and the sidebar share the `surface` color and sit flush, so they re
 
 | Dimension | Token / value | Notes |
 |---|---|---|
-| Rail | `rail-width` 56 px token; **`NavRail` renders `w-11` (44 px)** | Conflict, see report; component wins until the token is applied |
+| Rail | `rail-width` 56 px token; **`NavRail` renders `w-11` (44 px)** | Conflict (open question); component wins until the token is applied |
 | Sidebar | token `sidebar-width` 244 px; app default **280**, resizable 220–420 | Persisted layout; default and token differ |
 | Inspector | token `inspector-width` 288 px; app default **320**, resizable 260–480 | Same |
 | Terminal dock | default 220, resizable 120–480 | Bottom dock in Sessions |
