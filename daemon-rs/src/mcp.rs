@@ -74,11 +74,25 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             "capabilities":{"tools":{}},"serverInfo":{"name":"legos","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":tools}),
+        "tools/list" => {
+            let mut tools = tools.clone();
+            let mut db = store::connection().await?;
+            if crate::memory::memory_on(&mut db, &scope.agent).await {
+                tools.extend(crate::memory::tools());
+            }
+            json!({"tools":tools})
+        }
         "tools/call" => {
             let name = field(&request["params"], "name");
             let args = &request["params"]["arguments"];
-            let outcome = if tools.iter().any(|tool| tool["name"] == name) {
+            let memory = if daemon.turns.busy(scope.chat.id()) {
+                crate::memory::call(&daemon, &scope, name, args).await
+            } else {
+                None
+            };
+            let outcome = if let Some(outcome) = memory {
+                outcome
+            } else if tools.iter().any(|tool| tool["name"] == name) {
                 match name {
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,

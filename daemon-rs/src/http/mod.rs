@@ -112,7 +112,7 @@ pub fn assert_etag(headers: &HeaderMap, version: i64) -> Result<()> {
     Ok(())
 }
 
-fn put_header(res: &mut Response, name: &'static str, value: String) {
+pub fn put_header(res: &mut Response, name: &'static str, value: String) {
     if let Ok(value) = HeaderValue::from_str(&value) {
         res.headers_mut().insert(name, value);
     }

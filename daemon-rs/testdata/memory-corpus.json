@@ -1,0 +1,256 @@
+{
+  "notes": [
+    {
+      "id": "n01",
+      "text": "Deploy ke production hanya hari Selasa dan Kamis"
+    },
+    {
+      "id": "n02",
+      "text": "Production deploys happen on Tuesdays only"
+    },
+    {
+      "id": "n03",
+      "text": "Resep nasi goreng pakai kecap manis dan telur"
+    },
+    {
+      "id": "n04",
+      "text": "All Go services use structured logging with slog"
+    },
+    {
+      "id": "n05",
+      "text": "Jangan commit file .env atau token ke repository"
+    },
+    {
+      "id": "n06",
+      "text": "Run cargo clippy with -D warnings before opening a pull request"
+    },
+    {
+      "id": "n07",
+      "text": "Pull request harus direview minimal satu orang sebelum merge"
+    },
+    {
+      "id": "n08",
+      "text": "The database is SQLite in WAL mode with one writer"
+    },
+    {
+      "id": "n09",
+      "text": "Backup database dilakukan setiap malam jam 02.00"
+    },
+    {
+      "id": "n10",
+      "text": "Use ULIDs with a type prefix for every identifier"
+    },
+    {
+      "id": "n11",
+      "text": "Warna utama aplikasi adalah teal, jangan pakai biru"
+    },
+    {
+      "id": "n12",
+      "text": "Dark mode must keep text contrast at 4.5:1 or better"
+    },
+    {
+      "id": "n13",
+      "text": "Rapat mingguan tim setiap Senin pukul 10.00"
+    },
+    {
+      "id": "n14",
+      "text": "Engines are spawned over ACP with stdio and never share sessions"
+    },
+    {
+      "id": "n15",
+      "text": "Embedding model is multilingual-e5-small with 384 dimensions"
+    },
+    {
+      "id": "n16",
+      "text": "Token pairing code berlaku sepuluh menit saja"
+    },
+    {
+      "id": "n17",
+      "text": "Never push to main; open a pull request from a feature branch"
+    },
+    {
+      "id": "n18",
+      "text": "Biaya bulanan agen dibatasi dengan budget dalam dolar"
+    },
+    {
+      "id": "n19",
+      "text": "Terminal access needs both a node setting and a device permission"
+    },
+    {
+      "id": "n20",
+      "text": "Cara membuat kopi tubruk: seduh bubuk kopi dengan air mendidih"
+    },
+    {
+      "id": "n21",
+      "text": "Tests that call real engines spend real tokens, run them only when asked"
+    },
+    {
+      "id": "n22",
+      "text": "Worktree terpisah untuk setiap fitur supaya tidak bentrok"
+    },
+    {
+      "id": "n23",
+      "text": "The web client is React and TypeScript inside a Tauri shell"
+    },
+    {
+      "id": "n24",
+      "text": "Stream tickets are single use and expire after thirty seconds"
+    }
+  ],
+  "queries": [
+    "kapan boleh deploy ke production?",
+    "how do I keep secrets out of git?",
+    "what logging library do we use?",
+    "bagaimana cara backup database?",
+    "which colors should the UI use?",
+    "how are agents run and isolated?",
+    "aturan untuk pull request",
+    "how long is a pairing code valid?",
+    "what runs before I open a PR?",
+    "how do I cap spending?"
+  ],
+  "go_top5": {
+    "aturan untuk pull request": [
+      "n07",
+      "n06",
+      "n20",
+      "n17",
+      "n16"
+    ],
+    "bagaimana cara backup database?": [
+      "n09",
+      "n20",
+      "n08",
+      "n18",
+      "n05"
+    ],
+    "how are agents run and isolated?": [
+      "n21",
+      "n23",
+      "n14",
+      "n17",
+      "n08"
+    ],
+    "how do I cap spending?": [
+      "n18",
+      "n20",
+      "n06",
+      "n17",
+      "n16"
+    ],
+    "how do I keep secrets out of git?": [
+      "n17",
+      "n06",
+      "n05",
+      "n10",
+      "n20"
+    ],
+    "how long is a pairing code valid?": [
+      "n16",
+      "n17",
+      "n12",
+      "n07",
+      "n08"
+    ],
+    "kapan boleh deploy ke production?": [
+      "n01",
+      "n17",
+      "n20",
+      "n06",
+      "n07"
+    ],
+    "what logging library do we use?": [
+      "n04",
+      "n08",
+      "n17",
+      "n10",
+      "n19"
+    ],
+    "what runs before I open a PR?": [
+      "n06",
+      "n17",
+      "n21",
+      "n07",
+      "n16"
+    ],
+    "which colors should the UI use?": [
+      "n11",
+      "n12",
+      "n10",
+      "n17",
+      "n21"
+    ]
+  },
+  "ort_top5": {
+    "kapan boleh deploy ke production?": [
+      "n01",
+      "n02",
+      "n06",
+      "n07",
+      "n05"
+    ],
+    "how do I keep secrets out of git?": [
+      "n17",
+      "n05",
+      "n06",
+      "n21",
+      "n22"
+    ],
+    "what logging library do we use?": [
+      "n04",
+      "n08",
+      "n21",
+      "n23",
+      "n09"
+    ],
+    "bagaimana cara backup database?": [
+      "n09",
+      "n08",
+      "n20",
+      "n05",
+      "n18"
+    ],
+    "which colors should the UI use?": [
+      "n11",
+      "n12",
+      "n15",
+      "n10",
+      "n23"
+    ],
+    "how are agents run and isolated?": [
+      "n21",
+      "n14",
+      "n23",
+      "n17",
+      "n22"
+    ],
+    "aturan untuk pull request": [
+      "n07",
+      "n06",
+      "n17",
+      "n16",
+      "n05"
+    ],
+    "how long is a pairing code valid?": [
+      "n16",
+      "n12",
+      "n17",
+      "n15",
+      "n07"
+    ],
+    "what runs before I open a PR?": [
+      "n06",
+      "n17",
+      "n21",
+      "n07",
+      "n11"
+    ],
+    "how do I cap spending?": [
+      "n20",
+      "n21",
+      "n18",
+      "n17",
+      "n06"
+    ]
+  }
+}

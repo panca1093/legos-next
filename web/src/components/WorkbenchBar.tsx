@@ -5,6 +5,8 @@ import type { Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
 import { agentTab } from './WorkspaceSidebar';
 
+export type InspectorTab = 'now' | 'memory';
+
 type Props = {
   agents: Schema['Agent'][];
   tabs: Tab[];
@@ -15,9 +17,11 @@ type Props = {
   inspectorOpen: boolean;
   sidebarWidth?: number;
   inspectorWidth?: number;
+  inspectorTab: InspectorTab;
   canBack: boolean;
   canForward: boolean;
   label: (tab: Tab) => string;
+  onInspectorTab: (tab: InspectorTab) => void;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onNavigate: (direction: 'back' | 'forward') => void;
@@ -25,17 +29,17 @@ type Props = {
   onClose: (key: string) => void;
 };
 
-const sections = [
-  { label: 'Needs you & goals', icon: Inbox },
+const sections: { label: string; icon: typeof Inbox; tab?: InspectorTab }[] = [
+  { label: 'Needs you & goals', icon: Inbox, tab: 'now' },
   { label: 'Explorer', icon: FolderTree },
   { label: 'Goal & signals', icon: Target },
-  { label: 'Space memory', icon: Brain },
+  { label: 'Space memory', icon: Brain, tab: 'memory' },
   { label: 'Session history', icon: History },
 ];
 
 export function WorkbenchBar({
   agents, tabs, active, needsCount, needsSessions, sidebarOpen, inspectorOpen,
-  sidebarWidth, inspectorWidth, canBack, canForward, label, onToggleSidebar,
+  sidebarWidth, inspectorWidth, inspectorTab, canBack, canForward, label, onInspectorTab, onToggleSidebar,
   onToggleInspector, onNavigate, onOpen, onClose,
 }: Props) {
   const [picker, setPicker] = useState(false);
@@ -81,11 +85,12 @@ export function WorkbenchBar({
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
         {inspectorOpen && <div className="flex items-center gap-1" aria-label="Inspector sections">
-          {sections.map(({ label, icon: Icon }, index) => (
+          {sections.map(({ label, icon: Icon, tab }) => (
             <button key={label} type="button" className="icon-button inspector-section"
-              aria-label={label} title={label} disabled={index !== 0} aria-pressed={index === 0}>
+              aria-label={label} title={label} disabled={!tab} aria-pressed={tab === inspectorTab}
+              onClick={() => tab && onInspectorTab(tab)}>
               <Icon size={14} aria-hidden />
-              {index === 0 && needsCount > 0 && <span className="tab-alert" aria-hidden />}
+              {tab === 'now' && needsCount > 0 && <span className="tab-alert" aria-hidden />}
             </button>
           ))}
         </div>}

@@ -13,3 +13,93 @@ pub fn register() {
         )));
     }
 }
+
+use laravel::db::sqlx::{self, SqliteConnection};
+use serde_json::{Value, json};
+
+use crate::http::Result;
+
+pub const TOP_K: usize = 8;
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+// Replaces any vector stored for rowid, which SQLite may have reused after a delete.
+pub async fn index(
+    db: &mut SqliteConnection,
+    rowid: i64,
+    scope_key: &str,
+    v: &[f32],
+) -> Result<()> {
+    unindex(db, rowid).await?;
+    sqlx::query("INSERT INTO memory_vec(note_id, scope_key, embedding) VALUES (?, ?, ?)")
+        .bind(rowid)
+        .bind(scope_key)
+        .bind(blob(v))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn unindex(db: &mut SqliteConnection, rowid: i64) -> Result<()> {
+    sqlx::query("DELETE FROM memory_vec WHERE note_id = ?")
+        .bind(rowid)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// Pinned saved notes in scope first, then up to k (max TOP_K) nearest saved notes; no query vector degrades to pinned only.
+// Every returned note has its uses incremented without a version bump, so a retrieval never stales an ETag.
+pub async fn retrieve(
+    db: &mut SqliteConnection,
+    scopes: &[String],
+    query: Option<&[f32]>,
+    k: usize,
+) -> Result<Vec<Value>> {
+    let k = if (1..=TOP_K).contains(&k) { k } else { TOP_K };
+    let scopes_json = json!(scopes).to_string();
+    let mut notes: Vec<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE kind = 'memory' AND json_extract(data, '$.state') = 'saved' AND parent IN (SELECT value FROM json_each(?)) AND json_extract(data, '$.pinned') = 1 ORDER BY id")
+        .bind(&scopes_json)
+        .fetch_all(&mut *db)
+        .await?;
+    if let Some(query) = query {
+        let mut hits: Vec<(i64, f64)> = vec![];
+        for scope in scopes {
+            hits.extend(
+                sqlx::query_as::<_, (i64, f64)>("SELECT note_id, distance FROM memory_vec WHERE embedding MATCH ? AND scope_key = ? AND k = ? ORDER BY distance")
+                    .bind(blob(query))
+                    .bind(scope)
+                    .bind(TOP_K as i64)
+                    .fetch_all(&mut *db)
+                    .await?,
+            );
+        }
+        hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut picked = 0;
+        for (rowid, _) in hits {
+            if picked == k {
+                break;
+            }
+            let row: Option<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE rowid = ? AND kind = 'memory' AND json_extract(data, '$.state') = 'saved'")
+                .bind(rowid)
+                .fetch_optional(&mut *db)
+                .await?;
+            if let Some(row) = row.filter(|row| notes.iter().all(|seen| seen.0 != row.0)) {
+                notes.push(row);
+                picked += 1;
+            }
+        }
+    }
+    for (id, _) in &notes {
+        sqlx::query("UPDATE entities SET data = json_set(data, '$.uses', coalesce(json_extract(data, '$.uses'), 0) + 1) WHERE id = ?")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+    }
+    notes
+        .iter()
+        .map(|(_, data)| Ok(serde_json::from_str(data)?))
+        .collect()
+}
