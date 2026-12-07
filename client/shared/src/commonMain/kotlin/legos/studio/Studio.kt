@@ -42,6 +42,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.unit.sp
+import kotlinx.serialization.json.JsonObject
 import legos.studio.resources.Res
 import legos.studio.resources.dm_sans
 import legos.studio.resources.jetbrains_mono
@@ -127,14 +128,14 @@ internal fun Action(
 @Composable
 internal fun Input(
     value: String, hint: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
-    multiline: Boolean = false, editable: Boolean = true, framed: Boolean = true,
+    multiline: Boolean = false, editable: Boolean = true, framed: Boolean = true, minLines: Int = if (multiline) 2 else 1,
 ) {
     val c = StudioTheme.current
     BasicTextField(value, onChange, modifier.fillMaxWidth()
         .then(if (framed) Modifier.clip(studioControl).border(1.dp, c.strong, studioControl).background(c.surface) else Modifier)
         .semantics { contentDescription = hint }
         .padding(horizontal = if (framed) 12.dp else 0.dp, vertical = if (framed) 9.dp else 0.dp),
-        enabled = editable, singleLine = !multiline, minLines = if (multiline) 2 else 1,
+        enabled = editable, singleLine = !multiline, minLines = minLines,
         maxLines = if (multiline) 6 else 1, cursorBrush = SolidColor(c.accent),
         textStyle = TextStyle(color = c.ink, fontFamily = StudioTypography.current.prose, fontSize = 14.sp, lineHeight = 21.sp),
     ) { field ->
@@ -191,6 +192,7 @@ internal fun Studio(
     platform: String, initialDark: Boolean = false,
     pickRepository: ((String) -> String?)? = null,
     canPickRepository: (String) -> Boolean = { true },
+    pickAttachment: (suspend (Boolean) -> JsonObject?)? = null,
 ) {
     var connection by remember { mutableStateOf(initial) }
     var dark by remember { mutableStateOf(initialDark) }
@@ -215,7 +217,7 @@ internal fun Studio(
                         state.report(failure)
                     }
                 }
-                Workbench(state, dark, { dark = !dark }, pickRepository?.takeIf { canPickRepository(activeConnection.address) })
+                Workbench(state, dark, { dark = !dark }, pickRepository?.takeIf { canPickRepository(activeConnection.address) }, pickAttachment)
             }
         }
     }
@@ -226,6 +228,7 @@ private enum class StudioDialog { EditSession, AddSpace, AddRepository, Search }
 @Composable
 private fun Workbench(
     state: StudioState, dark: Boolean, toggleTheme: () -> Unit, pickRepository: ((String) -> String?)?,
+    pickAttachment: (suspend (Boolean) -> JsonObject?)?,
 ) {
     val c = StudioTheme.current
     var showLeft by remember { mutableStateOf(true) }
@@ -392,7 +395,7 @@ private fun Workbench(
                                     Action("New session", filled = true, darkPrimary = true, onClick = addSession)
                                 }
                                 !active.kind.isChat -> Editor(state, active, openChat)
-                                else -> SessionPane(state, active, Modifier.fillMaxSize()) { dialog = StudioDialog.EditSession }
+                                else -> SessionPane(state, active, Modifier.fillMaxSize(), pickAttachment) { dialog = StudioDialog.EditSession }
                             }
                         }
                         if (right && !home && !dataPage) {

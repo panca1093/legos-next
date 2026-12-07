@@ -32,6 +32,7 @@ type step struct {
 	Skills     bool                            `json:"skills"`
 	Absent     string                          `json:"absent"`
 	Usage      map[string]any                  `json:"usage"`
+	Tool       map[string]any                  `json:"tool"`
 	Cost       float64                         `json:"cost"`
 }
 
@@ -148,6 +149,8 @@ func runScripted() {
 				switch {
 				case s.Text != "":
 					update(s.Text)
+				case s.Tool != nil:
+					write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": s.Tool})})
 				case s.Write != nil:
 					path := filepath.Join(cwd, s.Write.Path)
 					_ = os.MkdirAll(filepath.Dir(path), 0o755)

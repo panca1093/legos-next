@@ -1,5 +1,6 @@
 package legos.studio
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -7,9 +8,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -23,6 +32,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import org.intellij.markdown.MarkdownElementTypes as Element
 import org.intellij.markdown.MarkdownTokenTypes as Token
 import org.intellij.markdown.ast.ASTNode
@@ -32,13 +42,25 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes as GfmToken
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 
+internal val MermaidRenderer = staticCompositionLocalOf<(suspend (String, Boolean) -> ImageBitmap?)?> { null }
+
 @Composable
 internal fun ConversationText(text: String) {
     val source = remember(text) { text.replace("\r\n", "\n").replace('\r', '\n') }
     val root = remember(source) { MarkdownParser(GFMFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
             .buildMarkdownTreeFromString(source as CharSequence) }
+    val blocks = root.children.filter { it.type != Token.EOL && it.type != Token.WHITE_SPACE }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        root.children.filter { it.type != Token.EOL && it.type != Token.WHITE_SPACE }.forEach { MarkdownBlock(it, source) }
+        blocks.forEachIndexed { index, node ->
+            if (index == 0 && node.type == Element.PARAGRAPH && node.slice(source).startsWith("Warning: Model metadata for ")) {
+                val c = StudioTheme.current
+                Row(Modifier.fillMaxWidth().background(c.warnSurface, studioControl).border(1.dp, c.warnBorder, studioControl).padding(9.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LineIcon(Glyph.Warning, c.warn, 14)
+                    Box(Modifier.weight(1f)) { MarkdownLine(node, source, size = 12) }
+                }
+            } else MarkdownBlock(node, source)
+        }
     }
 }
 
@@ -75,24 +97,89 @@ private fun MarkdownBlock(node: ASTNode, source: String) {
         }
         Element.CODE_FENCE, Element.CODE_BLOCK -> {
             val language = node.children.firstOrNull { it.type == Token.FENCE_LANG }?.slice(source)?.trim()?.substringBefore(' ').orEmpty()
-            val lines = node.slice(source).lines().let { literal ->
-                if (node.type == Element.CODE_FENCE) {
-                    val fence = literal.first().trimStart().takeWhile { it == '`' || it == '~' }
-                    literal.drop(1).let { body ->
-                        if (body.lastOrNull()?.trim()?.let { it.startsWith(fence) && it.all { ch -> ch == fence.firstOrNull() } } == true) body.dropLast(1)
-                        else body
-                    }
-                } else literal.map { it.removePrefix("    ") }
+            val literal = node.slice(source).trimEnd('\n').lines()
+            val fence = if (node.type == Element.CODE_FENCE) literal.first().trimStart().takeWhile { it == '`' || it == '~' } else ""
+            val last = literal.last().trim()
+            val closed = fence.isNotEmpty() && literal.size > 1 && last.startsWith(fence) && last.all { it == fence.first() }
+            val lines = when {
+                closed -> literal.drop(1).dropLast(1)
+                fence.isNotEmpty() -> literal.drop(1)
+                else -> literal.map { it.removePrefix("    ") }
             }
-            Column(Modifier.fillMaxWidth().clip(studioControl).background(c.header).border(1.dp, c.line, studioControl)) {
-                if (language.isNotEmpty()) StudioLabel(language, 11, c.muted, code = true, modifier = Modifier.padding(9.dp))
-                Column(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                    lines.forEach { SourceText(it, language, 12, 20) }
+            val code = lines.joinToString("\n")
+            if (language.equals("mermaid", ignoreCase = true) && closed) MermaidDiagram(code)
+            else Column(Modifier.fillMaxWidth().clip(studioControl).background(c.surface).border(1.dp, c.line, studioControl)) {
+                Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LineIcon(Glyph.File, c.muted, 13)
+                    StudioLabel(language.ifBlank { "Code" }, 11, c.muted, code = language.isNotEmpty())
                 }
+                Rule()
+                CodeLines(code, language, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
         Element.LINK_DEFINITION -> Unit
         else -> StudioLabel(node.slice(source), 14, c.body)
+    }
+}
+
+private data class MermaidResult(val image: ImageBitmap?)
+
+@Composable
+private fun MermaidDiagram(source: String) {
+    val c = StudioTheme.current
+    val dark = c.surface.luminance() < 0.5f
+    val renderer = MermaidRenderer.current
+    var showSource by remember(source) { mutableStateOf(false) }
+    val result by produceState<MermaidResult?>(null, source, dark, renderer) {
+        value = null
+        value = MermaidResult(try {
+            renderer?.invoke(source, dark)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        })
+    }
+    val diagram = result?.image
+    Column(Modifier.fillMaxWidth().clip(studioControl).background(c.surface).border(1.dp, c.line, studioControl)) {
+        Row(Modifier.fillMaxWidth().background(c.header).padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            LineIcon(Glyph.Network, c.accent, 14)
+            StudioLabel("Mermaid", 12, c.ink, bold = true, modifier = Modifier.weight(1f))
+            if (diagram != null) Action(if (showSource) "Show diagram" else "Show source") { showSource = !showSource }
+        }
+        Rule()
+        when {
+            result == null -> StudioLabel("Rendering diagram…", 12, c.muted, modifier = Modifier.padding(12.dp))
+            diagram == null -> {
+                StudioLabel("Could not render this diagram.", 12, c.muted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                CodeLines(source, "mermaid", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+            showSource -> CodeLines(source, "mermaid", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            else -> BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                val width = maxWidth.coerceAtLeast(minOf(660.dp, diagram.width.dp)).coerceAtMost(diagram.width.dp)
+                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+                    Image(diagram, "Mermaid diagram", Modifier.width(width).aspectRatio(diagram.width.toFloat() / diagram.height))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CodeLines(text: String, language: String, modifier: Modifier = Modifier) {
+    val c = StudioTheme.current
+    Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier)) {
+        text.lines().forEach { line ->
+            val color = if (language in setOf("diff", "patch")) when {
+                line.startsWith("+") -> c.ok
+                line.startsWith("-") -> c.err
+                line.startsWith("@@") -> c.accent
+                else -> null
+            } else null
+            SourceText(line, language, 12, 20, color)
+        }
     }
 }
 
@@ -127,7 +214,7 @@ private fun MarkdownLine(node: ASTNode, source: String, bold: Boolean = false, s
     val type = StudioTypography.current
     val text = remember(node, source, c, type) {
         buildAnnotatedString {
-            inline(node, source, c, SpanStyle(fontFamily = type.mono, background = c.header, color = c.ink))
+            inline(node, source, c, SpanStyle(fontFamily = type.mono, background = c.header, color = c.codeType))
         }.trim()
     }
     BasicText(text, style = TextStyle(color = if (bold) c.ink else c.body, fontFamily = type.prose,
@@ -142,7 +229,7 @@ private fun AnnotatedString.Builder.inline(node: ASTNode, source: String, colors
         node.children.filterNot { it.type in exclude }.forEach { inline(it, source, colors, code) }
     }
     when (node.type) {
-        Element.STRONG -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.ink)) { children(setOf(Token.EMPH)) }
+        Element.STRONG -> withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.ink)) { children(setOf(Token.EMPH)) }
         Element.EMPH -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children(setOf(Token.EMPH)) }
         Gfm.STRIKETHROUGH -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children(setOf(GfmToken.TILDE)) }
         Element.CODE_SPAN -> {

@@ -42,6 +42,8 @@ func (d *Server) registerAgentChat(handle func(pattern string, auth bool, next e
 	})
 	handle("GET /agents/{agent_id}/chat/messages", true, d.agentChatMessages)
 	handle("POST /agents/{agent_id}/chat/messages", true, d.sendAgentChatMessage)
+	handle("GET /agents/{agent_id}/chat/model", true, d.chatModel)
+	handle("POST /agents/{agent_id}/chat/model", true, d.chatModel)
 }
 
 func (d *Server) agentChat(agentID string) (object, error) {
@@ -196,13 +198,13 @@ func (d *Server) engineLine(id string) string {
 }
 
 func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, device string) error {
-	input, err := body(w, r)
+	text, attachments, signature, err := chatMessageInput(w, r)
 	if err != nil {
 		return err
 	}
-	text, key := stringValue(input["text"]), r.Header.Get("Idempotency-Key")
-	if strings.TrimSpace(text) == "" || len([]rune(text)) > 20000 || strings.TrimSpace(key) == "" || len(key) > 128 {
-		return bad("Expected text and an Idempotency-Key")
+	key := r.Header.Get("Idempotency-Key")
+	if strings.TrimSpace(key) == "" || len(key) > 128 {
+		return bad("Expected an Idempotency-Key")
 	}
 	ch, err := d.agentChat(r.PathValue("agent_id"))
 	if err != nil {
@@ -221,8 +223,8 @@ func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, de
 	err = d.db.QueryRow("SELECT text,response FROM agent_chat_idempotency WHERE chat_id=? AND device_id=? AND key=? AND created_at>=?",
 		chatID, device, key, time.Now().Add(-24*time.Hour).Unix()).Scan(&priorText, &priorResponse)
 	if err == nil {
-		if priorText != text {
-			return problem{409, "idempotency_conflict", "This Idempotency-Key belongs to different text"}
+		if priorText != signature {
+			return problem{409, "idempotency_conflict", "This Idempotency-Key belongs to a different message"}
 		}
 		reply(w, 202, json.RawMessage(priorResponse))
 		return nil
@@ -235,7 +237,11 @@ func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, de
 		return err
 	}
 	record := func(response object, messages ...object) error {
-		return d.transaction(func(tx *sql.Tx) error {
+		cleanup, err := d.writeAttachments(messages[0], attachments)
+		if err != nil {
+			return err
+		}
+		err = d.transaction(func(tx *sql.Tx) error {
 			for _, message := range messages {
 				if err := addChatMessage(tx, message); err != nil {
 					return err
@@ -243,12 +249,16 @@ func (d *Server) sendAgentChatMessage(w http.ResponseWriter, r *http.Request, de
 			}
 			_, err := tx.Exec("INSERT INTO agent_chat_idempotency(chat_id,device_id,key,text,response,created_at) VALUES(?,?,?,?,?,?) "+
 				"ON CONFLICT(chat_id,device_id,key) DO UPDATE SET text=excluded.text,response=excluded.response,created_at=excluded.created_at",
-				chatID, device, key, text, encode(response), time.Now().Unix())
+				chatID, device, key, signature, encode(response), time.Now().Unix())
 			return err
 		})
+		if err != nil {
+			cleanup()
+		}
+		return err
 	}
 	userMessage := chatMessage(chatID, agentID, object{"kind": "user", "device_id": device}, object{"type": "text", "text": text})
-	if slashCommand.MatchString(text) {
+	if len(attachments) == 0 && slashCommand.MatchString(text) {
 		answer, after, err := d.agentCommand(chatID, agent, strings.TrimSpace(text))
 		if err != nil {
 			return err
@@ -356,13 +366,14 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 		live.close()
 		live = nil
 	}
-	reused := live != nil
+	reused := live != nil && live.hasPrompt
 	if live == nil {
 		session := &mcp.Session{SessionID: chatID, AgentID: agentID, AgentChat: chatID}
 		if live, reused, err = d.startEngine(ctx, e, cwd, chatID, agentID, session, true); err != nil {
 			return err
 		}
 	}
+	reused = reused && len(history) > 1
 	p, native := live.peer, live.native
 	keep := false
 	defer func() {
@@ -372,6 +383,9 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 			live.close()
 		}
 	}()
+	if err := live.applySavedModel(ctx, ch, agentID); err != nil {
+		return err
+	}
 	prompt := chat.Latest(history)
 	if !reused || len(intro) > 0 {
 		prompt = agentChatPrompt(agent, e, history, e.ReadOnly) + strings.Join(intro, "\n")
@@ -392,6 +406,7 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 			}
 			if update.SessionID == native {
 				stats.observe(update.Update)
+				live.observeModel(update.Update)
 			}
 			if update.SessionID != native || update.Update["sessionUpdate"] != "agent_message_chunk" {
 				return nil
@@ -436,7 +451,7 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 			return p.Reject(msg)
 		}
 	}
-	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": d.promptContent(ctx, prompt, history, reused, live.images)}, incoming)
 	d.recordTurn(stats, live, "", chatID, agentID, "chat", promptResult, err)
 	if err == nil {
 		var outcome struct {
@@ -449,6 +464,7 @@ func (d *Server) agentTurn(ctx context.Context, e acp.Engine, ch, agent object, 
 		}
 	}
 	keep = err == nil && ctx.Err() == nil
+	live.hasPrompt = keep
 	if created {
 		if completeErr := d.transaction(func(tx *sql.Tx) error {
 			return updateChatMessage(tx, "message.completed", message, message)

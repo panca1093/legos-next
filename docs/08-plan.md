@@ -58,6 +58,8 @@ Parallel: 2.6.1 with 2.6.2 (CLI vs handlers); 2.6.3 after both.
 | # | Work | Verify |
 |---|---|---|
 | 8 | Memory pending → saved, retrieval (unchanged from skeleton) | Notes injected into the next prompt |
+| 8.1 | Memory embedder loads on first use and unloads after 10 idle minutes (`IdleAfter`); a missing model still downloads and loads at start | Daemon start leaves the e5 model unloaded; the first `Embed` loads it in under `loadWait`; after the idle time it unloads and the next `Embed` reloads it, with `OnReady` indexing notes saved meanwhile. Merged (PR #9, `6a7ba9c`); `TestLocalModelUnloadsWhenIdleAndReloads` with `LEGOS_E2E_MODEL_DIR`. A failed load of an installed model retries after `RetryAfter` (1 min) |
+| 8.2 | Measure the memory saving of 8.1 on a running daemon, macOS and Linux | Open. In a test process on macOS arm64 (2026-12-07), a loaded model took 560–590 MB RSS and 390–450 MB footprint; after unload the Go heap released about 540 MB, but `ps` RSS often stayed the same and footprint fell only to 205–225 MB (about half). Linux not measured. Verify: daemon RSS and footprint at start, after the first lookup, and after the idle unload, on macOS and on the Linux VPS, with `GODEBUG=madvdontneed=1` compared. If the saving stays near half, decide whether to keep 10 minutes or shorten `IdleAfter` |
 | 9 | Stream resume (unchanged) | 500 events after disconnect arrive in order |
 | 10 | Telemetry + **Activity** + **Runs** (spec §3.6); cost from the `usage_update.cost` change | Every state change has one activity row; run tokens match `PromptResponse.usage`; Metrics cost = sum of runs |
 

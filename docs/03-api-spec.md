@@ -108,14 +108,20 @@ Worktree previews return `400 validation_failed` for an invalid relative path, `
 ### 2.5 Sessions & messages
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/spaces/{space_id}/sessions` | List / create (`mode`: `branch` \| `none`, `source_id?`, `lead_agent_id?`). The reserved `read_only` mode returns 400 |
+| GET | `/sources/{source_id}/branches` | List local Git branches, the branch currently checked out at the attached path, and worktree IDs for reusable Legos checkouts |
+| GET / POST | `/spaces/{space_id}/sessions` | List / create. Use `branch` with optional `from_branch`, `reuse` with an existing `worktree_id`, `checkout` with the currently checked-out `branch`, or `none`. Factory derives a title from the first message when the caller omits the title. |
 | GET / PATCH | `/sessions/{session_id}` | Detail / rename or change lead. The supplied lead must belong to the space. Changing lead is blocked while a turn is running |
 | GET | `/sessions/{session_id}/messages` | History with `after_seq`, `limit`, and `latest=true` → `{items, next_cursor: null}` |
-| POST | `/sessions/{session_id}/messages` | Send `{text}` with `Idempotency-Key`. Supports agent mentions and answers to pending cards |
+| POST | `/sessions/{session_id}/messages` | Send text, attachments, or both with `Idempotency-Key`. Text can mention an agent. Text-only messages can also answer pending cards. |
+| GET / POST | `/sessions/{session_id}/model` or `/agents/{agent_id}/chat/model` | List engine-advertised models or select `{model_id}` for this chat between turns |
 | POST | `/sessions/{session_id}/stop` | Stop all in-flight agent turns in this session |
 | GET | `/history` | Search titles and message text. Filters `space_id`, `worktree_id`, `q`, `limit` → `{items, next_cursor: null}`. Archived spaces are excluded |
 
 Both message-history routes accept `after_seq` (exclusive, default 0) and `limit` (1–200, default 50). Results are returned oldest first. With `latest=true`, the daemon selects the newest `limit` messages that match the cutoff, then returns them in chronological order. Invalid sequence or limit values return `400 validation_failed`.
+
+Active checkout sessions run in the attached repository directory with normal command approvals. The caller supplies the branch currently checked out there. If it changes, Factory refuses new turns and file previews for that checkout session until the requested branch is active again.
+
+Both chat composers accept up to six file or folder selections, with up to 128 files and 8 MiB total per message. Factory stores the selected bytes on the daemon and retains attachment names in history. Engines that advertise image input receive supported images as ACP image blocks. File paths remain available to the engine and text excerpts are included where supported. PDF excerpts use `pdftotext` and Word document excerpts on macOS use `textutil` when available.
 
 ### 2.6 Goals, checks, issues
 | Method | Path | Description |
@@ -338,7 +344,7 @@ Status describes daemon coverage.
 | NavRail needs badge, Home "Needs approval" | Pending permissions and questions across spaces, jump to one | `GET /permissions`, `POST /permissions/{id}/answer`; `permission.requested/resolved` on `needs` | built |
 | Workspace sidebar, space switcher, Add space / repo | Spaces, sources, worktrees, per-session badges; create space, attach repo/folder/doc/link, archive | `GET/POST /spaces`, `PATCH/DELETE /spaces/{id}`, `GET/POST /spaces/{id}/sources`, `DELETE /sources/{id}`, `GET/POST /sources/{id}/worktrees`, `GET/DELETE /worktrees/{id}`, `GET /spaces/{id}/sessions`; `worktree.updated`, `goal.*` on `space:` | built |
 | Sidebar tree in one call, with badges | Sources > worktrees > sessions with counts | `GET /spaces/{id}/tree` | built |
-| New session view | Space, repo, new/existing branch, lead agent, first prompt | `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages`. `mode: read_only` is rejected today ("headless slice supports branch and none") | built for `branch`/`none`; `read_only`: missing: documented |
+| New session view | Space, repo, isolated worktree, existing Legos worktree, or active checkout, lead agent, first prompt | `GET /sources/{id}/branches`, `POST /spaces/{id}/sessions`, then `POST /sessions/{id}/messages` | built for `branch`/`reuse`/`checkout`/`none` |
 | Tabs, session rename, change lead | Tab titles, rename, lead swap | `GET /sessions/{id}`, `PATCH /sessions/{id}` | built |
 | Chat thread (messages, streaming, tool rows, thoughts) | History, send with `Idempotency-Key`, typing, stop | `GET/POST /sessions/{id}/messages`, `POST /sessions/{id}/stop`; `message.created/delta/completed`, `session.typing` | built (`?latest=true` tail load: built) |
 | Composer `@agent` mention | Routes the turn to a participant | `POST /sessions/{id}/messages` (server parses the mention) | built |

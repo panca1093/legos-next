@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@import "./tokens.css";
+
+@theme {
+  --font-display: "Geist", system-ui, -apple-system, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* The components still use Tailwind palette classes for brand buttons; point them at design-system tokens. */
+  --color-teal-400: color-mix(in oklab, var(--accent), white 18%);
+  --color-teal-500: var(--accent);
+  --color-teal-600: var(--accent-bright);
+  --color-teal-700: var(--accent);
+  --color-teal-800: color-mix(in oklab, var(--accent), black 22%);
+  --color-teal-950: var(--deep);
+  --color-slate-800: color-mix(in oklab, var(--primary), white 16%);
+  --color-slate-900: var(--primary);
+  --color-slate-950: var(--on-accent);
+}
+
+/* Names the components already use, resolved to design-system tokens (source: design/tokens.json). */
+:root {
+  --surface-subtle: var(--surface-2);
+  --surface-hover: var(--surface-3);
+  --border-subtle: var(--line);
+  --border-strong: var(--line-strong);
+  --ink-secondary: var(--ink-2);
+  --ink-muted: var(--muted);
+  --accent-soft: var(--accent-tint);
+  --accent-border: color-mix(in oklab, var(--accent), transparent 60%);
+  --ok-soft: var(--ok-tint);
+  --warn-soft: var(--warn-tint);
+  --warn-border: color-mix(in oklab, var(--warn), transparent 65%);
+  --err: var(--danger);
+  --err-soft: var(--danger-tint);
+  --code-type: var(--code-fn);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  overflow: hidden;
+}
+
+.dark body {
+  letter-spacing: 0.008em;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+
+@keyframes msgRise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-msg-rise {
+  animation: msgRise 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bg-hatch-teal {
+  background-color: #0d9488;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 0px,
+    rgba(255, 255, 255, 0.22) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}
+
+.dark .bg-hatch-teal {
+  background-color: #14b8a6;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(11, 15, 20, 0.26) 0px,
+    rgba(11, 15, 20, 0.26) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}
+
+.bg-hatch-track {
+  background-color: var(--surface-subtle);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--border-subtle) 0px,
+    var(--border-subtle) 2px,
+    transparent 2px,
+    transparent 7px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes paneIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes lineIn {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.term-pane {
+  animation: paneIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.term-line {
+  animation: lineIn 160ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-pane,
+  .term-line {
+    animation: none;
+  }
+}
+
+@keyframes cursorBlink {
+  50% {
+    opacity: 0;
+  }
+}
+.term-cursor {
+  animation: cursorBlink 1.05s steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-cursor {
+    animation: none;
+  }
+}

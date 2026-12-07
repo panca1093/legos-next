@@ -1,19 +1,23 @@
-# UI prototype
+# Legos Studio prototype
 
-**Live:** https://claude.ai/artifact/B8ev4Qekjk79oQjLJVy9QK (private to you; share it from the canvas).
-Open it, pick the **Light theme** or **Dark theme** page, and press **Play** on "Play · Legos Workspace Agents Studio".
+The interactive UI prototype for Legos Studio (React 19, Vite, Tailwind v4). All data is mock; nothing talks to the daemon.
 
-This folder is a source snapshot of the canvas (version `1796453365-24bb`, 2026-12-05). The `.dc.html` files are canvas artboards: they need the canvas runtime (`support.js`, served by the canvas) and do **not** open directly in a browser.
+```bash
+npm install --legacy-peer-deps
+npm run dev        # http://localhost:3000
+npm run lint       # tsc --noEmit
+npm run tokens     # regenerate src/tokens.css from design/tokens.json
+```
 
-| File | What it is |
-|---|---|
-| `App.dc.html` | The whole interactive app: rail, space tree, session/file tabs, chat with inline cards, right panel, Agents and Metrics pages. Props: `theme` (light/dark), `start` (moment) |
-| `Phone.dc.html` | Phone companion snapshot with Home, Metrics, and Nodes. The target mobile design includes session chat and inline approvals ([design system](../docs/05-design-system.md#3-layout)). |
-| `DarkApp.dc.html`, `PhoneDark.dc.html` | Dark-theme frames importing the two above |
-| `light-0N-*.dc.html`, `dark-0N-*.dc.html` | One frame per moment (empty, proposal, approval, review, done, editor, memory, agents, metrics) |
-| `app.css` | Theme tokens and utility classes; same values as [docs/05-design-system.md](../docs/05-design-system.md) |
-| `canvas.json` | Canvas layout: pages, frame positions, notes |
+First run shows onboarding. Replay it from the account menu, or clear `legos.onboarded.v1` in localStorage.
 
-The desktop snapshot demonstrates later-scope features as mock interactions. In the goal-met card, Open a PR invokes the mock merge handler. The snapshot still lists Gemini CLI. The P0 design uses Antigravity for the Google harness. PR creation is P1. Antigravity via ACP is in the M1 headless scope.
+## What it covers
 
-To change the prototype, edit it on the canvas (or ask Claude), then refresh this snapshot. The canvas is the live source of truth.
+- **Sessions:** Orca-style tree (spaces, repos, worktrees), resizable and splittable panes, chat per agent and a goals chat per space.
+- **Goals:** six goal types (code, document, research, decision, ops, data) with quiet progress; code goals end in a PR, never a merge in Legos.
+- **Needs you:** one list shared by sidebar rows, tabs, the Board, the inspector and the status bar.
+- **Terminal:** a full-page tab of split panes, each a mock zsh with a powerlevel10k-style prompt. The real build runs the user's login shell in a PTY on the daemon.
+- **Home:** spend cap, headline tiles, throughput, agent performance, spaces, MCP and skills, recent activity.
+- **Status bar:** subscription usage, local or VPS daemon, needs you, terminal.
+
+Design tokens live in `design/tokens.json` (same source as the Legos Studio Design System artifact); `src/tokens.css` is generated from it.

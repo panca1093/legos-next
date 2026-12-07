@@ -46,8 +46,28 @@ func Run() {
 	if _, err := os.Stat("probe.txt"); err != nil {
 		os.Exit(2)
 	}
-	write(acp.Message{ID: session.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture"})})
+	model := "small"
+	config := func() []map[string]any {
+		return []map[string]any{{"id": "model", "category": "model", "type": "select", "currentValue": model,
+			"options": []map[string]string{{"value": "small", "name": "Small"}, {"value": "large", "name": "Large"}}}}
+	}
+	setModel := func(msg acp.Message) bool {
+		if msg.Method != "session/set_config_option" {
+			return false
+		}
+		var args struct{ Value string }
+		if json.Unmarshal(msg.Params, &args) != nil {
+			os.Exit(2)
+		}
+		model = args.Value
+		write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"configOptions": config()})})
+		return true
+	}
+	write(acp.Message{ID: session.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture", "configOptions": config()})})
 	prompt := read()
+	for setModel(prompt) {
+		prompt = read()
+	}
 	update("Ready. ")
 	write(acp.Message{ID: acp.Raw("approval"), Method: "session/request_permission", Params: acp.Raw(map[string]any{
 		"sessionId": "fixture", "toolCall": map[string]any{"toolCallId": "tool", "kind": "execute", "title": "printf ready"},
@@ -61,7 +81,7 @@ func Run() {
 	write(acp.Message{ID: prompt.ID, Result: acp.Raw(map[string]any{"stopReason": "end_turn"})})
 	for turn := 2; scan.Scan(); turn++ {
 		var next acp.Message
-		if json.Unmarshal(scan.Bytes(), &next) != nil || next.Method != "session/prompt" {
+		if json.Unmarshal(scan.Bytes(), &next) != nil || setModel(next) || next.Method != "session/prompt" {
 			turn--
 			continue
 		}

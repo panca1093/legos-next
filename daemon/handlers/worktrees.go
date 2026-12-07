@@ -10,7 +10,66 @@ import (
 	"time"
 
 	"factory/internal/git"
+	"factory/internal/store"
 )
+
+func (d *Server) listBranches(w http.ResponseWriter, r *http.Request, _ string) error {
+	source, err := d.db.Get("sources", r.PathValue("source_id"))
+	if err != nil {
+		return err
+	}
+	if source["kind"] != "repo" {
+		return bad("Branches need a repo source")
+	}
+	names, err := git.Run(r.Context(), stringValue(source["path"]), "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/")
+	if err != nil {
+		return conflict("Could not list local branches. Check that the repo is available")
+	}
+	active, _ := git.Run(r.Context(), stringValue(source["path"]), "symbolic-ref", "--quiet", "--short", "HEAD")
+	rows, err := d.db.Query(`SELECT w.data FROM worktrees w WHERE w.parent=?
+		AND json_extract(w.data,'$.state')='active'
+		AND coalesce(json_extract(w.data,'$.external'),0)=0
+		AND NOT EXISTS(SELECT 1 FROM goals WHERE json_extract(data,'$.candidate.worktree_id')=w.id)`, source["id"])
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	worktrees := map[string]string{}
+	for rows.Next() {
+		tree, err := store.ReadObject(rows)
+		if err != nil {
+			return err
+		}
+		worktrees[stringValue(tree["branch"])] = stringValue(tree["id"])
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	items := []object{}
+	for _, name := range strings.Fields(names) {
+		item := object{"name": name}
+		if id := worktrees[name]; id != "" {
+			item["worktree_id"] = id
+		}
+		items = append(items, item)
+	}
+	reply(w, 200, object{"items": items, "current_branch": active})
+	return nil
+}
+
+func worktreeDirectory(ctx context.Context, tree object) (string, error) {
+	if tree["state"] != "active" {
+		return "", conflict("The worktree is no longer available")
+	}
+	dir := stringValue(tree["path"])
+	if tree["external"] == true {
+		current, err := git.Run(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil || current != tree["branch"] {
+			return "", conflict("Check out " + stringValue(tree["branch"]) + " before continuing this session")
+		}
+	}
+	return dir, nil
+}
 
 func (d *Server) addWorktree(ctx context.Context, source object, branch, base string) (object, error) {
 	repo := stringValue(source["path"])
@@ -79,6 +138,8 @@ func (d *Server) createWorktree(w http.ResponseWriter, r *http.Request, _ string
 }
 
 func (d *Server) removeWorktree(w http.ResponseWriter, r *http.Request, _ string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	id := r.PathValue("worktree_id")
 	tree, err := d.db.Get("worktrees", id)
 	if err != nil {
@@ -90,6 +151,9 @@ func (d *Server) removeWorktree(w http.ResponseWriter, r *http.Request, _ string
 	}
 	if used != 0 {
 		return conflict("The worktree is attached to an existing session")
+	}
+	if tree["external"] == true {
+		return d.changeRecords(w, "DELETE FROM worktrees WHERE id=?", id)
 	}
 	source, err := d.db.Get("sources", stringValue(tree["source_id"]))
 	if err != nil {

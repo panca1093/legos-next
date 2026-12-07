@@ -2,7 +2,7 @@
 
 Chat with a team of agents you shape. Each agent has a role, skills and memory, and runs on a swappable engine (Claude, Codex, Antigravity, pi) reached over the Agent Client Protocol. Work happens in **spaces** (a context with repos, docs and links); code-editing jobs run in their own **git worktrees**; **goals** are met only when the daemon has verified their checks. A Go daemon runs next to your code; native clients on macOS, Windows, Android and iOS connect to it locally or remotely.
 
-**UI prototype:** live on the [canvas](https://claude.ai/artifact/B8ev4Qekjk79oQjLJVy9QK) (light and dark pages, Play frame + moments); source snapshot in [prototype/](prototype/README.md).
+**UI prototype:** React app in [prototype/](prototype/README.md) (mock data, `npm run dev`); its tokens come from the Legos Studio Design System.
 
 | Doc | What it answers |
 |---|---|

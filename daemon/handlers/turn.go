@@ -18,16 +18,22 @@ import (
 	"factory/internal/mcp"
 )
 
-func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) error {
-	id, agentID := stringValue(session["id"]), stringValue(agent["id"])
-	cwd := filepath.Join(d.root, "sessions", id)
+func (d *Server) sessionDirectory(ctx context.Context, session object) (string, error) {
 	if treeID := stringValue(session["worktree_id"]); treeID != "" {
 		tree, err := d.db.Get("worktrees", treeID)
 		if err != nil {
-			return err
+			return "", err
 		}
-		cwd = stringValue(tree["path"])
-	} else if err := os.MkdirAll(cwd, 0o700); err != nil {
+		return worktreeDirectory(ctx, tree)
+	}
+	cwd := filepath.Join(d.root, "sessions", stringValue(session["id"]))
+	return cwd, os.MkdirAll(cwd, 0o700)
+}
+
+func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) error {
+	id, agentID := stringValue(session["id"]), stringValue(agent["id"])
+	cwd, err := d.sessionDirectory(ctx, session)
+	if err != nil {
 		return err
 	}
 	history, err := d.messageHistory(id, 0, 12, true)
@@ -56,12 +62,13 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		live.close()
 		live = nil
 	}
-	reused := live != nil
+	reused := live != nil && live.hasPrompt
 	if live == nil {
 		if live, reused, err = d.startEngine(ctx, e, cwd, id, agentID, &mcp.Session{SessionID: id, SpaceID: stringValue(session["space_id"]), AgentID: agentID, CanLead: agent["can_lead"] == true}, false); err != nil {
 			return err
 		}
 	}
+	reused = reused && len(history) > 1
 	p, native := live.peer, live.native
 	keep := false
 	defer func() {
@@ -71,6 +78,13 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 			live.close()
 		}
 	}()
+	if err := live.applySavedModel(ctx, session, agentID); err != nil {
+		var p problem
+		if !errors.As(err, &p) || p.status != 400 {
+			return err
+		}
+		d.log.Warn("saved model unavailable, using engine default", "session", id, "error", err)
+	}
 	skills, _ := parseList(agent["skills"])
 	prompt := chat.Latest(history)
 	notes := d.retrieveNotes(stringValue(session["space_id"]), agentID, prompt)
@@ -84,12 +98,25 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		prompt = chat.Memory(notes) + prompt
 	}
 
-	reply := newMessage(id, object{"kind": "agent", "agent_id": agentID}, object{"type": "text", "text": ""})
+	author := object{"kind": "agent", "agent_id": agentID}
+	var reply object
 	var text strings.Builder
-	created := false
+	firstChunk := true
 	messageStart := time.Now()
 	stats := newTurnStats()
 	tools := map[string]object{}
+	toolOutput := map[string]string{}
+	finishReply := func(tx *sql.Tx) error {
+		if reply == nil {
+			return nil
+		}
+		if err := updateMessage(tx, "message.completed", reply, reply); err != nil {
+			return err
+		}
+		reply = nil
+		text.Reset()
+		return nil
+	}
 	permissionCtx, cancelPermissions := context.WithCancel(ctx)
 	var permissions sync.WaitGroup
 	incoming := func(msg acp.Message) error {
@@ -106,6 +133,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 				return nil
 			}
 			stats.observe(update.Update)
+			live.observeModel(update.Update)
 			switch update.Update["sessionUpdate"] {
 			case "agent_message_chunk":
 				content, _ := update.Update["content"].(map[string]any)
@@ -113,15 +141,16 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 				if delta == "" {
 					return nil
 				}
-				if !created {
+				if firstChunk {
 					d.span(id, agentID, "ttft", messageStart)
+					firstChunk = false
 				}
 				return d.transaction(func(tx *sql.Tx) error {
-					if !created {
+					if reply == nil {
+						reply = newMessage(id, author, object{"type": "text", "text": ""})
 						if err := addMessage(tx, reply); err != nil {
 							return err
 						}
-						created = true
 					}
 					text.WriteString(delta)
 					reply["parts"] = []object{{"type": "text", "text": text.String()}}
@@ -133,10 +162,20 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 				if key == "" {
 					return nil
 				}
+				meta := sub(u, "_meta")
+				if chunk := stringValue(sub(meta, "terminal_output_delta")["data"]); chunk != "" {
+					toolOutput[key] = tail([]byte(toolOutput[key]+chunk), 2048)
+					if u["status"] == nil && u["title"] == nil && u["kind"] == nil && tools[key] != nil {
+						return nil
+					}
+				}
 				return d.transaction(func(tx *sql.Tx) error {
 					message, exists := tools[key]
 					if !exists {
-						message = newMessage(id, object{"kind": "agent", "agent_id": agentID}, object{"type": "tool", "tool_call_id": key})
+						if err := finishReply(tx); err != nil {
+							return err
+						}
+						message = newMessage(id, author, object{"type": "tool", "tool_call_id": key})
 						tools[key] = message
 					}
 					part := message["parts"].([]object)[0]
@@ -144,6 +183,12 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 						if value := stringValue(u[field]); value != "" {
 							part[field] = value
 						}
+					}
+					if part["status"] == "failed" {
+						addFailedToolDetails(part, u, toolOutput[key])
+						delete(toolOutput, key)
+					} else if part["status"] == "completed" {
+						delete(toolOutput, key)
 					}
 					if !exists {
 						return addMessage(tx, message)
@@ -170,7 +215,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 		return nil
 	}
-	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": []object{{"type": "text", "text": prompt}}}, incoming)
+	promptResult, err := p.Call(ctx, "session/prompt", object{"sessionId": native, "prompt": d.promptContent(ctx, prompt, history, reused, live.images)}, incoming)
 	callErr := err
 	if err == nil {
 		var outcome struct {
@@ -188,6 +233,7 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}
 	cancelPermissions()
 	keep = err == nil && ctx.Err() == nil
+	live.hasPrompt = keep
 	if ctx.Err() != nil {
 		done := make(chan struct{})
 		go func() {
@@ -203,14 +249,40 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 	}
 	permissions.Wait()
 	d.recordTurn(stats, live, stringValue(session["space_id"]), id, agentID, "message", promptResult, callErr)
-	if created {
-		if completeErr := d.transaction(func(tx *sql.Tx) error {
-			return updateMessage(tx, "message.completed", reply, reply)
-		}); completeErr != nil && err == nil {
+	if reply != nil {
+		if completeErr := d.transaction(finishReply); completeErr != nil && err == nil {
 			err = completeErr
 		}
 	}
 	return err
+}
+
+func addFailedToolDetails(part, update object, streamed string) {
+	raw := sub(update, "rawOutput")
+	if code, ok := raw["exit_code"].(float64); ok {
+		part["exit_code"] = code
+	} else if code, ok := sub(sub(update, "_meta"), "terminal_exit")["exit_code"].(float64); ok {
+		part["exit_code"] = code
+	}
+	output := stringValue(raw["stderr"])
+	if output == "" {
+		output = stringValue(raw["error"])
+	}
+	if output == "" {
+		output = streamed
+	}
+	if output == "" {
+		items, _ := update["content"].([]any)
+		for _, item := range items {
+			value, _ := item.(map[string]any)
+			if text := sub(value, "content"); text["type"] == "text" {
+				output = tail([]byte(output+stringValue(text["text"])+"\n"), 2048)
+			}
+		}
+	}
+	if output = strings.TrimSpace(strings.ToValidUTF8(tail([]byte(output), 2048), "�")); output != "" {
+		part["output"] = output
+	}
 }
 
 type liveEngine struct {
@@ -224,6 +296,9 @@ type liveEngine struct {
 	releaseSlot func()
 	cost        float64
 	skills      []object
+	model       modelOptions
+	hasPrompt   bool
+	images      bool
 }
 
 func (l *liveEngine) matches(e acp.Engine) bool {
@@ -415,14 +490,27 @@ func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, age
 	if agentCaps["loadSession"] == true {
 		_ = d.db.QueryRow("SELECT native_id FROM "+sessionsTable+" WHERE session_id=? AND agent_id=?", id, sessionKey).Scan(&stored)
 	}
+	live = &liveEngine{peer: p, engineID: e.ID(), revision: e.Revision, revoke: revoke, releaseSlot: releaseSlot, skills: skills}
+	live.images = sub(agentCaps, "promptCapabilities")["image"] == true
+	collectSetup := func(msg acp.Message) error {
+		if msg.Method == "session/update" {
+			var params object
+			if json.Unmarshal(msg.Params, &params) == nil {
+				live.observeModel(sub(params, "update"))
+			}
+		}
+		return p.Reject(msg)
+	}
 	if stored != "" {
 		params["sessionId"] = stored
-		if _, err := p.Call(createCtx, "session/load", params, p.Reject); err == nil {
-			return &liveEngine{peer: p, native: stored, engineID: e.ID(), revision: e.Revision, revoke: revoke, releaseSlot: releaseSlot, skills: skills}, true, nil
+		if result, err := p.Call(createCtx, "session/load", params, collectSetup); err == nil {
+			live.native, live.hasPrompt = stored, true
+			live.readModels(result)
+			return live, true, nil
 		}
 		delete(params, "sessionId")
 	}
-	result, err := p.Call(createCtx, "session/new", params, p.Reject)
+	result, err := p.Call(createCtx, "session/new", params, collectSetup)
 	if err != nil {
 		return nil, false, err
 	}
@@ -432,12 +520,14 @@ func (d *Server) startEngineWith(ctx context.Context, e acp.Engine, cwd, id, age
 	if err := json.Unmarshal(result, &created); err != nil || created.SessionID == "" {
 		return nil, false, errors.New("engine did not return a session ID")
 	}
+	live.native = created.SessionID
+	live.readModels(result)
 	if strings.HasPrefix(id, "skt_") {
-		return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
+		return live, false, nil
 	}
 	if _, err := d.db.Exec("INSERT INTO "+sessionsTable+"(session_id,agent_id,native_id) VALUES(?,?,?) ON CONFLICT(session_id,agent_id) DO UPDATE SET native_id=excluded.native_id",
 		id, sessionKey, created.SessionID); err != nil {
 		return nil, false, err
 	}
-	return &liveEngine{peer: p, native: created.SessionID, engineID: e.ID(), revision: e.Revision, revoke: revoke, releaseSlot: releaseSlot, skills: skills}, false, nil
+	return live, false, nil
 }

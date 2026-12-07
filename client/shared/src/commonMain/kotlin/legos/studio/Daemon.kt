@@ -59,6 +59,7 @@ internal data class StudioTab(
 ) {
     val topic get() = if (kind == TabKind.Agent) "agent:$id" else "session:$id"
     val endpoint get() = if (kind == TabKind.Agent) "/agents/$id/chat/messages" else "/sessions/$id/messages"
+    val modelEndpoint get() = endpoint.removeSuffix("/messages") + "/model"
 }
 
 internal enum class TabKind {
@@ -70,6 +71,7 @@ internal fun JsonObject.sessionTab() = StudioTab(id(), text("title"), TabKind.Se
 internal fun JsonObject.agentTab() = StudioTab(id(), text("name"), TabKind.Agent)
 internal fun isCompact(width: Int) = width < 1000
 
-internal data class ComposerDraft(val text: String, val requestKey: String? = null, val requestBody: String? = null)
+internal data class ComposerDraft(val text: String, val requestKey: String? = null, val requestBody: String? = null,
+    val attachments: List<JsonObject> = emptyList())
 internal fun Map<String, ComposerDraft>.editDraft(sessionId: String, text: String) =
-    this + (sessionId to ComposerDraft(text))
+    this + (sessionId to ComposerDraft(text, attachments = get(sessionId)?.attachments.orEmpty()))
