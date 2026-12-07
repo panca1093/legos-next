@@ -453,6 +453,29 @@ paths:
       responses:
         "204": {description: Detached}
         "409": {$ref: "#/components/responses/Problem"}
+  /sources/{source_id}/branches:
+    parameters: [{$ref: "#/components/parameters/SourceId"}]
+    get:
+      tags: [worktrees]
+      operationId: listLocalBranches
+      responses:
+        "200":
+          description: Local Git branches with a worktree ID when the checkout can be reused by a session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_branch: {type: string, description: Branch checked out at the attached repository path, empty for detached HEAD}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name]
+                      properties:
+                        name: {type: string}
+                        worktree_id: {type: string}
+        "409": {$ref: "#/components/responses/Problem"}
   /sources/{source_id}/worktrees:
     parameters: [{$ref: "#/components/parameters/SourceId"}]
     get:
@@ -571,10 +594,12 @@ paths:
               type: object
               required: [mode]
               properties:
-                mode: {type: string, enum: [branch, read_only, none], description: "branch = new worktree on a new branch; read_only = base branch checkout; none = no repo"}
+                mode: {type: string, enum: [branch, reuse, checkout, none], description: "checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo"}
                 source_id: {type: string}
-                branch: {type: string}
-                title: {type: string}
+                branch: {type: string, description: Required checked-out branch in checkout mode. Optional new branch name in branch mode.}
+                from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch.}
+                worktree_id: {type: string, description: Existing worktree in the selected repository. Required in reuse mode.}
+                title: {type: string, description: Optional title. Factory derives a title from the first message when omitted.}
                 lead_agent_id: {type: string}
       responses:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
@@ -609,7 +634,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, maxLength: 20000}}}}}
+        content: {application/json: {schema: {$ref: "#/components/schemas/ChatInput"}}}
       responses:
         "202":
           description: Accepted; agent replies arrive on the stream
@@ -628,6 +653,21 @@ paths:
       operationId: stopSession
       responses:
         "202": {description: Stopping}
+  /sessions/{session_id}/model:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    get:
+      tags: [sessions]
+      operationId: listSessionModels
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [sessions]
+      operationId: selectSessionModel
+      requestBody: {$ref: "#/components/requestBodies/ChatModel"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
   /history:
     get:
       tags: [sessions]
@@ -989,7 +1029,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, maxLength: 20000}}}}}
+        content: {application/json: {schema: {$ref: "#/components/schemas/ChatInput"}}}
       responses:
         "202":
           description: Accepted (also the replay of an idempotent retry); the reply arrives on the stream
@@ -1007,6 +1047,22 @@ paths:
         "429": {description: "rate_limited: the engine already has 2 running turns", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "502": {description: "engine_error: engine not registered or executable missing", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "503": {description: "shutting_down", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+
+  /agents/{agent_id}/chat/model:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: listAgentChatModels
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [agents]
+      operationId: selectAgentChatModel
+      requestBody: {$ref: "#/components/requestBodies/ChatModel"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
 
   /activity:
     get:
@@ -1077,11 +1133,52 @@ components:
     EventSeq: {description: Newest stream seq reflected in this body; resume the WebSocket from it, schema: {type: integer}}
 
   responses:
+    ChatModels:
+      description: Current model and options advertised by the chat engine
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ChatModels"}
     Problem:
       description: Error (RFC 9457)
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
 
+  requestBodies:
+    ChatModel:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [model_id], properties: {model_id: {type: string}}}
   schemas:
+    ChatModels:
+      type: object
+      properties:
+        current_model_id: {type: string}
+        items:
+          type: array
+          items: {type: object, properties: {id: {type: string}, name: {type: string}}}
+    ChatInput:
+      type: object
+      description: Include text or attachments. Attachment payloads are limited to 128 files and 8 MiB in total.
+      properties:
+        text: {type: string, maxLength: 20000}
+        attachments:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            required: [name, kind, files]
+            properties:
+              name: {type: string}
+              kind: {type: string, enum: [file, folder]}
+              files:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  required: [path, data]
+                  properties:
+                    path: {type: string, description: Relative path within the selected folder, or the file name for kind file}
+                    data: {type: string, contentEncoding: base64}
     Problem:
       type: object
       required: [type, title, status, code]
@@ -1231,7 +1328,8 @@ components:
         goal_id: {type: [string, "null"]}
         session_id: {type: [string, "null"]}
         branch: {type: [string, "null"], description: "null for detached check/review checkouts"}
-        path: {type: string, description: "Under the daemon data directory"}
+        path: {type: string, description: Under the daemon data directory or at the attached repository path for an external checkout}
+        external: {type: boolean, description: True for an attached checkout that Git already had}
         state: {type: string, enum: [active, merged, cancelled, removed]}
         base_sha: {type: string}
         candidate_sha: {type: [string, "null"]}
@@ -1280,7 +1378,7 @@ components:
         - type: object
           properties:
             space_id: {type: string}
-            mode: {type: string, enum: [branch, read_only, none]}
+            mode: {type: string, enum: [branch, reuse, checkout, read_only, none]}
             worktree_id: {type: [string, "null"]}
             participants: {type: array, items: {type: string}}
             goal_id: {type: [string, "null"]}
@@ -1293,15 +1391,19 @@ components:
       type: object
       required: [type]
       properties:
-        type: {type: string, enum: [text, thought, tool, card]}
+        type: {type: string, enum: [text, thought, tool, card, attachment]}
+        name: {type: string, description: Display name for an attachment}
+        index: {type: integer, minimum: 0, description: Attachment index in the message}
+        size: {type: integer, minimum: 0, description: Attachment size in bytes}
         text: {type: string}
         duration_ms: {type: number}
         tool_call_id: {type: string}
-        kind: {type: string, description: "ACP tool kind: read, edit, execute, search, fetch, think, other; plus memory"}
+        kind: {type: string, description: ACP tool kind or attachment kind file or folder}
         title: {type: string}
         status: {type: string, enum: [pending, in_progress, completed, failed]}
         extra: {type: string, examples: ["+22"]}
         output: {type: string}
+        exit_code: {type: integer, description: Exit code when supplied by the engine for a failed command}
         card: {type: string, enum: [goal_proposal, permission, review, goal_met, cost, agent_form, question, sources, budget]}
         ref: {type: string}
     Message:

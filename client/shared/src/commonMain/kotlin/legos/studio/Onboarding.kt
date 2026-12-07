@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -173,17 +175,40 @@ internal fun NewSessionView(
     val c = StudioTheme.current
     val space = state.selectedSpace
     val tree = state.trees[space]
-    var title by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var source by remember(space) { mutableStateOf("") }
     var branch by remember(source) { mutableStateOf("") }
+    var branches by remember(source) { mutableStateOf<List<JsonObject>?>(null) }
+    var activeBranch by remember(source) { mutableStateOf("") }
+    var branchProblem by remember(source) { mutableStateOf("") }
+    var base by remember(source) { mutableStateOf("") }
+    var mode by remember(source) { mutableStateOf("branch") }
+    var worktree by remember(source) { mutableStateOf("") }
     var lead by remember(space) { mutableStateOf("") }
     val leads = state.agents.filter { agent ->
         val spaces = agent.list("space_ids")
         agent.flag("can_lead") && (spaces.isEmpty() || JsonPrimitive(space) in spaces)
     }
     val repos = tree?.sources.orEmpty().filter { it.text("kind") == "repo" }
+    val localBranches = branches.orEmpty().map { it.text("name") }
+    val reusable = branches.orEmpty().filter { it.text("worktree_id").isNotEmpty() }
+    val defaultBase = repos.firstOrNull { it.id() == source }?.text("base_branch")
+    val selectedBase = base.ifEmpty { defaultBase?.takeIf { it in localBranches } ?: localBranches.firstOrNull().orEmpty() }
+    val selectedTree = reusable.firstOrNull { it.text("name") == worktree }?.text("worktree_id").orEmpty()
     LaunchedEffect(leads) { if (leads.none { it.id() == lead }) lead = leads.firstOrNull()?.id().orEmpty() }
+    LaunchedEffect(source) {
+        if (source.isNotEmpty()) {
+            try {
+                val result = state.api.get("/sources/$source/branches").value
+                branches = result.rows("items")
+                activeBranch = result.text("current_branch")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                branchProblem = failure.message ?: "Could not load branches"
+            }
+        }
+    }
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 742.dp).fillMaxWidth().padding(horizontal = 30.dp, vertical = 34.dp),
             verticalArrangement = Arrangement.spacedBy(19.dp)) {
@@ -192,7 +217,6 @@ internal fun NewSessionView(
                     StudioLabel("Start a new session", 24, bold = true, modifier = Modifier.weight(1f))
                     IconButton(Glyph.Close, "Close new session", action = onClose)
                 }
-                StudioLabel("Choose a repository for an isolated worktree or start a research session.", 14, c.body)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Action("Add space", onClick = addSpace)
                     Action("Connect repo", space.isNotEmpty(), onClick = addRepository)
@@ -212,7 +236,7 @@ internal fun NewSessionView(
                     val cardWidth = if (maxWidth >= 480.dp) (maxWidth - 8.dp) / 2 else maxWidth
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         repos.forEach { repo ->
-                            SessionTarget(repo.text("name"), "Base ${repo.text("base_branch")}", Glyph.Repo,
+                            SessionTarget(repo.text("name"), "Git repository", Glyph.Repo,
                                 source == repo.id(), Modifier.width(cardWidth)) { source = repo.id() }
                         }
                         SessionTarget("No worktree", "Research in this space", Glyph.Chat, source.isEmpty(), Modifier.width(cardWidth)) { source = "" }
@@ -222,11 +246,30 @@ internal fun NewSessionView(
             if (source.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().background(c.header, studioFrame).border(1.dp, c.line, studioFrame).padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LineIcon(Glyph.Branch, c.accent, 15)
-                        StudioLabel("New isolated worktree", 13, bold = true)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Action("New worktree", selected = mode == "branch") { mode = "branch" }
+                        if (reusable.isNotEmpty()) Action("Reuse worktree", selected = mode == "reuse") { mode = "reuse" }
+                        if (activeBranch.isNotEmpty()) Action("Active checkout", selected = mode == "checkout") { mode = "checkout" }
                     }
-                    Input(branch, "Branch name (optional)", { branch = it })
+                    when {
+                        branchProblem.isNotEmpty() -> StudioLabel(branchProblem, 12, c.warn)
+                        branches == null -> StudioLabel("Loading branches…", 12, c.muted)
+                        localBranches.isEmpty() -> StudioLabel("This repository has no local branches.", 12, c.muted)
+                        mode == "checkout" -> {
+                            StudioLabel(activeBranch, 13, c.ink, bold = true, code = true)
+                            StudioLabel("Agent edits apply directly to your local checkout.", 12, c.muted)
+                        }
+                        mode == "reuse" -> {
+                            StudioLabel("Existing worktree", 12, c.muted)
+                            SessionBranchPicker("Existing worktree", worktree, reusable.map { it.text("name") }) { worktree = it }
+                            StudioLabel("Sessions on this worktree share the same files.", 12, c.muted)
+                        }
+                        else -> {
+                            StudioLabel("Base branch", 12, c.muted)
+                            SessionBranchPicker("Base branch", selectedBase, localBranches) { base = it }
+                            Input(branch, "New branch name (optional)", { branch = it })
+                        }
+                    }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -246,19 +289,47 @@ internal fun NewSessionView(
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StudioLabel("What should the team accomplish?", 12, c.muted)
-                Input(title, "Session title (optional)", { title = it })
                 Input(prompt, "Describe a goal, bug, or question…", { prompt = it }, multiline = true)
             }
             if (state.problem.isNotBlank()) StudioLabel(state.problem, color = c.warn)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Action("Start session", lead.isNotEmpty() && space.isNotEmpty() && !state.busy, filled = true, darkPrimary = true) {
+                val branchReady = source.isEmpty() || when (mode) {
+                    "checkout" -> activeBranch.isNotEmpty()
+                    "reuse" -> selectedTree.isNotEmpty()
+                    else -> selectedBase.isNotEmpty()
+                }
+                Action("Start session", lead.isNotEmpty() && space.isNotEmpty() && branchReady && !state.busy, filled = true, darkPrimary = true) {
                     state.action {
-                        val tab = state.newSession(space, source, lead, title.trim(), branch.trim())
+                        val tab = state.newSession(space, source, lead, if (source.isEmpty()) "none" else mode,
+                            if (mode == "checkout") activeBranch else branch.trim(), selectedBase,
+                            if (mode == "reuse") selectedTree else "")
                         openTab(tab)
                         if (prompt.isNotBlank()) {
                             state.edit(tab, prompt)
                             state.submitDraft(tab)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionBranchPicker(label: String, value: String, branches: List<String>, choose: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Action(value.ifEmpty { "Choose a branch" }, modifier = Modifier.semantics { contentDescription = label }) { open = true }
+        if (open) StudioPopover(Alignment.BottomStart, { open = false }) {
+            var filter by remember { mutableStateOf("") }
+            if (branches.size > 6) Input(filter, "Filter branches", { filter = it })
+            Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                branches.filter { it.contains(filter.trim(), ignoreCase = true) }.forEach { name ->
+                    Action(name, selected = name == value, modifier = Modifier.fillMaxWidth()
+                        .semantics { contentDescription = "Select branch $name" }) {
+                        choose(name)
+                        open = false
                     }
                 }
             }
