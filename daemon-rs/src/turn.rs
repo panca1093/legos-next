@@ -444,6 +444,9 @@ async fn run_turn(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     chat::save_message(&mut tx, &msg).await?;
+    sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
+        .execute(&mut *tx)
+        .await?;
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     tx.commit().await?;
     hub::notify(daemon);
@@ -484,11 +487,19 @@ async fn prompt(
         engine: &reservation.engine,
         cwd: &cwd,
         message: &state,
+        batch: tokio::sync::Mutex::new(Batch {
+            pending: None,
+            flushed: std::time::Instant::now(),
+        }),
     };
     let result = tokio::select! {
         reply = tokio::time::timeout(Duration::from_secs(900),live.peer.call("session/prompt",input,|frame| scope.incoming(frame))) => Some(reply),
         _ = reservation.stop.wait_for(|stop| *stop) => None,
     };
+    if result.is_some() {
+        let mut current = state.lock().await;
+        scope.flush(&mut current).await?;
+    }
     *msg = state.into_inner();
     let Some(result) = result else {
         let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
@@ -506,15 +517,48 @@ struct FrameScope<'a> {
     engine: &'a acp::Engine,
     cwd: &'a Path,
     message: &'a tokio::sync::Mutex<Value>,
+    batch: tokio::sync::Mutex<Batch>,
 }
+
+struct Batch {
+    pending: Option<Value>,
+    flushed: std::time::Instant,
+}
+
+const FLUSH_EVERY: Duration = Duration::from_millis(150);
+
 impl FrameScope<'_> {
+    async fn flush(&self, msg: &mut Value) -> Result<()> {
+        let mut batch = self.batch.lock().await;
+        self.write(&mut batch, msg).await
+    }
+
+    async fn write(&self, batch: &mut Batch, msg: &Value) -> Result<()> {
+        batch.flushed = std::time::Instant::now();
+        let Some(delta) = batch.pending.take() else {
+            return Ok(());
+        };
+        let mut db = store::connection().await?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        chat::save_message(&mut tx, msg).await?;
+        hub::emit(&mut tx, &self.chat.topic(), "message.delta", &delta).await?;
+        tx.commit().await?;
+        hub::notify(self.daemon);
+        Ok(())
+    }
+
     async fn incoming(&self, frame: Value) -> anyhow::Result<Option<Value>> {
         let params = &frame["params"];
         match field(&frame, "method") {
-            "session/request_permission" => Ok(Some(
-                permission::request(self.daemon, self.chat, self.agent, self.engine, params)
-                    .await?,
-            )),
+            "session/request_permission" => {
+                let mut msg = self.message.lock().await;
+                self.flush(&mut msg).await?;
+                drop(msg);
+                Ok(Some(
+                    permission::request(self.daemon, self.chat, self.agent, self.engine, params)
+                        .await?,
+                ))
+            }
             "fs/read_text_file" | "fs/write_text_file" => Ok(file_request(
                 self.cwd,
                 field(&frame, "method"),
@@ -581,12 +625,24 @@ impl FrameScope<'_> {
             }
             _ => return Ok(()),
         };
-        let mut db = store::connection().await?;
-        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        chat::save_message(&mut tx, msg).await?;
-        hub::emit(&mut tx, &self.chat.topic(), "message.delta", &delta).await?;
-        tx.commit().await?;
-        hub::notify(self.daemon);
+        let mut batch = self.batch.lock().await;
+        let text = delta.get("append").is_some();
+        let same = batch.pending.as_ref().is_some_and(|p| {
+            text && p.get("append").is_some()
+                && p["part_index"] == delta["part_index"]
+                && delta.get("type").is_none()
+        });
+        if same {
+            let pending = batch.pending.as_mut().ok_or_else(Error::internal)?;
+            let joined = format!("{}{}", field(pending, "append"), field(&delta, "append"));
+            pending["append"] = json!(joined);
+        } else {
+            self.write(&mut batch, msg).await?;
+            batch.pending = Some(delta);
+        }
+        if !text || batch.flushed.elapsed() >= FLUSH_EVERY {
+            self.write(&mut batch, msg).await?;
+        }
         Ok(())
     }
 }

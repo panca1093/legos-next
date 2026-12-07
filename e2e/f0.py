@@ -165,7 +165,7 @@ async def acceptance(studio):
         result = studio.call("/engines/eng_codex/test", "POST", {"agent_id": agent["id"], "space_id": space["id"]})[1]
         assert result["ok"] and result["protocol_version"] == 1 and result["mcp_http"] and result["welcome_started"], result
         frames = await events_until(ws, lambda event: event["type"] == "message.completed")
-        assert [frame["data"]["append"] for frame in frames if frame["type"] == "message.delta"] == ["Welcome to ", "Permission rejected.", "the F0 test space."]
+        assert "".join(frame["data"]["append"] for frame in frames if frame["type"] == "message.delta") == "Welcome to Permission rejected.the F0 test space."
         assert text_of(frames[-1]["data"]) == "Welcome to Permission rejected.the F0 test space."
         assert studio.call(f"/agents/{agent['id']}")[1]["ready"]
     finally:
