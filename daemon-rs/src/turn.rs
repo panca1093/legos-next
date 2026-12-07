@@ -49,7 +49,7 @@ impl Turns {
         let key = (chat.id().to_owned(), id.clone());
         let mut active = self.0.lock().map_err(|_| Error::internal())?;
         if active.contains_key(&key)
-            || (chat.kind.read_only() && active.keys().any(|(other, _)| other == chat.id()))
+            || (chat.read_only() && active.keys().any(|(other, _)| other == chat.id()))
         {
             return Err(Error::conflict("A turn is already running in this chat"));
         }
@@ -139,8 +139,8 @@ struct IdlePeer {
     images: bool,
 }
 
-pub fn can_start(engine: &acp::Engine, kind: Kind) -> Result<()> {
-    if kind.read_only() && !engine.read_only() {
+pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
+    if read_only && !engine.read_only() {
         return Err(Error::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "engine_unsupported",
@@ -162,12 +162,22 @@ pub fn launch(
 ) {
     let daemon = Arc::from(daemon.clone());
     laravel::task::spawn(async move {
-        let agent = reservation.agent.clone();
-        let mut reservation = reservation;
-        let _ = run_turn(&daemon, &chat, &mut reservation, &text, &trigger).await;
-        drop(reservation);
-        let _ = status(&daemon, &chat, &agent, false).await;
+        run(&daemon, chat, reservation, &text, &trigger).await;
     });
+}
+
+pub async fn run(
+    daemon: &Arc<Daemon>,
+    chat: Chat,
+    mut reservation: Reservation,
+    text: &str,
+    trigger: &str,
+) -> Value {
+    let agent = reservation.agent.clone();
+    let outcome = run_turn(daemon, &chat, &mut reservation, text, trigger).await;
+    drop(reservation);
+    let _ = status(daemon, &chat, &agent, false).await;
+    outcome.unwrap_or_else(|error| json!({"state":"failed","error":error.to_string()}))
 }
 
 async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<()> {
@@ -187,6 +197,9 @@ async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<(
 }
 
 async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
+    if chat.kind == Kind::Issue {
+        return Ok(PathBuf::from(field(&chat.data, "cwd")));
+    }
     if chat.kind == Kind::Session
         && let Some(id) = chat.data["worktree_id"].as_str()
     {
@@ -233,8 +246,8 @@ async fn acquire(
     {
         return Ok((cached, true));
     }
-    let mut peer = acp::Peer::spawn(engine, cwd, chat.kind.read_only())?;
-    let caps = peer.initialize(cwd, chat.kind.read_only()).await?;
+    let mut peer = acp::Peer::spawn(engine, cwd, chat.read_only())?;
+    let caps = peer.initialize(cwd, chat.read_only()).await?;
     let capability = &caps["agentCapabilities"];
     let lease = if capability["mcpCapabilities"]["http"] == true {
         Some(mcp::Lease::issue(
@@ -263,14 +276,8 @@ async fn acquire(
     } else {
         None
     };
-    peer.session(
-        engine,
-        cwd,
-        chat.kind.read_only(),
-        servers,
-        native.as_deref(),
-    )
-    .await?;
+    peer.session(engine, cwd, chat.read_only(), servers, native.as_deref())
+        .await?;
     let requested = &chat.data["model"];
     if requested["engine_id"] == engine.id()
         && requested["agent_id"] == reservation.agent
@@ -358,7 +365,7 @@ async fn compose(
         field(agent, "role"),
         field(agent, "soul")
     );
-    if chat.kind.read_only() {
+    if chat.read_only() {
         prompt.push_str("This conversation is read-only.\n");
     }
     let mut db = store::connection().await?;
@@ -407,7 +414,7 @@ async fn run_turn(
     reservation: &mut Reservation,
     task: &str,
     trigger: &str,
-) -> Result<()> {
+) -> Result<Value> {
     status(daemon, chat, &reservation.agent, true).await?;
     let mut msg = {
         let mut db = store::connection().await?;
@@ -426,20 +433,25 @@ async fn run_turn(
     };
     let result = prompt(daemon, chat, reservation, task, trigger, &mut msg).await;
     let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
-    let stop = if result.as_ref().is_ok_and(|reason| reason == "cancelled") {
-        "cancelled"
-    } else if result.as_ref().is_ok_and(|reason| reason == "end_turn") {
-        "completed"
-    } else {
-        "failed"
+    let (reason, usage) = match &result {
+        Ok((reason, usage)) => (reason.as_str(), usage.clone()),
+        Err(_) => ("", Value::Null),
+    };
+    let stop = match reason {
+        "cancelled" => "cancelled",
+        "end_turn" => "completed",
+        _ => "failed",
     };
     msg["state"] = json!(stop);
-    if let Err(error) = result {
-        msg["error"] = json!(error.to_string());
-    } else if let Ok(reason) = result
-        && stop == "failed"
-    {
-        msg["error"] = json!(reason);
+    let mut outcome = json!({"state":stop,"usage":usage});
+    let failure = match &result {
+        Err(error) => Some(error.to_string()),
+        Ok(_) if stop == "failed" => Some(reason.to_owned()),
+        Ok(_) => None,
+    };
+    if let Some(error) = failure {
+        msg["error"] = json!(error);
+        outcome["error"] = json!(error);
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -450,7 +462,7 @@ async fn run_turn(
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     tx.commit().await?;
     hub::notify(daemon);
-    Ok(())
+    Ok(outcome)
 }
 
 async fn prompt(
@@ -460,12 +472,12 @@ async fn prompt(
     task: &str,
     trigger: &str,
     msg: &mut Value,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Value)> {
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
         peer = acquire(daemon,chat,reservation,&cwd) => peer?,
-        _ = cancelled.wait_for(|stop| *stop) => return Ok("cancelled".into()),
+        _ = cancelled.wait_for(|stop| *stop) => return Ok(("cancelled".into(), Value::Null)),
     };
     let mut task = compose(chat, &reservation.profile, task, trigger, resumed).await?;
     let images = crate::attachments::deliver(
@@ -503,11 +515,14 @@ async fn prompt(
     *msg = state.into_inner();
     let Some(result) = result else {
         let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        return Ok("cancelled".into());
+        return Ok(("cancelled".into(), Value::Null));
     };
     let reply = result??;
     keep_peer(daemon, reservation, live);
-    Ok(field(&reply, "stopReason").to_owned())
+    Ok((
+        field(&reply, "stopReason").to_owned(),
+        reply["usage"].clone(),
+    ))
 }
 
 struct FrameScope<'a> {
@@ -563,7 +578,7 @@ impl FrameScope<'_> {
                 self.cwd,
                 field(&frame, "method"),
                 params,
-                self.chat.kind.read_only(),
+                self.chat.read_only(),
             )
             .await
             .ok()),

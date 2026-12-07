@@ -4,6 +4,8 @@ import { AgentIcon } from './AgentIcon';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
+import type { Goal } from '../lib/goals';
+import { GoalCard, type GoalAction } from './GoalCard';
 
 export function PermissionCard({ value, onAnswer }: {
   value: Schema['PermissionRequest']; onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
@@ -51,14 +53,16 @@ type Props = {
   messages: Message[];
   agents: Schema['Agent'][];
   permissions: Schema['PermissionRequest'][];
+  goals: Goal[];
   busy: boolean;
   engineControl?: React.ReactNode;
   onSend: (text: string, key: string, files: Attachment[]) => Promise<boolean>;
   onStop: () => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
+  onGoal: (id: string, action: GoalAction) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, busy, engineControl, onSend, onStop, onAnswer }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, busy, engineControl, onSend, onStop, onAnswer, onGoal }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
@@ -160,6 +164,9 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} onAnswer={onAnswer} />;
+                }
+                if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} />;
                 }
                 return null;
               })}

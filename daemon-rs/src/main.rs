@@ -3,6 +3,8 @@
 mod acp;
 mod attachments;
 mod chat;
+mod exec;
+mod goal;
 mod http;
 mod hub;
 mod mcp;
@@ -30,6 +32,7 @@ struct Daemon {
     turns: turn::Turns,
     peers: turn::Peers,
     mcp: Mutex<HashMap<String, mcp::Scope>>,
+    drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
 }
 
@@ -46,6 +49,7 @@ fn api(route: &mut Router) {
     http::workspace::routes(route);
     http::session::routes(route);
     chat::routes(route);
+    goal::routes(route);
     model::routes(route);
     permission::routes(route);
     route.get("/stream", hub::upgrade);
@@ -96,6 +100,7 @@ async fn run() -> anyhow::Result<()> {
                 turns: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),
+                drivers: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
             });
         })
@@ -127,6 +132,7 @@ async fn run() -> anyhow::Result<()> {
         "serve" => {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
             app.scope(store::recover).await?;
+            app.scope(goal::recover).await?;
             let allowed = AllowOrigin::predicate(|origin, _| {
                 matches!(
                     origin.as_bytes(),

@@ -2324,6 +2324,8 @@ export interface components {
             } | null;
             /** @description Automatic fix rounds used (max 2) */
             fix_rounds?: number;
+            /** @description Why phase is blocked: the failed issue, limit or check */
+            reason?: string | null;
             /** Format: date-time */
             started_at?: string | null;
             /** Format: date-time */

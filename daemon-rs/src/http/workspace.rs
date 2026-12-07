@@ -643,24 +643,15 @@ async fn detach_source(
 }
 
 pub async fn git(path: &Path, args: &[&str]) -> Result<String> {
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        tokio::process::Command::new("git")
-            .args(args)
-            .current_dir(path)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| Error::invalid("Git command timed out"))?
-    .map_err(|_| Error::invalid("Git is unavailable"))?;
-    if !output.status.success() {
-        return Err(Error::invalid(
-            String::from_utf8_lossy(&output.stderr).trim(),
-        ));
+    git_for(path, args, 20).await
+}
+
+pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String> {
+    let out = crate::exec::run("git", args, path, seconds, true).await;
+    if !out.ok {
+        return Err(Error::invalid(out.stderr.trim()));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    Ok(out.stdout.trim().to_owned())
 }
 
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {

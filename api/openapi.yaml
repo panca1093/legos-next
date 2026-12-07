@@ -1866,6 +1866,7 @@ components:
             worktree_id: {type: string}
             sha: {type: [string, "null"], description: "Latest committed candidate"}
         fix_rounds: {type: integer, description: "Automatic fix rounds used (max 2)"}
+        reason: {type: [string, "null"], description: "Why phase is blocked: the failed issue, limit or check"}
         started_at: {type: [string, "null"], format: date-time}
         closed_at: {type: [string, "null"], format: date-time}
     GoalCost:

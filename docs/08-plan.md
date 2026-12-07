@@ -13,6 +13,7 @@
 | Docs 01–08 | v1.0, aligned to the prototype and the 2026-12-07 decisions. Merged in PR #11. Agent rules in [AGENTS.md](../AGENTS.md); design system copied to [design/](../design/README.md) |
 | Built in Go but superseded by the 2026-12-07 decisions | Local squash merge (now PR-only); daily token/cost caps (now monthly USD); Metrics, Activity and Runs views (now Home only); coordination through issues and comments only (now A2A packets and the org chart). These are rebuilt to the new contract in Rust, not changed in Go |
 | F0 — Pair the app and chat with an agent | Implemented on Rust and Tauri, pending review. The fake ACP gate covers fresh startup, pairing, chat, permission answers, single-use tickets and replay. |
+| F1 — Goal: propose → run → accept → PR opened | Implemented on Rust and the web client, pending review. Goals, issues, checks, candidate worktrees and PR delivery in `daemon-rs/src/goal.rs`; goal cards, goals-chat start and the Board in `web/`. `e2e/live_goal.py` (fakeengine and a fake `gh`) and `e2e/f1-ui.mjs` pass. Not in F1: A2A packets and delegation (F7), budgets (F6), memory notes (F4), worktree diff endpoints (F3), cost and timeline endpoints |
 | Open measurement | 8.2: the memory saved by the embedder idle unload on a running daemon (macOS showed about half; Linux not measured). Re-measure on the Rust daemon in F4 instead |
 
 ## 2. What's next, in order
