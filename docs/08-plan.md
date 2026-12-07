@@ -35,7 +35,7 @@ Each row ends with a check that passes or fails. New contract features are built
 | R2 | Store, migrations, config, `factory init`/`doctor`; clippy `disallowed_methods` bans raw `tokio::spawn` | Fresh HOME: `init` then `serve` is healthy; `doctor` fails one line per broken prerequisite; the lint fails on a raw spawn |
 | R3 | Pairing, device tokens, **stream tickets**, event stream hub with `seq` resume | A ticket works once within 30 s and never again; no token appears in a URL or log; 500 events after a disconnect arrive once, in order |
 | R4 | ACP engine supervisor and factory MCP server; sessions, goals chat per space, agent chats, permissions | `e2e/live_goal.py` scripted-engine run passes against Rust; a permission request round-trips |
-| R5 | Goals with types and statuses, issues, checks, worktrees; **PR close-out** (push candidate branch, open PR, PR number on the goal; no-remote case) | A code goal ends `done` with checks passed and a PR open on a test repo; Legos never merges; a remote-less repo ends with the branch and diff |
+| R5 | Goals with types and statuses, issues, checks, worktrees; **PR close-out** (push candidate branch, open PR, PR number on the goal; no-remote case) | A code goal waits in `review` with nothing pushed; after accept it ends `done` with a PR open on a test repo; Legos never merges; a remote-less repo ends with the branch and diff |
 | R6 | Memory, skills, routines, Skill Studio API (parity with Go M5/M6.1) | Ported Go tests for these packages pass |
 
 Parallel: R1 with R2. R3–R6 in order (shared tables).

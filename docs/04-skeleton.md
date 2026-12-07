@@ -190,7 +190,7 @@ async fn deliver(&self, g: &mut Goal) -> Result<()> {
     self.done(g, Delivery::PrOpen { number: pr.number, url: pr.url }).await
 }
 ```
-A push or PR failure keeps the goal in `review` with `delivery.state: failed` and the reason; `POST /goals/{id}/publish` calls `deliver` again (idempotent per sha). `forge` is a thin wrapper over the `gh` CLI on the node (`gh auth` supplies the credentials); there is no GitHub SDK. Tests: no remote → `branch_ready`; bare remote + fake `gh` → `pr_open` with number and URL; rejected push → `review` + `failed`; retry succeeds; base branch untouched.
+A push or PR failure keeps the goal in `review` with `delivery.state: failed` and the reason; `POST /goals/{id}/publish` calls `deliver` again (idempotent per sha). `forge` is a thin wrapper over the `gh` CLI on the node (`gh auth` supplies the credentials); there is no GitHub SDK. `deliver` runs only from `POST /goals/{id}/accept` (and `publish` retries). Tests: no accept → nothing pushed; no remote → `branch_ready`; bare remote + fake `gh` → `pr_open` with number and URL; rejected push → `review` + `failed`; retry succeeds; base branch untouched.
 
 ### 3.9 Factory MCP server
 
@@ -395,7 +395,7 @@ New contract items (03 §9) are built in the Rust daemon only; the Go daemon is 
 | 5 | Spaces, sources, agents (`title`, `reports_to`), engines | CRUD e2e; engine swap keeps memory rows; a `reports_to` cycle is rejected |
 | 6 | `chat` router + composer + sessions/messages + goals chat | Send → lead turn streamed; `@Kai` routes; "yes" answers the only open card |
 | 7 | `mcp` server + `goal` engine + checks | fakeengine: propose → start → issue → permission → issue_report → checks → review note → fix issue → `review` |
-| 8 | PR delivery + memory (pending → saved) + retrieval | Bare remote + fake `gh`: goal reaches `done` with `pr_number`; no remote → `branch_ready`; failure → `review` + retry; notes injected into the next prompt |
+| 8 | PR delivery after accept + memory (pending → saved) + retrieval | Checks pass → `review`, nothing pushed; after accept, bare remote + fake `gh`: goal reaches `done` with `pr_number`; no remote → `branch_ready`; failure → `review` + retry; notes injected into the next prompt |
 | 9 | `stream` hub + resume + stream tickets | Disconnect, 500 events, resume → exactly 500 in order; reused, expired and wrong-target tickets are `401` |
 | 10 | Telemetry: spans, cost, Home metrics endpoints | Injected 2 s TTFT reads 2.0 s ± 5%; no gap > 1 s in a goal timeline |
 | 10.1 | `spend`, `/metrics/throughput`, `range`, `/usage`, monthly budgets and hard stop (§3.16) | Seeded runs give the expected day and month sums and bucket series; budget cases in §3.16; usage item goes `ok` → `stale` → `ok` |

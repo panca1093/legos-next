@@ -18,7 +18,7 @@
 | Coordination | **A2A packets + org chart**: typed packets (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`) routed and stored by the daemon; escalation follows `reportsTo` up to the human. Issues and comments remain the goal's work items | Durable, auditable, engine-agnostic | No direct process-to-process agent chat |
 | Skills | **Versioned `SKILL.md` folders** in the daemon, handed to engines through ACP `additionalDirectories` | Engines already discover skills; no per-engine code | Per-engine discovery must be verified |
 | Onboarding | **`factory init` + `factory doctor`** on the node; a 4-step wizard in the app (as `prototype/src/components/Onboarding.tsx`); no organization | One command to a working node | — |
-| Done | **Checks pass and the PR is open.** Checks are verified by the daemon against a pinned candidate commit (command / http / review); the daemon pushes the candidate branch and opens a PR with the node's git/GitHub credentials. **Legos never merges** | "Done" is not the agent's opinion; review and merge happen on GitHub | Checks run in a disposable checkout, not an OS sandbox (§5.4). A repo with no remote ends with the branch ready and its diff |
+| Done | **Checks pass, you accept, then the PR is opened.** Checks are verified by the daemon against a pinned candidate commit (command / http / review); after your accept the daemon pushes the candidate branch and opens a PR with the node's git/GitHub credentials. **Legos never merges** | "Done" is not the agent's opinion; review and merge happen on GitHub | Checks run in a disposable checkout, not an OS sandbox (§5.4). A repo with no remote ends with the branch ready and its diff |
 | Observability | **Home only**: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity. Session history is the inspector History tab. No Metrics, Activity or Runs views | One calm surface | The daemon still records runs, spans and activity rows to feed Home and History |
 | Terminal | **PTY service**: the user's login shell per pane, one WebSocket per pane (not the shared event stream). Two gates, both required: node setting `terminal.enabled` (default on for a local node, off for VPS) and a per-device `terminal` permission. Output is never stored in the event log | Terminal runs next to repos and worktrees | A shell is arbitrary code execution; no sandbox (§5.4, §10) |
 | Client ↔ daemon | **REST + one WebSocket** with `seq` resume, authenticated by **stream tickets** (30 s, single use) | Debuggable, low-latency fan-out; no bearer token in URLs | Own WS endpoint instead of framework broadcasting |
@@ -156,7 +156,7 @@ stateDiagram-v2
   checking --> blocked: limit reached
   blocked --> active: you retry, extend limits or answer
   met --> active: you ask for more changes
-  met --> done: PR opened (code) / branch ready (no remote) / you accept (no code)
+  met --> done: you accept (code: PR opened, or branch ready with no remote)
   proposed --> cancelled
   active --> cancelled
   checking --> cancelled
@@ -173,7 +173,7 @@ stateDiagram-v2
 | checking → active | A `command`/`http` check fails (auto-fix) or you resolve a review note with *fix* | New fix issue for the last editor of that repo; every check resets to `pending` |
 | checking → met | All checks `passed` with `candidate_sha` = current candidate | Goal-met card |
 | any running state → blocked | Limit reached, an issue ends `blocked`, or 2 auto-fix rounds used | Question card with Retry / Extend / Cancel |
-| met → done | Code goal: the daemon pushes the candidate branch and opens the PR; a repo with no remote ends with the branch ready and its diff. Goal with no candidate: `POST /accept` | Record `pr_number` / `pr_url` (or branch ready); pending memory → saved; worktrees removed once the PR is open |
+| met → done | `POST /accept` for every goal. Code goal: accept makes the daemon push the candidate branch and open the PR; a repo with no remote ends with the branch ready and its diff. Goal with no candidate: accept closes it | Record `pr_number` / `pr_url` (or branch ready); pending memory → saved; worktrees removed once the PR is open |
 | any non-terminal → cancelled (`discarded`) | `POST /cancel` | Cancel issues and their runs, abort checks; pending memory discarded; worktrees kept 7 days, then pruned |
 
 Issue status (the work) and run state (one agent turn) are separate machines. An ordinary issue is `in_progress` while its run is active. Active review issues are `in_review`. Completed execution releases dependent issues before goal checks run. The goal still requires the exact candidate to pass its checks.
@@ -303,7 +303,7 @@ sequenceDiagram
 | Commit | When a goal enters `checking`, the daemon commits all changes in each candidate (`legos: <issue titles>`) and records `candidate_sha`. Any later edit produces a new sha and resets every check to `pending`. |
 | Checks | `command` checks run in a **disposable detached worktree** at `candidate_sha` (deleted afterwards), never in the editing worktree. `http` checks run against the URL given in the check (the agent's job is to start what the check needs; P0 does not start servers for you). |
 | Review | Review issues get a **read-only detached checkout at `candidate_sha`** plus the diff `base...candidate_sha`. |
-| Pull request | Once every check has passed on `candidate_sha`, the daemon pushes the candidate branch to the repo's remote and opens a PR against the base branch using the node's git/GitHub credentials (for example `gh` auth). The goal records `pr_number` and `pr_url`; it is done when checks pass and the PR is open. **Legos never merges**; humans or reviewer agents review and merge on GitHub. A repo with no remote ends with the branch ready and its diff, and the user merges outside Legos. |
+| Pull request | Once every check has passed on `candidate_sha` and you accept the goal, the daemon pushes the candidate branch to the repo's remote and opens a PR against the base branch using the node's git/GitHub credentials (for example `gh` auth). The goal records `pr_number` and `pr_url`; it is done when the PR is open. **Legos never merges**; humans or reviewer agents review and merge on GitHub. A repo with no remote ends with the branch ready and its diff, and the user merges outside Legos. |
 | Repos per goal | **P0: a goal edits at most one repo.** A plan whose editing issues target two repos is rejected with `plan_invalid` ("split into two goals"). Read-only access to other sources is fine. Multi-repo candidates are P1. |
 | Location | Worktrees live in the daemon data directory (`<data>/worktrees/<id>`), not inside the repo, so repos are never polluted. |
 | No code | A goal with no editing issue has no candidate; it ends with `POST /goals/{id}/accept`. |

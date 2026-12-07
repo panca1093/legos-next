@@ -125,7 +125,7 @@ A goal uses a candidate worktree when its work includes repository edits (code g
 
 | Type | Evidence when the goal reaches `review` | Accept action | Goal becomes `done` when |
 |---|---|---|---|
-| `code` | Candidate diff; every check passing at the current `candidate_sha` | None by the user: Legos pushes and opens the PR (close-out below) | The branch is pushed, the PR is open and its number is on the goal |
+| `code` | Candidate diff; every check passing at the current `candidate_sha` | **Accept** after reviewing the diff; accept makes Legos push and open the PR (close-out below) | The branch is pushed, the PR is open and its number is on the goal |
 | `doc` | The drafted document (stored in Legos, or a file path in a space source) and, if the proposal asks for it, a review verdict | **Accept document** | You accept; a document that must live in a repo is a `code` goal |
 | `research` | Findings that address the question, links to sources, unresolved points; review verdict if required | **Accept findings** | You accept |
 | `decision` | The question, two or more options with trade-offs, and the agent's recommendation | **Choose option** (or reject all) | You choose; the chosen option and your note are recorded on the goal |
@@ -147,7 +147,7 @@ For external writes the approved goal or a later explicit approval must cover th
 | No remote | The repo has no remote: the goal becomes `done` with the candidate branch ready and its diff shown; no PR number; you merge outside Legos |
 | After close | Review, requested changes and merge happen on GitHub. Legos never runs `git merge`, squash or push to the base branch. A later push to the PR branch is outside the goal |
 
-**Accept:** a passing code goal in a repo with a remote ends with the branch on the remote, a PR open and the PR number on the goal; with no remote it ends `done` with branch and diff and no PR number; no code path in the daemon merges into the base branch (a test greps the worktree manager and fails on `merge`); a failing push or PR creation leaves the goal in `review`, never `done`.
+**Accept:** a passing code goal stays in `review` with nothing pushed until you accept; after accept, in a repo with a remote it ends with the branch on the remote, a PR open and the PR number on the goal; with no remote it ends `done` with branch and diff and no PR number; no code path in the daemon merges into the base branch (a test greps the worktree manager and fails on `merge`); a failing push or PR creation leaves the goal in `review`, never `done`.
 
 ### 3.4 Agent turn and wakes (D4) — PRD GO-3, PM-2, R4
 

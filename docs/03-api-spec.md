@@ -151,12 +151,12 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | `active` | `running`, `phase: working` | |
 | `checking` | `running`, `phase: checking` | |
 | `blocked` | `running`, `phase: blocked` | |
-| `met` | `review` | Checks passed; for a code goal this is the moment before delivery completes, for other types it waits for `accept` |
+| `met` | `review` | Checks passed; every goal type waits for `accept`. For a code goal, accept starts delivery |
 | `done` (`outcome: merged`) | `done`, `outcome: pr_opened` or `branch_ready` | Local merge no longer exists |
 | `done` (`outcome: accepted`) | `done`, `outcome: accepted` | |
 | `declined`, `cancelled` | `discarded` | `outcome: declined` or `cancelled` |
 
-**Code goals end in a pull request.** When every check has passed on the candidate sha, the daemon pushes the goal's candidate branch to the repo's remote and opens a PR with the node's own git and GitHub credentials (for example `gh` auth); review and merge happen on GitHub. The goal is `done` when the PR is open. `delivery`:
+**Code goals end in a pull request.** When every check has passed on the candidate sha and you accept the goal (`POST /goals/{id}/accept`), the daemon pushes the goal's candidate branch to the repo's remote and opens a PR with the node's own git and GitHub credentials (for example `gh` auth); review and merge happen on GitHub. The goal is `done` when the PR is open. `delivery`:
 
 ```jsonc
 {"state":"pr_open|branch_ready|pending|failed",
@@ -180,7 +180,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | POST | `/goals/{goal_id}/reopen` | From `review`: back to `running` with your follow-up as a new issue brief |
 | POST | `/goals/{goal_id}/review-notes/{note_id}/resolve` | `{action: "fix" \| "accept"}`; `fix` creates an issue |
 | POST | `/goals/{goal_id}/publish` | Retry push and PR creation for a `review` code goal with `delivery.state: failed`; `Idempotency-Key`; `409 invalid_transition` otherwise. Returns the Goal |
-| POST | `/goals/{goal_id}/accept` | Close a `review` goal that has no candidate (`doc`, `research`, `decision`, `ops`, `data`). `409` if it has one |
+| POST | `/goals/{goal_id}/accept` | Accept a `review` goal. A goal with no candidate closes `done` (`outcome: accepted`). A code goal starts delivery (push and PR, below) and is `done` when it succeeds; `409 invalid_transition` unless the goal is in `review` with every check passed |
 | GET | `/goals/{goal_id}/cost` | Wall time, time split, reported cost and tokens, and TTFT and turn durations per agent |
 | GET | `/goals/{goal_id}/timeline` | Chronological goal spans as `{spans}` |
 | POST | `/checks/{check_id}/rerun` | Re-run one check |
