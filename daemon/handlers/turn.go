@@ -79,7 +79,11 @@ func (d *Server) turn(ctx context.Context, e acp.Engine, session, agent object) 
 		}
 	}()
 	if err := live.applySavedModel(ctx, session, agentID); err != nil {
-		return err
+		var p problem
+		if !errors.As(err, &p) || p.status != 400 {
+			return err
+		}
+		d.log.Warn("saved model unavailable, using engine default", "session", id, "error", err)
 	}
 	skills, _ := parseList(agent["skills"])
 	prompt := chat.Latest(history)

@@ -77,16 +77,18 @@ func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string)
 	}
 	var worktree object
 	var repo string
+	unlock := func() {}
+	defer func() { unlock() }()
+	lock := func() {
+		d.mu.Lock()
+		unlock = func() { d.mu.Unlock(); unlock = func() {} }
+	}
 	switch mode {
 	case "none":
 		if stringValue(input["source_id"]) != "" || stringValue(input["worktree_id"]) != "" {
 			return bad("mode none does not take a repo source or worktree")
 		}
 	case "branch", "reuse", "checkout":
-		if mode != "branch" {
-			d.mu.Lock()
-			defer d.mu.Unlock()
-		}
 		source, err := d.db.Get("sources", stringValue(input["source_id"]))
 		if err != nil {
 			return err
@@ -104,6 +106,11 @@ func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string)
 			if _, err := worktreeDirectory(r.Context(), tree); err != nil {
 				return err
 			}
+			sha, err := git.Run(r.Context(), repo, "rev-parse", "HEAD")
+			if err != nil {
+				return err
+			}
+			lock()
 			existing, err := store.ReadObject(d.db.QueryRow(`SELECT data FROM worktrees WHERE parent=?
 				AND json_extract(data,'$.external')=1 AND json_extract(data,'$.branch')=?`, source["id"], branch))
 			if err == nil {
@@ -113,15 +120,12 @@ func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string)
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			sha, err := git.Run(r.Context(), repo, "rev-parse", "HEAD")
-			if err != nil {
-				return err
-			}
 			tree["base_sha"] = sha
 			worktree, value["worktree_id"] = tree, tree["id"]
 			break
 		}
 		if mode == "reuse" {
+			lock()
 			tree, err := d.db.Get("worktrees", stringValue(input["worktree_id"]))
 			if err != nil {
 				return err
@@ -174,6 +178,7 @@ func (d *Server) createSession(w http.ResponseWriter, r *http.Request, _ string)
 		}
 		return emit(tx, "space:"+spaceID, "session.created", value)
 	})
+	unlock()
 	if err != nil {
 		if worktree != nil && worktree["external"] != true {
 			d.rollbackWorktree(repo, worktree)

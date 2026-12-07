@@ -107,6 +107,25 @@ func TestToolFailureDetailsAndMessageOrder(t *testing.T) {
 	}
 }
 
+func TestStaleSavedModelDoesNotBlockTurn(t *testing.T) {
+	fakeScript(t, map[string]any{"Rhea": [][]object{{{"text": "Still here."}}}})
+	d, call := newAPI(t)
+	space := call("POST", "/spaces", object{"name": "Stale model"}, 201)
+	agent := call("POST", "/agents", object{"name": "Rhea", "role": "Lead", "engine_id": "eng_fake", "can_lead": true}, 201)
+	session := call("POST", "/spaces/"+stringValue(space["id"])+"/sessions", object{"mode": "none", "lead_agent_id": agent["id"]}, 201)
+	route := "/sessions/" + stringValue(session["id"])
+	stale := object{"id": "retired-model", "engine_id": "eng_fake", "agent_id": agent["id"]}
+	if _, err := d.db.Exec("UPDATE sessions SET data=json_set(data,'$.model',json(?)) WHERE id=?", encode(stale), session["id"]); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", route+"/messages", object{"text": "Hello"}, 202)
+	eventually(t, func() bool { return call("GET", route, nil, 200)["busy"] == false })
+	items := call("GET", route+"/messages", nil, 200)["items"].([]any)
+	if len(items) != 2 || items[1].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"] != "Still here." {
+		t.Fatalf("turn did not complete with stale saved model: %v", items)
+	}
+}
+
 func TestSessionBranchSelectionReuseAndAutomaticTitle(t *testing.T) {
 	_, call := newAPI(t)
 	repo := fixtureRepo(t, "git")
