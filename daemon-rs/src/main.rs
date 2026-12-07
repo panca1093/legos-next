@@ -3,11 +3,13 @@
 mod acp;
 mod attachments;
 mod chat;
+mod embed;
 mod exec;
 mod goal;
 mod http;
 mod hub;
 mod mcp;
+mod memory;
 mod model;
 mod node;
 mod permission;
@@ -34,6 +36,7 @@ struct Daemon {
     mcp: Mutex<HashMap<String, mcp::Scope>>,
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
+    embedder: std::sync::Arc<embed::Embedder>,
 }
 
 impl Daemon {
@@ -51,6 +54,7 @@ fn api(route: &mut Router) {
     chat::routes(route);
     goal::routes(route);
     model::routes(route);
+    memory::routes(route);
     permission::routes(route);
     route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
@@ -87,6 +91,9 @@ async fn run() -> anyhow::Result<()> {
     let app_config = config.clone();
 
     vecmem::register();
+    let embedder = embed::Embedder::new(config.data.join("models/multilingual-e5-small"));
+    let serve_embedder = embedder.clone();
+    embedder.on_ready(Box::new(|embedder| Box::pin(memory::reindex(embedder))));
     let app = Application::configure()
         .with_config(move |config, _| {
             config.database = store::configure(&db_path);
@@ -102,6 +109,7 @@ async fn run() -> anyhow::Result<()> {
                 mcp: Default::default(),
                 drivers: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
+                embedder: embedder.clone(),
             });
         })
         .booted(move |_| async move {
@@ -133,6 +141,7 @@ async fn run() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
+            app.scope(async || serve_embedder.start()).await;
             let allowed = AllowOrigin::predicate(|origin, _| {
                 matches!(
                     origin.as_bytes(),

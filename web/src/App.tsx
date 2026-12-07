@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Moon, Sun, X } from 'lucide-react';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
@@ -8,7 +9,7 @@ import { BoardView } from './components/BoardView';
 import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
-import { WorkbenchBar } from './components/WorkbenchBar';
+import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
 import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import { ApiError, Client, clearPairing, errorText, loadPairing, type Page, type Pairing, type Schema } from './lib/client';
 import { applyDelta, endpoint, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
@@ -77,6 +78,8 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
   const [account, setAccount] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
+  const [memoryTick, setMemoryTick] = useState(0);
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
@@ -202,6 +205,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
           if (id) refreshGoal(id);
         }
       }
+      if (frame.type.startsWith('memory.')) setMemoryTick((value) => value + 1);
       if (frame.seq > workspaceFloor && /^(agent|space|session|source)\.(created|updated|archived|deleted|attached|detached|status)$/.test(frame.type)) {
         void loadWorkspace().catch((error) => { if (alive) setError(errorText(error)); });
       }
@@ -287,6 +291,11 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
     ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
   ]);
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
+  const memoryTarget: MemoryScope | undefined = tab?.kind === 'agent' ? { scope: 'agent', id: tab.id, label: 'Agent memory' }
+    : tab?.kind === 'goals' ? { scope: 'space', id: tab.id, label: 'Space memory' }
+    : tab?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
+      .filter((tree) => tree.loose_sessions?.some((item) => item.id === tab.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === tab.id))))
+      .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const lead = agents.find((agent) => agent.id === tab?.agentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
   const repo = tab?.kind === 'session' ? trees.flatMap((tree) => tree.repos || [])
@@ -312,6 +321,7 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
             needsCount={needs.length} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
+            inspectorTab={inspectorTab} onInspectorTab={setInspectorTab}
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
@@ -342,11 +352,13 @@ function Workbench({ pairing, preferred, dark, toggleTheme, disconnect }: Workbe
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
                 <header className="inspector-header">
-                  <h2>Needs you &amp; goals</h2>
-                  {needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
+                  <h2>{inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : 'Needs you & goals'}</h2>
+                  {inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content">
-                  {needsTotal ? <>
+                  {inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
+                    refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
+                  : needsTotal ? <>
                     <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
                     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
                       <CircleAlert size={14} aria-hidden />

@@ -353,6 +353,7 @@ fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer
 }
 
 async fn compose(
+    daemon: &Daemon,
     chat: &Chat,
     agent: &Value,
     task: &str,
@@ -387,6 +388,16 @@ async fn compose(
             ));
         }
     }
+    let notes = crate::memory::search(
+        daemon,
+        field(agent, "id"),
+        chat.space(),
+        task,
+        crate::vecmem::TOP_K,
+    )
+    .await
+    .unwrap_or_default();
+    prompt.push_str(&crate::memory::prompt_block(&notes));
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
         for message in history {
@@ -479,7 +490,7 @@ async fn prompt(
         peer = acquire(daemon,chat,reservation,&cwd) => peer?,
         _ = cancelled.wait_for(|stop| *stop) => return Ok(("cancelled".into(), Value::Null)),
     };
-    let mut task = compose(chat, &reservation.profile, task, trigger, resumed).await?;
+    let mut task = compose(daemon, chat, &reservation.profile, task, trigger, resumed).await?;
     let images = crate::attachments::deliver(
         &daemon.config.data,
         trigger,

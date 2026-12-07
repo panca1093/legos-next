@@ -154,3 +154,29 @@ pub async fn recover() -> Result<()> {
     tx.commit().await?;
     Ok(())
 }
+
+// Runs a test body inside an application context with a fresh migrated database.
+#[cfg(test)]
+pub async fn in_app<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> F) {
+    use laravel::prelude::Application;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let config = Config {
+        data: path.clone(),
+        port: 0,
+        bind: "loopback".into(),
+        terminal: crate::node::Terminal { enabled: false },
+        detected: vec![],
+    };
+    crate::vecmem::register();
+    let app = Application::configure()
+        .with_config(move |config, _| config.database = configure(&path))
+        .try_create()
+        .unwrap();
+    app.boot().await.unwrap();
+    app.scope(async || {
+        migrate(&config).await.unwrap();
+        body().await
+    })
+    .await;
+}

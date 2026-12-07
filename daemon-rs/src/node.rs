@@ -224,6 +224,11 @@ pub async fn doctor(config: &Config, engines: &[acp::Engine]) -> Result<()> {
         .await
         .context("sqlite-vec")?;
     println!("ok migrations and sqlite-vec {version}");
+    if crate::embed::Embedder::new(config.data.join("models/multilingual-e5-small")).installed() {
+        println!("ok memory model installed");
+    } else {
+        println!("warn memory model downloads on first serve (118 MB)");
+    }
     let mut failed = false;
     let mut installed = false;
     for engine in engines {
