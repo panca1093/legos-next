@@ -2,94 +2,235 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use laravel::axum::extract::RawQuery;
-use laravel::axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use laravel::axum::response::Response;
+use axum::extract::RawQuery;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use laravel::context::Context;
-use laravel::db;
+use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::Daemon;
+use crate::{
+    Daemon,
+    http::{self, device},
+    store,
+};
 
-pub async fn emit(d: &Daemon, topic: &str, kind: &str, data: &Value) -> laravel::Result<i64> {
-    let data = data.to_string();
-    let seq = db::query!("INSERT INTO events(topic,type,data) VALUES ({topic},{kind},{data}) RETURNING seq").insert_returning_id().await?;
-    d.changed.send_modify(|v| *v += 1);
-    Ok(seq.unwrap_or_default())
+pub async fn emit(
+    tx: &mut SqliteConnection,
+    topic: &str,
+    kind: &str,
+    data: &Value,
+) -> http::Result<i64> {
+    Ok(
+        sqlx::query_scalar("INSERT INTO events(topic, type, data) VALUES (?, ?, ?) RETURNING seq")
+            .bind(topic)
+            .bind(kind)
+            .bind(data.to_string())
+            .fetch_one(tx)
+            .await?,
+    )
 }
 
-async fn head() -> laravel::Result<i64> {
-    Ok(db::query!("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0)").scalar::<i64>().await?.unwrap_or(0))
+pub fn notify(daemon: &Daemon) {
+    daemon.changed.send_replace(());
 }
 
-fn param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+pub async fn upgrade(
+    daemon: Inject<Daemon>,
+    RawQuery(query): RawQuery,
+    up: WebSocketUpgrade,
+) -> http::Result<Response> {
+    let raw = query
+        .as_deref()
+        .unwrap_or_default()
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("ticket="))
+        .unwrap_or_default();
+    let device = device::consume_ticket(raw).await?;
+    let context = Context::current().ok_or_else(http::Error::internal)?;
+    let daemon = Arc::from(daemon);
+    Ok(Response::from_http(
+        up.max_message_size(16 * 1024)
+            .max_frame_size(16 * 1024)
+            .on_upgrade(move |socket| context.scope(serve(daemon, socket, device))),
+    ))
 }
 
-pub async fn upgrade(d: Inject<Daemon>, RawQuery(query): RawQuery, up: WebSocketUpgrade) -> Response {
-    let d = Arc::<Daemon>::from(d);
-    let query = query.unwrap_or_default();
-    let topics: HashSet<String> = param(&query, "topics").unwrap_or_default().split(',').filter(|t| !t.is_empty()).map(Into::into).collect();
-    let last_seq = param(&query, "last_seq").and_then(|s| s.parse::<i64>().ok());
-    let scope = Context::current().expect("handler context");
-    up.on_upgrade(move |socket| scope.scope(serve(d, socket, topics, last_seq)))
+async fn bounds() -> http::Result<(i64, i64)> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let head = store::head(&mut tx).await?;
+    let oldest: Option<i64> =
+        sqlx::query_scalar("SELECT min(seq) FROM events WHERE at >= unixepoch()-604800")
+            .fetch_one(&mut *tx)
+            .await?;
+    Ok((head, oldest.unwrap_or(head + 1)))
 }
 
-async fn send(socket: &mut WebSocket, value: Value) -> bool {
-    socket.send(Message::Text(value.to_string().into())).await.is_ok()
+async fn send(socket: &mut WebSocket, frame: Value) -> bool {
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        socket.send(Message::Text(frame.to_string().into())),
+    )
+    .await
+    .is_ok_and(|result| result.is_ok())
 }
 
-// Same shape as Go's Hub.Serve: the events table is the log; each connection tails it from a cursor and is woken by `changed`.
-async fn serve(d: Arc<Daemon>, mut socket: WebSocket, topics: HashSet<String>, last_seq: Option<i64>) {
-    let mut changed = d.changed.subscribe();
-    let Ok(head) = head().await else { return };
-    let mut cursor = match last_seq {
-        Some(n) if n < 0 || n > head => {
-            send(&mut socket, json!({"op": "resync_required", "seq": head})).await;
-            let _ = socket.send(Message::Close(None)).await;
-            return;
-        }
-        Some(n) => n,
-        None => head,
-    };
-    if !send(&mut socket, json!({"op": "welcome", "seq": head})).await {
+async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = tokio::time::timeout(
+        Duration::from_millis(250),
+        socket.send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        }))),
+    )
+    .await;
+}
+
+fn valid_topic(topic: &str) -> bool {
+    topic.len() <= 64
+        && (matches!(topic, "node" | "needs")
+            || topic.split_once(':').is_some_and(|(kind, id)| {
+                matches!(
+                    kind,
+                    "space" | "session" | "goal" | "issue" | "agent" | "goals"
+                ) && !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }))
+}
+
+async fn error(socket: &mut WebSocket, detail: &str) -> bool {
+    send(
+        socket,
+        json!({"op":"error","code":"validation_failed","detail":detail}),
+    )
+    .await
+}
+
+async fn live_device(id: &str) -> http::Result<bool> {
+    let mut db = store::connection().await?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *db)
+    .await?)
+}
+
+type EventRow = (i64, String, String, String);
+
+async fn events(after: i64) -> http::Result<Vec<EventRow>> {
+    let mut db = store::connection().await?;
+    Ok(sqlx::query_as("SELECT seq,topic,type,data FROM events WHERE seq > ? AND at >= unixepoch()-604800 ORDER BY seq LIMIT 1025")
+        .bind(after).fetch_all(&mut *db).await?)
+}
+
+async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
+    let mut changed = daemon.changed.subscribe();
+    let Ok((mut baseline, _)) = bounds().await else {
         return;
-    }
+    };
+    let mut cursor = None;
+    let mut delivered = 0;
+    let mut start = None;
+    let mut topics = HashSet::new();
+    let mut timer = tokio::time::interval(Duration::from_secs(1));
+    timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        loop {
-            let after = cursor;
-            let Ok(rows) = db::query!("SELECT seq,topic,type,data FROM events WHERE seq > {after} ORDER BY seq LIMIT 256").select().await else { return };
-            let full = rows.len() == 256;
-            for row in rows {
-                let (seq, topic): (i64, String) = (row.try_get("seq").unwrap_or_default(), row.try_get("topic").unwrap_or_default());
-                cursor = seq;
+        if let Some(after) = cursor {
+            let Ok(batch) = events(after).await else {
+                return;
+            };
+            if batch.len() > 1024 && batch.iter().all(|row| topics.contains(&row.1)) {
+                close(&mut socket, 4008, "slow consumer").await;
+                return;
+            }
+            let full = batch.len() == 1025;
+            for (seq, topic, kind, data) in batch {
+                cursor = Some(seq);
                 if topics.contains(&topic) {
-                    let (kind, data): (String, String) = (row.try_get("type").unwrap_or_default(), row.try_get("data").unwrap_or_default());
-                    let data: Value = serde_json::from_str(&data).unwrap_or_default();
-                    if !send(&mut socket, json!({"op": "event", "seq": seq, "topic": topic, "type": kind, "data": data})).await {
+                    let Ok(data) = store::parse(&data) else {
+                        return;
+                    };
+                    if !send(
+                        &mut socket,
+                        json!({"op":"event","seq":seq,"topic":topic,"type":kind,"data":data}),
+                    )
+                    .await
+                    {
+                        close(&mut socket, 4008, "slow consumer").await;
                         return;
                     }
+                    delivered = seq;
                 }
             }
-            if !full {
-                break;
+            if full {
+                changed.mark_changed();
             }
         }
         tokio::select! {
             _ = changed.changed() => {}
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-            msg = socket.recv() => match msg {
-                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
-                Some(Ok(_)) => {}
-            },
+            _ = timer.tick() => {
+                if !live_device(&device).await.unwrap_or(false) {
+                    close(&mut socket,4003,"device revoked").await;
+                    return;
+                }
+            }
+            _ = async { if let Some(deadline) = start { tokio::time::sleep_until(deadline).await; } }, if start.is_some() => {
+                cursor = Some(baseline);
+                start = None;
+            }
+            frame = socket.recv() => {
+                let text = match frame {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    _ => return,
+                };
+                let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                    if !error(&mut socket,"Expected a JSON frame").await { return; }
+                    continue;
+                };
+                let ok = match store::field(&frame,"op") {
+                    "hello" => {
+                        let Ok((head,oldest)) = bounds().await else { return };
+                        if cursor.is_none() && start.is_none() { baseline = head; }
+                        send(&mut socket,json!({"op":"welcome","seq":head,"oldest_seq":oldest,"server_time":store::now()})).await
+                    }
+                    "subscribe" | "unsubscribe" => {
+                        let subscribe = frame["op"] == "subscribe";
+                        let mut valid = frame["topics"].is_array();
+                        if let Some(requested) = frame["topics"].as_array() {
+                            for topic in requested {
+                                let Some(topic) = topic.as_str().filter(|t| valid_topic(t)) else { valid = false; continue; };
+                                if !subscribe { topics.remove(topic); }
+                                else if topics.len() < 128 || topics.contains(topic) { topics.insert(topic.to_owned()); }
+                                else { valid = false; }
+                            }
+                        }
+                        if subscribe && cursor.is_none() && start.is_none() && !topics.is_empty() {
+                            start = Some(Instant::now()+Duration::from_millis(250));
+                        }
+                        valid || error(&mut socket,"One or more topics are invalid").await
+                    }
+                    "resume" => {
+                        let Ok((head,oldest)) = bounds().await else { return };
+                        match frame["after"].as_i64() {
+                            Some(after) if after >= delivered && after >= oldest - 1 && after <= head => {
+                                cursor = Some(after);
+                                start = None;
+                                true
+                            }
+                            Some(_) => send(&mut socket,json!({"op":"resync_required","oldest_seq":oldest})).await,
+                            None => error(&mut socket,"after must be an integer").await,
+                        }
+                    }
+                    "ping" => send(&mut socket,json!({"op":"pong","server_time":store::now()})).await,
+                    _ => error(&mut socket,"Unknown stream operation").await,
+                };
+                if !ok { return; }
+            }
         }
     }
-}
-
-pub async fn post_event(d: Inject<Daemon>, request: Request) -> laravel::Result<Json<Value>> {
-    let body: Value = request.json()?;
-    let topic = body["topic"].as_str().or_abort(400)?;
-    let seq = emit(&d, topic, body["type"].as_str().unwrap_or("test"), &body["data"]).await?;
-    Ok(Json(json!({"seq": seq})))
 }

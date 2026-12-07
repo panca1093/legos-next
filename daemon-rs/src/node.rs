@@ -1,0 +1,268 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use crate::{acp, http::device, store};
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Config {
+    pub data: PathBuf,
+    pub port: u16,
+    pub bind: String,
+    pub terminal: Terminal,
+    #[serde(default, rename = "engine")]
+    pub detected: Vec<Detected>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Terminal {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Detected {
+    pub command: String,
+    pub path: PathBuf,
+    pub version: String,
+}
+
+pub struct Args {
+    pub command: String,
+    pub config: Config,
+    pub engines: Option<PathBuf>,
+}
+
+impl Args {
+    pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
+        let command = args.next().unwrap_or_else(|| "help".into());
+        let (mut data, mut engines, mut port, mut binding) = (None, None, None, None);
+        while let Some(arg) = args.next() {
+            let (key, inline) = arg.split_once('=').unwrap_or((&arg, ""));
+            let value = if inline.is_empty() {
+                args.next()
+                    .with_context(|| format!("missing value for {key}"))?
+            } else {
+                inline.to_owned()
+            };
+            match key {
+                "--data" | "-data" => data = Some(PathBuf::from(value)),
+                "--port" | "-port" => port = Some(value.parse::<u16>().context("invalid port")?),
+                "--engines" | "-engines" => engines = Some(PathBuf::from(value)),
+                "--bind" | "-bind" => binding = Some(value),
+                _ => bail!("unknown option {key}"),
+            }
+        }
+        let data = std::path::absolute(data.unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".legos")
+        }))?;
+        let mut config = match std::fs::read_to_string(data.join("config.toml")) {
+            Ok(body) => toml::from_str::<Config>(&body).context("invalid config.toml")?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Config {
+                data: data.clone(),
+                port: 7420,
+                bind: "loopback".into(),
+                terminal: Terminal { enabled: true },
+                detected: vec![],
+            },
+            Err(err) => return Err(err.into()),
+        };
+        config.data = data;
+        if let Some(port) = port {
+            config.port = port;
+        }
+        if let Some(bind) = binding {
+            config.bind = bind;
+        }
+        if config.bind != "loopback" {
+            bail!(
+                "{} bind needs TLS and a private network address; use loopback",
+                config.bind
+            );
+        }
+        if config.port == 0 {
+            bail!("port must be between 1 and 65535");
+        }
+        Ok(Self {
+            command,
+            config,
+            engines,
+        })
+    }
+}
+
+pub fn executable(command: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let usable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if command.is_absolute() {
+        return usable(command).then(|| command.to_path_buf());
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|p| p.join(command))
+        .find(|p| p.is_absolute() && usable(p))
+}
+
+async fn detect() -> Vec<Detected> {
+    let mut found = Vec::new();
+    for engine in acp::presets() {
+        let Some(path) = executable(Path::new(&engine.command)) else {
+            println!(
+                "engine {} missing ({})",
+                engine.command,
+                engine.install_hint()
+            );
+            continue;
+        };
+        let version = tokio::time::timeout(
+            Duration::from_secs(3),
+            Command::new(&path)
+                .arg("--version")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .and_then(|r| String::from_utf8(r.stdout).ok())
+        .and_then(|v| v.lines().next().map(str::to_owned))
+        .unwrap_or_default();
+        println!(
+            "engine {} found at {} {version}",
+            engine.command,
+            path.display()
+        );
+        found.push(Detected {
+            command: engine.command,
+            path,
+            version,
+        });
+    }
+    found
+}
+
+fn secure_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(mut file) => file.write_all(bytes)?,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(err) => return Err(err.into()),
+    }
+    Ok(())
+}
+
+pub async fn init(config: &Config) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&config.data)?;
+    let detected = detect().await;
+    let config = Config {
+        detected,
+        ..config.clone()
+    };
+    let mut secret = [0_u8; 32];
+    getrandom::fill(&mut secret).map_err(|_| anyhow::anyhow!("could not generate a secret"))?;
+    secure_file(&config.data.join("secret.key"), &secret)?;
+    secure_file(
+        &config.data.join("config.toml"),
+        toml::to_string(&config)?.as_bytes(),
+    )?;
+    println!("data dir: {}", config.data.display());
+    Ok(())
+}
+
+pub fn health_dir(config: &Config) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = config
+        .data
+        .metadata()
+        .context("data dir missing; run factory init")?
+        .permissions()
+        .mode()
+        & 0o777;
+    if mode != 0o700 {
+        bail!("data dir must have mode 700 (found {mode:o})");
+    }
+    Ok(())
+}
+
+pub async fn pair(config: &Config) -> Result<()> {
+    let mut db = store::connection().await?;
+    let result = device::new_pair_code(&mut db, config.port).await?;
+    let payload = store::field(&result, "qr_payload");
+    let qr = qrcode::QrCode::new(payload.as_bytes())?;
+    println!(
+        "Pairing code (10 minutes): {}",
+        result["code"].as_str().unwrap_or_default()
+    );
+    println!(
+        "{}",
+        qr.render::<qrcode::render::unicode::Dense1x2>().build()
+    );
+    Ok(())
+}
+
+pub async fn doctor(config: &Config, engines: &[acp::Engine]) -> Result<()> {
+    use laravel::db::sqlx;
+    health_dir(config)?;
+    println!("ok data dir");
+    let mut db = store::connection().await.context("migrations")?;
+    let version: String = sqlx::query_scalar("SELECT vec_version()")
+        .fetch_one(&mut *db)
+        .await
+        .context("sqlite-vec")?;
+    println!("ok migrations and sqlite-vec {version}");
+    let mut failed = false;
+    let mut installed = false;
+    for engine in engines {
+        if executable(Path::new(&engine.command)).is_none() {
+            println!(
+                "engine {} missing ({})",
+                engine.command,
+                engine.install_hint()
+            );
+            continue;
+        }
+        installed = true;
+        let cwd = tempfile::tempdir_in(&config.data)?;
+        let probe = async {
+            let mut peer = acp::Peer::spawn(engine, cwd.path(), false)?;
+            peer.initialize(cwd.path(), false).await?;
+            anyhow::Ok(())
+        };
+        match probe.await {
+            Ok(()) => println!("ok {} initializes ACP v1", engine.name),
+            Err(err) => {
+                failed = true;
+                println!("fail {}: {err}", engine.name);
+            }
+        }
+    }
+    if !installed {
+        failed = true;
+        println!("fail install an ACP engine");
+    }
+    match tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await {
+        Ok(_) => println!("ok port {} free", config.port),
+        Err(err) => {
+            failed = true;
+            println!("fail port {}: {err}", config.port);
+        }
+    }
+    if failed {
+        bail!("doctor checks failed");
+    }
+    Ok(())
+}

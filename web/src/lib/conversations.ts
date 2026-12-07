@@ -1,0 +1,45 @@
+import type { Schema } from './client';
+
+export type Message = Schema['Message'] | Schema['AgentChatMessage'];
+export type Tab = {
+  key: string;
+  label: string;
+  kind: 'agent' | 'goals' | 'session';
+  id: string;
+  agentId?: string;
+};
+
+export function endpoint(tab: Tab) {
+  switch (tab.kind) {
+    case 'agent': return `/agents/${tab.id}/chat/messages`;
+    case 'goals': return `/spaces/${tab.id}/goals-chat/messages`;
+    case 'session': return `/sessions/${tab.id}/messages`;
+  }
+}
+
+export function topic(tab: Tab) {
+  return tab.kind === 'session' ? tab.key : `${tab.kind}:${tab.id}`;
+}
+
+export function mergeMessage(messages: Message[], incoming: Message) {
+  return [...messages.filter(({ id }) => id !== incoming.id), incoming].sort((a, b) => a.seq - b.seq);
+}
+
+export function applyDelta(messages: Message[], delta: {
+  message_id: string;
+  part_index: number;
+  append?: string;
+  type?: Schema['MessagePart']['type'];
+  part?: Schema['MessagePart'];
+}) {
+  return messages.map((message) => {
+    if (message.id !== delta.message_id) return message;
+    const parts = message.parts.slice();
+    const previous = parts[delta.part_index];
+    parts[delta.part_index] = delta.part || {
+      type: delta.type || previous?.type || 'text',
+      text: (previous?.text || '') + (delta.append || ''),
+    };
+    return { ...message, parts };
+  });
+}

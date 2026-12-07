@@ -1,0 +1,39 @@
+{
+  "name": "legos-studio-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "api:lint": "redocly lint ../api/openapi.yaml --config ../api/redocly.yaml",
+    "api:types": "openapi-typescript ../api/openapi.yaml -o src/lib/schema.ts",
+    "tauri": "cd .. && tauri"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-deep-link": "2.6.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "geist": "1.9.2",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.87.0",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "openapi-typescript": "7.13.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "5.9.3"
+  }
+}

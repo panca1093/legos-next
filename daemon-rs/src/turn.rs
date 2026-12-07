@@ -1,0 +1,671 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use laravel::db::sqlx::{self, Connection};
+use laravel::prelude::Inject;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::{
+    Daemon, acp,
+    chat::{self, Chat, Kind},
+    http::{self, Error, Result, workspace},
+    hub, mcp, node, permission,
+    store::{self, field},
+};
+
+type Key = (String, String);
+
+#[derive(Default)]
+pub struct Turns(Arc<Mutex<HashMap<Key, Active>>>);
+struct Active {
+    engine: String,
+    stop: watch::Sender<bool>,
+    waiting: bool,
+}
+pub struct Reservation {
+    active: Arc<Mutex<HashMap<Key, Active>>>,
+    key: Key,
+    pub agent: String,
+    profile: Value,
+    engine: acp::Engine,
+    stop: watch::Receiver<bool>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.key);
+        }
+    }
+}
+
+impl Turns {
+    pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
+        let id = field(agent, "id").to_owned();
+        let key = (chat.id().to_owned(), id.clone());
+        let mut active = self.0.lock().map_err(|_| Error::internal())?;
+        if active.contains_key(&key)
+            || (chat.kind.read_only() && active.keys().any(|(other, _)| other == chat.id()))
+        {
+            return Err(Error::conflict("A turn is already running in this chat"));
+        }
+        let engine_id = engine.id();
+        if active
+            .values()
+            .filter(|item| item.engine == engine_id)
+            .count()
+            >= 2
+        {
+            return Err(Error::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "This engine already has two running turns",
+            ));
+        }
+        let (stop, rx) = watch::channel(false);
+        active.insert(
+            key.clone(),
+            Active {
+                engine: engine_id,
+                stop,
+                waiting: false,
+            },
+        );
+        Ok(Reservation {
+            active: self.0.clone(),
+            key,
+            agent: id,
+            profile: agent.clone(),
+            engine: engine.clone(),
+            stop: rx,
+        })
+    }
+
+    pub fn busy(&self, chat: &str) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|active| active.keys().any(|(id, _)| id == chat))
+    }
+
+    pub fn status(&self, agent: &str) -> &'static str {
+        let Ok(active) = self.0.lock() else {
+            return "idle";
+        };
+        let turns = active
+            .iter()
+            .filter(|((_, id), _)| id == agent)
+            .map(|(_, value)| value);
+        let mut working = false;
+        for turn in turns {
+            if turn.waiting {
+                return "waiting";
+            }
+            working = true;
+        }
+        if working { "working" } else { "idle" }
+    }
+
+    pub fn waiting(&self, chat: &str, agent: &str, waiting: bool) {
+        if let Ok(mut active) = self.0.lock()
+            && let Some(turn) = active.get_mut(&(chat.to_owned(), agent.to_owned()))
+        {
+            turn.waiting = waiting;
+        }
+    }
+
+    pub fn stop(&self, chat: &str) {
+        if let Ok(active) = self.0.lock() {
+            for ((id, _), item) in &*active {
+                if id == chat {
+                    item.stop.send_replace(true);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Peers(Mutex<HashMap<Key, IdlePeer>>);
+struct IdlePeer {
+    peer: acp::Peer,
+    engine: String,
+    tag: String,
+    cwd: PathBuf,
+    _lease: Option<mcp::Lease>,
+    images: bool,
+}
+
+pub fn can_start(engine: &acp::Engine, kind: Kind) -> Result<()> {
+    if kind.read_only() && !engine.read_only() {
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "engine_unsupported",
+            "The engine cannot enforce read-only mode",
+        ));
+    }
+    if node::executable(Path::new(&engine.command)).is_none() {
+        return Err(Error::engine("Engine executable is missing"));
+    }
+    Ok(())
+}
+
+pub fn launch(
+    daemon: &Inject<Daemon>,
+    chat: Chat,
+    reservation: Reservation,
+    text: String,
+    trigger: String,
+) {
+    let daemon = Arc::from(daemon.clone());
+    laravel::task::spawn(async move {
+        let agent = reservation.agent.clone();
+        let mut reservation = reservation;
+        let _ = run_turn(&daemon, &chat, &mut reservation, &text, &trigger).await;
+        drop(reservation);
+        let _ = status(&daemon, &chat, &agent, false).await;
+    });
+}
+
+async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<()> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    hub::emit(
+        &mut tx,
+        &chat.topic(),
+        "session.typing",
+        &json!({"agent_id":agent,"verb":"Responding","on":on}),
+    )
+    .await?;
+    hub::emit(&mut tx,"node","agent.status",&json!({"agent_id":agent,"status":daemon.turns.status(agent),"doing":if on {"Responding"} else {""}})).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
+}
+
+async fn cwd(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<PathBuf> {
+    if chat.kind == Kind::Session
+        && let Some(id) = chat.data["worktree_id"].as_str()
+    {
+        let tree = {
+            let mut db = store::connection().await?;
+            store::get(&mut db, "worktree", id).await?.0
+        };
+        let path = PathBuf::from(field(&tree, "path"));
+        if tree["state"] != "active" || !path.is_dir() {
+            return Err(Error::conflict("The session worktree is unavailable"));
+        }
+        if tree["external"] == true
+            && workspace::git(&path, &["branch", "--show-current"]).await? != tree["branch"]
+        {
+            return Err(Error::conflict(
+                "The attached checkout is no longer on the session branch",
+            ));
+        }
+        return Ok(path);
+    }
+    let path = daemon
+        .config
+        .data
+        .join("scratch")
+        .join(chat.id())
+        .join(agent);
+    tokio::fs::create_dir_all(&path).await?;
+    Ok(path)
+}
+
+async fn acquire(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    reservation: &Reservation,
+    cwd: &Path,
+) -> anyhow::Result<(IdlePeer, bool)> {
+    let engine = &reservation.engine;
+    let engine_key = engine.probe_key();
+    let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
+    if let Some(mut cached) = cached
+        && cached.engine == engine_key
+        && cached.cwd == cwd
+        && cached.peer.alive()
+    {
+        return Ok((cached, true));
+    }
+    let mut peer = acp::Peer::spawn(engine, cwd, chat.kind.read_only())?;
+    let caps = peer.initialize(cwd, chat.kind.read_only()).await?;
+    let capability = &caps["agentCapabilities"];
+    let lease = if capability["mcpCapabilities"]["http"] == true {
+        Some(mcp::Lease::issue(
+            daemon,
+            mcp::Scope {
+                chat: chat.clone(),
+                agent: reservation.agent.clone(),
+            },
+        )?)
+    } else {
+        None
+    };
+    let servers = lease
+        .as_ref()
+        .map_or_else(|| json!([]), |lease| lease.servers.clone());
+    let native: Option<String> = if capability["loadSession"] == true {
+        let mut db = store::connection().await?;
+        sqlx::query_scalar(
+            "SELECT native_id FROM engine_sessions WHERE chat_id=? AND agent_id=? AND engine_key=?",
+        )
+        .bind(chat.id())
+        .bind(&reservation.agent)
+        .bind(&engine_key)
+        .fetch_optional(&mut *db)
+        .await?
+    } else {
+        None
+    };
+    peer.session(
+        engine,
+        cwd,
+        chat.kind.read_only(),
+        servers,
+        native.as_deref(),
+    )
+    .await?;
+    let requested = &chat.data["model"];
+    if requested["engine_id"] == engine.id()
+        && requested["agent_id"] == reservation.agent
+        && let Some(id) = requested["id"].as_str()
+    {
+        crate::model::select(&mut peer, id).await?;
+    }
+    let resumed = native.as_deref() == Some(&peer.native_id);
+    let mut db = store::connection().await?;
+    sqlx::query("INSERT INTO engine_sessions VALUES (?,?,?,?) ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id")
+        .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).execute(&mut *db).await?;
+    Ok((
+        IdlePeer {
+            peer,
+            engine: engine_key,
+            tag: store::id("idle"),
+            cwd: cwd.to_path_buf(),
+            _lease: lease,
+            images: capability["promptCapabilities"]["image"] == true,
+        },
+        resumed,
+    ))
+}
+
+pub async fn configure_model(
+    daemon: &Inject<Daemon>,
+    chat: &Chat,
+    reservation: &Reservation,
+    wanted: Option<&str>,
+) -> Result<Value> {
+    let daemon = Arc::from(daemon.clone());
+    let cwd = cwd(&daemon, chat, &reservation.agent).await?;
+    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd)
+        .await
+        .map_err(|error| Error::engine(error.to_string()))?;
+    if let Some(wanted) = wanted {
+        crate::model::select(&mut live.peer, wanted).await?;
+    }
+    let models = live.peer.models.response();
+    keep_peer(&daemon, reservation, live);
+    Ok(models)
+}
+
+fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer) {
+    peer.tag = store::id("idle");
+    let tag = peer.tag.clone();
+    let key = reservation.key.clone();
+    let mut cached = daemon.peers.0.lock().unwrap();
+    let same_engine = cached
+        .iter()
+        .filter(|(_, value)| value.engine == peer.engine)
+        .count();
+    if same_engine >= 2
+        && let Some(oldest) = cached
+            .iter()
+            .filter(|(_, value)| value.engine == peer.engine)
+            .min_by_key(|(_, value)| &value.tag)
+            .map(|(key, _)| key.clone())
+    {
+        cached.remove(&oldest);
+    }
+    cached.insert(key.clone(), peer);
+    let daemon = Arc::downgrade(daemon);
+    laravel::task::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        if let Some(daemon) = daemon.upgrade()
+            && let Ok(mut cached) = daemon.peers.0.lock()
+            && cached.get(&key).is_some_and(|peer| peer.tag == tag)
+        {
+            cached.remove(&key);
+        }
+    });
+}
+
+async fn compose(
+    chat: &Chat,
+    agent: &Value,
+    task: &str,
+    trigger: &str,
+    resumed: bool,
+) -> Result<String> {
+    let mut prompt = format!(
+        "Agent: {} ({})\n{}\n",
+        field(agent, "name"),
+        field(agent, "role"),
+        field(agent, "soul")
+    );
+    if chat.kind.read_only() {
+        prompt.push_str("This conversation is read-only.\n");
+    }
+    let mut db = store::connection().await?;
+    if !chat.space().is_empty() {
+        let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
+        prompt.push_str(&format!("Space: {}\n", field(&space, "name")));
+        let sources = store::list(&mut db, "source", Some(chat.space())).await?;
+        for source in sources {
+            let path = if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
+                field(&source, "path")
+            } else {
+                ""
+            };
+            prompt.push_str(&format!(
+                "- {} {} {}\n",
+                field(&source, "name"),
+                path,
+                field(&source, "url")
+            ));
+        }
+    }
+    if !resumed {
+        let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
+        for message in history {
+            if message["id"] == trigger {
+                continue;
+            }
+            for part in message["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["type"] == "text")
+            {
+                let text = field(part, "text").chars().take(2500).collect::<String>();
+                prompt.push_str(&format!("{}: {text}\n", field(&message["author"], "kind")));
+            }
+        }
+    }
+    prompt.push_str(&format!("\nTask\n{task}"));
+    Ok(prompt)
+}
+
+async fn run_turn(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    reservation: &mut Reservation,
+    task: &str,
+    trigger: &str,
+) -> Result<()> {
+    status(daemon, chat, &reservation.agent, true).await?;
+    let mut msg = {
+        let mut db = store::connection().await?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        let msg = chat::write_message(
+            &mut tx,
+            chat,
+            json!({"kind":"agent","agent_id":reservation.agent}),
+            json!([]),
+            "streaming",
+        )
+        .await?;
+        tx.commit().await?;
+        hub::notify(daemon);
+        msg
+    };
+    let result = prompt(daemon, chat, reservation, task, trigger, &mut msg).await;
+    let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
+    let stop = if result.as_ref().is_ok_and(|reason| reason == "cancelled") {
+        "cancelled"
+    } else if result.as_ref().is_ok_and(|reason| reason == "end_turn") {
+        "completed"
+    } else {
+        "failed"
+    };
+    msg["state"] = json!(stop);
+    if let Err(error) = result {
+        msg["error"] = json!(error.to_string());
+    } else if let Ok(reason) = result
+        && stop == "failed"
+    {
+        msg["error"] = json!(reason);
+    }
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    chat::save_message(&mut tx, &msg).await?;
+    hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
+}
+
+async fn prompt(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    reservation: &mut Reservation,
+    task: &str,
+    trigger: &str,
+    msg: &mut Value,
+) -> anyhow::Result<String> {
+    let cwd = cwd(daemon, chat, &reservation.agent).await?;
+    let mut cancelled = reservation.stop.clone();
+    let (mut live, resumed) = tokio::select! {
+        peer = acquire(daemon,chat,reservation,&cwd) => peer?,
+        _ = cancelled.wait_for(|stop| *stop) => return Ok("cancelled".into()),
+    };
+    let mut task = compose(chat, &reservation.profile, task, trigger, resumed).await?;
+    let images = crate::attachments::deliver(
+        &daemon.config.data,
+        trigger,
+        &reservation.agent,
+        live.images,
+        &mut task,
+    )
+    .await?;
+    let mut prompt = vec![json!({"type":"text","text":task})];
+    prompt.extend(images);
+    let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
+    let state = tokio::sync::Mutex::new(msg.clone());
+    let scope = FrameScope {
+        daemon,
+        chat,
+        agent: &reservation.profile,
+        engine: &reservation.engine,
+        cwd: &cwd,
+        message: &state,
+    };
+    let result = tokio::select! {
+        reply = tokio::time::timeout(Duration::from_secs(900),live.peer.call("session/prompt",input,|frame| scope.incoming(frame))) => Some(reply),
+        _ = reservation.stop.wait_for(|stop| *stop) => None,
+    };
+    *msg = state.into_inner();
+    let Some(result) = result else {
+        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
+        return Ok("cancelled".into());
+    };
+    let reply = result??;
+    keep_peer(daemon, reservation, live);
+    Ok(field(&reply, "stopReason").to_owned())
+}
+
+struct FrameScope<'a> {
+    daemon: &'a Daemon,
+    chat: &'a Chat,
+    agent: &'a Value,
+    engine: &'a acp::Engine,
+    cwd: &'a Path,
+    message: &'a tokio::sync::Mutex<Value>,
+}
+impl FrameScope<'_> {
+    async fn incoming(&self, frame: Value) -> anyhow::Result<Option<Value>> {
+        let params = &frame["params"];
+        match field(&frame, "method") {
+            "session/request_permission" => Ok(Some(
+                permission::request(self.daemon, self.chat, self.agent, self.engine, params)
+                    .await?,
+            )),
+            "fs/read_text_file" | "fs/write_text_file" => Ok(file_request(
+                self.cwd,
+                field(&frame, "method"),
+                params,
+                self.chat.kind.read_only(),
+            )
+            .await
+            .ok()),
+            "session/update" => {
+                let mut msg = self.message.lock().await;
+                self.update(&params["update"], &mut msg).await?;
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    async fn update(&self, update: &Value, msg: &mut Value) -> Result<()> {
+        let parts = msg["parts"].as_array_mut().ok_or_else(Error::internal)?;
+        let kind = field(update, "sessionUpdate");
+        let delta = match kind {
+            "agent_message_chunk" | "agent_thought_chunk" => {
+                let kind = if kind == "agent_message_chunk" {
+                    "text"
+                } else {
+                    "thought"
+                };
+                let append = field(&update["content"], "text");
+                if append.is_empty() {
+                    return Ok(());
+                }
+                let new = parts.last().is_none_or(|part| part["type"] != kind);
+                if new {
+                    parts.push(json!({"type":kind,"text":""}));
+                }
+                let index = parts.len() - 1;
+                let previous = field(&parts[index], "text");
+                parts[index]["text"] = json!(format!("{previous}{append}"));
+                let mut delta = json!({"message_id":msg["id"],"part_index":index,"append":append});
+                if new {
+                    delta["type"] = json!(kind);
+                }
+                delta
+            }
+            "tool_call" | "tool_call_update" => {
+                let id = field(update, "toolCallId");
+                if id.is_empty() {
+                    return Ok(());
+                }
+                let index = parts
+                    .iter()
+                    .position(|p| p["tool_call_id"] == id)
+                    .unwrap_or_else(|| {
+                        parts.push(json!({"type":"tool","tool_call_id":id}));
+                        parts.len() - 1
+                    });
+                for key in ["kind", "title", "status"] {
+                    if let Some(value) = update.get(key) {
+                        parts[index][key] = value.clone();
+                    }
+                }
+                let part = parts[index].clone();
+                json!({"message_id":msg["id"],"part_index":index,"part":part})
+            }
+            _ => return Ok(()),
+        };
+        let mut db = store::connection().await?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        chat::save_message(&mut tx, msg).await?;
+        hub::emit(&mut tx, &self.chat.topic(), "message.delta", &delta).await?;
+        tx.commit().await?;
+        hub::notify(self.daemon);
+        Ok(())
+    }
+}
+
+async fn file_request(
+    cwd: &Path,
+    method: &str,
+    params: &Value,
+    read_only: bool,
+) -> anyhow::Result<Value> {
+    let root = tokio::fs::canonicalize(cwd).await?;
+    let raw = Path::new(http::required(params, "path", 4096)?);
+    let path = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    };
+    let writing = method == "fs/write_text_file";
+    if writing && read_only {
+        anyhow::bail!("write not allowed");
+    }
+    let path = match tokio::fs::canonicalize(&path).await {
+        Ok(path) => path,
+        Err(error) if writing && error.kind() == std::io::ErrorKind::NotFound => {
+            if tokio::fs::symlink_metadata(&path).await.is_ok() {
+                anyhow::bail!("unresolved symlink");
+            }
+            tokio::fs::canonicalize(
+                path.parent()
+                    .ok_or_else(|| anyhow::anyhow!("invalid path"))?,
+            )
+            .await?
+            .join(
+                path.file_name()
+                    .ok_or_else(|| anyhow::anyhow!("invalid file name"))?,
+            )
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !path.starts_with(&root)
+        || path
+            .strip_prefix(&root)?
+            .components()
+            .any(|component| component.as_os_str() == ".git")
+    {
+        anyhow::bail!("path outside workspace");
+    }
+    if writing {
+        let content = params["content"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("missing content"))?;
+        if content.len() > 1024 * 1024 {
+            anyhow::bail!("file is too large");
+        }
+        if tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|value| !value.is_file())
+        {
+            anyhow::bail!("not a regular file");
+        }
+        tokio::fs::write(path, content).await?;
+        return Ok(json!({}));
+    }
+    let info = tokio::fs::metadata(&path).await?;
+    if !info.is_file() || info.len() > 1024 * 1024 {
+        anyhow::bail!("not a supported text file");
+    }
+    let content = tokio::fs::read_to_string(path).await?;
+    let start = params["line"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(1)
+        .saturating_sub(1);
+    let limit = params["limit"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(usize::MAX);
+    if start == 0 && limit == usize::MAX {
+        return Ok(json!({"content":content}));
+    }
+    Ok(json!({"content":content.split_inclusive('\n').skip(start).take(limit).collect::<String>()}))
+}

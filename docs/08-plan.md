@@ -12,6 +12,7 @@
 | KMP client (`client/`) | macOS workbench (PRs #5, #8). Retired by D8; deleted at parity (F10) |
 | Docs 01–08 | v1.0, aligned to the prototype and the 2026-12-07 decisions. Merged in PR #11. Agent rules in [AGENTS.md](../AGENTS.md); design system copied to [design/](../design/README.md) |
 | Built in Go but superseded by the 2026-12-07 decisions | Local squash merge (now PR-only); daily token/cost caps (now monthly USD); Metrics, Activity and Runs views (now Home only); coordination through issues and comments only (now A2A packets and the org chart). These are rebuilt to the new contract in Rust, not changed in Go |
+| F0 — Pair the app and chat with an agent | Implemented on Rust and Tauri, pending review. The fake ACP gate covers fresh startup, pairing, chat, permission answers, single-use tickets and replay. |
 | Open measurement | 8.2: the memory saved by the embedder idle unload on a running daemon (macOS showed about half; Linux not measured). Re-measure on the Rust daemon in F4 instead |
 
 ## 2. What's next, in order
