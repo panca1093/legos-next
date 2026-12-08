@@ -190,7 +190,7 @@ async fn get_usage(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     };
     if !missing.is_empty() {
         let polled = poll_many(&missing).await;
-        apply_and_emit(&daemon, polled, false).await?;
+        cold_fill_missing(&daemon.usage, polled).await;
     }
     let engine_ids: Vec<String> = ready.iter().map(acp::Engine::id).collect();
     let (items, seq) = snapshot_items(&daemon.usage, &engine_ids).await?;
@@ -224,6 +224,20 @@ async fn poll_many(engines: &[acp::Engine]) -> Vec<(String, PollResult)> {
         results.push((engine.id(), poll_engine(engine).await));
     }
     results
+}
+
+/// Insert cold-start poll results only for engines still absent from the cache,
+/// so a slower `GET /usage` cold-fill never overwrites a concurrent fresher poll.
+async fn cold_fill_missing(service: &UsageService, polled: Vec<(String, PollResult)>) {
+    let now = store::now();
+    let mut state = service.inner.lock().await;
+    for (engine_id, result) in polled {
+        if state.items.contains_key(&engine_id) {
+            continue;
+        }
+        let item = apply_poll(None, &engine_id, result, now.clone());
+        state.items.insert(engine_id, item);
+    }
 }
 
 async fn apply_and_emit(
@@ -821,6 +835,63 @@ done
                     assert_eq!(replayed, 1, "missed usage.updated event on stream replay");
                 }
             }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn cold_fill_does_not_overwrite_concurrent_fresher_refresh() {
+        in_app(|| async {
+            let service = UsageService::with_cooldown(Duration::from_secs(30));
+
+            apply_and_emit_inner(
+                &service,
+                vec![(
+                    "eng_codex".into(),
+                    PollResult::Ok {
+                        plan: Some("Pro".into()),
+                        windows: vec![UsageWindow {
+                            window: "5h".into(),
+                            percent: 62.0,
+                            resets_at: Some("2026-12-07T16:00:00Z".into()),
+                        }],
+                    },
+                )],
+                true,
+            )
+            .await
+            .unwrap();
+
+            cold_fill_missing(
+                &service,
+                vec![
+                    (
+                        "eng_codex".into(),
+                        PollResult::Ok {
+                            plan: Some("Pro".into()),
+                            windows: vec![UsageWindow {
+                                window: "5h".into(),
+                                percent: 40.0,
+                                resets_at: Some("2026-12-07T15:00:00Z".into()),
+                            }],
+                        },
+                    ),
+                    ("eng_claude".into(), PollResult::Unavailable),
+                ],
+            )
+            .await;
+
+            let (items, _) = snapshot_items(
+                &service,
+                &["eng_codex".to_string(), "eng_claude".to_string()],
+            )
+            .await
+            .unwrap();
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0].engine_id, "eng_codex");
+            assert_eq!(items[0].percent, Some(62.0));
+            assert_eq!(items[1].engine_id, "eng_claude");
+            assert_eq!(items[1].state, "unavailable");
         })
         .await;
     }

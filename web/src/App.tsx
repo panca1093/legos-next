@@ -37,6 +37,7 @@ export default function App() {
   const [preferred, setPreferred] = useState('');
   const [dark, setDark] = useState(() => localStorage.getItem('legos.theme') === 'dark');
   const [error, setError] = useState('');
+  const nodeGen = useRef(0);
 
   const activeNode = nodeStore?.nodes.find((node) => node.id === nodeStore.activeId) || null;
 
@@ -86,24 +87,32 @@ export default function App() {
     if (!nodeStore || nodeStore.activeId === nodeId) return;
     const target = nodeStore.nodes.find((node) => node.id === nodeId);
     if (!target) return;
+    const gen = ++nodeGen.current;
     const next = { ...nodeStore, activeId: nodeId };
-    await saveNodes(next);
-    setNodeStore(next);
-    setPreferred('');
-    setError('');
+    let nextWizard = wizard;
+    let nextError = '';
     if (wizard) {
       try {
         const { data } = await new Client(target.origin, target.token).request<Page<Schema['Agent']>>('/agents');
-        setWizard(!data.items?.some((agent) => agent.ready));
+        nextWizard = !data.items?.some((agent) => agent.ready);
       } catch (reason) {
-        setWizard(false);
-        setError(errorText(reason));
+        nextWizard = false;
+        nextError = errorText(reason);
       }
+      if (gen !== nodeGen.current) return;
     }
+    await saveNodes(next);
+    if (gen !== nodeGen.current) return;
+    setNodeStore(next);
+    setPreferred('');
+    setWizard(nextWizard);
+    setError(nextError);
   }
 
   async function addNode(node: PairedNode) {
+    const gen = ++nodeGen.current;
     const next = await upsertNode(node);
+    if (gen !== nodeGen.current) return;
     setNodeStore(next);
     setPreferred('');
     setWizard(false);
@@ -120,18 +129,24 @@ export default function App() {
       onSwitchNode={(id) => void switchNode(id)}
       onAddNode={addNode}
       onFinish={async (value, agent) => {
+        const gen = ++nodeGen.current;
         const next = await upsertNode(normalizeNode(value));
+        if (gen !== nodeGen.current) return;
         setNodeStore(next);
         setPreferred(agent || '');
         setWizard(false);
+        setError('');
       }}
     />
   </>;
   return <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} preferred={preferred} dark={dark}
     toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
     disconnect={async () => {
+      const gen = ++nodeGen.current;
       const remaining = await removeNode(activeNode.id);
+      if (gen !== nodeGen.current) return;
       setNodeStore(remaining);
+      setError('');
       if (!remaining) setWizard(true);
     }} />;
 }
