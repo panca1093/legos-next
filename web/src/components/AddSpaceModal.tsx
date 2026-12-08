@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderGit2, Plus, X } from 'lucide-react';
+import { Field } from 'virtual:legos-design-system';
+import { readUsdLimit } from './BudgetEditor';
 import { attachRepository, errorText, type Client, type Schema } from '../lib/client';
 import type { Tree } from './WorkspaceSidebar';
 
@@ -11,6 +13,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [mode, setMode] = useState<'space' | 'repo'>(defaultSpaceId ? 'repo' : 'space');
   const [spaceId, setSpaceId] = useState(defaultSpaceId || trees[0]?.space?.id || '');
   const [spaceName, setSpaceName] = useState('');
+  const [budget, setBudget] = useState('');
   const [repoPath, setRepoPath] = useState('');
   const [repoName, setRepoName] = useState('');
   const leads = agents.filter((agent) => agent.can_lead);
@@ -33,6 +36,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         if (!target) {
           const { data } = await api.request<Schema['Space'] & { id: string }>('/spaces', 'POST', {
             name: spaceName.trim(),
+            budget_monthly_usd: readUsdLimit(budget),
             agent_ids: leadId ? [leadId] : [],
             lead_agent_id: leadId || undefined,
           });
@@ -70,6 +74,10 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         {mode === 'space' ? <>
           <label>Space name<input value={spaceName} maxLength={64} required readOnly={!!created}
             onChange={(event) => setSpaceName(event.target.value)} /></label>
+          <fieldset disabled={!!created || saving}>
+            <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
+          </fieldset>
           {leads.length > 0 && <label>Lead agent<select value={leadId} disabled={!!created} onChange={(event) => setLeadId(event.target.value)}>
             <option value="">Assign later</option>
             {leads.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}

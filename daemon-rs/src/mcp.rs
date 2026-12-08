@@ -217,26 +217,24 @@ async fn ask(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
     Ok(json!({"question_id":id}))
 }
 
-pub async fn answer_question(
-    db: &mut SqliteConnection,
-    chat: &Chat,
-    answer: &str,
-) -> Result<Option<String>> {
+pub async fn pending_question(db: &mut SqliteConnection, chat: &Chat) -> Result<Option<Value>> {
     let mut pending = store::list(db, "question", Some(chat.id()))
         .await?
         .into_iter()
-        .filter(|q| q["state"] == "pending");
-    let Some(mut q) = pending.next() else {
-        return Ok(None);
-    };
-    if pending.next().is_some() {
-        return Ok(None);
-    }
-    q["answer"] = json!(answer);
-    q["state"] = json!("answered");
-    store::save(db, &q).await?;
-    hub::emit(db, "needs", "question.resolved", &q).await?;
-    Ok(Some(field(&q, "id").into()))
+        .filter(|question| question["state"] == "pending");
+    Ok(pending.next().filter(|_| pending.next().is_none()))
+}
+
+pub async fn answer_question(
+    db: &mut SqliteConnection,
+    mut question: Value,
+    answer: &str,
+) -> Result<String> {
+    question["answer"] = json!(answer);
+    question["state"] = json!("answered");
+    store::save(db, &question).await?;
+    hub::emit(db, "needs", "question.resolved", &question).await?;
+    Ok(field(&question, "id").to_owned())
 }
 
 pub async fn questions(req: Request) -> Result<Response> {
@@ -245,11 +243,22 @@ pub async fn questions(req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let rows = store::list(&mut tx, "question", session.as_deref())
+    let mut rows: Vec<Value> = store::list(&mut tx, "question", session.as_deref())
         .await?
         .into_iter()
         .filter(|q| q["state"] == "pending")
         .collect();
+    if session.is_none() {
+        let now = store::now();
+        rows.extend(
+            store::list(&mut tx, "budget", None)
+                .await?
+                .into_iter()
+                .filter(|card| {
+                    card["state"] == "pending" && field(card, "resets_at") > now.as_str()
+                }),
+        );
+    }
     Ok(http::snapshot(store::items(rows), seq, None))
 }
 

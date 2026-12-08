@@ -4,16 +4,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{self, Connection};
+use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::prelude::Inject;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
-    Daemon, acp,
+    Daemon, acp, budget,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, workspace},
-    hub, mcp, node, permission,
+    hub, mcp, node, observability as obs, permission,
     store::{self, field},
 };
 
@@ -44,6 +44,23 @@ impl Drop for Reservation {
 }
 
 impl Turns {
+    pub async fn admit(
+        &self,
+        db: &mut SqliteConnection,
+        chat: &Chat,
+        agent: &Value,
+        engine: &acp::Engine,
+    ) -> Result<Reservation> {
+        if let Some(card) =
+            budget::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
+        {
+            return Err(Error::budget(&card));
+        }
+        let read_only = chat.read_only() || workspace::is_read_only(db).await?;
+        can_start(engine, read_only)?;
+        self.reserve(chat, agent, engine)
+    }
+
     pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
         let id = field(agent, "id").to_owned();
         let key = (chat.id().to_owned(), id.clone());
@@ -147,6 +164,7 @@ struct IdlePeer {
     delivered_skills: Vec<Value>,
     config_rev: u64,
     read_only: bool,
+    cumulative_cost: Option<i64>,
 }
 
 pub async fn effective_read_only(chat: &Chat) -> Result<bool> {
@@ -305,10 +323,10 @@ async fn acquire(
     let servers = lease
         .as_ref()
         .map_or_else(|| json!([]), |lease| lease.servers.clone());
-    let native: Option<String> = if capability["loadSession"] == true {
+    let saved: Option<(String, Option<i64>)> = if capability["loadSession"] == true {
         let mut db = store::connection().await?;
-        sqlx::query_scalar(
-            "SELECT native_id FROM engine_sessions WHERE chat_id=? AND agent_id=? AND engine_key=?",
+        sqlx::query_as(
+            "SELECT native_id,cumulative_cost FROM engine_sessions WHERE chat_id=? AND agent_id=? AND engine_key=?",
         )
         .bind(chat.id())
         .bind(&reservation.agent)
@@ -318,15 +336,9 @@ async fn acquire(
     } else {
         None
     };
-    peer.session(
-        engine,
-        cwd,
-        read_only,
-        servers,
-        &skill_dirs,
-        native.as_deref(),
-    )
-    .await?;
+    let native = saved.as_ref().map(|(id, _)| id.as_str());
+    peer.session(engine, cwd, read_only, servers, &skill_dirs, native)
+        .await?;
     let requested = &chat.data["model"];
     if requested["engine_id"] == engine.id()
         && requested["agent_id"] == reservation.agent
@@ -334,10 +346,13 @@ async fn acquire(
     {
         crate::model::select(&mut peer, id).await?;
     }
-    let resumed = native.as_deref() == Some(&peer.native_id);
+    let resumed = native == Some(&peer.native_id);
+    let cumulative_cost = saved.filter(|_| resumed).and_then(|(_, cost)| cost);
     let mut db = store::connection().await?;
-    sqlx::query("INSERT INTO engine_sessions VALUES (?,?,?,?) ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id")
-        .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).execute(&mut *db).await?;
+    sqlx::query("INSERT INTO engine_sessions (chat_id,agent_id,engine_key,native_id,cumulative_cost) VALUES (?,?,?,?,?)
+        ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id,cumulative_cost=excluded.cumulative_cost")
+        .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).bind(cumulative_cost)
+        .execute(&mut *db).await?;
     Ok((
         IdlePeer {
             peer,
@@ -349,6 +364,7 @@ async fn acquire(
             delivered_skills,
             config_rev,
             read_only,
+            cumulative_cost,
         },
         resumed,
     ))
@@ -479,6 +495,28 @@ async fn run_turn(
     trigger: &str,
 ) -> Result<Value> {
     status(daemon, chat, &reservation.agent, true).await?;
+    let started = std::time::Instant::now();
+    let id = chat.data["run_id"]
+        .as_str()
+        .map_or_else(|| store::id("run"), str::to_owned);
+    let issue = (chat.kind == Kind::Issue).then(|| chat.id());
+    let wake_reason = if issue.is_some() {
+        match field(&chat.data, "wake_reason") {
+            "" => "assigned",
+            other => other,
+        }
+    } else {
+        "chat"
+    };
+    let mut record = json!({
+        "id":id,"space_id":chat.space(),"agent_id":reservation.agent,"engine":reservation.engine.id(),
+        "chat_id":chat.id(),"chat_kind":chat.kind.name(),
+        "goal_id":chat.data["goal_id"],"issue_id":issue,
+        "session_id":if chat.kind == Kind::Session {Some(chat.id())} else {chat.data["session_id"].as_str()},
+        "state":"running","wake_reason":wake_reason,
+        "cost":null,"usage":null,"skills":[],"stop_reason":null,"ttft_ms":null,"permission_wait_ms":null,
+        "elapsed_ms":null,"stderr_tail":null,"created_at":store::now(),
+    });
     let mut msg = {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -490,13 +528,15 @@ async fn run_turn(
             "streaming",
         )
         .await?;
+        store::add(&mut tx, "run", issue.unwrap_or(chat.id()), &record).await?;
+        run_event(&mut tx, chat, &record).await?;
         tx.commit().await?;
         hub::notify(daemon);
         msg
     };
-    let started = std::time::Instant::now();
-    let result = prompt(daemon, chat, reservation, task, trigger, &mut msg).await;
-    let elapsed_ms = started.elapsed().as_millis() as i64;
+    let stats = Mutex::new(RunStats::default());
+    let result = prompt(daemon, chat, reservation, task, trigger, &mut msg, &stats).await;
+    let stats = stats.into_inner().map_err(|_| Error::internal())?;
     let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
     let (stop, stop_reason, usage, delivered_skills) = match &result {
         Ok(outcome) => {
@@ -530,25 +570,27 @@ async fn run_turn(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     chat::save_message(&mut tx, &msg).await?;
-    if chat.kind != Kind::Issue {
-        let _ = store::save_run(
-            &mut tx,
-            None,
-            Some(chat.id()),
-            &reservation.agent,
-            "chat",
-            &reservation.engine.id(),
-            stop_reason.as_deref(),
-            usage.as_ref(),
-            &delivered_skills,
-            elapsed_ms,
-        )
-        .await;
-    }
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
         .execute(&mut *tx)
         .await?;
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
+    record["state"] = json!(if stop == "completed" { "ended" } else { stop });
+    record["stop_reason"] = json!(stop_reason.as_deref().unwrap_or("error"));
+    record["usage"] = obs::usage(&usage.clone().unwrap_or(Value::Null));
+    record["skills"] = json!(delivered_skills);
+    record["cost"] = json!(stats.turn_cost().map(budget::dollars));
+    record["elapsed_ms"] = json!(started.elapsed().as_millis());
+    record["ttft_ms"] = json!(stats.ttft_ms);
+    record["permission_wait_ms"] = json!(stats.permission_wait_ms);
+    store::save(&mut tx, &record).await?;
+    if let (Some(amount), Some(native_id)) = (stats.cumulative_cost, stats.native_id) {
+        sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
+            .bind(amount).bind(chat.id()).bind(&reservation.agent).bind(reservation.engine.probe_key()).bind(native_id)
+            .execute(&mut *tx).await?;
+    }
+    run_event(&mut tx, chat, &record).await?;
+    budget::reconcile(&mut tx, Some(chat.space()), Some(&reservation.agent)).await?;
+    obs::dirty(&mut tx).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(outcome)
@@ -560,6 +602,50 @@ struct TurnOutcome {
     delivered_skills: Vec<Value>,
 }
 
+async fn run_event(db: &mut SqliteConnection, chat: &Chat, run: &Value) -> Result<()> {
+    let to = field(run, "state");
+    let data = json!({"issue_id":run["issue_id"],"run_id":run["id"],"from":if to == "running" {"queued"} else {"running"},
+        "to":to,"space_id":run["space_id"],"goal_id":run["goal_id"]});
+    hub::emit(db, "node", "run.state_changed", &data).await?;
+    if chat.kind == Kind::Issue {
+        hub::emit(db, &chat.topic(), "run.state_changed", &data).await?;
+        hub::emit(
+            db,
+            &format!("goal:{}", field(run, "goal_id")),
+            "run.state_changed",
+            &data,
+        )
+        .await?;
+        hub::emit(
+            db,
+            &format!("space:{}", chat.space()),
+            "run.state_changed",
+            &data,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct RunStats {
+    native_id: Option<String>,
+    start: Option<std::time::Instant>,
+    ttft_ms: Option<u128>,
+    permission_wait_ms: u128,
+    baseline_cost: Option<i64>,
+    cumulative_cost: Option<i64>,
+}
+
+impl RunStats {
+    fn turn_cost(&self) -> Option<i64> {
+        self.cumulative_cost.map(|amount| match self.baseline_cost {
+            Some(baseline) if amount >= baseline => amount - baseline,
+            _ => amount,
+        })
+    }
+}
+
 async fn prompt(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -567,6 +653,7 @@ async fn prompt(
     task: &str,
     trigger: &str,
     msg: &mut Value,
+    stats: &Mutex<RunStats>,
 ) -> anyhow::Result<TurnOutcome> {
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
@@ -592,6 +679,12 @@ async fn prompt(
     prompt.extend(images);
     let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
     let state = tokio::sync::Mutex::new(msg.clone());
+    {
+        let mut stats = stats.lock().map_err(|_| Error::internal())?;
+        stats.start = Some(std::time::Instant::now());
+        stats.baseline_cost = live.cumulative_cost;
+        stats.native_id = Some(live.peer.native_id.clone());
+    }
     let scope = FrameScope {
         daemon,
         chat,
@@ -600,6 +693,7 @@ async fn prompt(
         cwd: &cwd,
         read_only: live.read_only,
         message: &state,
+        stats,
         batch: tokio::sync::Mutex::new(Batch {
             pending: None,
             flushed: std::time::Instant::now(),
@@ -624,6 +718,8 @@ async fn prompt(
     };
     let reply = result??;
     let usage = reply.get("usage").filter(|u| !u.is_null()).cloned();
+    let amount = stats.lock().map_err(|_| Error::internal())?.cumulative_cost;
+    live.cumulative_cost = amount.or(live.cumulative_cost);
     keep_peer(daemon, reservation, live);
     Ok(TurnOutcome {
         stop_reason: field(&reply, "stopReason").to_owned(),
@@ -640,6 +736,7 @@ struct FrameScope<'a> {
     cwd: &'a Path,
     read_only: bool,
     message: &'a tokio::sync::Mutex<Value>,
+    stats: &'a Mutex<RunStats>,
     batch: tokio::sync::Mutex<Batch>,
 }
 
@@ -677,10 +774,15 @@ impl FrameScope<'_> {
                 let mut msg = self.message.lock().await;
                 self.flush(&mut msg).await?;
                 drop(msg);
-                Ok(Some(
+                let start = std::time::Instant::now();
+                let answer =
                     permission::request(self.daemon, self.chat, self.agent, self.engine, params)
-                        .await?,
-                ))
+                        .await;
+                self.stats
+                    .lock()
+                    .map_err(|_| Error::internal())?
+                    .permission_wait_ms += start.elapsed().as_millis();
+                Ok(Some(answer?))
             }
             "fs/read_text_file" | "fs/write_text_file" => {
                 Ok(
@@ -702,6 +804,24 @@ impl FrameScope<'_> {
         let parts = msg["parts"].as_array_mut().ok_or_else(Error::internal)?;
         let kind = field(update, "sessionUpdate");
         let delta = match kind {
+            "usage_update" => {
+                let cost = &update["cost"];
+                if cost["currency"] == "USD"
+                    && let Some(amount) = budget::usd(&cost["amount"])
+                {
+                    let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
+                    if stats
+                        .cumulative_cost
+                        .or(stats.baseline_cost)
+                        .is_some_and(|previous| amount < previous)
+                    {
+                        stats.baseline_cost = None;
+                    }
+                    stats.cumulative_cost = Some(amount);
+                }
+                return Ok(());
+            }
+
             "agent_message_chunk" | "agent_thought_chunk" => {
                 let kind = if kind == "agent_message_chunk" {
                     "text"
@@ -712,6 +832,11 @@ impl FrameScope<'_> {
                 if append.is_empty() {
                     return Ok(());
                 }
+                let mut stats = self.stats.lock().map_err(|_| Error::internal())?;
+                if stats.ttft_ms.is_none() {
+                    stats.ttft_ms = stats.start.map(|start| start.elapsed().as_millis());
+                }
+                drop(stats);
                 let new = parts.last().is_none_or(|part| part["type"] != kind);
                 if new {
                     parts.push(json!({"type":kind,"text":""}));

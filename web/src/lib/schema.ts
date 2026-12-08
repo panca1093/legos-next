@@ -2170,8 +2170,12 @@ export interface components {
             id: string;
             /** @description Issue runs only */
             issue_id?: string | null;
-            /** @description Turn runs: the session, or the agent chat id (ach_...) for agent chats */
+            /** @description Conversation session, if attached */
             session_id?: string | null;
+            goal_id?: string | null;
+            chat_id?: string;
+            /** @enum {string} */
+            chat_kind?: "session" | "agent_chat" | "goals_chat" | "issue";
             space_id?: string | null;
             agent_id: string;
             state?: components["schemas"]["RunState"];
@@ -2180,9 +2184,9 @@ export interface components {
             engine?: string | null;
             stop_reason?: string | null;
             usage?: {
-                input_tokens?: number;
-                output_tokens?: number;
-                total_tokens?: number;
+                input_tokens?: number | null;
+                output_tokens?: number | null;
+                total_tokens?: number | null;
             } | null;
             /** @description This turn's share of the engine's cumulative usage_update cost */
             cost?: number | null;
@@ -2400,6 +2404,26 @@ export interface components {
             /** @enum {string} */
             state?: "pending" | "answered" | "closed";
             answer?: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
+        BudgetQuestion: {
+            id: string;
+            /** @constant */
+            kind: "budget";
+            /** @enum {string} */
+            scope: "workspace" | "space" | "agent";
+            scope_id: string;
+            name: string;
+            /** @enum {string} */
+            unit: "usd" | "tokens";
+            limit: number;
+            spent: number;
+            /** Format: date-time */
+            resets_at: string;
+            question?: string;
+            /** @enum {string} */
+            state?: "pending" | "closed";
             /** Format: date-time */
             created_at?: string;
         };
@@ -2682,14 +2706,26 @@ export interface components {
             updated_at?: string;
         };
         Spend: {
-            today?: {
-                tokens?: number;
-                cost?: number | string | null;
-            };
+            today?: components["schemas"]["SpendPeriod"];
             month?: {
-                tokens?: number;
-                cost?: number | string | null;
-            };
+                /**
+                 * Format: date-time
+                 * @description Start of this calendar month in the node timezone
+                 */
+                starts_at?: string;
+                /**
+                 * Format: date-time
+                 * @description Start of the next calendar month in the node timezone
+                 */
+                resets_at?: string;
+            } & components["schemas"]["SpendPeriod"];
+        };
+        SpendPeriod: {
+            tokens?: number;
+            /** @description Tokens from runs that reported no cost */
+            unpriced_tokens?: number;
+            /** @description Sum of reported USD for runs in the period */
+            cost?: number | null;
         };
         WorkspaceSettings: {
             monthly_spend_limit_usd?: number | string | null;
@@ -5082,7 +5118,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items?: components["schemas"]["Question"][];
+                        items?: (components["schemas"]["Question"] | components["schemas"]["BudgetQuestion"])[];
                     };
                 };
             };
@@ -5274,6 +5310,11 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description Start of the measured range
+                         */
+                        from?: string;
                         /** @description Goals in done */
                         goals_done?: number;
                         ttft_p95_ms?: number | null;
@@ -5418,6 +5459,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            402: components["responses"]["Problem"];
             /** @description invalid_transition (a turn is already running) or idempotency_conflict */
             409: {
                 headers: {
@@ -5503,8 +5545,17 @@ export interface operations {
                 actor?: string;
                 entity?: string;
                 entity_id?: string;
+                action?: string;
+                /** @description New state of a transition */
+                to?: string;
+                /** @description Inclusive */
+                from?: string;
+                /** @description Exclusive */
+                until?: string;
                 /** @description Exclusive */
                 after_seq?: number;
+                /** @description Select the newest matching rows and return them oldest first */
+                latest?: boolean;
                 limit?: components["parameters"]["Limit"];
             };
             header?: never;
@@ -5534,6 +5585,11 @@ export interface operations {
                 space_id?: string;
                 agent_id?: string;
                 issue_id?: string;
+                session_id?: string;
+                /** @description Inclusive */
+                from?: string;
+                /** @description Exclusive */
+                until?: string;
                 limit?: components["parameters"]["Limit"];
             };
             header?: never;
@@ -6397,6 +6453,7 @@ export interface operations {
             /** @description Updated */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -6427,6 +6484,11 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description Start of the measured range
+                         */
+                        from?: string;
                         items?: {
                             /** Format: date-time */
                             at?: string;

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, chat, hub, node,
+    Daemon, acp, budget, chat, hub, node, observability,
     store::{self, field, items},
 };
 
@@ -32,10 +32,6 @@ pub fn routes(route: &mut Router) {
     route.post("/spaces/{id}/sources", attach_source);
     route.delete("/sources/{id}", detach_source);
     route.get("/sources/{id}/branches", branches);
-    route.get("/workspace/settings", workspace_settings);
-    route.patch("/workspace/settings", update_workspace_settings);
-    route.get("/runs", list_runs);
-    route.get("/activity", list_activity);
 }
 
 use super::device::auth;
@@ -182,7 +178,12 @@ async fn test_engine(
     let mut result = run.map_err(|error| Error::engine(error.to_string()))?;
     if let Some(agent) = agent.filter(|agent| field(agent, "engine_id") == id && engine.read_only())
     {
-        result["welcome_started"] = json!(chat::welcome(&daemon, agent, space).await?);
+        let started = match chat::welcome(&daemon, agent, space).await {
+            Ok(started) => started,
+            Err(error) if error.1 == "budget_exhausted" => false,
+            Err(error) => return Err(error),
+        };
+        result["welcome_started"] = json!(started);
     }
     Ok(json_response(StatusCode::OK, result))
 }
@@ -199,6 +200,7 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
         "waiting" => "Waiting for permission",
         _ => "",
     });
+    data["spend"] = observability::spend(db, None, data["id"].as_str()).await?;
     Ok(data)
 }
 
@@ -233,6 +235,7 @@ async fn agent(
 
 async fn validate_agent(db: &mut SqliteConnection, daemon: &Daemon, data: &Value) -> Result<()> {
     required(data, "name", 32)?;
+    budget::validate_usd(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
     if !matches!(field(data, "access"), "edits" | "commands" | "none") {
         return Err(Error::invalid("Unknown agent access"));
@@ -377,10 +380,12 @@ async fn update_agent(
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
     hub::emit(&mut tx, "node", "agent.updated", &after).await?;
+    budget::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     if after["skills"] != before["skills"] {
         daemon.invalidate_peers();
     }
+    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,
@@ -394,11 +399,11 @@ async fn delete_agent(
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     if daemon.turns.status(&id) != "idle" {
         return Err(Error::conflict("Agent is busy"));
     }
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (agent, _) = store::get(&mut tx, "agent", &id).await?;
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
         .bind(&id).fetch_one(&mut *tx).await?;
@@ -421,8 +426,10 @@ async fn delete_agent(
         .execute(&mut *tx)
         .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
+    budget::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     hub::notify(&daemon);
+    budget::wake_waiting(daemon.into());
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -465,17 +472,12 @@ async fn spaces(req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let values = store::list(&mut tx, "space", None).await?;
-    Ok(snapshot(
-        items(
-            values
-                .into_iter()
-                .filter(|value| value["archived"] != true)
-                .collect(),
-        ),
-        seq,
-        None,
-    ))
+    let mut values = store::list(&mut tx, "space", None).await?;
+    values.retain(|value| value["archived"] != true);
+    for value in &mut values {
+        value["spend"] = observability::spend(&mut tx, value["id"].as_str(), None).await?;
+    }
+    Ok(snapshot(items(values), seq, None))
 }
 
 async fn space(Params(id): Params<String>, req: Request) -> Result<Response> {
@@ -483,7 +485,8 @@ async fn space(Params(id): Params<String>, req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let (space, version) = get_space(&mut tx, &id).await?;
+    let (mut space, version) = get_space(&mut tx, &id).await?;
+    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
     Ok(snapshot(space, seq, Some(version)))
 }
 
@@ -501,6 +504,7 @@ async fn create_space(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     let mut value = json!({"id":store::id("spc"),"icon":"","agent_ids":[],"lead_agent_id":null});
     pick(&mut value, &input, SPACE_FIELDS);
     required(&value, "name", 64)?;
+    budget::validate_usd(&value, "budget_monthly_usd")?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     value["lead_agent_id"] = find_lead(&mut tx, &value, value["lead_agent_id"].as_str()).await?;
@@ -550,6 +554,7 @@ async fn update_space(
     let mut after = before.clone();
     pick(&mut after, &input, SPACE_FIELDS);
     required(&after, "name", 64)?;
+    budget::validate_usd(&after, "budget_monthly_usd")?;
     let explicit = input["lead_agent_id"].as_str().or_else(|| {
         let current = &before["lead_agent_id"];
         after["agent_ids"]
@@ -561,7 +566,9 @@ async fn update_space(
     store::save(&mut tx, &after).await?;
     link_space(&mut tx, &after, &before).await?;
     hub::emit(&mut tx, "node", "space.updated", &after).await?;
+    budget::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
+    budget::wake_waiting(std::sync::Arc::from(daemon.clone()));
     hub::notify(&daemon);
     Ok(json_response(StatusCode::OK, after))
 }
@@ -578,6 +585,7 @@ async fn archive_space(
     data["archived"] = json!(true);
     store::save(&mut tx, &data).await?;
     hub::emit(&mut tx, "node", "space.archived", &json!({"id":id})).await?;
+    budget::reconcile(&mut tx, Some(&id), None).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -738,7 +746,8 @@ async fn tree(
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let (space, _) = get_space(&mut tx, &id).await?;
+    let (mut space, _) = get_space(&mut tx, &id).await?;
+    space["spend"] = observability::spend(&mut tx, Some(&id), None).await?;
     let mut sessions = store::list(&mut tx, "session", Some(&id)).await?;
     for session in &mut sessions {
         *session = super::session::summary(&mut tx, &daemon, session.take()).await?;
@@ -773,189 +782,4 @@ async fn tree(
     ))
 }
 
-fn default_workspace_settings() -> Value {
-    json!({
-        "id": "workspace_settings",
-        "monthly_spend_limit_usd": 500,
-        "token_budget": 80000,
-        "default_policy": "ask",
-        "auto_memory": true,
-        "auto_clean_worktrees": true,
-    })
-}
-
-fn workspace_settings_view(mut data: Value) -> Value {
-    if let Some(obj) = data.as_object_mut() {
-        obj.remove("id");
-    }
-    data["spend"] = json!({
-        "today": {"tokens": 0, "cost": null},
-        "month": {"tokens": 0, "cost": null},
-    });
-    data
-}
-
-pub async fn is_read_only(db: &mut SqliteConnection) -> Result<bool> {
-    let data = match store::get(db, "workspace_settings", "workspace_settings").await {
-        Ok((data, _)) => data,
-        Err(Error(StatusCode::NOT_FOUND, _, _)) => return Ok(false),
-        Err(err) => return Err(err),
-    };
-    Ok(field(&data, "default_policy") == "read-only")
-}
-
-pub async fn is_read_only_now() -> Result<bool> {
-    let mut db = store::connection().await?;
-    is_read_only(&mut db).await
-}
-
-async fn ensure_workspace_settings(db: &mut SqliteConnection) -> Result<(Value, i64)> {
-    match store::get(db, "workspace_settings", "workspace_settings").await {
-        Ok(found) => Ok(found),
-        Err(Error(StatusCode::NOT_FOUND, _, _)) => {
-            let defaults = default_workspace_settings();
-            store::add(db, "workspace_settings", "", &defaults).await?;
-            Ok((defaults, 1))
-        }
-        Err(err) => Err(err),
-    }
-}
-
-async fn workspace_settings(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let seq = store::head(&mut tx).await?;
-    let (data, version) = ensure_workspace_settings(&mut tx).await?;
-    tx.commit().await?;
-    Ok(snapshot(workspace_settings_view(data), seq, Some(version)))
-}
-
-async fn update_workspace_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
-    let input = body(&req)?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut data, version) = ensure_workspace_settings(&mut tx).await?;
-    assert_etag(req.headers(), version)?;
-    if let Some(policy) = input.get("default_policy") {
-        if !matches!(policy.as_str(), Some("ask" | "allow-tests" | "read-only")) {
-            return Err(Error::invalid(
-                "default_policy must be ask, allow-tests, or read-only",
-            ));
-        }
-        data["default_policy"] = policy.clone();
-    }
-    if let Some(limit) = input.get("monthly_spend_limit_usd") {
-        if !limit.is_null() && limit.as_f64().is_none_or(|v| v < 0.0 || !v.is_finite()) {
-            return Err(Error::invalid(
-                "monthly_spend_limit_usd must be a non-negative number or null",
-            ));
-        }
-        data["monthly_spend_limit_usd"] = limit.clone();
-    }
-    if let Some(budget) = input.get("token_budget") {
-        if !budget.is_null() && budget.as_i64().is_none_or(|v| v < 0) {
-            return Err(Error::invalid(
-                "token_budget must be a non-negative integer or null",
-            ));
-        }
-        data["token_budget"] = budget.clone();
-    }
-    if let Some(auto_mem) = input.get("auto_memory") {
-        if !auto_mem.is_boolean() {
-            return Err(Error::invalid("auto_memory must be a boolean"));
-        }
-        data["auto_memory"] = auto_mem.clone();
-    }
-    if let Some(auto_clean) = input.get("auto_clean_worktrees") {
-        if !auto_clean.is_boolean() {
-            return Err(Error::invalid("auto_clean_worktrees must be a boolean"));
-        }
-        data["auto_clean_worktrees"] = auto_clean.clone();
-    }
-    store::save(&mut tx, &data).await?;
-    let view = workspace_settings_view(data);
-    hub::emit(&mut tx, "node", "workspace.settings_changed", &view).await?;
-    let seq = store::head(&mut tx).await?;
-    tx.commit().await?;
-    daemon.invalidate_peers();
-    hub::notify(&daemon);
-    Ok(snapshot(view, seq, Some(version + 1)))
-}
-
-async fn list_runs(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
-    let agent_id = super::query(&req, "agent_id");
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT data FROM entities
-         WHERE kind = 'run'
-           AND (? IS NULL OR json_extract(data, '$.agent_id') = ?)
-         ORDER BY COALESCE(json_extract(data, '$.created_at'), json_extract(data, '$.started_at')) DESC, id DESC
-         LIMIT 200",
-    )
-    .bind(&agent_id)
-    .bind(&agent_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for raw in rows {
-        let mut run = store::parse(&raw)?;
-        if run.get("skills").is_none() {
-            run["skills"] = json!([]);
-        }
-        if run.get("created_at").is_none() {
-            run["created_at"] = run["started_at"].clone();
-        }
-        out.push(run);
-    }
-    Ok(snapshot(items(out), seq, None))
-}
-
-type ActivityRow = (
-    i64,
-    String,
-    String,
-    String,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-);
-
-async fn list_activity(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
-    let seq = store::head(&mut tx).await?;
-    let rows: Vec<ActivityRow> = sqlx::query_as(
-        "SELECT seq, id, space_id, actor, action, entity, entity_id, at, data
-         FROM activity ORDER BY seq DESC LIMIT 200",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (row_seq, id, space_id, actor, action, entity, entity_id, at, data) in rows {
-        let data = data
-            .as_deref()
-            .map(store::parse)
-            .transpose()?
-            .unwrap_or(Value::Null);
-        out.push(json!({
-            "seq": row_seq,
-            "id": id,
-            "space_id": space_id,
-            "actor": actor,
-            "action": action,
-            "entity": entity,
-            "entity_id": entity_id,
-            "at": at,
-            "data": data,
-        }));
-    }
-    Ok(snapshot(items(out), seq, None))
-}
+pub use crate::budget::{is_read_only, is_read_only_now};

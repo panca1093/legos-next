@@ -488,7 +488,7 @@ export function StatusBar({
           className="status-button status-needs"
           onClick={onOpenNeeds}
           title="Open what needs you"
-          aria-label={`${needsCount} pending permissions`}
+          aria-label={`${needsCount} items need you`}
         >
           <AlertCircle size={12} aria-hidden="true" />
           <span>{needsCount} {needsCount === 1 ? 'needs' : 'need'} you</span>

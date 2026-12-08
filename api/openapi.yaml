@@ -881,7 +881,7 @@ paths:
       operationId: listPendingQuestions
       parameters: [{name: session_id, in: query, schema: {type: string}}]
       responses:
-        "200": {description: Pending questions, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Question"}}}}}}}
+        "200": {description: Pending questions, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {oneOf: [{$ref: "#/components/schemas/Question"}, {$ref: "#/components/schemas/BudgetQuestion"}]}}}}}}}
   /permission-rules:
     get:
       tags: [permissions]
@@ -944,6 +944,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  from: {type: string, format: date-time, description: Start of the measured range}
                   goals_done: {type: integer, description: "Goals in done"}
                   ttft_p95_ms: {type: [number, "null"]}
                   waited_p95_ms: {type: [number, "null"], description: "Permission waits above zero"}
@@ -1025,6 +1026,7 @@ paths:
                   routed_to: {type: array, items: {type: string}, description: "[agent_id], or [] for slash commands"}
                   answered_card: {type: "null"}
         "400": {$ref: "#/components/responses/Problem"}
+        "402": {$ref: "#/components/responses/Problem"}
         "409": {description: "invalid_transition (a turn is already running) or idempotency_conflict", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "422": {description: "engine_unsupported: the agent's engine has no read-only mode", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "429": {description: "rate_limited: the engine already has 2 running turns", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
@@ -1057,7 +1059,12 @@ paths:
         - {name: actor, in: query, schema: {type: string}, description: "you, agent:<id> or daemon"}
         - {name: entity, in: query, schema: {type: string}}
         - {name: entity_id, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}}
+        - {name: to, in: query, schema: {type: string}, description: New state of a transition}
+        - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive}
+        - {name: until, in: query, schema: {type: string, format: date-time}, description: Exclusive}
         - {name: after_seq, in: query, schema: {type: integer, default: 0}, description: Exclusive}
+        - {name: latest, in: query, schema: {type: boolean, default: false}, description: Select the newest matching rows and return them oldest first}
         - {$ref: "#/components/parameters/Limit"}
       responses:
         "200":
@@ -1078,6 +1085,9 @@ paths:
         - {name: space_id, in: query, schema: {type: string}}
         - {name: agent_id, in: query, schema: {type: string}}
         - {name: issue_id, in: query, schema: {type: string}}
+        - {name: session_id, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive}
+        - {name: until, in: query, schema: {type: string, format: date-time}, description: Exclusive}
         - {$ref: "#/components/parameters/Limit"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Run"}}}}}}}
@@ -1370,7 +1380,7 @@ paths:
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/WorkspaceSettings"}}}}
       responses:
-        "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/WorkspaceSettings"}}}}
+        "200": {description: Updated, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/WorkspaceSettings"}}}}
         "412": {$ref: "#/components/responses/Problem"}
   /metrics/throughput:
     get:
@@ -1389,6 +1399,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  from: {type: string, format: date-time, description: Start of the measured range}
                   items:
                     type: array
                     items:
@@ -1791,7 +1802,10 @@ components:
       properties:
         id: {type: string}
         issue_id: {type: [string, "null"], description: "Issue runs only"}
-        session_id: {type: [string, "null"], description: "Turn runs: the session, or the agent chat id (ach_...) for agent chats"}
+        session_id: {type: [string, "null"], description: "Conversation session, if attached"}
+        goal_id: {type: [string, "null"]}
+        chat_id: {type: string}
+        chat_kind: {type: string, enum: [session, agent_chat, goals_chat, issue]}
         space_id: {type: [string, "null"]}
         agent_id: {type: string}
         state: {$ref: "#/components/schemas/RunState"}
@@ -1800,7 +1814,7 @@ components:
         stop_reason: {type: [string, "null"]}
         usage:
           type: [object, "null"]
-          properties: {input_tokens: {type: number}, output_tokens: {type: number}, total_tokens: {type: number}}
+          properties: {input_tokens: {type: [integer, "null"]}, output_tokens: {type: [integer, "null"]}, total_tokens: {type: [integer, "null"]}}
         cost: {type: [number, "null"], description: "This turn's share of the engine's cumulative usage_update cost"}
         ttft_ms: {type: [number, "null"]}
         permission_wait_ms: {type: [number, "null"]}
@@ -1946,6 +1960,22 @@ components:
         options: {type: array, items: {type: string}}
         state: {type: string, enum: [pending, answered, closed]}
         answer: {type: string}
+        created_at: {type: string, format: date-time}
+    BudgetQuestion:
+      type: object
+      required: [id, kind, scope, scope_id, name, unit, limit, spent, resets_at]
+      properties:
+        id: {type: string}
+        kind: {type: string, const: budget}
+        scope: {type: string, enum: [workspace, space, agent]}
+        scope_id: {type: string}
+        name: {type: string}
+        unit: {type: string, enum: [usd, tokens]}
+        limit: {type: number}
+        spent: {type: number}
+        resets_at: {type: string, format: date-time}
+        question: {type: string}
+        state: {type: string, enum: [pending, closed]}
         created_at: {type: string, format: date-time}
     PermissionRule:
       type: object
@@ -2177,8 +2207,18 @@ components:
     Spend:
       type: object
       properties:
-        today: {type: object, properties: {tokens: {type: integer}, cost: {type: [number, string, "null"]}}}
-        month: {type: object, properties: {tokens: {type: integer}, cost: {type: [number, string, "null"]}}}
+        today: {$ref: "#/components/schemas/SpendPeriod"}
+        month:
+          allOf: [{$ref: "#/components/schemas/SpendPeriod"}]
+          properties:
+            starts_at: {type: string, format: date-time, description: Start of this calendar month in the node timezone}
+            resets_at: {type: string, format: date-time, description: Start of the next calendar month in the node timezone}
+    SpendPeriod:
+      type: object
+      properties:
+        tokens: {type: integer}
+        unpriced_tokens: {type: integer, description: Tokens from runs that reported no cost}
+        cost: {type: [number, "null"], description: Sum of reported USD for runs in the period}
     WorkspaceSettings:
       type: object
       properties:

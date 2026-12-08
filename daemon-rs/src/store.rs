@@ -35,31 +35,30 @@ pub async fn migrate(config: &Config) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
         .execute(&mut *tx)
         .await?;
-    let applied_v1: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 1)")
-            .fetch_one(&mut *tx)
-            .await?;
-    if !applied_v1 {
-        sqlx::raw_sql(include_str!("../database/migrations/0001_workspace.sql"))
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO schema_migrations VALUES (1)")
-            .execute(&mut *tx)
-            .await?;
-    }
-    let applied_v2: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 2)")
-            .fetch_one(&mut *tx)
-            .await?;
-    if !applied_v2 {
-        sqlx::raw_sql(include_str!(
-            "../database/migrations/0002_mcp_skills_routines.sql"
-        ))
-        .execute(&mut *tx)
+    for (version, migration) in [
+        (1, include_str!("../database/migrations/0001_workspace.sql")),
+        (
+            2,
+            include_str!("../database/migrations/0002_mcp_skills_routines.sql"),
+        ),
+        (
+            3,
+            include_str!("../database/migrations/0003_observability.sql"),
+        ),
+    ] {
+        let applied = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
+        )
+        .bind(version)
+        .fetch_one(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO schema_migrations VALUES (2)")
-            .execute(&mut *tx)
-            .await?;
+        if !applied {
+            sqlx::raw_sql(migration).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO schema_migrations VALUES (?)")
+                .bind(version)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     sqlx::query("INSERT OR IGNORE INTO settings VALUES ('node_id', ?)")
         .bind(id("nod"))

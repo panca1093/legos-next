@@ -5,7 +5,7 @@ import type { Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
 import { agentTab } from './WorkspaceSidebar';
 
-export type InspectorTab = 'now' | 'memory';
+export type InspectorTab = 'now' | 'memory' | 'history';
 
 type Props = {
   agents: Schema['Agent'][];
@@ -34,7 +34,7 @@ const sections: { label: string; icon: typeof Inbox; tab?: InspectorTab }[] = [
   { label: 'Explorer', icon: FolderTree },
   { label: 'Goal & signals', icon: Target },
   { label: 'Space memory', icon: Brain, tab: 'memory' },
-  { label: 'Session history', icon: History },
+  { label: 'Session history', icon: History, tab: 'history' },
 ];
 
 export function WorkbenchBar({

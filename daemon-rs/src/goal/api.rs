@@ -240,7 +240,11 @@ pub(super) async fn runs(Params(id): Params<String>, req: Request) -> Result<Res
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
     store::get(&mut db, "issue", &id).await?;
-    let items = store::list(&mut db, "run", Some(&id)).await?;
+    let items = store::list(&mut db, "run", Some(&id))
+        .await?
+        .into_iter()
+        .map(crate::observability::run_view)
+        .collect();
     let head = store::head(&mut db).await?;
     Ok(snapshot(store::items(items), head, None))
 }

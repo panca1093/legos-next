@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::http::{Error, Result, body, device::auth, json_response, page, snapshot, workspace};
 use crate::{
-    Daemon, hub, permission,
+    Daemon, budget, hub, permission,
     store::{self, field},
     turn,
 };
@@ -301,7 +301,7 @@ async fn send_to(
         ));
     }
     let chat = ensure(&mut tx, kind, external).await?;
-    let targets = pick_targets(&mut tx, &chat, text).await?;
+    let mut targets = pick_targets(&mut tx, &chat, text).await?;
     let command = if files.is_empty() && text.starts_with('/') {
         Some(slash(&mut tx, &daemon, &chat, targets.first(), text).await?)
     } else {
@@ -318,20 +318,37 @@ async fn send_to(
         None
     };
     let answered = answered.or(started.clone());
-    let resume = if files.is_empty() && answered.is_none() && command.is_none() {
-        crate::mcp::answer_question(&mut tx, &chat, text).await?
+    let question = if files.is_empty() && answered.is_none() && command.is_none() {
+        crate::mcp::pending_question(&mut tx, &chat).await?
     } else {
         None
     };
+    if let Some(question) = &question {
+        let (agent, _) = store::get(&mut tx, "agent", field(question, "agent_id")).await?;
+        targets = vec![agent];
+    }
     let mut reservations = vec![];
     if answered.is_none() && command.is_none() {
-        let read_only = chat.read_only() || crate::http::workspace::is_read_only(&mut tx).await?;
         for agent in &targets {
             let engine = daemon.engine(field(agent, "engine_id"))?;
-            turn::can_start(engine, read_only)?;
-            reservations.push(daemon.turns.reserve(&chat, agent, engine)?);
+            match daemon.turns.admit(&mut tx, &chat, agent, engine).await {
+                Ok(reservation) => reservations.push(reservation),
+                Err(error) if error.1 == "budget_exhausted" => {
+                    budget::reconcile(&mut tx, Some(chat.space()), Some(field(agent, "id")))
+                        .await?;
+                    tx.commit().await?;
+                    hub::notify(&daemon);
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
+    let resume = if let Some(question) = question {
+        Some(crate::mcp::answer_question(&mut tx, question, text).await?)
+    } else {
+        None
+    };
     let message = write_message(
         &mut tx,
         &chat,
@@ -525,7 +542,10 @@ pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>
     let engine = daemon.engine(field(&agent, "engine_id"))?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let chat = ensure(&mut tx, Kind::Agent, field(&agent, "id")).await?;
+    let mut chat = ensure(&mut tx, Kind::Agent, field(&agent, "id")).await?;
+    if let Some(space) = &space {
+        chat.data["space_id"] = space["id"].clone();
+    }
     let started: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?)")
             .bind(chat.id())
@@ -534,7 +554,16 @@ pub async fn welcome(daemon: &Inject<Daemon>, agent: Value, space: Option<Value>
     if started || daemon.turns.busy(chat.id()) {
         return Ok(false);
     }
-    let reservation = daemon.turns.reserve(&chat, &agent, engine)?;
+    let reservation = match daemon.turns.admit(&mut tx, &chat, &agent, engine).await {
+        Ok(reservation) => reservation,
+        Err(error) if error.1 == "budget_exhausted" => {
+            budget::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
+            tx.commit().await?;
+            hub::notify(daemon);
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     let mut task =
         "Introduce yourself briefly and ask what the user would like to work on.".to_owned();
     if let Some(space) = space {
