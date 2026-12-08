@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // F5 UI acceptance in system Chrome against fresh daemons (Local + VPS + Unconfigured VPS)
 // with scripted `codex app-server` JSON-RPC usage responders.
-// Usage: node e2e/f5-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/f5-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const studio = resolve(arg('studio', 'daemon-rs/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
 const shots = resolve(arg('shots', 'e2e/screenshots'));
 mkdirSync(shots, { recursive: true });
@@ -147,19 +147,19 @@ const portB = await freePort();
 const portC = await freePort();
 const webPort = await freePort();
 
-const initA = execFileSync(factory, ['init', '--port', String(portA), '--name', 'Local', '--kind', 'local'], { env: envA, encoding: 'utf8' });
+const initA = execFileSync(studio, ['init', '--port', String(portA), '--name', 'Local', '--kind', 'local'], { env: envA, encoding: 'utf8' });
 const codeA = initA.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
-const initB = execFileSync(factory, ['init', '--port', String(portB), '--name', 'VPS Jakarta', '--kind', 'remote'], { env: envB, encoding: 'utf8' });
+const initB = execFileSync(studio, ['init', '--port', String(portB), '--name', 'VPS Jakarta', '--kind', 'remote'], { env: envB, encoding: 'utf8' });
 const codeB = initB.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
-const initC = execFileSync(factory, ['init', '--port', String(portC), '--name', 'VPS Staging', '--kind', 'remote'], { env: envC, encoding: 'utf8' });
+const initC = execFileSync(studio, ['init', '--port', String(portC), '--name', 'VPS Staging', '--kind', 'remote'], { env: envC, encoding: 'utf8' });
 const codeC = initC.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
 const procs = [
-  spawn(factory, ['serve'], { env: envA, stdio: 'ignore' }),
-  spawn(factory, ['serve'], { env: envB, stdio: 'ignore' }),
-  spawn(factory, ['serve'], { env: envC, stdio: 'ignore' }),
+  spawn(studio, ['serve'], { env: envA, stdio: 'ignore' }),
+  spawn(studio, ['serve'], { env: envB, stdio: 'ignore' }),
+  spawn(studio, ['serve'], { env: envC, stdio: 'ignore' }),
   spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());

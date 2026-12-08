@@ -78,7 +78,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description From a paired device, create a one-time code (10 min) to pair another device. `factory pair` on the node does the same. */
+        /** @description From a paired device, create a one-time code (10 min) to pair another device. `studio pair` on the node does the same. */
         post: operations["createPairingCode"];
         delete?: never;
         options?: never;
@@ -1923,7 +1923,7 @@ export interface components {
             status_note?: string;
             installed?: boolean;
             capabilities?: {
-                /** @description Can receive the factory MCP server; false → no lead, review or memory tools */
+                /** @description Can receive the Studio MCP server; false → no lead, review or memory tools */
                 mcp_http?: boolean;
                 /** @description Can host read-only sessions and review issues. False for custom engines. */
                 read_only_mode?: boolean;
@@ -4398,7 +4398,7 @@ export interface operations {
                     from_branch?: string;
                     /** @description Existing worktree in the selected repository. Required in reuse mode. */
                     worktree_id?: string;
-                    /** @description Optional title. Factory derives a title from the first message when omitted. */
+                    /** @description Optional title. Studio derives a title from the first message when omitted. */
                     title?: string;
                     lead_agent_id?: string;
                 };

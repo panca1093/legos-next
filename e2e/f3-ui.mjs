@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F3 acceptance in system Chrome with a scripted fake ACP engine.
-// Usage: node e2e/f3-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f3-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(2 + i * 2, 4 + i * 2)));
-const factory = resolve(args.get('--factory') || 'daemon-rs/target/debug/factory');
+const studio = resolve(args.get('--studio') || 'daemon-rs/target/debug/studio');
 const fakeengine = resolve(args.get('--fakeengine') || 'daemon-rs/target/fakeengine');
 const shots = resolve(args.get('--shots') || 'e2e/screenshots');
 const prototype = args.get('--prototype');
@@ -61,9 +61,9 @@ try {
 
   const origin = `http://127.0.0.1:${await freePort()}`;
   const webUrl = `http://127.0.0.1:${await freePort()}`;
-  const init = execFileSync(factory, ['init', '--port', new URL(origin).port], { env, encoding: 'utf8' });
+  const init = execFileSync(studio, ['init', '--port', new URL(origin).port], { env, encoding: 'utf8' });
   const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
-  procs.push(spawn(factory, ['serve'], { env, stdio: 'ignore' }));
+  procs.push(spawn(studio, ['serve'], { env, stdio: 'ignore' }));
   const ready = async (url) => {
     for (let i = 0; ; i++) {
       try { if ((await fetch(url)).ok) return; } catch { /* not up yet */ }

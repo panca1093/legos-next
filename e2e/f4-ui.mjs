@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F4 UI acceptance in system Chrome: the Memory inspector tab against a fresh daemon, and the prototype's tab for comparison.
-// Usage: node e2e/f4-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine --model DIR [--shots e2e/screenshots]
+// Usage: node e2e/f4-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine --model DIR [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const studio = resolve(arg('studio', 'daemon-rs/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
 const model = resolve(arg('model'));
 const shots = resolve(arg('shots', 'e2e/screenshots'));
@@ -31,12 +31,12 @@ const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')
 const daemonPort = await freePort();
 const webPort = await freePort();
 const protoPort = await freePort();
-const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 mkdirSync(join(dir, 'home/.legos/models'), { recursive: true });
 symlinkSync(model, join(dir, 'home/.legos/models/multilingual-e5-small'));
 const vite = (cwd, port) => spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, cwd), stdio: 'ignore' });
-const procs = [spawn(factory, ['serve'], { env, stdio: 'ignore' }), vite('web', webPort), vite('prototype', protoPort)];
+const procs = [spawn(studio, ['serve'], { env, stdio: 'ignore' }), vite('web', webPort), vite('prototype', protoPort)];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);
 

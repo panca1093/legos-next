@@ -15,7 +15,7 @@ const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`);
   return index > 0 ? process.argv[index + 1] : fallback;
 };
-const factory = resolve(arg('factory', join(root, 'daemon-rs/target/debug/factory')));
+const studio = resolve(arg('studio', join(root, 'daemon-rs/target/debug/studio')));
 const fakeengine = resolve(arg('fakeengine', join(root, 'daemon-rs/target/fakeengine')));
 const shots = resolve(arg('shots', join(root, 'e2e/screenshots')));
 const prototype = arg('prototype', '');
@@ -61,9 +61,9 @@ try {
   const webPort = await freePort();
   const origin = `http://127.0.0.1:${daemonPort}`;
   const web = `http://127.0.0.1:${webPort}`;
-  const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+  const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
   const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
-  children.push(spawn(factory, ['serve'], { env, stdio: 'ignore' }));
+  children.push(spawn(studio, ['serve'], { env, stdio: 'ignore' }));
   children.push(spawn(
     join(root, 'web/node_modules/.bin/vite'),
     ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'],

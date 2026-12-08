@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F0 UI acceptance in system Chrome against a fresh daemon with the scripted fake engine.
-// Usage: node e2e/f0-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/f0-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const studio = resolve(arg('studio', 'daemon-rs/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
 const shots = resolve(arg('shots', 'e2e/screenshots'));
 mkdirSync(shots, { recursive: true });
@@ -38,10 +38,10 @@ git('commit', '--allow-empty', '-m', 'init');
 
 const daemonPort = await freePort();
 const webPort = await freePort();
-const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
-  spawn(factory, ['serve'], { env, stdio: 'ignore' }),
+  spawn(studio, ['serve'], { env, stdio: 'ignore' }),
   spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
