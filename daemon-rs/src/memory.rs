@@ -78,7 +78,7 @@ pub async fn memory_on(db: &mut SqliteConnection, agent: &str) -> bool {
 }
 
 // A note saved inside an unfinished goal stays pending and is never retrieved; the goal's `done` promotes it.
-async fn insert(tx: &mut SqliteConnection, input: &Input<'_>) -> Result<Value> {
+pub(crate) async fn insert(tx: &mut SqliteConnection, input: &Input<'_>) -> Result<Value> {
     check(input.title, input.body)?;
     let pending = input.goal.as_ref().is_some_and(|goal| !goal.done);
     let scope = input.scope_key.split(':').next().unwrap_or_default();

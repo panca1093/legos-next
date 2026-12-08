@@ -1,5 +1,6 @@
 #![deny(clippy::disallowed_methods)]
 
+mod a2a;
 mod acp;
 mod activity;
 mod attachments;
@@ -86,6 +87,7 @@ fn api(route: &mut Router) {
     route.get("/activity", activity::list);
     route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
+    a2a::routes(route);
     usage::routes(route);
 }
 

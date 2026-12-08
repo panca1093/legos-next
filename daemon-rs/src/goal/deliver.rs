@@ -17,6 +17,21 @@ async fn claim(daemon: &Daemon, id: &str, publishing: bool) -> Result<(Value, bo
     if goal["status"] != "review" {
         return Err(Error::conflict("Only a goal in review can be accepted"));
     }
+    if goal["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|issue| {
+            matches!(
+                field(issue, "status"),
+                "todo" | "in_progress" | "in_review" | "blocked"
+            )
+        })
+    {
+        return Err(Error::conflict(
+            "Goal has outstanding issues and cannot be accepted",
+        ));
+    }
     let failed = goal["delivery"]["state"] == "failed";
     if goal["delivery"].is_object() && (!publishing || !failed) {
         busy(&goal)?;

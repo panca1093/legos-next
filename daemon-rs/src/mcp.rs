@@ -123,9 +123,15 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             } else {
                 None
             };
-            let outcome = if let Some(outcome) = memory {
+            let allowed_tool = tools.iter().any(|tool| tool["name"] == name);
+            let a2a = if memory.is_none() && allowed_tool && daemon.turns.busy(scope.chat.id()) {
+                crate::a2a::call(&std::sync::Arc::from(daemon.clone()), &scope, name, args).await
+            } else {
+                None
+            };
+            let outcome = if let Some(outcome) = memory.or(a2a) {
                 outcome
-            } else if tools.iter().any(|tool| tool["name"] == name) {
+            } else if allowed_tool {
                 match name {
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,
@@ -179,11 +185,13 @@ fn tools(kind: Kind) -> Vec<Value> {
         "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
         "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
         "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
-    match kind {
+    let mut list = match kind {
         Kind::Session | Kind::Goals => vec![propose, ask],
         Kind::Issue => vec![report],
         Kind::Agent => vec![],
-    }
+    };
+    list.extend(crate::a2a::tools(kind));
+    list
 }
 
 async fn ask(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
@@ -258,6 +266,7 @@ pub async fn questions(req: Request) -> Result<Response> {
                     card["state"] == "pending" && field(card, "resets_at") > now.as_str()
                 }),
         );
+        rows.extend(crate::a2a::pending_human_packets(&mut tx).await?);
     }
     Ok(http::snapshot(store::items(rows), seq, None))
 }

@@ -282,6 +282,7 @@ impl Env {
                     "DELETE FROM skill_settings",
                     "DELETE FROM skill_versions",
                     "DELETE FROM activity",
+                    "DELETE FROM packets",
                     "DELETE FROM entities",
                 ] {
                     sqlx::query(stmt)
@@ -3074,5 +3075,1495 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
             .unwrap_or("")
             .contains("tools disabled"),
         "expected direct JSON-RPC error message, got: {err_probe}"
+    );
+}
+
+// ---------- F7: Org chart and A2A packets ----------
+
+async fn wait_for<F, Fut>(mut check: F, label: &str)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..200 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {label}");
+}
+
+#[tokio::test]
+async fn f7_org_chart_reports_to_tree_and_cycle_rejection() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Org Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    // 3-level tree: human <- Rhea <- Kai <- Tess
+    let rhea = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Rhea",
+                "role": "lead",
+                "title": "Engineering Lead",
+                "reports_to": "human",
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let rhea_id = rhea["id"].as_str().unwrap();
+    assert_eq!(rhea["title"], "Engineering Lead");
+    assert_eq!(rhea["reports_to"], "human");
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Kai",
+                "role": "builder",
+                "title": "Senior Builder",
+                "reports_to": rhea_id,
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Tess",
+                "role": "tester",
+                "title": "QA Engineer",
+                "reports_to": kai_id,
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let tess_id = tess["id"].as_str().unwrap();
+
+    // Unknown manager rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Ghost",
+                "role": "builder",
+                "reports_to": "agt_does_not_exist",
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 422, "unknown manager err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // Self-report rejected with 422 validation_failed.
+    let (_, _, rhea_etag) = env
+        .call_raw(Method::GET, &format!("/agents/{rhea_id}"), None, &[])
+        .await;
+    let rhea_etag = rhea_etag.unwrap();
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": rhea_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "self report err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // 2-node cycle rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": kai_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "2-node cycle err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // 3-node cycle rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": tess_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "3-node cycle err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // Deleting Kai re-parents Tess to Rhea.
+    env.call(Method::DELETE, &format!("/agents/{kai_id}"), None, 204)
+        .await;
+    let tess_after = env
+        .call(Method::GET, &format!("/agents/{tess_id}"), None, 200)
+        .await;
+    assert_eq!(tess_after["reports_to"], rhea_id);
+}
+
+#[tokio::test]
+async fn f7_delegation_rules_and_sub_issue_resume() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"mcp": "issue_create", "args": {"title": "Test the handler", "brief": "run tests", "assignee": "Tess"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "built and tested"}}],
+        ],
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "tests pass"}}],
+        ],
+    }));
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Delegation Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Other Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "title": "Lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "title": "Tester", "reports_to": kai["id"], "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let _out = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Out", "role": "tester", "engine_id": "eng_fake", "space_ids": [other_space_id]})),
+            201,
+        )
+        .await;
+    let _picky = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Picky", "role": "tester", "can_receive": false, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+
+    // Seed a running goal proposed by Kai with one top-level issue for Kai.
+    let goal_id = store::id("gol");
+    let builder_issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let goal = json!({
+                "id": goal_id,
+                "space_id": space_id,
+                "session_id": null,
+                "title": "Build and test",
+                "type": "research",
+                "status": "running",
+                "phase": "working",
+                "proposed_by": kai_id,
+                "origin": null,
+                "limits": {"minutes": 30, "tokens": 80000},
+                "used": {"minutes": 0, "tokens": 0},
+                "outcome": null,
+                "candidate": null,
+                "delivery": null,
+                "fix_rounds": 0,
+                "reason": null,
+                "started_at": store::now(),
+                "closed_at": null,
+                "created_at": store::now(),
+            });
+            store::add(&mut db, "goal", space_id, &goal).await.unwrap();
+            let issue = json!({
+                "id": builder_issue_id,
+                "goal_id": goal_id,
+                "space_id": space_id,
+                "key": "build",
+                "agent_id": kai_id,
+                "kind": "read",
+                "source_id": null,
+                "title": "Build handler",
+                "brief": "Delegate test to Tess",
+                "n": 0,
+                "parent_id": null,
+                "escalates": null,
+                "worktree_id": null,
+                "status": "todo",
+                "run_id": null,
+                "reason": null,
+                "attempt": 0,
+                "report": null,
+                "review_notes": [],
+                "blocked_by": [],
+            });
+            store::add(&mut db, "issue", &goal_id, &issue)
+                .await
+                .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "delegation goal to reach review",
+    )
+    .await;
+
+    let goal = env
+        .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+        .await;
+    let issues = goal["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 2, "issues = {issues:?}");
+    let child = &issues[1];
+    assert_eq!(child["parent_id"], builder_issue_id);
+    assert_eq!(child["agent_id"], tess_id);
+    assert_eq!(child["status"], "done");
+
+    // Verify builder runs have wake block: assigned -> unblocked with sub_issues and parent_chain.
+    let runs = env
+        .call(
+            Method::GET,
+            &format!("/issues/{builder_issue_id}/runs"),
+            None,
+            200,
+        )
+        .await;
+    let runs = runs["items"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "builder runs = {runs:?}");
+    assert_eq!(runs[0]["wake"]["reason"], "assigned");
+    assert_eq!(runs[1]["wake"]["reason"], "unblocked");
+    assert_eq!(runs[1]["wake"]["parent_chain"].as_array().unwrap().len(), 2);
+    let subs = runs[1]["wake"]["sub_issues"].as_array().unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0]["status"], "done");
+    assert_eq!(subs[0]["summary"], "tests pass");
+
+    // Verify sub-issue run has 3-element parent_chain and the DELEGATE packet in its wake block.
+    let child_id = child["id"].as_str().unwrap();
+    let child_runs = env
+        .call(Method::GET, &format!("/issues/{child_id}/runs"), None, 200)
+        .await;
+    let child_runs = child_runs["items"].as_array().unwrap();
+    assert_eq!(child_runs[0]["wake"]["reason"], "packet");
+    assert_eq!(
+        child_runs[0]["wake"]["parent_chain"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        child_runs[0]["wake"]["packets"].as_array().unwrap().len(),
+        1
+    );
+
+    // Verify DELEGATE packet exists with status completed and full audit trail.
+    let packets = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}"),
+            None,
+            200,
+        )
+        .await;
+    let pkts = packets["items"].as_array().unwrap();
+    assert_eq!(pkts.len(), 1);
+    assert_eq!(pkts[0]["type"], "DELEGATE");
+    assert_eq!(pkts[0]["status"], "completed");
+
+    // Verify @mention in comment does not wake Tess.
+    env.call(
+        Method::POST,
+        &format!("/issues/{builder_issue_id}/comments"),
+        Some(json!({"body": "@Tess please look at this"})),
+        201,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let tess_runs = env
+        .call(Method::GET, &format!("/runs?agent_id={tess_id}"), None, 200)
+        .await;
+    assert_eq!(tess_runs["items"].as_array().unwrap().len(), 1);
+
+    // Verify delegation validation rules directly via a2a::call (self_assign, outside_space, forbidden, depth_exceeded).
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let active_id = store::id("iss");
+            let sub_active_id = store::id("iss");
+            let rule_goal_id = store::id("gol");
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({"id": rule_goal_id, "space_id": space_id, "title": "Rules", "type": "research", "status": "running", "phase": "working", "proposed_by": kai_id, "limits": {"minutes": 30, "tokens": 80000}, "used": {"minutes": 0, "tokens": 0}}),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &rule_goal_id,
+                &json!({"id": active_id, "goal_id": rule_goal_id, "space_id": space_id, "key": "top", "agent_id": kai_id, "kind": "read", "title": "Top", "brief": "", "status": "in_progress", "parent_id": null, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &rule_goal_id,
+                &json!({"id": sub_active_id, "goal_id": rule_goal_id, "space_id": space_id, "key": "sub", "agent_id": tess_id, "kind": "read", "title": "Sub", "brief": "", "status": "in_progress", "parent_id": active_id, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+
+            let kai_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": active_id, "space_id": space_id, "goal_id": rule_goal_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let call_err = |scope: mcp::Scope, args: Value| {
+                let d = env.daemon.clone();
+                async move {
+                    crate::a2a::call(&d, &scope, "issue_create", &args)
+                        .await
+                        .unwrap()
+                        .unwrap_err()
+                        .1
+                }
+            };
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Kai"})).await,
+                "self_assign"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Out"})).await,
+                "outside_space"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Picky"})).await,
+                "forbidden"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Nobody"})).await,
+                "outside_space"
+            );
+
+            // Sub-issue cannot delegate further (depth_exceeded).
+            let tess_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": sub_active_id, "space_id": space_id, "goal_id": rule_goal_id}),
+                },
+                agent: tess_id.to_owned(),
+            };
+            assert_eq!(
+                call_err(tess_scope, json!({"title": "s", "assignee": "Kai"})).await,
+                "depth_exceeded"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn f7_review_request_and_change_request_flow() {
+    let env = server().await;
+    // Create a temp git repo so candidate worktree and checks work end-to-end.
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {:?}", out);
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+
+    // Seed a code goal with an edit issue for Kai and a command check requiring "fixed".
+    let goal_id = store::id("gol");
+    let edit_issue_id = store::id("iss");
+    let check_id = store::id("chk");
+
+    let script_dir = set_fake_script(json!({
+        "Kai": [
+            [
+                {"write": {"path": "app.txt", "content": "draft\n"}},
+                {"mcp": "a2a_send", "args": {"type": "REVIEW_REQUEST", "to": "Iris", "goal_id": goal_id, "summary": "Please review app.txt", "token_budget": 12000, "input": {"issue_id": edit_issue_id}}},
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Draft implemented"}},
+            ],
+        ],
+        "Iris": [
+            [
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Needs fix", "verdict": "changes", "notes": [{"file": "app.txt", "line": 1, "text": "Change draft to fixed"}]}},
+            ],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Review Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "builder", "title": "Builder", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let iris = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Iris", "role": "reviewer", "title": "Reviewer", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let bystander = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Bystander", "role": "reviewer", "title": "Other", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let iris_id = iris["id"].as_str().unwrap();
+    let bystander_id = bystander["id"].as_str().unwrap();
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Fix app.txt",
+                    "type": "code",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": kai_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({
+                    "id": edit_issue_id,
+                    "goal_id": goal_id,
+                    "space_id": space_id,
+                    "key": "edit-1",
+                    "agent_id": kai_id,
+                    "kind": "edit",
+                    "source_id": source_id,
+                    "title": "Implement app.txt",
+                    "brief": "Write app.txt and request review",
+                    "n": 0,
+                    "parent_id": null,
+                    "escalates": null,
+                    "worktree_id": null,
+                    "status": "todo",
+                    "run_id": null,
+                    "reason": null,
+                    "attempt": 0,
+                    "report": null,
+                    "review_notes": [],
+                    "blocked_by": [],
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "check",
+                &goal_id,
+                &json!({
+                    "id": check_id,
+                    "n": 0,
+                    "goal_id": goal_id,
+                    "kind": "command",
+                    "spec": {"run": "grep -q '^fixed$' app.txt"},
+                    "state": "pending",
+                    "candidate_sha": null,
+                    "evidence": "",
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    // Wait for Iris's review issue (created by Kai's REVIEW_REQUEST) to finish with a review note.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["issues"].as_array().unwrap().iter().any(|i| {
+                i["kind"] == "review"
+                    && i["status"] == "done"
+                    && !i["review_notes"].as_array().unwrap().is_empty()
+            })
+        },
+        "Iris review issue to finish",
+    )
+    .await;
+
+    let g = env
+        .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+        .await;
+    let review_issue = g["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "review")
+        .unwrap();
+    let review_issue_id = review_issue["id"].as_str().unwrap().to_owned();
+    let note_id = review_issue["review_notes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Verify sender rules: Bystander (not the reviewer, and not Kai) cannot send CHANGE_REQUEST -> forbidden.
+    env.app
+        .scope(async || {
+            let wrong_reviewer_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": edit_issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: bystander_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &wrong_reviewer_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Fix", "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            let iris_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": review_issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: iris_id.to_owned(),
+            };
+            // Iris (not the edit assignee) cannot send REVIEW_REQUEST for Kai's edit issue.
+            let err = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "REVIEW_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Review", "input": {"issue_id": edit_issue_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            // Iris cannot address CHANGE_REQUEST to someone other than the edit assignee (Kai).
+            let err = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Bystander", "goal_id": goal_id, "summary": "Wrong editor", "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            // Update Kai's script for the new fix issue session, then Iris sends CHANGE_REQUEST for her note to Kai!
+            fs::write(
+                script_dir.path().join("script.json"),
+                json!({
+                    "Kai": [
+                        [
+                            {"write": {"path": "app.txt", "content": "fixed\n"}},
+                            {"mcp": "issue_report", "args": {"status": "done", "summary": "Applied requested fix"}},
+                        ],
+                    ],
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let res = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Please change draft to fixed", "token_budget": 10000, "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res["status"], "delivered");
+        })
+        .await;
+
+    // Wait for Kai's fix issue to run, commit "fixed", and checks to pass -> goal reaches review.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "goal to reach review after CHANGE_REQUEST fix",
+    )
+    .await;
+
+    // Verify both packets are listed with status completed.
+    let pkts = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}"),
+            None,
+            200,
+        )
+        .await;
+    let items = pkts["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "packets = {items:?}");
+    let review_pkt = items
+        .iter()
+        .find(|p| p["type"] == "REVIEW_REQUEST")
+        .unwrap();
+    let change_pkt = items
+        .iter()
+        .find(|p| p["type"] == "CHANGE_REQUEST")
+        .unwrap();
+    assert_eq!(review_pkt["status"], "completed");
+    assert_eq!(change_pkt["status"], "completed");
+
+    // Verify exact ordered status sequence delivered -> awaiting -> completed per packet.
+    let act = env
+        .call(Method::GET, "/activity?entity=packet", None, 200)
+        .await;
+    let acts = act["items"].as_array().unwrap();
+    for pkt in [review_pkt, change_pkt] {
+        let pid = pkt["id"].as_str().unwrap();
+        let seq: Vec<(&str, &str)> = acts
+            .iter()
+            .filter(|a| a["entity_id"] == pid)
+            .map(|a| {
+                (
+                    a["action"].as_str().unwrap(),
+                    a["data"]["status"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seq,
+            vec![
+                ("packet.created", "delivered"),
+                ("packet.updated", "awaiting"),
+                ("packet.updated", "completed"),
+            ],
+            "unexpected status sequence for {pid}: {seq:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn f7_escalation_one_hop_at_a_time_to_human() {
+    let env = server().await;
+    // 3-level org chart: human <- Rhea <- Kai <- Tess
+    // Dev delegates sub-issue to Tess; Tess blocks -> escalates to Kai -> Kai blocks -> escalates to Rhea -> Rhea blocks -> escalates to human.
+    let script_dir = set_fake_script(json!({
+        "Dev": [
+            [{"mcp": "issue_create", "args": {"title": "Call prod API", "brief": "needs key", "assignee": "Tess"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Completed after Tess"}}],
+        ],
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "Need prod API key"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Called API with vault key"}}],
+        ],
+        "Kai": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "I do not have prod key, asking Rhea"}}],
+        ],
+        "Rhea": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "Only human has the prod API key"}}],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Escalation Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    let rhea = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Rhea", "role": "lead", "title": "VP Eng", "reports_to": "human", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let rhea_id = rhea["id"].as_str().unwrap();
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "builder", "title": "Tech Lead", "reports_to": rhea_id, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let dev = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Dev", "role": "builder", "title": "Coordinator", "reports_to": rhea_id, "can_delegate": true, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let dev_id = dev["id"].as_str().unwrap();
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "title": "Engineer", "reports_to": kai_id, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess_id = tess["id"].as_str().unwrap();
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+
+    let goal_id = store::id("gol");
+    let parent_issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Deploy prod check",
+                    "type": "ops",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": rhea_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({
+                    "id": parent_issue_id,
+                    "goal_id": goal_id,
+                    "space_id": space_id,
+                    "key": "root",
+                    "agent_id": dev_id,
+                    "kind": "read",
+                    "source_id": null,
+                    "title": "Run prod check",
+                    "brief": "Delegate to Tess",
+                    "n": 0,
+                    "parent_id": null,
+                    "escalates": null,
+                    "worktree_id": null,
+                    "status": "todo",
+                    "run_id": null,
+                    "reason": null,
+                    "attempt": 0,
+                    "report": null,
+                    "review_notes": [],
+                    "blocked_by": [],
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    // Wait until the escalation reaches the human and blocks the goal.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["phase"] == "blocked"
+        },
+        "3-hop escalation to reach human",
+    )
+    .await;
+
+    // Verify all 3 ESCALATE_APPROVAL hops occurred in order: Tess -> Kai, Kai -> Rhea, Rhea -> human.
+    let pkts = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}&type=ESCALATE_APPROVAL"),
+            None,
+            200,
+        )
+        .await;
+    let esc_pkts = pkts["items"].as_array().unwrap();
+    assert_eq!(
+        esc_pkts.len(),
+        3,
+        "expected 3 escalation hops, got {esc_pkts:?}"
+    );
+    // Returned newest first (seq DESC): [Rhea->human, Kai->Rhea, Tess->Kai]
+    assert_eq!(esc_pkts[2]["from"]["agent_id"], tess_id);
+    assert_eq!(esc_pkts[2]["to"]["agent_id"], kai_id);
+    assert_eq!(esc_pkts[1]["from"]["agent_id"], kai_id);
+    assert_eq!(esc_pkts[1]["to"]["agent_id"], rhea_id);
+    assert_eq!(esc_pkts[0]["from"]["agent_id"], rhea_id);
+    assert_eq!(esc_pkts[0]["to"]["kind"], "human");
+    assert_eq!(esc_pkts[0]["status"], "awaiting");
+
+    // Verify GET /questions has exactly one packet Needs-you card for the human.
+    let questions = env.call(Method::GET, "/questions", None, 200).await;
+    let q_items = questions["items"].as_array().unwrap();
+    let pkt_questions: Vec<&Value> = q_items.iter().filter(|q| q["kind"] == "packet").collect();
+    assert_eq!(pkt_questions.len(), 1, "questions = {q_items:?}");
+    let human_pkt_id = esc_pkts[0]["id"].as_str().unwrap();
+    assert_eq!(pkt_questions[0]["packet_id"], human_pkt_id);
+
+    // Update script so newly spawned peers for Tess & Dev complete after human answers.
+    fs::write(
+        script_dir.path().join("script.json"),
+        json!({
+            "Tess": [
+                [{"mcp": "issue_report", "args": {"status": "done", "summary": "Called API with vault key"}}],
+            ],
+            "Dev": [
+                [{"mcp": "issue_report", "args": {"status": "done", "summary": "Completed after Tess"}}],
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Human answers via POST /packets/{id}/complete -> restarts Tess, finishes goal!
+    let completed = env
+        .call(
+            Method::POST,
+            &format!("/packets/{human_pkt_id}/complete"),
+            Some(json!({"answer": "the key is in the vault"})),
+            200,
+        )
+        .await;
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(completed["answer"], "the key is in the vault");
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "goal to reach review after human answers escalation",
+    )
+    .await;
+
+    // All escalation packets are now completed.
+    let pkts_after = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}&type=ESCALATE_APPROVAL"),
+            None,
+            200,
+        )
+        .await;
+    for p in pkts_after["items"].as_array().unwrap() {
+        assert_eq!(p["status"], "completed", "packet = {p}");
+    }
+}
+
+#[tokio::test]
+async fn f7_memory_sync_and_human_dispatch_packet() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Handled human dispatch"}}],
+        ],
+    }));
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Sync Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Outside Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let outsider = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Outsider", "role": "tester", "engine_id": "eng_fake", "space_ids": [other_space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+    let outsider_id = outsider["id"].as_str().unwrap();
+
+    // Save a memory note in Kai's scope.
+    let note = env
+        .call(
+            Method::POST,
+            "/memory",
+            Some(json!({"scope": "agent", "scope_id": kai_id, "title": "API convention", "body": "Always return problem+json"})),
+            201,
+        )
+        .await;
+    let note_id = note["id"].as_str().unwrap().to_owned();
+
+    // Seed a running goal.
+    let goal_id = store::id("gol");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Sync & Dispatch",
+                    "type": "research",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": kai_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    // 1) MEMORY_SYNC copies note to Tess's scope without starting any turn.
+    env.app
+        .scope(async || {
+            let scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let res = crate::a2a::call(
+                &env.daemon,
+                &scope,
+                "a2a_send",
+                &json!({
+                    "type": "MEMORY_SYNC",
+                    "to": tess_id,
+                    "goal_id": goal_id,
+                    "summary": "Share API convention",
+                    "input": {"note_ids": [note_id], "scope": "agent"},
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res["status"], "completed");
+        })
+        .await;
+
+    let tess_notes = env
+        .call(
+            Method::GET,
+            &format!("/memory?scope=agent&scope_id={tess_id}"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(tess_notes["items"].as_array().unwrap().len(), 1);
+    assert_eq!(tess_notes["items"][0]["title"], "API convention");
+    let tess_runs = env
+        .call(Method::GET, &format!("/runs?agent_id={tess_id}"), None, 200)
+        .await;
+    assert_eq!(
+        tess_runs["items"].as_array().unwrap().len(),
+        0,
+        "MEMORY_SYNC must not start a turn"
+    );
+
+    // 2) Human POST /packets to outsider -> 422 outside_space.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            "/packets",
+            Some(json!({
+                "type": "DELEGATE",
+                "to_agent_id": outsider_id,
+                "goal_id": goal_id,
+                "summary": "Should fail",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 422, "err = {err}");
+    assert_eq!(err["code"], "outside_space");
+
+    // 3) Human POST /packets DELEGATE to Tess -> creates top-level issue, runs, completes packet.
+    let dispatched = env
+        .call(
+            Method::POST,
+            "/packets",
+            Some(json!({
+                "type": "DELEGATE",
+                "to_agent_id": tess_id,
+                "goal_id": goal_id,
+                "summary": "Audit idempotency keys",
+                "token_budget": 15000,
+            })),
+            201,
+        )
+        .await;
+    let pkt_id = dispatched["id"].as_str().unwrap();
+    assert_eq!(dispatched["from"]["kind"], "human");
+    assert_eq!(dispatched["to"]["agent_id"], tess_id);
+    assert_eq!(dispatched["status"], "delivered");
+
+    wait_for(
+        || async {
+            let p = env
+                .call(Method::GET, &format!("/packets/{pkt_id}"), None, 200)
+                .await;
+            p["status"] == "completed"
+        },
+        "human-dispatched DELEGATE packet to complete",
+    )
+    .await;
+
+    // Verify GET /agents/{id}/stats returns valid 7-day metrics matching OpenAPI AgentStats.
+    let stats = env
+        .call(Method::GET, &format!("/agents/{tess_id}/stats"), None, 200)
+        .await;
+    assert_eq!(stats["window_days"], 7);
+    assert_eq!(stats["issues"], 1);
+    assert_eq!(stats["success_rate"], 1.0);
+}
+
+#[tokio::test]
+async fn f7_security_and_edge_cases() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Tess": [
+            [
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Over budget"}},
+                {"usage": {"inputTokens": 400, "outputTokens": 200, "totalTokens": 600}},
+            ],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Sec Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Other Sec Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    // Non-boolean can_delegate rejected with 400.
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "BadFlag", "role": "lead", "can_delegate": "yes", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let no_mem = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "NoMem", "role": "tester", "memory_on": false, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+    let no_mem_id = no_mem["id"].as_str().unwrap();
+
+    // Note in other space (invisible to Kai).
+    let secret_note = env
+        .call(
+            Method::POST,
+            "/memory",
+            Some(json!({"scope": "space", "scope_id": other_space_id, "title": "Secret", "body": "Do not leak"})),
+            201,
+        )
+        .await;
+    let secret_note_id = secret_note["id"].as_str().unwrap().to_owned();
+
+    let goal_id = store::id("gol");
+    let other_goal_id = store::id("gol");
+    let issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            for gid in [&goal_id, &other_goal_id] {
+                store::add(
+                    &mut db,
+                    "goal",
+                    space_id,
+                    &json!({"id": gid, "space_id": space_id, "title": "G", "type": "research", "status": "running", "phase": "working", "proposed_by": kai_id, "limits": {"minutes": 30, "tokens": 80000}, "used": {"minutes": 0, "tokens": 0}}),
+                )
+                .await
+                .unwrap();
+            }
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({"id": issue_id, "goal_id": goal_id, "space_id": space_id, "key": "i1", "agent_id": kai_id, "kind": "read", "title": "I", "brief": "", "status": "in_progress", "parent_id": null, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+
+            // 1) Cross-goal a2a_send from inside an issue is rejected.
+            let issue_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &issue_scope,
+                "a2a_send",
+                &json!({"type": "DELEGATE", "to": tess_id, "goal_id": other_goal_id, "summary": "Cross-goal"}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "outside_space");
+
+            // 2) MEMORY_SYNC rejects out-of-scope note and memory_on=false.
+            let err = crate::a2a::call(
+                &env.daemon,
+                &issue_scope,
+                "a2a_send",
+                &json!({"type": "MEMORY_SYNC", "to": tess_id, "goal_id": goal_id, "summary": "Leak", "input": {"note_ids": [secret_note_id], "scope": "agent"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            let no_mem_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: no_mem_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &no_mem_scope,
+                "a2a_send",
+                &json!({"type": "MEMORY_SYNC", "to": tess_id, "goal_id": goal_id, "summary": "NoMem", "input": {"note_ids": [secret_note_id], "scope": "agent"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+        })
+        .await;
+
+    // 3) Packet token_budget overrun blocks the issue instead of completing the packet.
+    let over_pkt = env
+        .call(
+            Method::POST,
+            "/packets",
+            Some(json!({"type": "DELEGATE", "to_agent_id": tess_id, "goal_id": other_goal_id, "summary": "Tight budget", "token_budget": 100})),
+            201,
+        )
+        .await;
+    let over_pkt_id = over_pkt["id"].as_str().unwrap();
+    // Completing an agent-addressed packet via POST /packets/{id}/complete is forbidden.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/packets/{over_pkt_id}/complete"),
+            Some(json!({"answer": "override"})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 403, "err = {err}");
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{other_goal_id}"), None, 200)
+                .await;
+            g["phase"] == "blocked"
+        },
+        "over-budget packet issue to block",
+    )
+    .await;
+    let over_after = env
+        .call(Method::GET, &format!("/packets/{over_pkt_id}"), None, 200)
+        .await;
+    assert_ne!(
+        over_after["status"], "completed",
+        "over-budget packet must not complete"
+    );
+
+    // 4) Human ESCALATE_APPROVAL requires non-empty answer, and cancelling the goal settles it out of /questions.
+    let esc_pkt_id = env
+        .app
+        .scope(async || {
+            let scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let res = crate::a2a::call(
+                &env.daemon,
+                &scope,
+                "a2a_send",
+                &json!({"type": "ESCALATE_APPROVAL", "goal_id": goal_id, "summary": "Need approval", "input": {"question": "Approve deploy?"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            res["packet_id"].as_str().unwrap().to_owned()
+        })
+        .await;
+
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/packets/{esc_pkt_id}/complete"),
+            Some(json!({"answer": "   "})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    env.call(Method::POST, &format!("/goals/{goal_id}/cancel"), None, 202)
+        .await;
+    let qs = env.call(Method::GET, "/questions", None, 200).await;
+    assert!(
+        !qs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|q| q["packet_id"] == esc_pkt_id),
+        "closed goal packet must not remain in /questions"
     );
 }

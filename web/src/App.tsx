@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { AgentsView } from './components/AgentsView';
 import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
@@ -180,11 +181,16 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [usage, setUsage] = useState<Schema['Usage'][]>([]);
   const [budgetCards, setBudgetCards] = useState<Schema['BudgetQuestion'][]>([]);
+  const [packetQuestions, setPacketQuestions] = useState<Schema['PacketQuestion'][]>([]);
   const [budgetEditor, setBudgetEditor] = useState<BudgetTarget>();
   const [homeTick, setHomeTick] = useState(0);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [packets, setPackets] = useState<Schema['Packet'][]>([]);
+  const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
+  const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
+  const packetSeqRef = useRef(0);
   const [view, setView] = useState<View>('sessions');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -290,24 +296,27 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         if (alive && goalRequests.get(id) === request) setGoals((items) => upsert(items, data));
       }).catch(() => undefined);
     };
-    function loadBudgets() {
+    function loadQuestions() {
       const request = ++budgetRequest;
-      return api.request<Page<Schema['Question'] | Schema['BudgetQuestion']>>('/questions').then(({ data, seq }) => {
+      return api.request<Page<Schema['Question'] | Schema['BudgetQuestion'] | Schema['PacketQuestion']>>('/questions').then(({ data, seq }) => {
         if (alive && request === budgetRequest) {
-          setBudgetCards((data.items || []).filter((item): item is Schema['BudgetQuestion'] => 'kind' in item && item.kind === 'budget'));
+          const all = data.items || [];
+          setBudgetCards(all.filter((item): item is Schema['BudgetQuestion'] => 'kind' in item && item.kind === 'budget'));
+          setPacketQuestions(all.filter((item): item is Schema['PacketQuestion'] => 'kind' in item && item.kind === 'packet'));
           budgetFloor = seq;
         }
         return seq;
       });
     }
     const reload = async () => {
-      const [needs, current, workspace, board, usageSnapshot, budgetSeq] = await Promise.all([
+      const [needs, current, workspace, board, usageSnapshot, budgetSeq, packetSnapshot] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
         api.request<Page<Goal>>('/goals'),
         api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
-        loadBudgets(),
+        loadQuestions(),
+        api.request<Page<Schema['Packet']>>('/packets?limit=200').catch(() => undefined),
       ]);
       if (!alive) return 0;
       setGoals(board.data.items || []);
@@ -315,12 +324,17 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       setMessages(current?.data.items || []);
       setBusy(current?.data.items?.some((message) => message.state === 'streaming') || false);
       if (usageSnapshot) setUsage(usageSnapshot.data.items || []);
+      if (packetSnapshot && packetSnapshot.seq >= packetSeqRef.current) {
+        packetSeqRef.current = packetSnapshot.seq;
+        setPackets(packetSnapshot.data.items || []);
+        setPacketsCursor(packetSnapshot.data.next_cursor ?? null);
+      }
       permissionFloor = needs.seq;
       messageFloor = current?.seq ?? needs.seq;
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
       setHomeTick((value) => value + 1);
-      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq);
+      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq);
     };
     function event(frame: StreamEvent) {
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
@@ -329,12 +343,22 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           ? items.map((item) => item.engine_id === next.engine_id ? next : item)
           : [...items, next]);
       }
-      if ((frame.topic === 'needs' && frame.seq > budgetFloor && frame.type.startsWith('budget.'))
+      if ((frame.topic === 'needs' && frame.seq > budgetFloor && (frame.type.startsWith('budget.') || frame.type.startsWith('packet.')))
         || (frame.topic === 'node' && frame.type === 'metrics.tick')) {
-        void loadBudgets().catch(() => undefined);
+        void loadQuestions().catch(() => undefined);
       }
       if (frame.topic === 'node' && /^(metrics\.tick|workspace\.settings_changed|budget\.|space\.|agent\.|packet\.|mcp_server\.|skill\.)/.test(frame.type)) {
         setHomeTick((value) => value + 1);
+      }
+      if (frame.topic === 'node' && frame.seq > packetSeqRef.current && (frame.type === 'packet.created' || frame.type === 'packet.updated')) {
+        const next = frame.data as Schema['Packet'];
+        if (next.id) {
+          packetSeqRef.current = frame.seq;
+          setPackets((items) => {
+            const exists = items.some((item) => item.id === next.id);
+            return exists ? items.map((item) => item.id === next.id ? next : item) : [next, ...items];
+          });
+        }
       }
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {
         if (frame.type === 'permission.requested') {
@@ -459,8 +483,9 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   }
 
   const needs = permissions.filter((item) => item.state === 'pending');
-  const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
-  const needsTotal = needs.length + goalNeeds.length + budgetCards.length;
+  const packetGoalIds = new Set(packetQuestions.map((pkt) => pkt.goal_id));
+  const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
+  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length;
   const openNeeds = () => { setView('sessions'); setRight(true); setInspectorTab('now'); };
   const openHistory = (target: HistoryTarget) => {
     setHistoryTarget(target); setView('sessions'); setRight(true); setInspectorTab('history');
@@ -595,6 +620,52 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
         : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
+        : view === 'agents' ? (
+          <AgentsView
+            api={api}
+            agents={agents}
+            engines={engines}
+            spaces={trees.flatMap(({ space }) => space ? [space] : [])}
+            goals={goals}
+            packets={packets}
+            hasMorePackets={Boolean(packetsCursor)}
+            focusPacketId={focusPacketId}
+            onClearFocusPacket={() => setFocusPacketId(undefined)}
+            onMessageAgent={(agent) => {
+              const direct = agentTab(agent);
+              setView('sessions');
+              open(direct);
+            }}
+            onReload={async () => { await loadWorkspace(); }}
+            onPacketsChanged={async (updated?: Schema['Packet']) => {
+              if (updated?.id) {
+                setPackets((items) => items.some((i) => i.id === updated.id)
+                  ? items.map((i) => i.id === updated.id ? updated : i)
+                  : [updated, ...items]);
+              }
+              const [pktSnap, qSnap] = await Promise.all([
+                api.request<Page<Schema['Packet']>>('/packets?limit=200'),
+                api.request<Page<Schema['Question'] | Schema['BudgetQuestion'] | Schema['PacketQuestion']>>('/questions'),
+              ]);
+              if (pktSnap.seq >= packetSeqRef.current) {
+                packetSeqRef.current = pktSnap.seq;
+                setPackets(pktSnap.data.items || []);
+                setPacketsCursor(pktSnap.data.next_cursor ?? null);
+              }
+              setPacketQuestions((qSnap.data.items || []).filter((item): item is Schema['PacketQuestion'] => 'kind' in item && item.kind === 'packet'));
+            }}
+            onLoadMorePackets={async () => {
+              if (!packetsCursor) return;
+              const { data } = await api.request<Page<Schema['Packet']>>(`/packets?limit=200&cursor=${encodeURIComponent(packetsCursor)}`);
+              const more = data.items || [];
+              setPackets((items) => {
+                const seen = new Set(items.map((i) => i.id));
+                return [...items, ...more.filter((i) => i.id && !seen.has(i.id))];
+              });
+              setPacketsCursor(data.next_cursor ?? null);
+            }}
+          />
+        )
         : view === 'settings' ? (
           <SettingsView
             api={api}
@@ -668,6 +739,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
                       <CircleAlert size={14} aria-hidden />
                       <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+                    </button>)}
+                    {packetQuestions.map((pkt) => <button type="button" className="inspector-approval" key={pkt.id} onClick={() => { setFocusPacketId(pkt.packet_id); setView('agents'); }}>
+                      <CircleAlert size={14} aria-hidden />
+                      <span><strong>{pkt.packet_type}</strong><small>{pkt.summary}</small></span>
                     </button>)}
                     {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
                       <Icon name="alert" size={14} />

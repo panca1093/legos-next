@@ -268,13 +268,27 @@ pub(super) async fn retry_issue(
     auth(req.headers()).await?;
     let answer = http::body(&req)
         .ok()
-        .map(|body| field(&body, "answer").to_owned());
+        .map(|body| field(&body, "answer").trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let mut db = store::connection().await?;
+    let (existing, _) = store::get(&mut db, "issue", &id).await?;
+    if existing["escalates"].is_string() {
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        crate::a2a::complete_from_issue_retry(&mut tx, &existing, answer.as_deref()).await?;
+        let (updated, _) = store::get(&mut tx, "issue", &id).await?;
+        tx.commit().await?;
+        hub::notify(&daemon);
+        resume(&daemon, field(&existing, "goal_id")).await?;
+        return Ok(json_response(StatusCode::ACCEPTED, public(updated)));
+    }
+    drop(db);
     let issue = set_issue(&daemon, &id, "todo", |issue| {
-        if let Some(answer) = answer.filter(|answer| !answer.trim().is_empty()) {
+        if let Some(answer) = answer {
             let brief = format!("{}\n\nAnswer: {answer}", field(issue, "brief"));
             issue["brief"] = json!(brief);
         }
         issue["reason"] = Value::Null;
+        issue["wake_reason"] = json!("answered");
     })
     .await?;
     resume(&daemon, field(&issue, "goal_id")).await?;

@@ -2394,16 +2394,28 @@ export interface components {
             /** Format: date-time */
             expires_at?: string;
         };
+        AgentStats: {
+            /** @constant */
+            window_days?: 7;
+            issues?: number;
+            success_rate?: number | null;
+            ttft_p50_ms?: number | null;
+            ttft_p95_ms?: number | null;
+            turn_p95_ms?: number | null;
+            waited_on_you_p95_ms?: number | null;
+            waited_ms?: number;
+            errors?: number;
+        };
         Question: {
-            id?: string;
-            session_id?: string;
+            id: string;
+            session_id: string;
             /** @description Empty for a session question */
             issue_id?: string;
-            agent_id?: string;
-            question?: string;
+            agent_id: string;
+            question: string;
             options?: string[];
             /** @enum {string} */
-            state?: "pending" | "answered" | "closed";
+            state: "pending" | "answered" | "closed";
             answer?: string;
             /** Format: date-time */
             created_at?: string;
@@ -2427,6 +2439,22 @@ export interface components {
             state?: "pending" | "closed";
             /** Format: date-time */
             created_at?: string;
+        };
+        PacketQuestion: {
+            id: string;
+            /** @constant */
+            kind: "packet";
+            packet_id: string;
+            packet_type: components["schemas"]["PacketType"];
+            goal_id: string;
+            space_id: string;
+            from: components["schemas"]["PacketParty"];
+            question: string;
+            summary: string;
+            /** @enum {string} */
+            state: "pending" | "resolved";
+            /** Format: date-time */
+            created_at: string;
         };
         PermissionRule: {
             id?: string;
@@ -2701,6 +2729,10 @@ export interface components {
             summary?: string;
             token_budget?: number | null;
             status?: components["schemas"]["PacketStatus"];
+            issue_id?: string | null;
+            chain_id?: string | null;
+            escalates_issue_id?: string | null;
+            answer?: string | null;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
@@ -3666,18 +3698,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @constant */
-                        window_days?: 7;
-                        issues?: number;
-                        success_rate?: number | null;
-                        ttft_p50_ms?: number | null;
-                        ttft_p95_ms?: number | null;
-                        turn_p95_ms?: number | null;
-                        waited_on_you_p95_ms?: number | null;
-                        waited_ms?: number;
-                        errors?: number;
-                    };
+                    "application/json": components["schemas"]["AgentStats"];
                 };
             };
         };
@@ -5129,7 +5150,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items?: (components["schemas"]["Question"] | components["schemas"]["BudgetQuestion"])[];
+                        items?: (components["schemas"]["Question"] | components["schemas"]["BudgetQuestion"] | components["schemas"]["PacketQuestion"])[];
                     };
                 };
             };
@@ -6342,6 +6363,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["Problem"];
         };
     };
     dispatchPacket: {
@@ -6359,6 +6381,9 @@ export interface operations {
                     goal_id: string;
                     summary: string;
                     token_budget?: number;
+                    input?: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -6372,6 +6397,10 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };
@@ -6395,6 +6424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            404: components["responses"]["Problem"];
         };
     };
     completePacket: {
@@ -6423,6 +6453,10 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getWorkspaceSettings: {
