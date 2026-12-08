@@ -531,14 +531,18 @@ paths:
     get:
       tags: [worktrees]
       operationId: listFiles
-      parameters: [{name: path, in: query, schema: {type: string, default: ""}}]
+      parameters:
+        - {name: path, in: query, schema: {type: string, default: ""}}
+        - {name: filter, in: query, schema: {type: string}, description: "Case-insensitive path substring. Directories are included when any descendant matches."}
       responses:
         "200":
           description: One directory level of tracked and unignored worktree paths
+          headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}
           content:
             application/json:
               schema:
                 type: object
+                required: [path, entries]
                 properties:
                   path: {type: string}
                   entries:
@@ -552,6 +556,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
   /worktrees/{worktree_id}/file:
     parameters: [{$ref: "#/components/parameters/WorktreeId"}]
     get:
@@ -561,11 +566,12 @@ paths:
       responses:
         "200":
           description: Regular UTF-8 text content (max 1 MiB)
+          headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}
           content:
             application/json:
               schema:
                 type: object
-                required: [path, content]
+                required: [path, language, content]
                 properties:
                   path: {type: string}
                   language: {type: string, examples: [go]}
@@ -579,20 +585,25 @@ paths:
     get:
       tags: [worktrees]
       operationId: getDiff
+      parameters:
+        - {name: candidate, in: query, schema: {type: boolean, default: false}, description: "Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate."}
       responses:
         "200":
-          description: Unified diff against the base including non-ignored untracked files (max 1 MiB)
+          description: Unified text diff against the base (max 1 MiB). The live checkout includes non-ignored untracked files.
+          headers: {X-Event-Seq: {$ref: "#/components/headers/EventSeq"}}
           content:
             application/json:
               schema:
                 type: object
+                required: [base, added, removed, files]
                 properties:
                   base: {type: string}
                   added: {type: integer}
                   removed: {type: integer}
                   files:
                     type: array
-                    items: {type: object, properties: {path: {type: string}, change: {type: string}, added: {type: integer}, removed: {type: integer}, patch: {type: string}}}
+                    items: {type: object, required: [path, change, added, removed, patch], properties: {path: {type: string}, change: {type: string}, added: {type: integer}, removed: {type: integer}, patch: {type: string}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
@@ -1911,6 +1922,7 @@ components:
           properties:
             source_id: {type: string}
             worktree_id: {type: string}
+            branch: {type: string}
             sha: {type: [string, "null"], description: "Latest committed candidate"}
         fix_rounds: {type: integer, description: "Automatic fix rounds used (max 2)"}
         reason: {type: [string, "null"], description: "Why phase is blocked: the failed issue, limit or check"}

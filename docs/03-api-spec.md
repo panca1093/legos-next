@@ -109,9 +109,9 @@ The chat also exposes the MCP tool `agent_goal_propose` (§5).
 | GET / PATCH / DELETE | `/routines/{routine_id}` | Detail / update (`If-Match`) / delete. Each cron minute the daemon creates one `read` issue for `agent_id` with wake reason `schedule` in a new goal; minutes missed while the daemon was down are not replayed |
 | GET / POST | `/sources/{source_id}/worktrees` | List / create on a new branch |
 | GET / DELETE | `/worktrees/{worktree_id}` | Detail (kind, lease, candidate sha) / remove (409 while a goal, session or terminal holds it) |
-| GET | `/worktrees/{worktree_id}/files` | One directory level of tracked and unignored paths. Optional `path` defaults to the worktree root → `{path, entries:[{name, kind: dir\|file}]}` |
+| GET | `/worktrees/{worktree_id}/files` | One directory level of tracked and unignored paths. Optional `path` defaults to the worktree root; optional `filter` is a case-insensitive path substring (directories are included when any descendant matches) → `{path, entries:[{name, kind: dir\|file}]}` |
 | GET | `/worktrees/{worktree_id}/file` | Required relative `path` → `{path, language, content}` for regular UTF-8 text files up to 1 MiB |
-| GET | `/worktrees/{worktree_id}/diff` | Changes against `base_sha` including non-ignored untracked files → `{base, added, removed, files:[{path, change, added, removed, patch}]}`. Combined patches are limited to 1 MiB |
+| GET | `/worktrees/{worktree_id}/diff` | Changes against `base_sha` → `{base, added, removed, files:[{path, change, added, removed, patch}]}`. Default (`candidate=false`) diffs the live checkout including non-ignored untracked files; `candidate=true` diffs `base_sha..goal.candidate.sha` for the goal's recorded candidate commit (`409` if none). Combined patches are limited to 1 MiB |
 
 Worktree previews return `400 validation_failed` for an invalid relative path, `404 not_found` for an unknown worktree or path, and `409 invalid_transition` for an inactive worktree. File preview returns `422 file_unavailable` for a path that cannot be opened as a regular file inside the worktree. File and diff previews return `422 unsupported_preview` when the preview exceeds its size limit or a file is binary or invalid UTF-8.
 

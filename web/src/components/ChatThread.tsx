@@ -59,10 +59,11 @@ type Props = {
   onSend: (text: string, key: string, files: Attachment[]) => Promise<boolean>;
   onStop: () => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
+  onDiff: (goal: Goal) => void;
   onGoal: (id: string, action: GoalAction) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, busy, engineControl, onSend, onStop, onAnswer, onGoal }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, busy, engineControl, onSend, onStop, onAnswer, onGoal, onDiff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
@@ -166,7 +167,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   return permission && <PermissionCard key={part.ref} value={permission} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
-                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} />;
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} />;
                 }
                 return null;
               })}

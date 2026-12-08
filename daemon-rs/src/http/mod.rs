@@ -1,6 +1,7 @@
 pub mod device;
 pub mod session;
 pub mod workspace;
+pub mod worktree;
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use laravel::http::{IntoResponse, Response};

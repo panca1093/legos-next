@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from 'virtual:legos-design-system';
 import { CircleAlert, ExternalLink, Loader2 } from 'lucide-react';
 import { GoalTypeIcon } from './GoalTypeIcon';
 import type { Schema } from '../lib/client';
@@ -16,8 +17,9 @@ export function StageBar({ goal }: { goal: Goal }) {
 }
 
 /** Renders a goal_proposal or goal_result card from the goal's current state; the card stores only a reference. */
-export function GoalCard({ goal, agents, result, onAction }: {
+export function GoalCard({ goal, agents, result, onAction, onDiff }: {
   goal?: Goal; agents: Schema['Agent'][]; result?: boolean; onAction: (id: string, action: GoalAction) => Promise<void>;
+  onDiff: (goal: Goal) => void;
 }) {
   const [pending, setPending] = useState<GoalAction>();
   if (!goal?.id || !goal.status || (result && !['review', 'done'].includes(goal.status))) return null;
@@ -67,6 +69,8 @@ export function GoalCard({ goal, agents, result, onAction }: {
         {delivery?.state === 'pr_open' ? <>Done · PR #{delivery.pr_number} opened{delivery.pr_url &&
           <a href={delivery.pr_url} target="_blank" rel="noreferrer" aria-label={`Open PR #${delivery.pr_number}`}><ExternalLink size={12} aria-hidden /></a>}</>
           : delivery?.state === 'branch_ready' ? `Branch ready, no remote · ${delivery.branch}` : 'Accepted'}</span>}
+      {result && type === 'code' && delivery?.state !== 'pr_open' && goal.candidate?.worktree_id && goal.candidate?.sha &&
+        <Button variant="quiet" size="sm" onClick={() => onDiff(goal)}>Preview diff</Button>}
       {goal.status === 'discarded' && <span className="goal-note">{goal.outcome === 'declined' ? 'Discarded' : 'Stopped'}</span>}
     </footer>
     {need && (result || goal.status !== 'review') && <p className="goal-need" role="status"><CircleAlert size={13} aria-hidden />{need}</p>}

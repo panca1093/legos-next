@@ -1,3 +1,4 @@
+import type { Worktree } from './code';
 import type { Schema } from './client';
 import type { operations } from './schema';
 
@@ -5,7 +6,7 @@ export type BranchList = operations['listLocalBranches']['responses'][200]['cont
 export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string };
 
 export type Message = Schema['Message'] | Schema['AgentChatMessage'];
-export type Tab = {
+export type ConversationTab = {
   key: string;
   label: string;
   kind: 'agent' | 'goals' | 'session';
@@ -13,7 +14,20 @@ export type Tab = {
   agentId?: string;
 };
 
-export function endpoint(tab: Tab) {
+export type CodeTab = {
+  key: string;
+  label: string;
+  id: string;
+  origin?: string;
+  worktree: Worktree;
+} & ({ kind: 'file'; path: string } | { kind: 'diff'; goalId: string });
+
+export type Tab = ConversationTab | CodeTab;
+export function isCodeTab(tab?: Tab): tab is CodeTab {
+  return tab?.kind === 'file' || tab?.kind === 'diff';
+}
+
+export function endpoint(tab: ConversationTab) {
   switch (tab.kind) {
     case 'agent': return `/agents/${tab.id}/chat/messages`;
     case 'goals': return `/spaces/${tab.id}/goals-chat/messages`;
@@ -21,7 +35,7 @@ export function endpoint(tab: Tab) {
   }
 }
 
-export function topic(tab: Tab) {
+export function topic(tab: ConversationTab) {
   return tab.kind === 'session' ? tab.key : `${tab.kind}:${tab.id}`;
 }
 
