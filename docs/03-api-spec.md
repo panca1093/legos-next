@@ -486,7 +486,7 @@ Validation errors return MCP tool errors with the same `code`s as REST (`plan_in
 | Daemon action | ACP message (→ engine) | Notes |
 |---|---|---|
 | Engine start | `initialize {protocolVersion:1, clientCapabilities:{fs:{readTextFile,writeTextFile}, terminal:false}}` | Reject other protocol versions |
-| Agent joins a session or starts an issue | `session/new {cwd, mcpServers:[studio, …confirmed user servers]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
+| Agent joins a session or starts an issue | `session/new {cwd, mcpServers:[legos, …confirmed user servers]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
 | Daemon restart with open sessions | `session/load {sessionId}` if `loadSession`, else `session/new` + composed context | |
 | Turn | `session/prompt {prompt:[{type:"text", text: composed}]}` | Composition in [02-architecture.md §5.2](02-architecture.md). Refused with `budget_exhausted` when the scope is at its limit (§2.14) |
 | Stop / cancel | `session/cancel` | Pending permissions get `{outcome:"cancelled"}` |

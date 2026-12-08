@@ -274,7 +274,7 @@ sequenceDiagram
   U->>R: "go"
   R->>G: start goal
   G->>W: candidate worktree payments-api goal/healthz
-  G->>K: session/new {cwd: worktree, mcpServers:[studio]} + prompt (issue brief + wake block)
+  G->>K: session/new {cwd: worktree, mcpServers:[legos]} + prompt (issue brief + wake block)
   K-->>U: streamed edits (tool rows)
   K->>R: session/request_permission (go test ./...)
   R-->>U: card: permission (all devices)
