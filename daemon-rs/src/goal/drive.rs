@@ -98,17 +98,30 @@ async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instan
                 .iter()
                 .any(|issue| field(issue, "key") == key && issue["status"] == "done")
         };
-        let runnable = issues.iter().find(|issue| {
-            issue["status"] == "todo" && strings(&issue["blocked_by"]).iter().all(|key| done(key))
-        });
-        if let Some(issue) = runnable {
+        let runnable = issues
+            .iter()
+            .filter(|issue| {
+                issue["status"] == "todo"
+                    && strings(&issue["blocked_by"]).iter().all(|key| done(key))
+            })
+            .collect::<Vec<_>>();
+        if !runnable.is_empty() {
             if goal["phase"] != "working" {
                 update_goal(daemon, id, None, |goal| {
                     drive_state(goal, Some("working"), None);
                 })
                 .await?;
             }
-            run_issue(daemon, &goal, issue).await?;
+            let mut dispatched = false;
+            for issue in runnable {
+                if run_issue(daemon, &goal, issue).await? {
+                    dispatched = true;
+                    break;
+                }
+            }
+            if !dispatched {
+                return Ok(());
+            }
             continue;
         }
         if let Some(issue) = issues
@@ -273,7 +286,7 @@ pub(super) async fn no_mcp(engine_id: &str) -> Result<bool> {
         .is_some_and(|probe| probe["mcp_http"] == false))
 }
 
-pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value) -> Result<()> {
+pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value) -> Result<bool> {
     let id = field(issue, "id").to_owned();
     let kind = field(issue, "kind");
     let (agent, checks) = {
@@ -285,7 +298,6 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             store::list(&mut db, "check", Some(field(goal, "id"))).await?,
         )
     };
-    let engine = daemon.engine(field(&agent, "engine_id"))?.clone();
     let cwd = match (kind, goal["candidate"].is_object()) {
         ("read", _) | (_, false) => match field(issue, "source_id") {
             "" => {
@@ -310,21 +322,10 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         "in_progress"
     };
     let worktree = goal["candidate"]["worktree_id"].clone();
-    set_issue(daemon, &id, active, |issue| {
-        issue["run_id"] = json!(run);
-        issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
-        issue["reason"] = Value::Null;
-        issue["report"] = Value::Null;
-        issue["review_notes"] = json!([]);
-        if kind != "read" {
-            issue["worktree_id"] = worktree;
-        }
-    })
-    .await?;
     let chat = Chat {
         kind: Kind::Issue,
-        data: json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"cwd":cwd,"kind":kind,
-            "source_id":issue["source_id"]}),
+        data: json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"session_id":goal["session_id"],
+            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run}),
     };
     let mut prompt = format!(
         "Issue: {}\n{}\n\nDone when:\n",
@@ -338,72 +339,66 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         prompt.push_str("\nReview the candidate in the current directory without changing it. Report verdict approve, or changes with notes.\n");
     }
     prompt.push_str("\nBefore you end your turn, call issue_report: status done with a short summary, or status blocked with the reason. The issue fails if you end without it.\n");
-    let wake_reason = match field(issue, "wake_reason") {
-        "" => "assigned",
-        other => other,
-    };
-    let started_at = store::now();
-    let started = std::time::Instant::now();
-    {
+    let mut tries = 0;
+    let reservation = loop {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let record = json!({"id":run,"issue_id":id,"goal_id":goal["id"],"space_id":goal["space_id"],"session_id":null,
-            "agent_id":agent["id"],"state":"running","wake_reason":wake_reason,"engine":engine.id(),
-            "stop_reason":null,"usage":null,"skills":[],"elapsed_ms":null,"started_at":started_at,"created_at":started_at});
-        store::add(&mut tx, "run", &id, &record).await?;
-        let data = json!({"issue_id":id,"run_id":run,"from":"queued","to":"running"});
-        emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
-        tx.commit().await?;
-    }
-    let effective_ro = turn::effective_read_only(&chat).await.unwrap_or(true);
-    let outcome = match turn::can_start(&engine, effective_ro) {
-        Err(error) => json!({"state":"failed","error":error.to_string()}),
-        Ok(()) => {
-            let mut tries = 0;
-            loop {
-                match daemon.turns.reserve(&chat, &agent, &engine) {
-                    Ok(reservation) => {
-                        break turn::run(daemon, chat.clone(), reservation, &prompt, "").await;
+        let (current, _) = store::get(&mut tx, "goal", field(goal, "id")).await?;
+        let (latest, _) = store::get(&mut tx, "issue", &id).await?;
+        if current["status"] != "running" || latest["status"] != "todo" {
+            return Ok(false);
+        }
+        let (agent, _) = store::get(&mut tx, "agent", field(&agent, "id")).await?;
+        let engine = daemon.engine(field(&agent, "engine_id"))?;
+        match daemon.turns.admit(&mut tx, &chat, &agent, engine).await {
+            Ok(reservation) => {
+                set_issue_in(&mut tx, &id, active, |issue| {
+                    issue["run_id"] = json!(run);
+                    issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
+                    issue["reason"] = Value::Null;
+                    issue["report"] = Value::Null;
+                    issue["review_notes"] = json!([]);
+                    if kind != "read" {
+                        issue["worktree_id"] = worktree;
                     }
-                    Err(error)
-                        if tries < 240
-                            && matches!(error.1, "rate_limited" | "invalid_transition") =>
-                    {
-                        tries += 1;
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                    }
-                    Err(error) => break json!({"state":"failed","error":error.to_string()}),
-                }
+                })
+                .await?;
+                budget::unqueue(&mut tx, &id).await?;
+                tx.commit().await?;
+                hub::notify(daemon);
+                break reservation;
             }
+            Err(error) if error.1 == "budget_exhausted" => {
+                budget::queue(&mut tx, goal, issue, &agent).await?;
+                if let Some(check_id) = issue["review_check_id"].as_str() {
+                    set_check_in(&mut tx, check_id, |check| {
+                        check["state"] = json!("pending");
+                        check["budget_issue_id"] = issue["id"].clone();
+                    })
+                    .await?;
+                }
+                budget::reconcile(&mut tx, Some(chat.space()), Some(field(&agent, "id"))).await?;
+                tx.commit().await?;
+                hub::notify(daemon);
+                return Ok(false);
+            }
+            Err(error)
+                if tries < 240 && matches!(error.1, "rate_limited" | "invalid_transition") =>
+            {
+                tx.rollback().await?;
+                drop(db);
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(error) => return Err(error),
         }
     };
-    let elapsed_ms = started.elapsed().as_millis() as i64;
+    let outcome = turn::run(daemon, chat, reservation, &prompt, "").await;
     let used = tokens(&outcome["usage"]);
     let state = field(&outcome, "state").to_owned();
-    let delivered_skills = outcome
-        .get("delivered_skills")
-        .filter(|v| v.is_array())
-        .cloned()
-        .unwrap_or_else(|| json!([]));
     {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let (mut record, _) = store::get(&mut tx, "run", &run).await?;
-        record["state"] = json!(match state.as_str() {
-            "completed" => "ended",
-            other => other,
-        });
-        record["stop_reason"] = json!(if state == "completed" {
-            "end_turn"
-        } else {
-            state.as_str()
-        });
-        record["usage"] = outcome["usage"].clone();
-        record["skills"] = delivered_skills;
-        record["elapsed_ms"] = json!(elapsed_ms);
-        store::save(&mut tx, &record).await?;
-        let data = json!({"issue_id":id,"run_id":run,"from":"running","to":record["state"]});
-        emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
         let (mut stored, _) = store::get(&mut tx, "goal", field(goal, "id")).await?;
         stored["used"]["tokens"] = json!(stored["used"]["tokens"].as_i64().unwrap_or(0) + used);
         store::save(&mut tx, &stored).await?;
@@ -415,7 +410,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     };
     if latest["status"] == "cancelled" || state == "cancelled" {
         let _ = set_issue(daemon, &id, "cancelled", |_| {}).await;
-        return Ok(());
+        return Ok(true);
     }
     let report = &latest["report"];
     let (to, reason) = if state != "completed" {
@@ -433,7 +428,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     if to == "done" && kind == "edit" {
         commit_candidate(daemon, goal, field(issue, "title")).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn check_name(check: &Value) -> String {
@@ -544,15 +539,33 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
             }
         };
         set_check(daemon, check_id, |check| check["state"] = json!("running")).await?;
-        let issue = add_issue(
-            daemon,
-            &goal,
-            json!({"key":format!("review-{}", &store::id("k")[2..10]),"agent_id":reviewer,"kind":"review",
-                "source_id":goal["candidate"]["source_id"],"title":format!("Review: {}", field(&goal, "title")),
-                "brief":"Review the candidate against the goal and its checks."}),
-        )
-        .await?;
-        run_issue(daemon, &goal, &issue).await?;
+        let previous = if let Some(issue_id) = check["budget_issue_id"].as_str() {
+            let mut db = store::connection().await?;
+            let (issue, _) = store::get(&mut db, "issue", issue_id).await?;
+            (issue["candidate_sha"] == sha && issue["status"] == "done").then_some(issue)
+        } else {
+            None
+        };
+        let issue = if let Some(issue) = previous {
+            set_check(daemon, check_id, |check| {
+                check["budget_issue_id"] = Value::Null
+            })
+            .await?;
+            issue
+        } else {
+            let issue = add_issue(
+                daemon,
+                &goal,
+                json!({"key":format!("review-{}", &store::id("k")[2..10]),"agent_id":reviewer,"kind":"review",
+                    "review_check_id":check_id,"candidate_sha":sha,
+                    "source_id":goal["candidate"]["source_id"],"title":format!("Review: {}", field(&goal, "title")),
+                    "brief":"Review the candidate against the goal and its checks."}),
+            ).await?;
+            if !run_issue(daemon, &goal, &issue).await? {
+                return Ok(Next::Stop);
+            }
+            issue
+        };
         let (ended, _) = {
             let mut db = store::connection().await?;
             store::get(&mut db, "issue", field(&issue, "id")).await?

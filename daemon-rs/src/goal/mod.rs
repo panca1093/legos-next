@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::{
-    Daemon,
+    Daemon, budget,
     chat::{self, Chat, Kind},
     http::{self, Error, Result, device::auth, json_response, snapshot, workspace},
     hub,
@@ -274,7 +274,19 @@ pub(super) async fn set_issue(
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut issue, _) = store::get(&mut tx, "issue", id).await?;
+    let issue = set_issue_in(&mut tx, id, to, change).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(issue)
+}
+
+async fn set_issue_in(
+    db: &mut SqliteConnection,
+    id: &str,
+    to: &str,
+    change: impl FnOnce(&mut Value),
+) -> Result<Value> {
+    let (mut issue, _) = store::get(db, "issue", id).await?;
     if !allowed(ISSUE, field(&issue, "status"), to) {
         return Err(Error::conflict(format!(
             "A {} issue cannot become {to}",
@@ -284,11 +296,11 @@ pub(super) async fn set_issue(
     let from = field(&issue, "status").to_owned();
     issue["status"] = json!(to);
     change(&mut issue);
-    store::save(&mut tx, &issue).await?;
-    let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"]});
-    emit_issue(&mut tx, &issue, "issue.state_changed", &data).await?;
-    tx.commit().await?;
-    hub::notify(daemon);
+    issue["updated_at"] = json!(store::now());
+    store::save(db, &issue).await?;
+    let data = json!({"issue_id":issue["id"],"from":from,"to":to,"attempt":issue["attempt"],
+        "space_id":issue["space_id"],"agent_id":issue["agent_id"],"goal_id":issue["goal_id"]});
+    emit_issue(db, &issue, "issue.state_changed", &data).await?;
     Ok(issue)
 }
 
@@ -299,21 +311,30 @@ pub(super) async fn set_check(
 ) -> Result<()> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut check, _) = store::get(&mut tx, "check", id).await?;
-    let (goal, _) = store::get(&mut tx, "goal", field(&check, "goal_id")).await?;
+    set_check_in(&mut tx, id, change).await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
+}
+
+async fn set_check_in(
+    db: &mut SqliteConnection,
+    id: &str,
+    change: impl FnOnce(&mut Value),
+) -> Result<()> {
+    let (mut check, _) = store::get(db, "check", id).await?;
+    let (goal, _) = store::get(db, "goal", field(&check, "goal_id")).await?;
     editable(&goal)?;
     change(&mut check);
-    store::save(&mut tx, &check).await?;
+    store::save(db, &check).await?;
     hub::emit(
-        &mut tx,
+        db,
         &format!("goal:{}", field(&check, "goal_id")),
         "check.updated",
         &json!({"check_id":check["id"],"state":check["state"],
             "candidate_sha":check["candidate_sha"],"evidence":check["evidence"]}),
     )
     .await?;
-    tx.commit().await?;
-    hub::notify(daemon);
     Ok(())
 }
 
@@ -453,7 +474,7 @@ pub async fn recover() -> Result<()> {
         .execute(&mut *tx).await?;
     sqlx::query("UPDATE entities SET data=json_set(data,'$.delivery.state','failed','$.delivery.error','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.delivery.state')='pending'")
         .execute(&mut *tx).await?;
-    sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running'")
+    sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())

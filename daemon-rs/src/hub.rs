@@ -23,6 +23,7 @@ pub async fn emit(
     kind: &str,
     data: &Value,
 ) -> http::Result<i64> {
+    crate::activity::record(tx, topic, kind, data).await?;
     Ok(
         sqlx::query_scalar("INSERT INTO events(topic, type, data) VALUES (?, ?, ?) RETURNING seq")
             .bind(topic)

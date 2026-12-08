@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// F6 UI acceptance with a fresh daemon, fake ACP, and system Chrome.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => {
+  const index = process.argv.indexOf(`--${name}`);
+  return index > 0 ? process.argv[index + 1] : fallback;
+};
+const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+const prototype = arg('prototype', '');
+const dir = mkdtempSync(join(tmpdir(), 'legos-f6-ui-'));
+const viewport = { width: 1440, height: 860 };
+const children = [];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const step = (text) => console.log(`PASS ${text}`);
+const freePort = () => new Promise((resolve) => {
+  const server = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    server.close(() => resolve(port));
+  });
+});
+
+mkdirSync(shots, { recursive: true });
+mkdirSync(join(dir, 'home'));
+mkdirSync(join(dir, 'bin'));
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({
+  Rhea: [[{ text: 'Workspace checked.' }, { usage: { inputTokens: 1000, outputTokens: 600, totalTokens: 1600 } }, { cost: 100 }]],
+  Kai: [[{ text: 'Session checked.' }, { usage: { inputTokens: 300, outputTokens: 200, totalTokens: 500 } }]],
+  Iris: [[{ text: 'Review checked.' }, { usage: { inputTokens: 100, outputTokens: 100, totalTokens: 200 } }]],
+}));
+const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
+
+let browser;
+let page;
+try {
+  const daemonPort = await freePort();
+  const webPort = await freePort();
+  const origin = `http://127.0.0.1:${daemonPort}`;
+  const web = `http://127.0.0.1:${webPort}`;
+  const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+  const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+  children.push(spawn(factory, ['serve'], { env, stdio: 'ignore' }));
+  children.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'],
+    { cwd: join(root, 'web'), stdio: 'ignore' }));
+  for (const url of [`${origin}/api/v1/health`, web]) {
+    for (let attempt = 0; ; attempt++) {
+      try { if ((await fetch(url)).ok) break; } catch { /* starting */ }
+      assert(attempt < 200, `${url} did not start`);
+      await sleep(100);
+    }
+  }
+
+  let token;
+  async function request(path, { method = 'GET', body, expect = 200, headers = {} } = {}) {
+    const response = await fetch(`${origin}/api/v1${path}`, {
+      method, body: body && JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...headers },
+    });
+    const data = await response.json().catch(() => null);
+    assert.equal(response.status, expect, `${method} ${path}: ${JSON.stringify(data)}`);
+    return { data, etag: response.headers.get('etag') };
+  }
+
+  const { data: pair } = await request('/pair', { method: 'POST', body: { code, device_name: 'F6 UI', platform: 'macos' }, expect: 201 });
+  token = pair.token;
+  const spaceIds = [];
+  for (const [name, budget] of [['Payments', 300], ['Platform', 150], ['Research', 50]]) {
+    const { data } = await request('/spaces', { method: 'POST', body: { name, budget_monthly_usd: budget }, expect: 201 });
+    spaceIds.push(data.id);
+  }
+  const lead = [];
+  for (const [name, role] of [['Rhea', 'Planner'], ['Kai', 'Builder'], ['Iris', 'Reviewer']]) {
+    const { data } = await request('/agents', { method: 'POST', body: {
+      name, role, engine_id: 'eng_codex', can_lead: true, space_ids: [spaceIds[lead.length]], budget_monthly_usd: name === 'Rhea' ? 400 : null,
+    }, expect: 201 });
+    lead.push(data.id);
+  }
+  await request('/engines/eng_codex/test', { method: 'POST', body: {} });
+  const { etag } = await request('/workspace/settings');
+  await request('/workspace/settings', { method: 'PATCH', headers: { 'if-match': etag },
+    body: { monthly_spend_limit_usd: 100, token_budget: 80000 } });
+  await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status' },
+    headers: { 'idempotency-key': 'f6-first' }, expect: 202 });
+  for (let attempt = 0; ; attempt++) {
+    if ((await request('/questions')).data.items.some((item) => item.kind === 'budget')) break;
+    assert(attempt < 150, 'budget card did not appear');
+    await sleep(100);
+  }
+  await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status again' },
+    headers: { 'idempotency-key': 'f6-second' }, expect: 402 });
+
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext({ viewport });
+  await context.addInitScript((value) => sessionStorage.setItem('legos.pairing', value),
+    JSON.stringify({ origin, token, deviceId: pair.device.id }));
+  page = await context.newPage();
+  await page.goto(web);
+  const home = page.getByRole('button', { name: 'Home dashboard' });
+  await home.click();
+  const homeRegion = page.getByRole('region', { name: 'Home dashboard' });
+  const meter = homeRegion.getByRole('meter', { name: 'Workspace USD budget' });
+  await meter.waitFor();
+  assert.equal(await meter.getAttribute('aria-valuenow'), '100');
+  assert.equal(await homeRegion.locator('.home-cap').getByText('$100.00', { exact: true }).count(), 1);
+  await homeRegion.getByRole('heading', { name: 'Recent agent activities' }).waitFor();
+  step('Home loads live run totals and the workspace budget reaches 100%');
+
+  async function screenshots(target, prefix, screen) {
+    for (const theme of ['light', 'dark']) {
+      await target.evaluate((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme);
+      await target.evaluate(() => document.fonts.ready);
+      await target.screenshot({ path: join(shots, `f6-${prefix}-${screen}-${theme}.png`), animations: 'disabled' });
+    }
+    await target.evaluate(() => document.documentElement.classList.remove('dark'));
+  }
+
+  await screenshots(page, 'ui', 'home');
+  const cap = homeRegion.getByRole('button', { name: 'Adjust cap' });
+  await page.keyboard.press('Tab');
+  await cap.focus();
+  assert.equal(await cap.evaluate((button) => getComputedStyle(button).outlineStyle), 'solid');
+  await page.keyboard.press('Enter');
+  await homeRegion.getByRole('button', { name: 'Guardrails' }).waitFor();
+  await screenshots(page, 'ui', 'budget');
+  await homeRegion.getByRole('button', { name: 'Done', exact: true }).click();
+
+  const run = homeRegion.getByRole('button', { name: 'Goals chat', exact: true });
+  await run.focus();
+  await page.keyboard.press('Enter');
+  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' });
+  await inspector.getByText('1,600 tokens', { exact: false }).waitFor();
+  step('keyboard opens run details in the History inspector and focus stays visible');
+  await page.getByRole('button', { name: '1 items need you' }).click();
+  const card = inspector.getByRole('button', { name: /Workspace budget exhausted/ });
+  assert.equal(await card.count(), 1);
+  await card.click();
+  const editor = page.getByRole('dialog', { name: 'Workspace budget' });
+  await editor.getByLabel('Monthly cap (USD)').fill('200');
+  await editor.getByRole('button', { name: 'Save budget' }).click();
+  await editor.waitFor({ state: 'hidden' });
+  await card.waitFor({ state: 'hidden' });
+  assert.equal((await request('/workspace/settings')).data.monthly_spend_limit_usd, 200);
+  await home.click();
+  await meter.waitFor();
+  assert.equal(await meter.getAttribute('aria-valuenow'), '50');
+  step('one Needs-you card opens the budget editor and raising the cap removes the card');
+
+  if (prototype) {
+    const reference = await context.newPage();
+    await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
+    await reference.goto(prototype);
+    await reference.getByRole('button', { name: 'Home dashboard' }).click();
+    await reference.getByRole('heading', { name: 'Recent Agent Activities' }).waitFor();
+    await screenshots(reference, 'prototype', 'home');
+    await reference.getByRole('button', { name: 'Adjust cap' }).click();
+    await screenshots(reference, 'prototype', 'budget');
+    step('captured app and prototype Home and the budget drawer at 1440×860 in both themes');
+  }
+} catch (error) {
+  process.exitCode = 1;
+  console.error(error);
+  await page?.screenshot({ path: join(shots, 'f6-ui-failure.png') }).catch(() => undefined);
+} finally {
+  await browser?.close();
+  for (const child of children) {
+    if (child.exitCode !== null || !child.pid) continue;
+    await new Promise((resolve) => { child.once('exit', resolve); child.kill(); });
+  }
+  rmSync(dir, { recursive: true, force: true });
+}

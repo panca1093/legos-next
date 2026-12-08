@@ -5,6 +5,8 @@ import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
+import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
+import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
 import { BoardView } from './components/BoardView';
 import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
@@ -170,6 +172,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [agents, setAgents] = useState<Schema['Agent'][]>([]);
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [usage, setUsage] = useState<Schema['Usage'][]>([]);
+  const [budgetCards, setBudgetCards] = useState<Schema['BudgetQuestion'][]>([]);
+  const [budgetEditor, setBudgetEditor] = useState<BudgetTarget>();
+  const [homeTick, setHomeTick] = useState(0);
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [view, setView] = useState<View>('sessions');
@@ -255,6 +261,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     let messageFloor = 0;
     let workspaceFloor = 0;
     let usageFloor = 0;
+    let budgetFloor = 0;
+    let budgetRequest = 0;
     setMessages([]);
     setBusy(false);
     const goalRequests = new Map<string, number>();
@@ -265,13 +273,24 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         if (alive && goalRequests.get(id) === request) setGoals((items) => upsert(items, data));
       }).catch(() => undefined);
     };
+    function loadBudgets() {
+      const request = ++budgetRequest;
+      return api.request<Page<Schema['Question'] | Schema['BudgetQuestion']>>('/questions').then(({ data, seq }) => {
+        if (alive && request === budgetRequest) {
+          setBudgetCards((data.items || []).filter((item): item is Schema['BudgetQuestion'] => 'kind' in item && item.kind === 'budget'));
+          budgetFloor = seq;
+        }
+        return seq;
+      });
+    }
     const reload = async () => {
-      const [needs, current, workspace, board, usageSnapshot] = await Promise.all([
+      const [needs, current, workspace, board, usageSnapshot, budgetSeq] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
         api.request<Page<Goal>>('/goals'),
         api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
+        loadBudgets(),
       ]);
       if (!alive) return 0;
       setGoals(board.data.items || []);
@@ -283,7 +302,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       messageFloor = current?.seq ?? needs.seq;
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
-      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor);
+      setHomeTick((value) => value + 1);
+      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq);
     };
     function event(frame: StreamEvent) {
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
@@ -291,6 +311,13 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         setUsage((items) => items.some((item) => item.engine_id === next.engine_id)
           ? items.map((item) => item.engine_id === next.engine_id ? next : item)
           : [...items, next]);
+      }
+      if ((frame.topic === 'needs' && frame.seq > budgetFloor && frame.type.startsWith('budget.'))
+        || (frame.topic === 'node' && frame.type === 'metrics.tick')) {
+        void loadBudgets().catch(() => undefined);
+      }
+      if (frame.topic === 'node' && /^(metrics\.tick|run\.state_changed|workspace\.settings_changed|budget\.|space\.|agent\.|packet\.|mcp_server\.|skill\.)/.test(frame.type)) {
+        setHomeTick((value) => value + 1);
       }
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {
         if (frame.type === 'permission.requested') {
@@ -412,7 +439,21 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
 
   const needs = permissions.filter((item) => item.state === 'pending');
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
-  const needsTotal = needs.length + goalNeeds.length;
+  const needsTotal = needs.length + goalNeeds.length + budgetCards.length;
+  const openNeeds = () => { setView('sessions'); setRight(true); setInspectorTab('now'); };
+  const openHistory = (target: HistoryTarget) => {
+    setHistoryTarget(target); setView('sessions'); setRight(true); setInspectorTab('history');
+  };
+  const refreshBudgets = () => {
+    setHomeTick((value) => value + 1);
+    void loadWorkspace().catch((error) => setError(errorText(error)));
+  };
+  function newHomeSession(spaceId: string | undefined) {
+    const target = spaceId || trees[0]?.space?.id;
+    if (!target) { setSpaceModal({}); return; }
+    setView('sessions');
+    setSessionTarget({ spaceId: target });
+  }
   const needsSessions = new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : []));
   const defaultWidth = (token: string) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
   const sessions = trees.flatMap((tree) => [
@@ -425,6 +466,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     : tab?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === tab.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === tab.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
+  const sessionHistory = useMemo(() => ({ label: 'Session history', search: new URLSearchParams(
+    tab?.kind === 'session' ? { session_id: tab.id } : tab?.kind === 'agent' ? { agent_id: tab.id } :
+      tab?.kind === 'goals' ? { space_id: tab.id } : {}
+  ).toString() }), [tab?.kind, tab?.id]);
   const lead = agents.find((agent) => agent.id === tab?.agentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
   const repo = tab?.kind === 'session' ? trees.flatMap((tree) => tree.repos || [])
@@ -444,11 +489,16 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
             {dark ? 'Light theme' : 'Dark theme'}
           </button>
+          <button className="account-action" type="button" onClick={() => { setBudgetEditor(workspaceBudget); setAccount(false); }}>
+            Workspace budget
+          </button>
           <button className="account-action" type="button" onClick={() => void disconnect().catch((error) => setError(errorText(error)))}>
             Forget paired node
           </button>
         </div>}
-        {view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
+        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={agents} needs={needsTotal} onNeeds={openNeeds}
+          onAddSpace={() => setSpaceModal({})} onNewSession={newHomeSession} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
+        : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
         : view === 'settings' ? (
           <SettingsView
             api={api}
@@ -464,10 +514,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         ) : (
         <div className="workbench-main">
           <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
-            needsCount={needs.length} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
+            needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
-            inspectorTab={inspectorTab} onInspectorTab={setInspectorTab}
+            inspectorTab={inspectorTab} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
@@ -498,17 +548,23 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
                 <header className="inspector-header">
-                  <h2>{inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : 'Needs you & goals'}</h2>
+                  <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : 'Needs you & goals'}</h2>
                   {inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content">
-                  {inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
+                  {inspectorTab === 'history' ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget || sessionHistory} />
+                  : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
                   : needsTotal ? <>
                     <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
                     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
                       <CircleAlert size={14} aria-hidden />
                       <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+                    </button>)}
+                    {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
+                      <CircleAlert size={14} aria-hidden />
+                      <span><strong>{card.name} budget exhausted</strong>
+                        <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
                     </button>)}
                     {needs.map((item) => {
                       const session = sessions.find((session) => session.id === item.session_id);
@@ -542,9 +598,11 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         onSwitchNode={onSwitchNode}
         onAddNode={onAddNode}
         needsCount={needsTotal}
-        onOpenNeeds={() => setRight(true)}
+        onOpenNeeds={openNeeds}
       />
     </div>
+    {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
+      onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={agents} defaultSpaceId={spaceModal.defaultSpaceId}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
   </main>;

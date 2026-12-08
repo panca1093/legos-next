@@ -8,11 +8,32 @@ use laravel::prelude::{Json, Request};
 use serde_json::{Value, json};
 
 pub type Result<T> = std::result::Result<T, Error>;
-pub struct Error(pub StatusCode, pub &'static str, pub String);
+pub struct Error(
+    pub StatusCode,
+    pub &'static str,
+    pub String,
+    Option<Box<Value>>,
+);
 
 impl Error {
     pub fn new(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
-        Self(status, code, detail.into())
+        Self(status, code, detail.into(), None)
+    }
+
+    pub fn budget(card: &Value) -> Self {
+        let mut error = Self::new(
+            StatusCode::PAYMENT_REQUIRED,
+            "budget_exhausted",
+            format!(
+                "{} reached its monthly budget. Raise the limit to resume.",
+                card["name"].as_str().unwrap_or("This scope")
+            ),
+        );
+        error.3 = Some(Box::new(json!({
+            "scope":card["scope"],"scope_id":card["scope_id"],"unit":card["unit"],
+            "limit":card["limit"],"spent":card["spent"],"resets_at":card["resets_at"]
+        })));
+        error
     }
 
     pub fn invalid(detail: impl Into<String>) -> Self {
@@ -68,7 +89,12 @@ internal_error!(
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let body = json!({"type":self.1,"title":self.1,"code":self.1,"status":self.0.as_u16(),"detail":self.2,"retryable":self.1 == "engine_error"});
+        let mut body = json!({"type":self.1,"title":self.1,"code":self.1,"status":self.0.as_u16(),"detail":self.2,"retryable":self.1 == "engine_error"});
+        if let (Some(body), Some(extra)) = (body.as_object_mut(), self.3)
+            && let Value::Object(fields) = *extra
+        {
+            body.extend(fields);
+        }
         (self.0, Json(body))
             .into_response()
             .with_header("content-type", "application/problem+json")

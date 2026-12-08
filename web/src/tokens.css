@@ -93,6 +93,24 @@
   --sidebar-width: 244px;
   --inspector-width: 288px;
   --chat-measure: 720px;
+  --type-display-size: 28px;
+  --type-display-line: 34px;
+  --type-title-size: 17px;
+  --type-title-line: 24px;
+  --type-heading-size: 13.5px;
+  --type-heading-line: 20px;
+  --type-body-size: 13.5px;
+  --type-body-line: 21px;
+  --type-body-sm-size: 12.5px;
+  --type-body-sm-line: 18px;
+  --type-label-size: 11.5px;
+  --type-label-line: 16px;
+  --type-overline-size: 10.5px;
+  --type-overline-line: 14px;
+  --type-mono-size: 12px;
+  --type-mono-line: 18px;
+  --type-mono-sm-size: 11px;
+  --type-mono-sm-line: 16px;
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }

@@ -1,7 +1,9 @@
 #![deny(clippy::disallowed_methods)]
 
 mod acp;
+mod activity;
 mod attachments;
+mod budget;
 mod chat;
 mod embed;
 mod exec;
@@ -12,6 +14,7 @@ mod mcp;
 mod memory;
 mod model;
 mod node;
+mod observability;
 mod permission;
 mod routines;
 mod skills;
@@ -77,6 +80,9 @@ fn api(route: &mut Router) {
     mcp::routes(route);
     skills::routes(route);
     routines::routes(route);
+    budget::routes(route);
+    observability::routes(route);
+    route.get("/activity", activity::list);
     route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
     usage::routes(route);
@@ -166,6 +172,12 @@ async fn run() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
+            let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || {
+                budget::start(daemon.clone().into());
+                observability::start(daemon.into());
+            })
+            .await;
             app.scope(async || serve_embedder.start()).await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || usage::spawn_poller(daemon.clone().into()))
