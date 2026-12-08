@@ -225,7 +225,7 @@ try {
   await page.getByRole('heading', { name: 'Your first agent' }).waitFor();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('heading', { name: 'Open a space' }).waitFor();
-  await page.getByRole('button', { name: 'Create space' }).click();
+  await page.getByRole('button', { name: /^Create (empty )?space/ }).click();
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
   await page.getByRole('button', { name: /^Open Rhea/ }).click();
   await page.getByText('Hello from Local node.').first().waitFor();
