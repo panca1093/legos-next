@@ -114,8 +114,10 @@ async fn node(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let agents: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind = 'agent'")
         .fetch_one(&mut *tx)
         .await?;
+    let name = daemon.config.name.as_deref().unwrap_or("Local");
+    let kind = daemon.config.kind.as_deref().unwrap_or("local");
     Ok(snapshot(
-        json!({"id":id,"name":"Local","kind":"local","port":daemon.config.port,"version":env!("CARGO_PKG_VERSION"),
+        json!({"id":id,"name":name,"kind":kind,"port":daemon.config.port,"version":env!("CARGO_PKG_VERSION"),
         "acp_protocol_version":1,"engines_ready":ready,"counts":{"spaces":spaces,"agents":agents,"active_goals":0,"worktrees":0}}),
         seq,
         None,

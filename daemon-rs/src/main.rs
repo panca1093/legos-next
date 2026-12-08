@@ -15,6 +15,7 @@ mod node;
 mod permission;
 mod store;
 mod turn;
+mod usage;
 mod vecmem;
 
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ struct Daemon {
     drivers: Mutex<HashMap<String, bool>>,
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
+    usage: usage::UsageService,
 }
 
 impl Daemon {
@@ -58,6 +60,7 @@ fn api(route: &mut Router) {
     permission::routes(route);
     route.get("/stream", hub::upgrade);
     route.get("/questions", mcp::questions);
+    usage::routes(route);
 }
 
 #[tokio::main]
@@ -110,6 +113,7 @@ async fn run() -> anyhow::Result<()> {
                 drivers: Default::default(),
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
+                usage: Default::default(),
             });
         })
         .booted(move |_| async move {
@@ -142,6 +146,8 @@ async fn run() -> anyhow::Result<()> {
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
             app.scope(async || serve_embedder.start()).await;
+            let daemon = app.resolve::<Daemon>().await;
+            app.scope(async || usage::spawn_poller(daemon.into())).await;
             let allowed = AllowOrigin::predicate(|origin, _| {
                 matches!(
                     origin.as_bytes(),

@@ -12,6 +12,10 @@ pub struct Config {
     pub data: PathBuf,
     pub port: u16,
     pub bind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub terminal: Terminal,
     #[serde(default, rename = "engine")]
     pub detected: Vec<Detected>,
@@ -38,7 +42,8 @@ pub struct Args {
 impl Args {
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let command = args.next().unwrap_or_else(|| "help".into());
-        let (mut data, mut engines, mut port, mut binding) = (None, None, None, None);
+        let (mut data, mut engines, mut port, mut binding, mut name, mut kind) =
+            (None, None, None, None, None, None);
         while let Some(arg) = args.next() {
             let (key, inline) = arg.split_once('=').unwrap_or((&arg, ""));
             let value = if inline.is_empty() {
@@ -52,6 +57,8 @@ impl Args {
                 "--port" | "-port" => port = Some(value.parse::<u16>().context("invalid port")?),
                 "--engines" | "-engines" => engines = Some(PathBuf::from(value)),
                 "--bind" | "-bind" => binding = Some(value),
+                "--name" | "-name" => name = Some(value),
+                "--kind" | "-kind" => kind = Some(value),
                 _ => bail!("unknown option {key}"),
             }
         }
@@ -64,7 +71,11 @@ impl Args {
                 data: data.clone(),
                 port: 7420,
                 bind: "loopback".into(),
-                terminal: Terminal { enabled: true },
+                name: None,
+                kind: None,
+                terminal: Terminal {
+                    enabled: kind.as_deref() != Some("remote"),
+                },
                 detected: vec![],
             },
             Err(err) => return Err(err.into()),
@@ -75,6 +86,15 @@ impl Args {
         }
         if let Some(bind) = binding {
             config.bind = bind;
+        }
+        if let Some(name) = name {
+            config.name = Some(name);
+        }
+        if let Some(kind) = kind {
+            if !matches!(kind.as_str(), "local" | "remote") {
+                bail!("kind must be local or remote");
+            }
+            config.kind = Some(kind);
         }
         if config.bind != "loopback" {
             bail!(

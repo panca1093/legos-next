@@ -2,7 +2,19 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { components } from './schema';
 
 export type Schema = components['schemas'];
-export type Pairing = { origin: string; token: string; deviceId: string };
+export type Pairing = { origin: string; token: string; deviceId: string; id?: string; name?: string; kind?: 'local' | 'remote' };
+export type PairedNode = {
+  id: string;
+  name: string;
+  kind: 'local' | 'remote';
+  origin: string;
+  token: string;
+  deviceId: string;
+};
+export type NodeStore = {
+  activeId: string;
+  nodes: PairedNode[];
+};
 export type Page<T> = { items?: T[]; next_cursor?: string | null };
 export type Snapshot<T> = { data: T; seq: number; etag: string | null };
 
@@ -55,17 +67,94 @@ export function attachRepository(api: Client, spaceId: string, path: string, nam
   });
 }
 
-export async function loadPairing(): Promise<Pairing | null> {
+export function normalizeNode(raw: Pairing): PairedNode {
+  const origin = daemonUrl(raw.origin);
+  const host = new URL(origin).hostname;
+  const kind: 'local' | 'remote' = raw.kind === 'remote' ? 'remote'
+    : raw.kind === 'local' ? 'local'
+      : ['127.0.0.1', 'localhost'].includes(host) ? 'local' : 'remote';
+  const name = raw.name?.trim() || (kind === 'local' ? 'Local' : host);
+  return {
+    id: raw.id?.trim() || origin,
+    name,
+    kind,
+    origin,
+    token: raw.token,
+    deviceId: raw.deviceId,
+  };
+}
+
+export async function loadNodes(): Promise<NodeStore | null> {
   const value = isTauri() ? await invoke<string | null>('load_pairing') : sessionStorage.getItem(PAIRING_KEY);
   if (!value) return null;
-  const record = JSON.parse(value) as Pairing;
-  return { ...record, origin: daemonUrl(record.origin) };
+  const parsed = JSON.parse(value) as NodeStore | Pairing;
+  if ('nodes' in parsed && Array.isArray(parsed.nodes)) {
+    const nodes = parsed.nodes.map((node) => normalizeNode(node));
+    if (!nodes.length) return null;
+    const activeId = nodes.some((node) => node.id === parsed.activeId) ? parsed.activeId : nodes[0].id;
+    return { activeId, nodes };
+  }
+  const single = normalizeNode(parsed as Pairing);
+  return { activeId: single.id, nodes: [single] };
+}
+
+export async function saveNodes(store: NodeStore) {
+  const serialized = JSON.stringify(store);
+  if (isTauri()) await invoke('save_pairing', { value: serialized });
+  else sessionStorage.setItem(PAIRING_KEY, serialized);
+}
+
+export async function upsertNode(node: PairedNode): Promise<NodeStore> {
+  const current = await loadNodes();
+  const normalized = normalizeNode(node);
+  const others = (current?.nodes || []).filter((item) => item.id !== normalized.id && item.origin !== normalized.origin);
+  const next: NodeStore = { activeId: normalized.id, nodes: [...others, normalized] };
+  await saveNodes(next);
+  return next;
+}
+
+export async function removeNode(nodeId: string): Promise<NodeStore | null> {
+  const current = await loadNodes();
+  if (!current) return null;
+  const remaining = current.nodes.filter((item) => item.id !== nodeId);
+  if (!remaining.length) {
+    await clearPairing();
+    return null;
+  }
+  const next: NodeStore = {
+    activeId: remaining.some((item) => item.id === current.activeId) ? current.activeId : remaining[0].id,
+    nodes: remaining,
+  };
+  await saveNodes(next);
+  return next;
+}
+
+export async function pairNode(address: string, code: string): Promise<PairedNode> {
+  const origin = daemonUrl(address);
+  const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair', 'POST', {
+    code: code.trim().toUpperCase(),
+    device_name: 'Legos Studio',
+    platform: 'macos',
+  });
+  const api = new Client(origin, data.token);
+  const nodeInfo = await api.request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
+  return normalizeNode({
+    id: nodeInfo?.id,
+    name: nodeInfo?.name,
+    kind: nodeInfo?.kind,
+    origin,
+    token: data.token,
+    deviceId: data.device.id,
+  });
+}
+
+export async function loadPairing(): Promise<Pairing | null> {
+  const store = await loadNodes();
+  return store?.nodes.find((node) => node.id === store.activeId) || null;
 }
 
 export async function savePairing(value: Pairing) {
-  const serialized = JSON.stringify(value);
-  if (isTauri()) await invoke('save_pairing', { value: serialized });
-  else sessionStorage.setItem(PAIRING_KEY, serialized);
+  await upsertNode(normalizeNode(value));
 }
 
 export async function clearPairing() {
