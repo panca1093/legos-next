@@ -213,13 +213,47 @@ async fn cards_for(
 
 async fn accepts_token_limit(db: &mut SqliteConnection, engine: Option<&str>) -> Result<bool> {
     let Some(engine) = engine else {
-        return Ok(true);
+        return Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(
+                SELECT 1 FROM entities r
+                WHERE r.kind='run' AND json_extract(r.data,'$.state')='ended'
+                  AND (json_type(r.data,'$.cost') NOT IN ('integer','real') OR json_type(r.data,'$.cost') IS NULL)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM entities p
+                    WHERE p.kind='run' AND json_extract(p.data,'$.state')='ended'
+                      AND json_extract(p.data,'$.engine')=json_extract(r.data,'$.engine')
+                      AND json_type(p.data,'$.cost') IN ('integer','real')
+                  )
+            )",
+        )
+        .fetch_one(db)
+        .await?);
     };
+    let priced: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM entities
+            WHERE kind='run' AND json_extract(data,'$.engine')=?
+              AND json_extract(data,'$.state')='ended'
+              AND json_type(data,'$.cost') IN ('integer','real')
+        )",
+    )
+    .bind(engine)
+    .fetch_one(&mut *db)
+    .await?;
+    if priced {
+        return Ok(false);
+    }
     Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT json_type(data,'$.cost') NOT IN ('integer','real') OR json_type(data,'$.cost') IS NULL
-         FROM entities WHERE kind='run' AND json_extract(data,'$.engine')=?
-         AND json_extract(data,'$.state')='ended' ORDER BY id DESC LIMIT 1"
-    ).bind(engine).fetch_optional(db).await?.unwrap_or(true))
+        "SELECT EXISTS(
+            SELECT 1 FROM entities
+            WHERE kind='run' AND json_extract(data,'$.engine')=?
+              AND json_extract(data,'$.state')='ended'
+              AND (json_type(data,'$.cost') NOT IN ('integer','real') OR json_type(data,'$.cost') IS NULL)
+        )",
+    )
+    .bind(engine)
+    .fetch_one(db)
+    .await?)
 }
 
 pub async fn blocked(
@@ -360,11 +394,13 @@ async fn resume_one(db: &mut SqliteConnection, daemon: &Arc<Daemon>, wait: &Valu
     Ok(())
 }
 
+const MAX_ROLLOVER_SLEEP: Duration = Duration::from_secs(3600);
+
 pub fn start(daemon: Arc<Daemon>) {
     laravel::task::spawn(async move {
         loop {
             let delay = match refresh_month(&daemon).await {
-                Ok(delay) => delay,
+                Ok(delay) => delay.min(MAX_ROLLOVER_SLEEP),
                 Err(error) => {
                     eprintln!("budget rollover: {error}");
                     Duration::from_secs(30)
@@ -389,4 +425,88 @@ async fn refresh_month(daemon: &Arc<Daemon>) -> Result<Duration> {
         .to_std()
         .unwrap_or_default();
     Ok(delay.max(Duration::from_secs(1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn add_run(
+        db: &mut SqliteConnection,
+        engine: &str,
+        state: &str,
+        cost: Value,
+        tokens: i64,
+    ) {
+        let now = store::now();
+        let run = json!({
+            "id": store::id("run"),
+            "space_id": "spc_1",
+            "agent_id": "agt_1",
+            "engine": engine,
+            "state": state,
+            "cost": cost,
+            "usage": {"total_tokens": tokens},
+            "created_at": now,
+        });
+        store::add(db, "run", "ses_1", &run).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn token_limit_only_gates_known_unpriced_engines() {
+        store::in_app(async || {
+            let mut db = store::connection().await.unwrap();
+
+            // Unknown engine with no ended runs is not gated, so a new priced engine can run.
+            assert!(
+                !accepts_token_limit(&mut db, Some("eng_codex"))
+                    .await
+                    .unwrap()
+            );
+            assert!(!accepts_token_limit(&mut db, None).await.unwrap());
+
+            // Priced engine remains exempt even if a later run ends without usage_update (cost null).
+            add_run(&mut db, "eng_codex", "ended", json!(0.25), 100).await;
+            add_run(&mut db, "eng_codex", "ended", Value::Null, 50).await;
+            assert!(
+                !accepts_token_limit(&mut db, Some("eng_codex"))
+                    .await
+                    .unwrap()
+            );
+            assert!(!accepts_token_limit(&mut db, None).await.unwrap());
+
+            // Engine that only reports null cost is gated and triggers workspace reconcile.
+            add_run(&mut db, "eng_claude", "ended", Value::Null, 80).await;
+            assert!(
+                accepts_token_limit(&mut db, Some("eng_claude"))
+                    .await
+                    .unwrap()
+            );
+            assert!(accepts_token_limit(&mut db, None).await.unwrap());
+            // Still does not gate a brand-new third engine.
+            assert!(
+                !accepts_token_limit(&mut db, Some("eng_gemini"))
+                    .await
+                    .unwrap()
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn unpriced_tokens_excludes_known_priced_engine_null_runs() {
+        store::in_app(async || {
+            let mut db = store::connection().await.unwrap();
+            let period = obs::local_period(&mut db).await.unwrap();
+            add_run(&mut db, "eng_codex", "ended", json!(1.0), 100).await;
+            add_run(&mut db, "eng_codex", "ended", Value::Null, 200).await;
+            add_run(&mut db, "eng_claude", "ended", Value::Null, 75).await;
+            let totals = obs::totals(&mut db, &period.month, Some(&period.end), None, None)
+                .await
+                .unwrap();
+            assert_eq!(totals.tokens, 375);
+            assert_eq!(totals.unpriced_tokens, 75);
+        })
+        .await;
+    }
 }

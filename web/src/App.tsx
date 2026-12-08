@@ -317,7 +317,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         || (frame.topic === 'node' && frame.type === 'metrics.tick')) {
         void loadBudgets().catch(() => undefined);
       }
-      if (frame.topic === 'node' && /^(metrics\.tick|run\.state_changed|workspace\.settings_changed|budget\.|space\.|agent\.|packet\.|mcp_server\.|skill\.)/.test(frame.type)) {
+      if (frame.topic === 'node' && /^(metrics\.tick|workspace\.settings_changed|budget\.|space\.|agent\.|packet\.|mcp_server\.|skill\.)/.test(frame.type)) {
         setHomeTick((value) => value + 1);
       }
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {

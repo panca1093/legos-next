@@ -49,7 +49,12 @@ pub async fn totals(
 ) -> Result<Totals> {
     let (cost_micros,tokens,unpriced_tokens) = sqlx::query_as(concat!(
         "SELECT sum(",run_cost!(),") AS cost_micros,coalesce(sum(",run_tokens!(),"),0) AS tokens,
-         coalesce(sum(CASE WHEN json_extract(data,'$.cost') IS NULL THEN ",run_tokens!()," END),0) AS unpriced_tokens
+         coalesce(sum(CASE WHEN json_extract(data,'$.cost') IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM entities p WHERE p.kind='run' AND json_extract(p.data,'$.state')='ended'
+               AND json_extract(p.data,'$.engine')=json_extract(entities.data,'$.engine')
+               AND json_type(p.data,'$.cost') IN ('integer','real')
+           ) THEN ",run_tokens!()," END),0) AS unpriced_tokens
          FROM entities WHERE kind='run' AND ",run_at!()," >= ? AND (? IS NULL OR ",run_at!()," < ?)
          AND (? IS NULL OR json_extract(data,'$.space_id')=?) AND (? IS NULL OR json_extract(data,'$.agent_id')=?)"
     )).bind(start).bind(end).bind(end).bind(space).bind(space).bind(agent).bind(agent).fetch_one(db).await?;

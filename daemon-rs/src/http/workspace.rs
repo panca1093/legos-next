@@ -178,7 +178,12 @@ async fn test_engine(
     let mut result = run.map_err(|error| Error::engine(error.to_string()))?;
     if let Some(agent) = agent.filter(|agent| field(agent, "engine_id") == id && engine.read_only())
     {
-        result["welcome_started"] = json!(chat::welcome(&daemon, agent, space).await?);
+        let started = match chat::welcome(&daemon, agent, space).await {
+            Ok(started) => started,
+            Err(error) if error.1 == "budget_exhausted" => false,
+            Err(error) => return Err(error),
+        };
+        result["welcome_started"] = json!(started);
     }
     Ok(json_response(StatusCode::OK, result))
 }

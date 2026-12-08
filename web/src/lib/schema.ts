@@ -3036,7 +3036,6 @@ export interface operations {
                     };
                 };
             };
-            402: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             /** @description The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready */
             502: {

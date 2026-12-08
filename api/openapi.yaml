@@ -141,8 +141,6 @@ paths:
                     items: {type: object, properties: {slug: {type: string}, hash: {type: string}, delivered: {type: boolean}, listed: {type: boolean}}}
                   stderr_tail: {type: string}
         "404": {$ref: "#/components/responses/Problem"}
-        "402": {$ref: "#/components/responses/Problem"}
-
         "502":
           description: The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready
           content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}

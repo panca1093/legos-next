@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentMark, Button, Field, Icon, IconButton, Meter, Segmented, Status } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import type { operations } from '../lib/schema';
@@ -79,6 +79,7 @@ function useHomeData(api: Client, refresh: number, range: Range) {
     packets?: Schema['Packet'][]; servers?: Schema['McpServer'][]; skills?: Schema['SkillVersion'][];
   }>();
   const [error, setError] = useState('');
+  const loaded = useRef(false);
   useEffect(() => {
     let live = true;
     function get<T>(path: string) { return api.request<T>(path); }
@@ -88,21 +89,29 @@ function useHomeData(api: Client, refresh: number, range: Range) {
         throw error;
       });
     }
-    Promise.all([
-      get<Schema['WorkspaceSettings']>('/workspace/settings'), get<Page<Schema['Space']>>('/spaces'),
-      get<Summary>(`/metrics/summary?range=${range}`),
-      get<{ items?: AgentMetrics }>(`/metrics/agents?range=${range}`),
-      get<ThroughputSnapshot>(`/metrics/throughput?range=${range}&bucket=${range === '7d' ? 'day' : 'hour'}`),
-      get<Page<Run>>('/runs'), get<Page<Activity>>('/activity?latest=true'),
-      optional<Schema['Packet']>('/packets'), optional<Schema['McpServer']>('/mcp-servers'), optional<Schema['SkillVersion']>('/skills'),
-    ]).then(([settings, spaces, summary, metrics, throughput, runs, activity, packets, servers, skills]) => {
-      if (!live) return;
-      setError('');
-      setData({ settings: settings.data, etag: settings.etag, spaces: spaces.data.items || [], summary: summary.data,
-        metrics: metrics.data.items || [], throughput: throughput.data.items || [], throughputFrom: throughput.data.from, runs: runs.data.items || [],
-        activity: activity.data.items || [], packets, servers, skills });
-    }).catch((error) => { if (live) setError(errorText(error)); });
-    return () => { live = false; };
+    const load = () => {
+      Promise.all([
+        get<Schema['WorkspaceSettings']>('/workspace/settings'), get<Page<Schema['Space']>>('/spaces'),
+        get<Summary>(`/metrics/summary?range=${range}`),
+        get<{ items?: AgentMetrics }>(`/metrics/agents?range=${range}`),
+        get<ThroughputSnapshot>(`/metrics/throughput?range=${range}&bucket=${range === '7d' ? 'day' : 'hour'}`),
+        get<Page<Run>>('/runs'), get<Page<Activity>>('/activity?latest=true'),
+        optional<Schema['Packet']>('/packets'), optional<Schema['McpServer']>('/mcp-servers'), optional<Schema['SkillVersion']>('/skills'),
+      ]).then(([settings, spaces, summary, metrics, throughput, runs, activity, packets, servers, skills]) => {
+        if (!live) return;
+        loaded.current = true;
+        setError('');
+        setData({ settings: settings.data, etag: settings.etag, spaces: spaces.data.items || [], summary: summary.data,
+          metrics: metrics.data.items || [], throughput: throughput.data.items || [], throughputFrom: throughput.data.from, runs: runs.data.items || [],
+          activity: activity.data.items || [], packets, servers, skills });
+      }).catch((error) => { if (live) setError(errorText(error)); });
+    };
+    if (!loaded.current) {
+      load();
+      return () => { live = false; };
+    }
+    const timer = window.setTimeout(load, 200);
+    return () => { live = false; window.clearTimeout(timer); };
   }, [api, refresh, range]);
   return { data, error };
 }
@@ -135,6 +144,9 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
   const [sort, setSort] = useState<{ key: Sort; ascending: boolean }>({ key: 'issues', ascending: false });
   const setSortKey = (key: Sort) => setSort((current) => ({ key, ascending: current.key === key ? !current.ascending : key === 'name' }));
   const [spaceFilter, setSpaceFilter] = useState<string>();
+  const [draftCap, setDraftCap] = useState<number>();
+  const cap = data?.settings.monthly_spend_limit_usd;
+  useEffect(() => { setDraftCap(cap == null ? undefined : Number(cap)); }, [cap]);
   async function setCap(cap: number) {
     if (!data?.etag || saving) return;
     setSaving(true);
@@ -147,7 +159,6 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
   }
   const activeAgents = agents.filter((agent) => agent.status && agent.status !== 'idle');
   const month = data?.settings.spend?.month;
-  const cap = data?.settings.monthly_spend_limit_usd;
   const tokenCap = data?.settings.token_budget;
   const usedTokens = month?.unpriced_tokens ?? 0;
   const remaining = tokenCap == null ? null : Math.max(0, tokenCap - usedTokens);
@@ -243,9 +254,11 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
                 </div>
               </div>
               {cap != null && Number(cap) >= 0 && Number(cap) <= 1500 && <input className="home-cap-slider" type="range" min="0" max="1500" step="50"
-                aria-label="Monthly spend hard-stop limit" defaultValue={Number(cap)} key={String(cap)} disabled={saving}
-                onPointerUp={(event) => { if (Number(event.currentTarget.value) !== Number(cap)) void setCap(Number(event.currentTarget.value)); }}
-                onKeyUp={(event) => { if (Number(event.currentTarget.value) !== Number(cap)) void setCap(Number(event.currentTarget.value)); }} />}
+                aria-label="Monthly spend hard-stop limit" value={draftCap ?? Number(cap)} disabled={saving}
+                onChange={(event) => setDraftCap(Number(event.currentTarget.value))}
+                onPointerUp={(event) => { const next = Number(event.currentTarget.value); if (next !== Number(cap)) void setCap(next); }}
+                onBlur={(event) => { const next = Number(event.currentTarget.value); if (next !== Number(cap)) void setCap(next); }}
+                onKeyDown={(event) => { if (event.key === 'Enter') { const next = Number(event.currentTarget.value); if (next !== Number(cap)) void setCap(next); } }} />}
               <div className="home-section-heading">
                 <span className="home-muted">Hard stop pauses new turns at 100%</span>
                 <Button variant="ghost" size="sm" trailing="arrowRight" className="home-link" onClick={() => onBudget(workspaceBudget)}>Guardrails</Button>
