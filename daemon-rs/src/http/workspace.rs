@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
     route.get("/engines", engines);
     route.get("/engines/{id}", engine);
     route.post("/engines/{id}/test", test_engine);
+    route.post("/engines/{id}/agent", engine_agent);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
     route.get("/agents/{id}", agent);
@@ -369,6 +370,66 @@ async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     ))
 }
 
+async fn ensure_engine_agent(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM entities WHERE kind = 'agent' AND json_extract(data, '$.implicit_engine') = ?",
+    )
+    .bind(engine.id())
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some(id) = existing {
+        return Ok(store::get(db, "agent", &id).await?.0);
+    }
+    let data = json!({"id":store::id("agt"),"name":engine.name,"role":"lead","title":"","reports_to":"human",
+        "soul":DEFAULT_SOUL,"access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,
+        "space_ids":[],"engine_id":engine.id(),"implicit_engine":engine.id(),"created_at":store::now()});
+    store::add(db, "agent", "", &data).await?;
+    hub::emit(db, "node", "agent.created", &data).await?;
+    Ok(data)
+}
+
+async fn engine_agent(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?;
+    if !installed(engine) {
+        return Err(Error::conflict("Engine is not installed"));
+    }
+    let input = match req.header("content-length") {
+        None | Some("0") => json!({}),
+        _ => body(&req)?,
+    };
+    let space = match &input["space_id"] {
+        Value::Null => None,
+        Value::String(space) => Some(space.clone()),
+        _ => return Err(Error::invalid("space_id must be a string")),
+    };
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let mut data = ensure_engine_agent(&mut tx, engine).await?;
+    if let Some(space) = space {
+        get_space(&mut tx, &space).await?;
+        let before = data.clone();
+        let ids = data["space_ids"]
+            .as_array_mut()
+            .ok_or_else(Error::internal)?;
+        if !ids.iter().any(|id| id == &space) {
+            ids.push(json!(space));
+            link_agent(&mut tx, &data, Some(&before)).await?;
+            store::save(&mut tx, &data).await?;
+        }
+    }
+    tx.commit().await?;
+    hub::notify(&daemon);
+    Ok(json_response(
+        StatusCode::OK,
+        agent_view(&mut db, &daemon, data).await?,
+    ))
+}
+
 async fn link_agent(
     db: &mut SqliteConnection,
     agent: &Value,
@@ -422,6 +483,11 @@ async fn update_agent(
     assert_etag(req.headers(), version)?;
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
+    if after["engine_id"] != before["engine_id"] && !before["implicit_engine"].is_null() {
+        return Err(Error::conflict(
+            "An engine's built-in agent cannot change engine",
+        ));
+    }
     if after["engine_id"] != before["engine_id"] && daemon.turns.status(&id) != "idle" {
         return Err(Error::conflict("Agent is busy"));
     }
@@ -454,6 +520,11 @@ async fn delete_agent(
         return Err(Error::conflict("Agent is busy"));
     }
     let (agent, _) = store::get(&mut tx, "agent", &id).await?;
+    if !agent["implicit_engine"].is_null() {
+        return Err(Error::conflict(
+            "An engine's built-in agent cannot be deleted",
+        ));
+    }
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
         .bind(&id).fetch_one(&mut *tx).await?;
     if active {

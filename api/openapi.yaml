@@ -77,6 +77,33 @@ paths:
           content: {application/json: {schema: {type: object, required: [device, token], properties: {device: {$ref: "#/components/schemas/Device"}, token: {type: string}}}}}
         "400": {$ref: "#/components/responses/Problem"}
         "429": {$ref: "#/components/responses/Problem"}
+  /pair/local:
+    post:
+      tags: [system]
+      security: []
+      operationId: pairLocalDevice
+      description: |
+        For a client on the node's own machine (D23). `token` is the contents of `<data>/local.token` (mode 0600), which only a process
+        with read access to that file has. `Host` must be loopback and `Origin`, when present, must be a Tauri or loopback origin (`403` otherwise).
+        The first device still gets the `terminal` permission. A wrong token is `403`. Has its own rate limit, separate from `/pair`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, device_name, platform]
+              properties:
+                token: {type: string}
+                device_name: {type: string, maxLength: 64}
+                platform: {type: string, enum: [macos, windows, android, ios, cli]}
+      responses:
+        "201":
+          description: Paired; token shown once
+          content: {application/json: {schema: {type: object, required: [device, token], properties: {device: {$ref: "#/components/schemas/Device"}, token: {type: string}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
   /pairing-codes:
     post:
       tags: [system]
@@ -98,8 +125,10 @@ paths:
     delete:
       tags: [system]
       operationId: revokeDevice
+      description: A device may revoke itself; revoking another device needs the `terminal` permission (`403` otherwise).
       responses:
         "204": {description: Revoked}
+        "403": {$ref: "#/components/responses/Problem"}
 
   /engines:
     get:
@@ -115,6 +144,25 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Engine"}}}}
         "404": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/agent:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: ensureEngineAgent
+      description: |
+        Returns the implicit agent that backs direct chats on this engine (D20), creating it on first use. Idempotent. With `space_id`
+        the agent is also added to that space; the first lead-capable agent added to a space leads its goals chat, so linking the
+        ready engines in order makes the first ready engine the lead. `400` for a malformed body or non-string `space_id`; `409` when the engine is not installed.
+        The agent cannot be deleted (`409`) or moved to another engine (`409`); other fields may be patched.
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {space_id: {type: string}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}/test:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     post:
@@ -1622,6 +1670,7 @@ components:
         - type: object
           properties:
             id: {type: string}
+            implicit_engine: {type: string, description: "Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent"}
             status: {type: string, enum: [idle, working, waiting]}
             doing: {type: string, examples: ["Running go test ./..."]}
             spend: {$ref: "#/components/schemas/Spend"}

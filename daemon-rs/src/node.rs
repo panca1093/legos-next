@@ -5,6 +5,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
+use laravel::db::sqlx;
+
 use crate::{acp, http::device, store};
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -38,6 +40,7 @@ pub struct Args {
     pub config: Config,
     pub engines: Option<PathBuf>,
     pub terminal_enabled: Option<bool>,
+    pub device_id: Option<String>,
 }
 
 impl Args {
@@ -53,6 +56,14 @@ impl Args {
                 args.next()
                     .context("terminal.enabled requires true or false")?
                     .parse()?,
+            )
+        } else {
+            None
+        };
+        let device_id = if command == "revoke" {
+            Some(
+                args.next()
+                    .context("usage: studio revoke <device_id> [--data PATH]")?,
             )
         } else {
             None
@@ -125,6 +136,7 @@ impl Args {
             config,
             engines,
             terminal_enabled,
+            device_id,
         })
     }
 }
@@ -255,11 +267,23 @@ pub async fn init(config: &Config) -> Result<()> {
     let mut secret = [0_u8; 32];
     getrandom::fill(&mut secret).map_err(|_| anyhow::anyhow!("could not generate a secret"))?;
     secure_file(&config.data.join("secret.key"), &secret)?;
+    ensure_local_token(&config.data)?;
     secure_file(
         &config.data.join("config.toml"),
         toml::to_string(&config)?.as_bytes(),
     )?;
     println!("data dir: {}", config.data.display());
+    Ok(())
+}
+
+pub fn ensure_local_token(data: &Path) -> Result<()> {
+    let mut raw = [0_u8; 32];
+    getrandom::fill(&mut raw).map_err(|_| anyhow::anyhow!("could not generate a token"))?;
+    let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = data.join("local.token");
+    secure_file(&path, hex.as_bytes())?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     Ok(())
 }
 
@@ -290,6 +314,28 @@ pub async fn pair(config: &Config) -> Result<()> {
     println!(
         "{}",
         qr.render::<qrcode::render::unicode::Dense1x2>().build()
+    );
+    Ok(())
+}
+
+pub async fn revoke(id: &str) -> Result<()> {
+    let mut db = store::connection().await?;
+    let changed =
+        sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(store::now())
+            .bind(id)
+            .execute(&mut *db)
+            .await?
+            .rows_affected();
+    if changed == 0 {
+        bail!("device {id} not found or already revoked");
+    }
+    sqlx::query("DELETE FROM stream_tickets WHERE device_id = ?")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    println!(
+        "Revoked device {id}. A running daemon refuses it on its next request; open terminals stay until restart."
     );
     Ok(())
 }

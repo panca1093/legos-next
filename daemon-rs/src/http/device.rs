@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
     route.get("/node/settings", settings);
     route.patch("/node/settings", update_settings);
     route.post("/pair", pair);
+    route.post("/pair/local", pair_local);
     route.post("/pairing-codes", pairing_code);
     route.get("/devices", devices);
     route.delete("/devices/{id}", revoke);
@@ -211,45 +212,32 @@ async fn pairing_code(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     ))
 }
 
-async fn pair(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    let data = body(&req)?;
-    let name = required(&data, "device_name", 64)?;
-    let platform = required(&data, "platform", 16)?;
+fn rate_limit(attempts: &std::sync::Mutex<(Instant, u8)>) -> Result<()> {
+    let mut attempts = attempts.lock().map_err(|_| Error::internal())?;
+    if attempts.0.elapsed() >= Duration::from_secs(60) {
+        *attempts = (Instant::now(), 0);
+    }
+    if attempts.1 >= 10 {
+        return Err(Error::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Try pairing again in one minute",
+        ));
+    }
+    attempts.1 += 1;
+    Ok(())
+}
+
+fn device_input(data: &Value) -> Result<(&str, &str)> {
+    let name = required(data, "device_name", 64)?;
+    let platform = required(data, "platform", 16)?;
     if !matches!(platform, "macos" | "windows" | "android" | "ios" | "cli") {
         return Err(Error::invalid("Unknown device platform"));
     }
-    let code = field(&data, "code").trim().to_ascii_uppercase();
-    if code.len() != 6 {
-        return Err(Error::invalid(
-            "Enter the six-character code printed by studio pair",
-        ));
-    }
-    {
-        let mut attempts = daemon
-            .pairing_attempts
-            .lock()
-            .map_err(|_| Error::internal())?;
-        if attempts.0.elapsed() >= Duration::from_secs(60) {
-            *attempts = (Instant::now(), 0);
-        }
-        if attempts.1 >= 10 {
-            return Err(Error::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                "Try pairing again in one minute",
-            ));
-        }
-        attempts.1 += 1;
-    }
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let deleted = sqlx::query("DELETE FROM pair_codes WHERE hash = ? AND expires_at > unixepoch()")
-        .bind(hash(&code))
-        .execute(&mut *tx)
-        .await?;
-    if deleted.rows_affected() != 1 {
-        return Err(Error::invalid("Pairing code is invalid, used or expired"));
-    }
+    Ok((name, platform))
+}
+
+async fn register(tx: &mut SqliteConnection, name: &str, platform: &str) -> Result<Response> {
     let id = store::id("dev");
     let raw = token()?;
     let terminal: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM devices)")
@@ -267,11 +255,96 @@ async fn pair(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     .bind(&now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(json_response(
         StatusCode::CREATED,
         json!({"device":as_device(id,name.into(),platform.into(),terminal,Some(now),None),"token":raw}),
     ))
+}
+
+async fn pair(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    let data = body(&req)?;
+    let (name, platform) = device_input(&data)?;
+    let code = field(&data, "code").trim().to_ascii_uppercase();
+    if code.len() != 6 {
+        return Err(Error::invalid(
+            "Enter the six-character code printed by studio pair",
+        ));
+    }
+    rate_limit(&daemon.pairing_attempts)?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let deleted = sqlx::query("DELETE FROM pair_codes WHERE hash = ? AND expires_at > unixepoch()")
+        .bind(hash(&code))
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() != 1 {
+        return Err(Error::invalid("Pairing code is invalid, used or expired"));
+    }
+    let res = register(&mut tx, name, platform).await?;
+    tx.commit().await?;
+    Ok(res)
+}
+
+pub fn origin_allowed(origin: &str) -> bool {
+    matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) || url::Url::parse(origin).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+    })
+}
+
+pub fn is_local_peer(ip: std::net::IpAddr) -> bool {
+    ip.is_loopback()
+}
+
+fn same_machine(headers: &HeaderMap) -> bool {
+    let host_ok = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| url::Url::parse(&format!("http://{v}")).ok())
+        .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+    let origin_ok = match headers.get("origin") {
+        None => true,
+        Some(value) => value.to_str().is_ok_and(origin_allowed),
+    };
+    host_ok && origin_ok
+}
+
+async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    if !same_machine(req.headers()) || !is_local_peer(req.ip()) {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Local pairing needs a local Host and Origin",
+        ));
+    }
+    let data = body(&req)?;
+    let (name, platform) = device_input(&data)?;
+    rate_limit(&daemon.local_pairing_attempts)?;
+    let expected = std::fs::read_to_string(daemon.config.data.join("local.token"))
+        .map_err(|_| Error::invalid("local.token is missing; run studio init"))?;
+    let given = field(&data, "token");
+    let expected = expected.trim().as_bytes();
+    let matches = given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected)
+            .fold(0, |acc, (a, b)| acc | (a ^ b))
+            == 0;
+    if expected.is_empty() || !matches {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "local.token does not match",
+        ));
+    }
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let res = register(&mut tx, name, platform).await?;
+    tx.commit().await?;
+    Ok(res)
 }
 
 type DeviceRow = (String, String, String, bool, Option<String>, Option<String>);
@@ -316,7 +389,14 @@ async fn revoke(
     req: Request,
 ) -> Result<Response> {
     let _settings = daemon.settings.lock().await;
-    auth(req.headers()).await?;
+    let (caller, terminal) = auth(req.headers()).await?;
+    if caller != id && !terminal {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only a device with terminal permission may revoke another device",
+        ));
+    }
     let mut db = store::connection().await?;
     let changed =
         sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")

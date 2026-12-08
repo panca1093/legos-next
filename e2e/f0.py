@@ -322,6 +322,9 @@ def main():
         bin_dir = directory / "bin"
         bin_dir.mkdir()
         (bin_dir / "codex-acp").symlink_to(options.fakeengine.resolve())
+        gh = bin_dir / "gh"
+        gh.write_text("#!/bin/sh\necho Logged in to github.com\nexit 0\n")
+        gh.chmod(0o755)
         fixture = directory / "turns.json"
         fixture.write_text(json.dumps({"Rhea": [[
             {"text": "Welcome to "}, {"sleep_ms": 250},

@@ -2,7 +2,7 @@
 // F9 Onboarding UI + CLI verification against a fresh daemon with fakeengine.
 // Usage: node e2e/f9-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -114,7 +114,7 @@ try {
   await ctxA.close();
   daemonA.kill();
 
-  // --- Scenario B: fresh HOME to streamed welcome in < 5 minutes + 5 steps + unreachable remote ---
+  // --- Scenario B: fresh HOME to streamed welcome in < 5 minutes + 4 steps + unreachable remote ---
   const t0 = performance.now();
   const homeB = join(dir, 'home-b');
   const binB = join(dir, 'bin-b');
@@ -122,7 +122,7 @@ try {
   symlinkSync(fakeengine, join(binB, 'codex-acp'));
   writeScript(binB, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
   writeFileSync(join(dir, 'turns.json'), JSON.stringify({
-    Rhea: [
+    Codex: [
       [{ text: 'Welcome to My first space! Ready when you are.' }],
     ],
   }));
@@ -170,14 +170,14 @@ try {
   await shotBoth(page, 'f9-onboarding-0-welcome');
   await page.getByRole('button', { name: /^Get started/ }).click();
 
-  // Step 1 of 5: What will you hand off?
-  await page.getByText('Step 1 of 5').waitFor();
+  // Step 1 of 4: What will you hand off?
+  await page.getByText('Step 1 of 4').waitFor();
   await page.getByRole('heading', { name: 'What will you hand off?' }).waitFor();
   await shotBoth(page, 'f9-onboarding-1-handoff');
   await page.getByRole('button', { name: /^Continue/ }).click();
 
-  // Step 2 of 5: Connect
-  await page.getByText('Step 2 of 5').waitFor();
+  // Step 2 of 4: Connect
+  await page.getByText('Step 2 of 4').waitFor();
   await page.getByRole('heading', { name: 'Where should agents run?' }).waitFor();
   await page.getByRole('button', { name: 'Remote server' }).click();
   await page.getByLabel('Server address').fill(`http://127.0.0.1:${portB}`);
@@ -185,8 +185,8 @@ try {
   await shotBoth(page, 'f9-onboarding-2-connect');
   await page.getByRole('button', { name: /^Pair/ }).click();
 
-  // Step 3 of 5: Engines
-  await page.getByText('Step 3 of 5').waitFor();
+  // Step 3 of 4: Engines
+  await page.getByText('Step 3 of 4').waitFor();
   await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
   await page.getByText('Detected').first().waitFor();
   const codexSwitch = page.getByRole('switch', { name: 'Use Codex' });
@@ -199,16 +199,8 @@ try {
   await shotBoth(page, 'f9-onboarding-3-engines');
   await page.getByRole('button', { name: /^Continue/ }).click();
 
-  // Step 4 of 5: First agent
-  await page.getByText('Step 4 of 5').waitFor();
-  await page.getByRole('heading', { name: 'Your first agent' }).waitFor();
-  const bodyText = await page.locator('body').innerText();
-  assert.equal(/organization|jwt|signing secret/i.test(bodyText), false, 'no org/JWT/signing secret fields');
-  await shotBoth(page, 'f9-onboarding-4-agent');
-  await page.getByRole('button', { name: /^Continue/ }).click();
-
-  // Step 5 of 5: First space + unreachable remote prerequisite check
-  await page.getByText('Step 5 of 5').waitFor();
+  // Step 4 of 4: First space + unreachable remote prerequisite check
+  await page.getByText('Step 4 of 4').waitFor();
   await page.getByRole('heading', { name: 'Open a space' }).waitFor();
   await page.getByRole('button', { name: /A repo/ }).click();
   await page.getByLabel('Repository path').fill(badRepo);
@@ -217,18 +209,18 @@ try {
   const badRemoteText = await badRemoteNotice.innerText();
   assert.match(badRemoteText, /unreachable/i);
   assert.equal(badRemoteText.includes('\n'), false, 'unreachable remote notice must be one line');
-  pass('wizard displays one fail line for unreachable remote in Step 5');
+  pass('wizard displays one fail line for unreachable remote in Step 4');
 
   // Switch to reachable repo and finish onboarding
   await page.getByLabel('Repository path').fill(goodRepo);
   await badRemoteNotice.waitFor({ state: 'detached' });
-  await shotBoth(page, 'f9-onboarding-5-space');
+  await shotBoth(page, 'f9-onboarding-4-space');
   await page.getByRole('button', { name: /^Create space/ }).click();
 
-  // Step 6: Ready (after engine probe)
+  // Ready (after engine probe)
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await shotBoth(page, 'f9-onboarding-6-ready');
-  await page.getByRole('button', { name: /^Open Rhea/ }).click();
+  await shotBoth(page, 'f9-onboarding-5-ready');
+  await page.getByRole('button', { name: /^Open Codex/ }).click();
 
   // Chat-first ending: streamed welcome
   await page.getByText('Welcome to My first space! Ready when you are.').first().waitFor();
@@ -251,6 +243,19 @@ try {
     body: JSON.stringify({ kind: 'repo', name: 'bad-repo', path: badRepo }),
   });
   assert.equal(attachRes.status, 201);
+  const base = `http://127.0.0.1:${portB}/api/v1`;
+  const localToken = readFileSync(join(homeB, '.legos', 'local.token'), 'utf8').trim();
+  const pairLocal = (token, headers = {}) => fetch(`${base}/pair/local`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ token, device_name: 'e2e', platform: 'cli' }),
+  });
+  assert.equal((await pairLocal('wrong')).status, 403);
+  assert.equal((await pairLocal(localToken, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await pairLocal(localToken)).status, 201);
+  pass('local.token pairs without a code; wrong token and foreign Origin are refused');
+  const agentsB = await (await fetch(`${base}/agents`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
+  assert.ok(agentsB.items.length >= 1 && agentsB.items.every((agent) => agent.implicit_engine), 'onboarding creates only implicit engine agents');
+  pass('onboarding created no custom agent, only the implicit engine agent');
   await ctxB.close();
   daemonB.kill();
   await sleep(300);

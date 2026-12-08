@@ -69,6 +69,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pair/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description For a client on the node's own machine (D23). `token` is the contents of `<data>/local.token` (mode 0600), which only a process
+         *     with read access to that file has. `Host` must be loopback and `Origin`, when present, must be a Tauri or loopback origin (`403` otherwise).
+         *     The first device still gets the `terminal` permission. A wrong token is `403`. Has its own rate limit, separate from `/pair`.
+         */
+        post: operations["pairLocalDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pairing-codes": {
         parameters: {
             query?: never;
@@ -114,6 +135,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** @description A device may revoke itself; revoking another device needs the `terminal` permission (`403` otherwise). */
         delete: operations["revokeDevice"];
         options?: never;
         head?: never;
@@ -148,6 +170,30 @@ export interface paths {
         get: operations["getEngine"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engines/{engine_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Returns the implicit agent that backs direct chats on this engine (D20), creating it on first use. Idempotent. With `space_id`
+         *     the agent is also added to that space; the first lead-capable agent added to a space leads its goals chat, so linking the
+         *     ready engines in order makes the first ready engine the lead. `400` for a malformed body or non-string `space_id`; `409` when the engine is not installed.
+         *     The agent cannot be deleted (`409`) or moved to another engine (`409`); other fields may be patched.
+         */
+        post: operations["ensureEngineAgent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1966,6 +2012,8 @@ export interface components {
         };
         Agent: components["schemas"]["AgentInput"] & {
             id?: string;
+            /** @description Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent */
+            implicit_engine?: string;
             /** @enum {string} */
             status?: "idle" | "working" | "waiting";
             /** @example Running go test ./... */
@@ -2966,6 +3014,41 @@ export interface operations {
             429: components["responses"]["Problem"];
         };
     };
+    pairLocalDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    device_name: string;
+                    /** @enum {string} */
+                    platform: "macos" | "windows" | "android" | "ios" | "cli";
+                };
+            };
+        };
+        responses: {
+            /** @description Paired; token shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        device: components["schemas"]["Device"];
+                        token: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
     createPairingCode: {
         parameters: {
             query?: never;
@@ -3031,6 +3114,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["Problem"];
         };
     };
     listEngines: {
@@ -3076,6 +3160,37 @@ export interface operations {
                 };
             };
             404: components["responses"]["Problem"];
+        };
+    };
+    ensureEngineAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    space_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     testEngine: {

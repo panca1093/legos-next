@@ -32,6 +32,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use anyhow::Context as _;
 use axum::http::{HeaderName, Method, header};
 use laravel::prelude::*;
 use tokio::sync::watch;
@@ -42,6 +43,7 @@ struct Daemon {
     engines: Vec<acp::Engine>,
     changed: watch::Sender<()>,
     pairing_attempts: Mutex<(std::time::Instant, u8)>,
+    local_pairing_attempts: Mutex<(std::time::Instant, u8)>,
     turns: turn::Turns,
     peers: turn::Peers,
     mcp: Mutex<HashMap<String, mcp::Scope>>,
@@ -110,13 +112,13 @@ async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(std::env::args().skip(1))?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio <init|pair|doctor|serve|config> [--data PATH] [--port PORT] [--engines PATH]"
+            "studio <init|pair|doctor|serve|config|revoke <device_id>> [--data PATH] [--port PORT] [--engines PATH]"
         );
         return Ok(());
     }
     if !matches!(
         args.command.as_str(),
-        "init" | "pair" | "doctor" | "serve" | "config"
+        "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
     ) {
         anyhow::bail!("unknown command {}", args.command);
     }
@@ -154,6 +156,7 @@ async fn run() -> anyhow::Result<()> {
                 engines,
                 changed: watch::channel(()).0,
                 pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
+                local_pairing_attempts: Mutex::new((std::time::Instant::now(), 0)),
                 turns: Default::default(),
                 peers: Default::default(),
                 mcp: Default::default(),
@@ -187,12 +190,19 @@ async fn run() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     match args.command.as_str() {
         "init" | "pair" => app.scope(async || node::pair(&config).await).await,
+        "revoke" => {
+            let id = args
+                .device_id
+                .context("usage: studio revoke <device_id> [--data PATH]")?;
+            app.scope(async || node::revoke(&id).await).await
+        }
         "doctor" => {
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || node::doctor(&config, &daemon.engines).await)
                 .await
         }
         "serve" => {
+            node::ensure_local_token(&config.data)?;
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
@@ -213,17 +223,7 @@ async fn run() -> anyhow::Result<()> {
             })
             .await;
             let allowed = AllowOrigin::predicate(|origin, _| {
-                matches!(
-                    origin.as_bytes(),
-                    b"tauri://localhost" | b"http://tauri.localhost" | b"https://tauri.localhost"
-                ) || origin
-                    .to_str()
-                    .ok()
-                    .and_then(|v| url::Url::parse(v).ok())
-                    .is_some_and(|url| {
-                        matches!(url.scheme(), "http" | "https")
-                            && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
-                    })
+                origin.to_str().is_ok_and(http::device::origin_allowed)
             });
             let cors = CorsLayer::new()
                 .allow_origin(allowed)
@@ -245,7 +245,8 @@ async fn run() -> anyhow::Result<()> {
                 listener,
                 app.into_router()
                     .layer(cors)
-                    .layer(axum::middleware::from_fn(hub::redact_stream_query)),
+                    .layer(axum::middleware::from_fn(hub::redact_stream_query))
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .with_graceful_shutdown(shutdown(daemon))
             .await?;

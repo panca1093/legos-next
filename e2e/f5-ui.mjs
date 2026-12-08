@@ -92,7 +92,7 @@ symlinkSync(fakeengine, join(dirA, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dirA, 'bin/codex-acp'));
 makeCodexAppServer(join(dirA, 'bin/codex'), usageFileA);
 writeFileSync(join(dirA, 'turns.json'), JSON.stringify({
-  Rhea: [
+  Codex: [
     [{ text: 'Hello from Local node.' }],
     [{ text: 'Local follow-up reply.' }],
   ],
@@ -221,13 +221,15 @@ try {
   await page.getByLabel('Code character 1').fill(codeA);
   await page.getByRole('button', { name: /^Pair/ }).click();
   await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('heading', { name: 'Your first agent' }).waitFor();
+  // fakeengine keys turns by `Agent: (\S+) (`, which cannot match "Claude Code", so Codex leads.
+  await page.getByRole('switch', { name: 'Use Claude Code' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('heading', { name: 'Open a space' }).waitFor();
   await page.getByRole('button', { name: /^Create (empty )?space/ }).click();
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await page.getByRole('button', { name: /^Open Rhea/ }).click();
+  await page.getByRole('button', { name: /^Open Codex/ }).click();
+  await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from Local node.').first().waitFor();
   step('onboarded Local node with Codex app-server (2 windows) and Claude (not reported)');
 
@@ -294,7 +296,7 @@ try {
     return raw.nodes.find((n) => n.name === 'Local');
   });
   const localAgents = await apiReq(originA, localCreds.token, '/agents');
-  const localRheaId = localAgents.data.items[0].id;
+  const localRheaId = localAgents.data.items.find((a) => a.implicit_engine).id;
   await apiReq(originA, localCreds.token, `/agents/${localRheaId}/chat/messages`, 'POST',
     { text: 'Background Local message' }, { 'Idempotency-Key': 'f5-local-bg-1' });
   await sleep(400);

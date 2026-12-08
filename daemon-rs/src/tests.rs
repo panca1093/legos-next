@@ -166,6 +166,10 @@ sys.exit(proc.wait())
                         engines,
                         changed: watch::channel(()).0,
                         pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+                        local_pairing_attempts: std::sync::Mutex::new((
+                            std::time::Instant::now(),
+                            0,
+                        )),
                         turns: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),
@@ -214,7 +218,11 @@ sys.exit(proc.wait())
                 rt.block_on(serve_app.scope(async move || {
                     let listener =
                         tokio::net::TcpListener::from_std(std_listener).expect("from_std");
-                    let _ = axum::serve(listener, router).await;
+                    let _ = axum::serve(
+                        listener,
+                        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .await;
                 }));
             });
 

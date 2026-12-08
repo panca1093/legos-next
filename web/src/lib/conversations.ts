@@ -5,6 +5,12 @@ import type { operations } from './schema';
 export type BranchList = operations['listLocalBranches']['responses'][200]['content']['application/json'];
 export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string };
 
+export const isCustomAgent = (agent: Schema['Agent']) => !agent.implicit_engine;
+export const agentDisplayName = (agent: Schema['Agent'] | undefined, engines: Schema['Engine'][]) => {
+  const engine = agent?.implicit_engine ? engines.find((item) => item.id === agent.implicit_engine || item.key === agent.implicit_engine) : undefined;
+  return engine?.name || agent?.name;
+};
+
 export type Message = Schema['Message'] | Schema['AgentChatMessage'];
 export type ConversationTab = {
   key: string;
