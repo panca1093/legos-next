@@ -1,6 +1,9 @@
 @import "tailwindcss";
 @import "./tokens.css";
 
+/* the prototype renders 44/280/320, not the 56/244/288 in tokens.json; layout follows the prototype */
+:root { --rail-width: 44px; --sidebar-width: 280px; --inspector-width: 320px; }
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -89,7 +92,7 @@ h1, h2, p { margin: 0; }
 .workbench-body nav { width: var(--rail-width); }
 .workbench-body nav .icon-button { height: var(--control-md); min-width: var(--control-md); }
 .workbench-body nav [aria-current="page"] { color: var(--accent); background: var(--accent-tint); }
-.workbench-body nav [aria-label="Account menu"] { color: var(--accent); background: var(--accent-tint); border-radius: var(--ds-radius-radius-pill); }
+.account-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-pill); color: var(--accent); background: var(--accent-tint); font-size: 10px; font-weight: 600; }
 .header-cluster {
   flex: none;
   display: flex;
