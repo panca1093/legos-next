@@ -2326,6 +2326,7 @@ export interface components {
             candidate?: {
                 source_id?: string;
                 worktree_id?: string;
+                branch?: string;
                 /** @description Latest committed candidate */
                 sha?: string | null;
             } | null;
@@ -4154,6 +4155,8 @@ export interface operations {
         parameters: {
             query?: {
                 path?: string;
+                /** @description Case-insensitive path substring. Directories are included when any descendant matches. */
+                filter?: string;
             };
             header?: never;
             path: {
@@ -4166,12 +4169,13 @@ export interface operations {
             /** @description One directory level of tracked and unignored worktree paths */
             200: {
                 headers: {
+                    "X-Event-Seq": components["headers"]["EventSeq"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        path?: string;
-                        entries?: {
+                        path: string;
+                        entries: {
                             name: string;
                             /** @enum {string} */
                             kind: "file" | "dir";
@@ -4182,6 +4186,7 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     readFile: {
@@ -4200,13 +4205,14 @@ export interface operations {
             /** @description Regular UTF-8 text content (max 1 MiB) */
             200: {
                 headers: {
+                    "X-Event-Seq": components["headers"]["EventSeq"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
                         path: string;
                         /** @example go */
-                        language?: string;
+                        language: string;
                         content: string;
                     };
                 };
@@ -4219,7 +4225,10 @@ export interface operations {
     };
     getDiff: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Use the goal’s recorded candidate commit instead of the live checkout. Requires a committed goal candidate. */
+                candidate?: boolean;
+            };
             header?: never;
             path: {
                 worktree_id: components["parameters"]["WorktreeId"];
@@ -4228,26 +4237,28 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Unified diff against the base including non-ignored untracked files (max 1 MiB) */
+            /** @description Unified text diff against the base (max 1 MiB). The live checkout includes non-ignored untracked files. */
             200: {
                 headers: {
+                    "X-Event-Seq": components["headers"]["EventSeq"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        base?: string;
-                        added?: number;
-                        removed?: number;
-                        files?: {
-                            path?: string;
-                            change?: string;
-                            added?: number;
-                            removed?: number;
-                            patch?: string;
+                        base: string;
+                        added: number;
+                        removed: number;
+                        files: {
+                            path: string;
+                            change: string;
+                            added: number;
+                            removed: number;
+                            patch: string;
                         }[];
                     };
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];

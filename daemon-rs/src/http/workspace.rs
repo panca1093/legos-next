@@ -701,7 +701,7 @@ pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String>
     if !out.ok {
         return Err(Error::invalid(out.stderr.trim()));
     }
-    Ok(out.stdout.trim().to_owned())
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {

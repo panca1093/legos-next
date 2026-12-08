@@ -1,17 +1,20 @@
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 pub struct Out {
     pub ok: bool,
-    pub stdout: String,
+    pub overflow: bool,
+    pub stdout: Vec<u8>,
     pub stderr: String,
 }
 
 impl Out {
     pub fn text(&self) -> String {
-        let all = format!("{}{}", self.stdout, self.stderr);
+        let all = format!("{}{}", String::from_utf8_lossy(&self.stdout), self.stderr);
         let keep = all.len().saturating_sub(4000);
         let start = (keep..all.len())
             .find(|at| all.is_char_boundary(*at))
@@ -58,9 +61,31 @@ pub fn forbidden(program: &str, args: &[&str]) -> bool {
 
 /// One process wrapper for git, gh and check commands. `credentials` is true only for push and PR calls.
 pub async fn run(program: &str, args: &[&str], cwd: &Path, seconds: u64, credentials: bool) -> Out {
+    run_child(program, args, cwd, seconds, credentials, None).await
+}
+
+pub async fn run_bounded(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    seconds: u64,
+    limit: usize,
+) -> Out {
+    run_child(program, args, cwd, seconds, false, Some(limit)).await
+}
+
+async fn run_child(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    seconds: u64,
+    credentials: bool,
+    limit: Option<usize>,
+) -> Out {
     let fail = |stderr: String| Out {
         ok: false,
-        stdout: String::new(),
+        overflow: false,
+        stdout: Vec::new(),
         stderr,
     };
     if forbidden(program, args) {
@@ -74,12 +99,39 @@ pub async fn run(program: &str, args: &[&str], cwd: &Path, seconds: u64, credent
     if !credentials {
         scrub(&mut cmd, &gh_disabled());
     }
-    match tokio::time::timeout(Duration::from_secs(seconds), cmd.output()).await {
-        Ok(Ok(output)) => Out {
+    let read = async {
+        if let Some(limit) = limit {
+            let mut child = cmd
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .stdin(Stdio::null())
+                .spawn()?;
+            let mut stdout = Vec::new();
+            child
+                .stdout
+                .take()
+                .expect("stdout is piped")
+                .take(limit as u64 + 1)
+                .read_to_end(&mut stdout)
+                .await?;
+            let overflow = stdout.len() > limit;
+            return Ok(Out {
+                ok: !overflow && child.wait().await?.success(),
+                overflow,
+                stdout,
+                stderr: String::new(),
+            });
+        }
+        let output = cmd.output().await?;
+        Ok::<Out, std::io::Error>(Out {
             ok: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            overflow: false,
+            stdout: output.stdout,
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        },
+        })
+    };
+    match tokio::time::timeout(Duration::from_secs(seconds), read).await {
+        Ok(Ok(output)) => output,
         Ok(Err(error)) => fail(format!("could not run {program}: {error}")),
         Err(_) => fail(format!("{program} timed out after {seconds} s")),
     }

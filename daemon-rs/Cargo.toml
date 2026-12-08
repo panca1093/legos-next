@@ -15,6 +15,7 @@ libsqlite3-sys = "0.40"
 axum = { version = "0.8", features = ["ws"] }
 
 base64 = "0.22"
+cap-primitives = "4.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "now"] }
 getrandom = "0.4"
 qrcode = { version = "0.14", default-features = false }
@@ -27,6 +28,9 @@ ulid = "1"
 url = "2"
 ort = "=2.0.0-rc.15"
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 lto = "thin"

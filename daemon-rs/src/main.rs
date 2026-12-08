@@ -72,6 +72,7 @@ fn api(route: &mut Router) {
     http::device::routes(route);
     http::workspace::routes(route);
     http::session::routes(route);
+    http::worktree::routes(route);
     chat::routes(route);
     goal::routes(route);
     model::routes(route);
