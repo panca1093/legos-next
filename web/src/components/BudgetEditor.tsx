@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { Button, Field, IconButton } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
 
 export type BudgetTarget = { scope: 'workspace' | 'space' | 'agent'; scope_id: string; name: string };
@@ -10,12 +10,14 @@ export function usd(value: number | string | null | undefined) {
     maximumFractionDigits: Number(value) !== 0 && Math.abs(Number(value)) < 0.01 ? 6 : 2 }).format(Number(value));
 }
 
-export function SpendMeter({ label, spent, limit }: { label: string; spent: number; limit: number }) {
-  const percent = limit === 0 ? 100 : Math.round(spent / limit * 100);
-  return <div className="home-meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-    aria-valuenow={Math.min(100, percent)} aria-valuetext={`${percent}% used`} data-warn={percent >= 80}>
-    <span style={{ width: `${Math.min(100, percent)}%` }} />
-  </div>;
+export function readUsdLimit(input: string) {
+  const value = input.trim();
+  if (!value) return null;
+  const amount = Number(value);
+  if (!/^\d*\.?\d+$/.test(value) || !Number.isFinite(amount)) {
+    throw new Error('Enter a non-negative USD amount or leave the field blank.');
+  }
+  return amount;
 }
 
 export function BudgetEditor({ api, target, onClose, onSaved }: {
@@ -47,12 +49,18 @@ export function BudgetEditor({ api, target, onClose, onSaved }: {
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!etag || saving) return;
+    const tokenLimit = tokens.trim() === '' ? null : Number(tokens);
+    if (workspace && tokenLimit !== null && (!/^\d+$/.test(tokens.trim()) || !Number.isSafeInteger(tokenLimit))) {
+      setError('Enter a whole number of tokens or leave the field blank.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
       await api.request(path, 'PATCH', {
-        [field]: cap === '' ? null : Number(cap),
-        ...(workspace && { token_budget: tokens === '' ? null : Number(tokens) }),
+        [field]: readUsdLimit(cap),
+        ...(workspace && { token_budget: tokenLimit }),
       }, { 'If-Match': etag });
       onSaved();
       onClose();
@@ -65,20 +73,20 @@ export function BudgetEditor({ api, target, onClose, onSaved }: {
     <form onSubmit={save}>
       <header className="workspace-dialog-header">
         <h2 id="budget-editor-title">{target.name} budget</h2>
-        <button type="button" className="icon-button" aria-label="Close budget" disabled={saving} onClick={onClose}><X size={16} /></button>
+        <IconButton icon="x" label="Close budget" onClick={() => { if (!saving) onClose(); }} />
       </header>
-      <div className="workspace-dialog-fields">
-        <label>Monthly cap (USD)<input type="number" min="0" step="0.000001" value={cap} placeholder="No limit"
-          disabled={!etag || saving} onChange={(event) => setCap(event.target.value)} /></label>
-        {workspace && <label>Monthly token cap for unpriced runs<input type="number" min="0" step="1" value={tokens}
-          placeholder="No limit" disabled={!etag || saving} onChange={(event) => setTokens(event.target.value)} /></label>}
+      <fieldset className="workspace-dialog-fields home-budget-fields" disabled={!etag || saving}>
+        <Field id="monthly-cap-usd" label="Monthly cap (USD)" inputMode="decimal" value={cap} placeholder="No limit"
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCap(event.target.value)} />
+        {workspace && <Field id="monthly-cap-tokens" label="Monthly token cap for unpriced runs" inputMode="numeric"
+          value={tokens} placeholder="No limit" onChange={(event: React.ChangeEvent<HTMLInputElement>) => setTokens(event.target.value)} />}
         {month && <p className="home-muted">This month · {usd(month.cost)} spent{workspace && ` · ${(month.unpriced_tokens ?? 0).toLocaleString()} unpriced tokens`}</p>}
         <p className="home-muted">At 100%, new turns pause until the cap is raised or the month resets.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
-      </div>
+      </fieldset>
       <footer className="workspace-dialog-footer">
-        <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>Cancel</button>
-        <button type="submit" className="primary-button" disabled={!etag || saving}>Save budget</button>
+        <Button variant="quiet" onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={!etag || saving}>Save budget</Button>
       </footer>
     </form>
   </dialog>;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
+import { Icon } from 'virtual:legos-design-system';
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
@@ -14,7 +15,7 @@ import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { StatusBar } from './components/StatusBar';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
-import { agentTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
+import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import {
   ApiError,
   Client,
@@ -460,6 +461,17 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     ...(tree.loose_sessions || []),
     ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
   ]);
+  function openHomeSpace(spaceId: string) {
+    setView('sessions');
+    const latest = sessions.filter((session) => session.space_id === spaceId).sort((a, b) =>
+      (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
+    if (latest) {
+      open(sessionTab(latest));
+    } else {
+      const space = trees.find((tree) => tree.space?.id === spaceId)?.space;
+      open({ key: `goals:${spaceId}`, id: spaceId, kind: 'goals', label: 'Goals chat', agentId: space?.lead_agent_id || undefined });
+    }
+  }
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
   const memoryTarget: MemoryScope | undefined = tab?.kind === 'agent' ? { scope: 'agent', id: tab.id, label: 'Agent memory' }
     : tab?.kind === 'goals' ? { scope: 'space', id: tab.id, label: 'Space memory' }
@@ -496,8 +508,9 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             Forget paired node
           </button>
         </div>}
-        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={agents} needs={needsTotal} onNeeds={openNeeds}
-          onAddSpace={() => setSpaceModal({})} onNewSession={newHomeSession} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
+        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={agents} engines={engines} trees={trees}
+          needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
+          onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
         : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
         : view === 'settings' ? (
           <SettingsView
@@ -562,7 +575,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                       <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
                     </button>)}
                     {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
-                      <CircleAlert size={14} aria-hidden />
+                      <Icon name="alert" size={14} />
                       <span><strong>{card.name} budget exhausted</strong>
                         <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
                     </button>)}

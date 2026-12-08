@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowUpRight, FolderGit2, Minus, Network, Plug, Plus, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { AgentMark, Button, Field, Icon, IconButton, Meter, Segmented, Status } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import type { operations } from '../lib/schema';
-import { AgentIcon } from './AgentIcon';
-import { SpendMeter, usd, workspaceBudget, type BudgetTarget } from './BudgetEditor';
+import type { Tree } from './WorkspaceSidebar';
+import { usd, workspaceBudget, type BudgetTarget } from './BudgetEditor';
 
 type Summary = operations['getMetricsSummary']['responses'][200]['content']['application/json'];
 type ThroughputSnapshot = operations['getThroughput']['responses'][200]['content']['application/json'];
@@ -15,8 +15,11 @@ type Detail = { label: string; search?: string; source?: 'activity'; run?: Run; 
 export type HistoryTarget = Detail;
 
 const CAP_PRESETS = [250, 500, 800, 1200];
-const ranges = [['7d', '7 days'], ['24h', '24 hours'], ['1h', '1 hour']] as const;
-type Range = typeof ranges[number][0];
+const ranges = [{ value: '7d', label: '7 days' }, { value: '24h', label: '24 hours' }, { value: '1h', label: '1 hour' }] as const;
+type Range = typeof ranges[number]['value'];
+const chartOptions = [{ value: 'issues_done', label: 'Jobs' }, { value: 'tokens', label: 'Tokens' }];
+const activityFilters = ['All', 'Needs approval', 'In progress', 'Completed'];
+type Sort = 'name' | 'issues' | 'errors';
 const rangeHours: Record<Range, number> = { '7d': 168, '24h': 24, '1h': 1 };
 const from = (range: Range) => new Date(Date.now() - rangeHours[range] * 3600000).toISOString();
 const date = (value?: string) => value ? new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -33,9 +36,30 @@ const actionName = (action?: string) => action ? action.replace(/[._]/g, ' ') : 
 function runStatus(run: Run) {
   if (run.state === 'failed') return 'Failed';
   if (run.state === 'cancelled') return 'Cancelled';
-  if (run.state === 'running') return 'In progress';
+  if (run.state === 'awaiting_permission') return 'Needs approval';
+  if (run.state === 'running' || run.state === 'starting' || run.state === 'cancelling') return 'In progress';
   if (run.state === 'queued') return 'Queued';
   return 'Completed';
+}
+
+function statusTone(status: string) {
+  if (status === 'Completed' || status === 'Healthy') return 'done';
+  if (status === 'Needs approval' || status === 'Degraded') return 'needs';
+  if (status === 'In progress') return 'working';
+  if (status === 'Failed' || status === 'Cancelled') return 'failed';
+  return 'queued';
+}
+
+function agentRole(role?: string) {
+  if (/lead|plan/i.test(role || '')) return 'planner';
+  if (/review/i.test(role || '')) return 'reviewer';
+  if (/writ/i.test(role || '')) return 'writer';
+  if (/research/i.test(role || '')) return 'researcher';
+  return 'builder';
+}
+
+function count(value: number, unit: string) {
+  return `${number(value)} ${unit}${value === 1 ? '' : 's'}`;
 }
 
 function useHomeData(api: Client, refresh: number, range: Range) {
@@ -82,9 +106,10 @@ function Tile({ label, value, detail, icon, tone, onClick }: {
   return onClick ? <button className={classes} type="button" onClick={onClick}>{content}</button> : <div className={classes}>{content}</div>;
 }
 
-export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace, onNewSession, onBudget, onHistory, onReload }: {
-  api: Client; refresh: number; agents: Schema['Agent'][]; needs: number;
-  onNeeds: () => void; onAddSpace: () => void; onNewSession: (spaceId?: string) => void;
+export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pendingSessions, onNeeds, onAddSpace, onNewSession, onOpenSpace, onBudget, onHistory, onReload }: {
+  api: Client; refresh: number; agents: Schema['Agent'][]; engines: Schema['Engine'][]; trees: Tree[];
+  needs: number; pendingSessions: ReadonlySet<string>;
+  onNeeds: () => void; onAddSpace: (spaceId?: string) => void; onOpenSpace: (spaceId: string) => void; onNewSession: (spaceId?: string) => void;
   onBudget: (target: BudgetTarget) => void; onHistory: (target: HistoryTarget) => void; onReload: () => void;
 }) {
   const [range, setRange] = useState<Range>('7d');
@@ -96,7 +121,9 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
   const [chartIndex, setChartIndex] = useState<number>();
   const [dock, setDock] = useState<'mcp' | 'skills'>('mcp');
   const [search, setSearch] = useState('');
-  const [activityFilter, setActivityFilter] = useState<'All' | 'In progress' | 'Completed' | 'Changes'>('All');
+  const [activityFilter, setActivityFilter] = useState('All');
+  const [sort, setSort] = useState<{ key: Sort; ascending: boolean }>({ key: 'issues', ascending: false });
+  const setSortKey = (key: Sort) => setSort((current) => ({ key, ascending: current.key === key ? !current.ascending : key === 'name' }));
   const [spaceFilter, setSpaceFilter] = useState<string>();
   async function setCap(cap: number) {
     if (!data?.etag || saving) return;
@@ -120,33 +147,50 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
   const stepCap = (delta: number) => void setCap(Math.max(0, Number(cap ?? 0) + delta));
   const selectedSpace = data?.spaces.find((space) => space.id === spaceFilter);
   const periodSearch = new URLSearchParams({ from: data?.summary.from || from(range) });
-  const spaceSearch = (space?: string) => new URLSearchParams(space ? { space_id: space } : {});
+  const monthlySearch = (spaceId?: string) => new URLSearchParams({
+    ...(spaceId && { space_id: spaceId }),
+    ...(month?.starts_at && { from: month.starts_at }),
+    ...(month?.resets_at && { until: month.resets_at }),
+  }).toString();
+  const workspaceRepos = trees.reduce((count, tree) => count + (tree.repos?.length || 0), 0);
+  const agentFor = (id?: string) => agents.find((agent) => agent.id === id);
+  const engineFor = (agent?: Schema['Agent']) => engines.find((engine) => engine.id === agent?.engine_id)?.name;
   const metricHistory = (label: string, extra: Record<string, string> = {}) => onHistory({
     label, search: new URLSearchParams({ ...Object.fromEntries(periodSearch), ...extra }).toString(),
   });
   const activityRows = (data?.activity || []).map((activity) => ({
-    id: activity.id, code: '', title: actionName(activity.action), owner: activity.actor || 'Daemon',
+    id: activity.id, code: '', title: actionName(activity.action),
+    agent: agentFor(activity.actor?.startsWith('agent:') ? activity.actor.slice(6) : undefined),
+    owner: activity.actor?.startsWith('agent:') ? agentFor(activity.actor.slice(6))?.name || 'Agent' : activity.actor || 'Daemon',
     space: activity.space_id, at: activity.at, status: 'Change', cost: null, tokens: null,
     detail: { label: actionName(activity.action), activity } as Detail,
   }));
   const runRows = (data?.runs || []).map((run) => ({
     id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : run.chat_kind === 'goals_chat' ? 'Goals chat' : 'Chat turn',
-    owner: agents.find((agent) => agent.id === run.agent_id)?.name || 'Agent', space: run.space_id,
-    at: run.created_at, status: runStatus(run), cost: run.cost, tokens: run.usage?.total_tokens,
+    owner: agentFor(run.agent_id)?.name || 'Agent', agent: agentFor(run.agent_id), space: run.space_id,
+    at: run.created_at, status: run.session_id && pendingSessions.has(run.session_id) && runStatus(run) === 'In progress'
+      ? 'Needs approval' : runStatus(run), cost: run.cost, tokens: run.usage?.total_tokens,
     detail: { label: `Run ${runCode(run)}`, run } as Detail,
   }));
   const matches = [...runRows, ...activityRows].sort((a, b) => (b.at || '').localeCompare(a.at || '')).filter((row) =>
     (!spaceFilter || row.space === spaceFilter)
-    && (activityFilter === 'All' || row.status === activityFilter || (activityFilter === 'Changes' && row.status === 'Change'))
+    && (activityFilter === 'All' || row.status === activityFilter)
     && `${row.code} ${row.title} ${row.owner} ${data?.spaces.find((item) => item.id === row.space)?.name || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
+
+  const metrics = data?.metrics.slice().sort((a, b) => {
+    const order = sort.key === 'name' ? (a.name || '').localeCompare(b.name || '') : (a[sort.key] || 0) - (b[sort.key] || 0);
+    return sort.ascending ? order : -order;
+  }) || [];
+  const connected = data?.servers?.filter((item) => item.status === 'connected').length;
+  const activeSkills = data?.skills?.filter((item) => item.enabled).length;
 
   return <section className="home-dashboard" aria-label="Home dashboard">
     <div className="home-content">
       <header className="home-header">
         <h1>Home</h1>
         <div className="home-actions">
-          <button type="button" className="secondary-button" onClick={onAddSpace}><Plus size={14} aria-hidden /> Add space</button>
-          <button type="button" className="primary-button" onClick={() => onNewSession()}><Plus size={14} aria-hidden /> New session</button>
+          <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add space</Button>
+          <Button size="md" variant="primary" icon="plus" onClick={() => onNewSession()}>New session</Button>
         </div>
       </header>
       {(error || saveError) && <p role="alert" className="form-error">{error || saveError}</p>}
@@ -158,25 +202,30 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
             <div className="home-capacity"><strong>{remaining == null ? number(usedTokens) : number(remaining)}</strong>
               <span>{remaining == null ? 'unpriced tokens used' : 'tokens left'}</span></div>
             <div className="home-spend">
-              {cap != null && <SpendMeter label="Workspace USD budget" spent={month?.cost ?? 0} limit={Number(cap)} />}
+              {cap != null && <Meter className="home-main-meter" label="Workspace USD budget"
+                value={Number(cap) === 0 ? 1 : month?.cost ?? 0} max={Number(cap) || 1} />}
               <div className="home-section-heading">
-                <button type="button" className="home-link home-numbers" onClick={() => {
-                  const start = month?.starts_at;
-                  onHistory({ label: 'Monthly workspace spend', search: new URLSearchParams(start ? { from: start } : {}).toString() });
-                }}><strong>{usd(month?.cost)}</strong> <span>{cap == null ? 'USD · no cap' : `/ ${usd(cap)} · ${usdUsed}%`}</span></button>
-                <button type="button" className="home-link" onClick={() => setAdjust(!adjust)} aria-expanded={adjust}>
-                  <SlidersHorizontal size={14} aria-hidden /> {adjust ? 'Done' : 'Adjust cap'}</button>
+                <button type="button" className="home-spend-value home-numbers" onClick={() => onHistory({
+                  label: 'Monthly workspace spend',
+                  search: monthlySearch(),
+                })}><strong>{usd(month?.cost)}</strong> <span>{cap == null ? 'USD · no cap' : `/ ${usd(cap)} · ${usdUsed}%`}</span></button>
+                <Button variant="ghost" size="sm" icon="settings" className="home-link" onClick={() => setAdjust(!adjust)}>
+                  {adjust ? 'Done' : 'Adjust cap'}</Button>
               </div>
             </div>
             {adjust && <div className="home-cap-editor">
               <div className="home-section-heading">
-                <div className="home-actions">
-                  {CAP_PRESETS.map((item) => <button key={item} type="button" className="secondary-button" disabled={saving}
-                    aria-pressed={item === Number(cap)} onClick={() => void setCap(item)}>${number(item)}</button>)}
+                <div className="home-actions home-cap-presets">
+                  {CAP_PRESETS.map((item) => <Button key={item} variant={item === Number(cap) ? 'quiet' : 'ghost'} size="sm"
+                    disabled={saving} onClick={() => void setCap(item)}>${number(item)}</Button>)}
                 </div>
-                <div className="home-actions">
-                  <button className="icon-button" type="button" disabled={saving || !cap} aria-label="Decrease monthly cap by 50 dollars" onClick={() => stepCap(-50)}><Minus size={14} aria-hidden /></button>
-                  <button className="icon-button" type="button" disabled={saving} aria-label="Increase monthly cap by 50 dollars" onClick={() => stepCap(50)}><Plus size={14} aria-hidden /></button>
+                <div className="home-actions home-cap-step">
+                  <Button variant="quiet" size="sm" disabled={saving || !cap} onClick={() => stepCap(-50)}>
+                    <span aria-hidden>−</span><span className="sr-only">Decrease monthly cap by 50 dollars</span>
+                  </Button>
+                  <Button variant="quiet" size="sm" disabled={saving} onClick={() => stepCap(50)}>
+                    <Icon name="plus" size={13} /><span className="sr-only">Increase monthly cap by 50 dollars</span>
+                  </Button>
                 </div>
               </div>
               {cap != null && Number(cap) >= 0 && Number(cap) <= 1500 && <input className="home-cap-slider" type="range" min="0" max="1500" step="50"
@@ -184,22 +233,24 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
                 onPointerUp={(event) => { if (Number(event.currentTarget.value) !== Number(cap)) void setCap(Number(event.currentTarget.value)); }}
                 onKeyUp={(event) => { if (Number(event.currentTarget.value) !== Number(cap)) void setCap(Number(event.currentTarget.value)); }} />}
               <div className="home-section-heading">
-                <small className="home-muted">New turns pause at 100%</small>
-                <button type="button" className="home-link" onClick={() => onBudget(workspaceBudget)}>Guardrails <ArrowUpRight size={14} aria-hidden /></button>
+                <span className="home-muted">Hard stop pauses new turns at 100%</span>
+                <Button variant="ghost" size="sm" trailing="arrowRight" className="home-link" onClick={() => onBudget(workspaceBudget)}>Guardrails</Button>
               </div>
             </div>}
           </section>
           <div className="home-tiles">
-            <Tile label="Goals met" value={number(data.summary.goals_done)} detail={`${number(data.summary.runs)} runs in range`} icon={<ArrowUpRight size={14} aria-hidden />}
+            <Tile label="Goals met" value={number(data.summary.goals_done)} detail={count(data.summary.runs ?? 0, 'run')} icon={<Icon name="arrowUp" size={14} />}
               tone="accent" onClick={() => onHistory({ label: 'Goals met', source: 'activity',
                 search: new URLSearchParams({ from: data.summary.from || from(range), action: 'goal.accepted' }).toString() })} />
-            <Tile label="Needs approval" value={number(needs)} detail={needs ? 'Open needs you' : 'Zero blockers'} icon={<AlertCircle size={14} aria-hidden />}
+            <Tile label="Needs approval" value={number(needs)} detail={needs ? 'Open needs you' : 'Zero blockers'} icon={<Icon name="alert" size={14} />}
               tone={needs > 0 ? 'warn' : undefined} onClick={onNeeds} />
             <Tile label="A2A handoffs" value={number(data.packets?.length)} detail={data.packets ? 'Recorded handoffs' : 'Unavailable on this node'}
-              icon={<Network size={14} aria-hidden />} />
-            <Tile label="Active agents" value={number(activeAgents.length)} detail={`${number(agents.length)} agents`}
-              onClick={() => document.getElementById('agent-performance')?.focus()} icon={<span className="home-agent-icons">{agents.slice(0, 4).map((agent) =>
-                <AgentIcon key={agent.id} size="xs" agent={agent} />)}</span>} />
+              icon={<Icon name="agents" size={14} />} />
+            <Tile label="Active agents" value={number(activeAgents.length)} detail={count(workspaceRepos, 'repo')}
+              onClick={() => document.getElementById('agent-performance')?.focus()} icon={<span className="home-agent-icons">
+                {agents.slice(0, 4).map((agent) => <AgentMark key={agent.id} size="sm" iconOnly name={agent.name || 'Agent'}
+                  role={agentRole(agent.role)} active={activeAgents.includes(agent)} />)}
+              </span>} />
           </div>
         </div>
 
@@ -207,65 +258,86 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
           <div className="home-stack">
             <section className="home-card">
               <div className="home-section-heading">
-                <div className="home-chart-heading"><h2>Agent throughput</h2><p className="home-muted">{bucket ? `${date(bucket.at)} · ${number(bucket.issues_done)} jobs · ${number(bucket.tokens)} tokens · ${usd(bucket.cost)}` : 'Select a time bucket to see its runs'}</p></div>
-                <div className="home-segmented" role="group" aria-label="Throughput measure">
-                  <button type="button" aria-pressed={chart === 'issues_done'} onClick={() => setChart('issues_done')}>Jobs</button>
-                  <button type="button" aria-pressed={chart === 'tokens'} onClick={() => setChart('tokens')}>Tokens</button>
-                </div>
+                <div className="home-chart-heading"><h2>Agent throughput</h2><span className={bucket ? 'home-numbers home-chart-selected' : 'home-muted'}>
+                  {bucket ? `${bucketLabel(bucket.at, range)} · ${count(bucket.issues_done ?? 0, 'job')} · ${count(bucket.tokens ?? 0, 'token')} · ${usd(bucket.cost)}`
+                    : 'Select a time bucket to inspect'}
+                </span></div>
+                <Segmented label="Chart metric" options={chartOptions} value={chart} onChange={(value) => setChart(value as typeof chart)} />
               </div>
               <div className="home-chart" aria-label="Throughput buckets">
                 <div className="home-chart-axis home-numbers home-muted" aria-hidden="true">
-                  <span>{number(max)}</span><span>{max > 1 ? number(Math.round(max / 2)) : ''}</span><span>0</span>
+                  {Array.from(new Set([max, Math.round(max * 2 / 3), Math.round(max / 3), 0])).map((value) => <span key={value}>{number(value)}</span>)}
                 </div>
-                <div className="home-chart-plot">
-                  <div className="home-chart-bars">
-                    {data.throughput.map((item, i) => <button className="home-bar" key={item.at} type="button"
-                      title={date(item.at)} aria-label={`${date(item.at)}, ${number(item[chart])} ${chart === 'issues_done' ? 'jobs' : 'tokens'}`}
-                      onFocus={() => setChartIndex(i)} onBlur={() => setChartIndex(undefined)}
-                      onMouseEnter={() => setChartIndex(i)} onMouseLeave={() => setChartIndex(undefined)}
-                      onClick={() => {
-                        const until = data.throughput[i + 1]?.at;
-                        onHistory({ label: `${chart === 'issues_done' ? 'Jobs' : 'Runs'} on ${date(item.at)}`,
-                          source: chart === 'issues_done' ? 'activity' : undefined, search: new URLSearchParams({
+                <div className="home-chart-bars">
+                  {data.throughput.map((item, i) => <button className="home-bar" key={item.at} type="button"
+                    title={date(item.at)} aria-label={`${date(item.at)}, ${count(item[chart] ?? 0, chart === 'issues_done' ? 'job' : 'token')}`}
+                    data-muted={chartIndex !== undefined && chartIndex !== i}
+                    onFocus={() => setChartIndex(i)} onBlur={() => setChartIndex(undefined)}
+                    onMouseEnter={() => setChartIndex(i)} onMouseLeave={() => setChartIndex(undefined)}
+                    onClick={() => {
+                      const until = data.throughput[i + 1]?.at;
+                      onHistory({ label: `${chart === 'issues_done' ? 'Jobs' : 'Runs'} on ${date(item.at)}`,
+                        source: chart === 'issues_done' ? 'activity' : undefined, search: new URLSearchParams({
                           ...(chart === 'issues_done' && { action: 'issue.state_changed', to: 'done' }),
                           ...(item.at && { from: new Date(Math.max(new Date(item.at).getTime(), new Date(data.throughputFrom || from(range)).getTime())).toISOString() }),
                           ...(until && { until }),
                         }).toString() });
-                      }}>
-                      <span style={{ height: `${(item[chart] ?? 0) / max * 100}%` }} />
-                    </button>)}
-                  </div>
-                  <div className="home-chart-labels home-muted" aria-hidden="true">
-                    {data.throughput.map((item, i) => <span key={item.at}>{data.throughput.length < 13 || i % 4 === 0 ? bucketLabel(item.at, range) : ''}</span>)}
-                  </div>
+                    }}>
+                    <span style={{ height: `${(item[chart] ?? 0) / max * 100}%` }} />
+                  </button>)}
+                </div>
+                <div className="home-chart-labels home-muted" aria-hidden="true">
+                  {data.throughput.map((item, i) => <span key={item.at} data-active={i === chartIndex}>
+                    {data.throughput.length < 13 || i % 4 === 0 ? bucketLabel(item.at, range) : ''}
+                  </span>)}
                 </div>
               </div>
             </section>
-            <section className="home-card" id="agent-performance" tabIndex={-1}>
-              <div className="home-section-heading">
+            <section className="home-card home-table-card" id="agent-performance" tabIndex={-1}>
+              <header className="home-section-heading home-table-heading">
                 <h2>Performance by agent</h2>
-                <div className="home-segmented" role="group" aria-label="Performance time range">{ranges.map(([key, label]) =>
-                  <button key={key} type="button" aria-pressed={range === key} onClick={() => { setChartIndex(undefined); setRange(key); }}>{label}</button>)}</div>
-              </div>
-              <div className="home-performance">
-                {([['First token p95', data.summary.ttft_p95_ms], ['Permission wait p95', data.summary.waited_p95_ms], ['Fanout p95', data.summary.fanout_p95_ms]] as const).map(([label, value]) =>
-                  <button key={label} type="button" className="home-stat" onClick={() => metricHistory(label)}><span>{label}</span><strong>{value == null ? '—' : `${number(value)} ms`}</strong></button>)}
-              </div>
+                <Segmented label="Performance time range" options={[...ranges]} value={range}
+                  onChange={(value) => { setChartIndex(undefined); setRange(value as Range); }} />
+              </header>
               <div className="home-table-scroll">
-                <table className="home-table">
-                  <thead><tr><th scope="col">Agent</th><th scope="col">Runs</th><th scope="col">Success</th><th scope="col">Turn p95</th><th scope="col">Waited on you</th><th scope="col">Errors</th><th scope="col">Health</th><th scope="col">Monthly budget</th></tr></thead>
-                  <tbody>{data.metrics.length === 0 && <tr><td colSpan={8} className="home-muted">No agent runs.</td></tr>}
-                    {data.metrics.map((agent) => <tr key={agent.agent_id}>
-                      <td><button type="button" className="home-link" onClick={() => metricHistory(`${agent.name} runs`, { agent_id: agent.agent_id || '' })}>{agent.name}</button></td>
-                      <td>{number(agent.runs)}</td><td>{agent.success == null ? '—' : `${Math.round(agent.success * 100)}%`}</td>
-                      <td>{agent.turn_p95_ms == null ? '—' : `${number(agent.turn_p95_ms)} ms`}</td>
-                      <td>{agent.waited_ms == null ? '—' : `${number(agent.waited_ms)} ms`}</td><td>{number(agent.errors)}</td>
-                      <td className="home-health" data-status={agent.health}>{agent.health === 'ok' ? 'Healthy' : agent.health === 'degraded' ? 'Degraded' : 'Idle'}</td>
-                      <td>{agent.agent_id && <button type="button" className="home-link" aria-label={`Edit ${agent.name} budget`}
-                        onClick={() => onBudget({ scope: 'agent', scope_id: agent.agent_id!, name: agent.name || 'Agent' })}>
-                        {usd(agents.find((item) => item.id === agent.agent_id)?.budget_monthly_usd)} <SlidersHorizontal size={13} aria-hidden />
-                      </button>}</td>
-                    </tr>)}</tbody>
+                <table className="home-table home-agent-table">
+                  <thead><tr>
+                    <th scope="col" aria-sort={sort.key === 'name' ? sort.ascending ? 'ascending' : 'descending' : 'none'}>
+                      <Button size="sm" variant="ghost" trailing="chevronDown" onClick={() => setSortKey('name')}>Agent</Button>
+                    </th>
+                    <th scope="col">Engine</th>
+                    <th scope="col" className="home-align-end" aria-sort={sort.key === 'issues' ? sort.ascending ? 'ascending' : 'descending' : 'none'}>
+                      <Button size="sm" variant="ghost" trailing="chevronDown" onClick={() => setSortKey('issues')}>Jobs</Button>
+                    </th>
+                    <th scope="col" className="home-align-end">Success</th>
+                    <th scope="col" className="home-align-end">Turn p95</th>
+                    <th scope="col" className="home-align-end">Waited on you</th>
+                    <th scope="col" className="home-align-end" aria-sort={sort.key === 'errors' ? sort.ascending ? 'ascending' : 'descending' : 'none'}>
+                      <Button size="sm" variant="ghost" trailing="chevronDown" onClick={() => setSortKey('errors')}>Errors</Button>
+                    </th>
+                    <th scope="col">Health</th>
+                  </tr></thead>
+                  <tbody>{metrics.length === 0 && <tr><td colSpan={8} className="home-empty">No agent runs.</td></tr>}
+                    {metrics.map((item) => {
+                      const agent = agentFor(item.agent_id);
+                      const health = item.health === 'ok' ? 'Healthy' : item.health === 'degraded' ? 'Degraded' : 'Idle';
+                      return <tr key={item.agent_id}>
+                        <td><div className="home-agent-cell">
+                          <button type="button" className="home-plain" onClick={() => metricHistory(`${item.name} runs`, { agent_id: item.agent_id || '' })}>
+                            <AgentMark name={item.name || 'Agent'} role={agentRole(agent?.role)} engine={engineFor(agent)} size="sm" />
+                          </button>
+                          {item.agent_id && <IconButton icon="settings" label={`Edit ${item.name} budget`}
+                            onClick={() => onBudget({ scope: 'agent', scope_id: item.agent_id!, name: item.name || 'Agent' })} />}
+                        </div></td>
+                        <td>{engineFor(agent) || '—'}</td>
+                        <td className="home-numbers home-align-end">{number(item.issues)}</td>
+                        <td className="home-numbers home-align-end">{item.success == null ? '—' : `${Math.round(item.success * 100)}%`}</td>
+                        <td className="home-numbers home-align-end">{item.turn_p95_ms == null ? '—' : `${number(item.turn_p95_ms)} ms`}</td>
+                        <td className="home-numbers home-align-end">{item.waited_ms == null ? '—' : `${number(item.waited_ms)} ms`}</td>
+                        <td className="home-numbers home-align-end">{number(item.errors)}</td>
+                        <td><Status state={statusTone(health)}>{health}</Status></td>
+                      </tr>;
+                    })}</tbody>
                 </table>
               </div>
             </section>
@@ -273,68 +345,95 @@ export function HomeDashboard({ api, refresh, agents, needs, onNeeds, onAddSpace
 
           <div className="home-stack">
             <section className="home-card">
-              <div className="home-section-heading"><h2>Spaces</h2>
-                <button type="button" className="home-link" onClick={onAddSpace}><Plus size={14} aria-hidden /> Add space</button></div>
+              <div className="home-section-heading home-space-heading">
+                <h2>Spaces <span className="home-muted">· {data.spaces.length}</span></h2>
+                <div className="home-actions">
+                  {spaceFilter && <Button size="sm" variant="ghost" onClick={() => setSpaceFilter(undefined)}>Clear filter</Button>}
+                  <Button size="sm" variant="ghost" icon="plus" className="home-link" onClick={() => onAddSpace(selectedSpace?.id || data.spaces[0]?.id)}>
+                    {data.spaces.length ? 'Connect repo' : 'Add space'}
+                  </Button>
+                </div>
+              </div>
               {!data.spaces.length && <p className="home-empty">No spaces yet.</p>}
-              {data.spaces.flatMap((space) => space.id ? [space as typeof space & { id: string }] : []).map((space) => {
-                const spend = space.spend?.month?.cost;
+              {data.spaces.map((space) => {
+                const id = space.id;
+                if (!id) return null;
+                const tree = trees.find((item) => item.space?.id === id);
+                const repos = tree?.repos || [];
+                const chats = (tree?.loose_sessions?.length || 0) + repos.reduce((sum, repo) =>
+                  sum + (repo.worktrees || []).reduce((count, worktree) => count + (worktree.sessions?.length || 0), 0), 0);
+                const active = activeAgents.some((agent) => agent.space_ids?.includes(id));
                 const limit = space.budget_monthly_usd;
-                return <div className="home-space" key={space.id}>
-                  <span className="home-space-mark"><FolderGit2 size={14} aria-hidden /></span>
-                  <div className="home-space-name">
-                    <button type="button" className="home-link" onClick={() => setSpaceFilter(space.id)}>{space.name}</button>
-                    <small className="home-muted">{`${number(agents.filter((agent) => agent.space_ids?.includes(space.id)).length)} agents`}</small>
-                  </div>
+                return <div className="home-space" key={id} data-filtered={spaceFilter === id}>
+                  <button type="button" className="home-space-name home-plain" aria-pressed={spaceFilter === id}
+                    title={spaceFilter === id ? `Clear ${space.name} filter` : `Filter activity by ${space.name}`}
+                    onClick={() => setSpaceFilter(spaceFilter === id ? undefined : id)}>
+                    <span className="home-space-mark"><Icon name="folder" size={14} /></span>
+                    <span className="home-space-detail">
+                      <span><strong>{space.name}</strong> <small data-active={active}>{active ? 'Active' : 'Idle'}</small></span>
+                      <small className="home-muted">{count(repos.length, 'repo')} · {count(chats, 'chat')}</small>
+                    </span>
+                  </button>
                   <div className="home-space-spend">
-                    <button type="button" className="home-link home-numbers" onClick={() => onHistory({ label: `${space.name} runs`, search: spaceSearch(space.id).toString() })}>
-                      {usd(spend)} {limit == null ? '· no cap' : `/ ${usd(limit)}`}</button>
-                    {limit != null && <SpendMeter label={`${space.name} USD budget`} spent={spend ?? 0} limit={Number(limit)} />}
+                    <button type="button" className="home-plain home-numbers" title={`View ${space.name} monthly runs`}
+                      onClick={() => onHistory({ label: `${space.name} monthly runs`, search: monthlySearch(id) })}>
+                      {usd(space.spend?.month?.cost)}<span className="home-muted">{limit == null ? ' · no cap' : `/${usd(limit)}`}</span>
+                    </button>
+                    {limit != null && <Meter className="home-mini-meter" label={`${space.name} USD budget`}
+                      value={Number(limit) === 0 ? 1 : space.spend?.month?.cost ?? 0} max={Number(limit) || 1} />}
                   </div>
-                  <button type="button" className="icon-button" aria-label={`New session in ${space.name}`} onClick={() => onNewSession(space.id)}><Plus size={14} aria-hidden /></button>
-                  <button type="button" className="icon-button" aria-label={`Edit ${space.name} budget`}
-                    onClick={() => onBudget({ scope: 'space', scope_id: space.id, name: space.name || 'Space' })}><SlidersHorizontal size={14} aria-hidden /></button>
+                  <div className="home-actions home-space-actions">
+                    <IconButton icon="settings" label={`Edit ${space.name} budget`}
+                      onClick={() => onBudget({ scope: 'space', scope_id: id, name: space.name || 'Space' })} />
+                    <IconButton icon="plus" label={`New session in ${space.name}`} onClick={() => onNewSession(id)} />
+                    <IconButton icon="arrowUp" label={`Open ${space.name} in workbench`} onClick={() => onOpenSpace(id)} />
+                  </div>
                 </div>;
               })}
             </section>
-            <section className="home-card">
-              <div className="home-section-heading"><h2>MCP &amp; skills</h2>
-                <div className="home-segmented" role="group" aria-label="Workspace tools">
-                  <button type="button" aria-pressed={dock === 'mcp'} onClick={() => setDock('mcp')}><Plug size={13} aria-hidden /> MCP</button>
-                  <button type="button" aria-pressed={dock === 'skills'} onClick={() => setDock('skills')}><Sparkles size={13} aria-hidden /> Skills</button>
-                </div>
+            <section className="home-card" aria-label="MCP and skills">
+              <div className="home-section-heading">
+                <Segmented label="Workspace tools" value={dock} onChange={(value) => setDock(value as typeof dock)} options={[
+                  { value: 'mcp', label: data.servers ? `MCP ${connected}/${data.servers.length}` : 'MCP', icon: 'plug' },
+                  { value: 'skills', label: data.skills ? `Skills ${activeSkills}/${data.skills.length}` : 'Skills', icon: 'sparkle' },
+                ]} />
               </div>
               {dock === 'mcp' ? data.servers?.length ? data.servers.map((server) =>
-                <div className="home-tool" key={server.id}><span>{server.name}</span><span className="home-muted">{server.status}</span></div>)
+                <div className="home-tool" key={server.id}><div><strong>{server.name}</strong> <small className="home-muted">{server.status}</small>
+                  <div className="home-muted">{server.tools?.slice(0, 3).join(' · ')}</div></div></div>)
                 : <p className="home-empty">{data.servers ? 'No MCP servers.' : 'MCP status unavailable on this node.'}</p>
-                : data.skills?.length ? data.skills.map((skill) =>
-                  <div className="home-tool" key={skill.slug}><span>{skill.name || skill.slug}</span></div>)
+                : data.skills?.length ? data.skills.map((skill) => <div className="home-tool" key={skill.slug}>
+                  <strong>{skill.name || skill.slug}</strong><Status state={skill.enabled ? 'done' : 'queued'}>{skill.enabled ? 'Enabled' : 'Paused'}</Status></div>)
                   : <p className="home-empty">{data.skills ? 'No skills.' : 'Skills unavailable on this node.'}</p>}
             </section>
           </div>
         </div>
 
-        <section className="home-card home-recent">
-          <div className="home-section-heading">
+        <section className="home-card home-table-card home-recent">
+          <header className="home-section-heading home-table-heading">
             <div className="home-actions"><h2>Recent agent activities</h2>
-              {selectedSpace && <button type="button" className="home-link" aria-label={`Clear ${selectedSpace.name} filter`} onClick={() => setSpaceFilter(undefined)}>
-                {selectedSpace.name} <X size={14} aria-hidden /></button>}</div>
+              {selectedSpace && <IconButton icon="x" label={`Clear ${selectedSpace.name} filter`} onClick={() => setSpaceFilter(undefined)} />}</div>
             <div className="home-actions">
-              <label className="home-search"><Search size={14} aria-hidden /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search runs, spaces…" aria-label="Search activities" /></label>
-              <div className="home-segmented" role="group" aria-label="Filter activities">{(['All', 'In progress', 'Completed', 'Changes'] as const).map((filter) =>
-                <button key={filter} type="button" aria-pressed={activityFilter === filter} onClick={() => setActivityFilter(filter)}>{filter}</button>)}</div>
+              <Field label="Search activities" className="home-search" icon="search" value={search}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSearch(event.target.value)} placeholder="Search runs, spaces…" />
+              <Segmented label="Filter activities" value={activityFilter} options={activityFilters} onChange={setActivityFilter} />
             </div>
-          </div>
+          </header>
           <div className="home-table-scroll">
             <table className="home-table">
-              <thead><tr><th scope="col">Run ID</th><th scope="col">Activity</th><th scope="col">Owner</th><th scope="col">Cost</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead>
+              <thead><tr><th scope="col">Run ID</th><th scope="col">Activity</th><th scope="col">Owner</th>
+                <th scope="col" className="home-align-end">Cost</th><th scope="col">Status</th><th scope="col" className="home-align-end">Time</th></tr></thead>
               <tbody>
                 {matches.length === 0 && <tr><td className="home-empty" colSpan={6}>No matching agent activities.</td></tr>}
                 {matches.map((row) => <tr key={row.id}>
-                  <td className="home-numbers">{row.code || '—'}</td>
-                  <td><button type="button" className="home-link" onClick={() => onHistory(row.detail)}>{row.title}</button>
-                    <div className="home-muted">{data.spaces.find((space) => space.id === row.space)?.name}</div></td>
-                  <td>{row.owner}</td><td className="home-numbers">{usd(row.cost)} {row.tokens != null && <span className="home-muted">({number(row.tokens)})</span>}</td>
-                  <td>{row.status}</td><td className="home-numbers">{date(row.at)}</td>
+                  <td className="home-numbers home-muted">{row.code || '—'}</td>
+                  <td><button type="button" className="home-plain" onClick={() => onHistory(row.detail)}>{row.title}</button>
+                    {row.space && <div className="home-activity-space home-muted"><Icon name="folder" size={13} />
+                      {data.spaces.find((space) => space.id === row.space)?.name}</div>}</td>
+                  <td>{row.agent ? <AgentMark name={row.owner} role={agentRole(row.agent.role)} size="sm" /> : row.owner}</td>
+                  <td className="home-numbers home-align-end">{usd(row.cost)} {row.tokens != null && <span className="home-muted">({number(row.tokens)})</span>}</td>
+                  <td>{row.status === 'Change' ? row.status : <Status state={statusTone(row.status)}>{row.status}</Status>}</td>
+                  <td className="home-numbers home-muted home-align-end">{date(row.at)}</td>
                 </tr>)}
               </tbody>
             </table>
@@ -376,7 +475,8 @@ export function HistoryPanel({ api, target, refresh }: { api: Client; target: Hi
     {!target.run && runs.length === 200 && <p>Showing the 200 most recent runs.</p>}
     {!target.run && runs.length === 0 && !error && <p>No runs in this range.</p>}
     {(target.run ? [target.run] : runs).map((run) => <article className="home-history-row" key={run.id}>
-      <strong className="home-numbers">{runCode(run)} · {runStatus(run)}</strong>
+      <div className="home-actions"><strong className="home-numbers">{runCode(run)}</strong>
+        <Status state={statusTone(runStatus(run))}>{runStatus(run)}</Status></div>
       <small>{date(run.created_at)} · {usd(run.cost)} · {number(run.usage?.total_tokens)} tokens</small>
       <small>{run.engine} {run.stop_reason && `· ${run.stop_reason}`}</small>
     </article>)}

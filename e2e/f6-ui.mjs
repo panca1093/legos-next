@@ -36,8 +36,12 @@ mkdirSync(join(dir, 'bin'));
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({
   Rhea: [[{ text: 'Workspace checked.' }, { usage: { inputTokens: 1000, outputTokens: 600, totalTokens: 1600 } }, { cost: 100 }]],
-  Kai: [[{ text: 'Session checked.' }, { usage: { inputTokens: 300, outputTokens: 200, totalTokens: 500 } }]],
-  Iris: [[{ text: 'Review checked.' }, { usage: { inputTokens: 100, outputTokens: 100, totalTokens: 200 } }]],
+  Kai: [[{ mcp: 'goal_propose', args: {
+    title: 'Check platform notes', type: 'research', checks: [],
+    issues: [{ key: 'read', agent: 'Iris', kind: 'read', title: 'Read platform notes', brief: 'Summarize the notes.' }],
+  } }, { usage: { inputTokens: 300, outputTokens: 200, totalTokens: 500 } }]],
+  Iris: [[{ mcp: 'issue_report', args: { status: 'done', summary: 'Notes reviewed' } },
+    { usage: { inputTokens: 100, outputTokens: 100, totalTokens: 200 } }]],
 }));
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
 
@@ -82,21 +86,32 @@ try {
   const lead = [];
   for (const [name, role] of [['Rhea', 'Planner'], ['Kai', 'Builder'], ['Iris', 'Reviewer']]) {
     const { data } = await request('/agents', { method: 'POST', body: {
-      name, role, engine_id: 'eng_codex', can_lead: true, space_ids: [spaceIds[lead.length]], budget_monthly_usd: name === 'Rhea' ? 400 : null,
+      name, role, engine_id: 'eng_codex', can_lead: true, space_ids: name === 'Iris' ? [spaceIds[1], spaceIds[2]] : [spaceIds[lead.length]], budget_monthly_usd: name === 'Rhea' ? 400 : null,
     }, expect: 201 });
     lead.push(data.id);
   }
   await request('/engines/eng_codex/test', { method: 'POST', body: {} });
+  async function waitFor(read, ready, label) {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const value = await read();
+      if (ready(value)) return value;
+      await sleep(100);
+    }
+    throw new Error(label);
+  }
+  await request(`/spaces/${spaceIds[1]}/goals-chat/messages`, { method: 'POST', body: { text: 'Plan a review of the platform notes' },
+    headers: { 'idempotency-key': 'f6-platform-goal' }, expect: 202 });
+  const [goal] = await waitFor(async () => (await request(`/spaces/${spaceIds[1]}/goals`)).data.items, (items) => items.length, 'fixture goal did not appear');
+  await request(`/goals/${goal.id}/start`, { method: 'POST', expect: 202 });
+  await waitFor(async () => (await request(`/goals/${goal.id}`)).data, (item) => item.status === 'review', 'fixture goal did not reach review');
+  await request(`/goals/${goal.id}/accept`, { method: 'POST', headers: { 'idempotency-key': 'f6-platform-accept' } });
   const { etag } = await request('/workspace/settings');
   await request('/workspace/settings', { method: 'PATCH', headers: { 'if-match': etag },
     body: { monthly_spend_limit_usd: 100, token_budget: 80000 } });
   await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status' },
     headers: { 'idempotency-key': 'f6-first' }, expect: 202 });
-  for (let attempt = 0; ; attempt++) {
-    if ((await request('/questions')).data.items.some((item) => item.kind === 'budget')) break;
-    assert(attempt < 150, 'budget card did not appear');
-    await sleep(100);
-  }
+  await waitFor(async () => (await request('/questions')).data.items,
+    (items) => items.some((item) => item.kind === 'budget'), 'budget card did not appear');
   await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status again' },
     headers: { 'idempotency-key': 'f6-second' }, expect: 402 });
 
@@ -109,11 +124,17 @@ try {
   const home = page.getByRole('button', { name: 'Home dashboard' });
   await home.click();
   const homeRegion = page.getByRole('region', { name: 'Home dashboard' });
-  const meter = homeRegion.getByRole('meter', { name: 'Workspace USD budget' });
+  const meter = homeRegion.getByRole('progressbar', { name: 'Workspace USD budget' });
   await meter.waitFor();
   assert.equal(await meter.getAttribute('aria-valuenow'), '100');
   assert.equal(await homeRegion.locator('.home-cap').getByText('$100.00', { exact: true }).count(), 1);
   await homeRegion.getByRole('heading', { name: 'Recent agent activities' }).waitFor();
+  const chart = homeRegion.getByRole('group', { name: 'Chart metric' });
+  assert.equal(await chart.getByRole('button', { name: 'Jobs' }).getAttribute('aria-pressed'), 'true');
+  const finishedBucket = homeRegion.getByRole('button', { name: /, 1 job$/ });
+  await finishedBucket.waitFor();
+  assert.equal(await meter.locator('..').evaluate((node) => node.classList.contains('lx-meter')), true);
+  assert.equal(await chart.evaluate((node) => node.classList.contains('lx-seg')), true);
   step('Home loads live run totals and the workspace budget reaches 100%');
 
   async function screenshots(target, prefix, screen) {
@@ -135,17 +156,33 @@ try {
   await screenshots(page, 'ui', 'budget');
   await homeRegion.getByRole('button', { name: 'Done', exact: true }).click();
 
-  const run = homeRegion.getByRole('button', { name: 'Goals chat', exact: true });
+  await chart.getByRole('button', { name: 'Tokens' }).click();
+  assert.equal(await chart.getByRole('button', { name: 'Tokens' }).getAttribute('aria-pressed'), 'true');
+  await chart.getByRole('button', { name: 'Jobs' }).click();
+  await finishedBucket.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('complementary', { name: 'Workspace inspector' }).getByText('issue state changed').waitFor();
+  await home.click();
+  await homeRegion.getByTitle('View Payments monthly runs').click();
+  const scopedHistory = page.getByRole('complementary', { name: 'Workspace inspector' });
+  await scopedHistory.getByRole('heading', { name: 'Payments monthly runs' }).waitFor();
+  await scopedHistory.getByText('1,600 tokens', { exact: false }).waitFor();
+  assert.equal(await scopedHistory.locator('.home-history-row').count(), 1);
+  await home.click();
+  const run = homeRegion.getByRole('row').filter({ hasText: 'Payments' }).getByRole('button', { name: 'Goals chat', exact: true });
   await run.focus();
   await page.keyboard.press('Enter');
   const inspector = page.getByRole('complementary', { name: 'Workspace inspector' });
   await inspector.getByText('1,600 tokens', { exact: false }).waitFor();
-  step('keyboard opens run details in the History inspector and focus stays visible');
+  step('artifact chart segments switch metrics and keyboard drill-down opens job and run History');
   await page.getByRole('button', { name: '1 items need you' }).click();
   const card = inspector.getByRole('button', { name: /Workspace budget exhausted/ });
   assert.equal(await card.count(), 1);
   await card.click();
   const editor = page.getByRole('dialog', { name: 'Workspace budget' });
+  await editor.getByLabel('Monthly cap (USD)').fill('-10');
+  await editor.getByRole('button', { name: 'Save budget' }).click();
+  await editor.getByRole('alert').getByText(/non-negative USD amount/).waitFor();
   await editor.getByLabel('Monthly cap (USD)').fill('200');
   await editor.getByRole('button', { name: 'Save budget' }).click();
   await editor.waitFor({ state: 'hidden' });
@@ -154,7 +191,15 @@ try {
   await home.click();
   await meter.waitFor();
   assert.equal(await meter.getAttribute('aria-valuenow'), '50');
-  step('one Needs-you card opens the budget editor and raising the cap removes the card');
+  step('one Needs-you card opens the artifact budget fields and raising the cap removes the card');
+
+  await page.setViewportSize({ width: 900, height: 860 });
+  const top = homeRegion.locator('.home-top > *');
+  assert.equal(await top.count(), 2);
+  assert.equal(await top.first().evaluate((node) => getComputedStyle(node).gridColumn), '1 / -1');
+  assert.equal(await top.last().evaluate((node) => getComputedStyle(node).gridColumn), '1 / -1');
+  await page.setViewportSize(viewport);
+  step('the two-column sections stack within the compact Home viewport');
 
   if (prototype) {
     const reference = await context.newPage();
