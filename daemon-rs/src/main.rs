@@ -32,6 +32,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use anyhow::Context as _;
 use axum::http::{HeaderName, Method, header};
 use laravel::prelude::*;
 use tokio::sync::watch;
@@ -111,13 +112,13 @@ async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(std::env::args().skip(1))?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio <init|pair|doctor|serve|config> [--data PATH] [--port PORT] [--engines PATH]"
+            "studio <init|pair|doctor|serve|config|revoke <device_id>> [--data PATH] [--port PORT] [--engines PATH]"
         );
         return Ok(());
     }
     if !matches!(
         args.command.as_str(),
-        "init" | "pair" | "doctor" | "serve" | "config"
+        "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
     ) {
         anyhow::bail!("unknown command {}", args.command);
     }
@@ -189,6 +190,12 @@ async fn run() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     match args.command.as_str() {
         "init" | "pair" => app.scope(async || node::pair(&config).await).await,
+        "revoke" => {
+            let id = args
+                .device_id
+                .context("usage: studio revoke <device_id> [--data PATH]")?;
+            app.scope(async || node::revoke(&id).await).await
+        }
         "doctor" => {
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || node::doctor(&config, &daemon.engines).await)
@@ -238,7 +245,8 @@ async fn run() -> anyhow::Result<()> {
                 listener,
                 app.into_router()
                     .layer(cors)
-                    .layer(axum::middleware::from_fn(hub::redact_stream_query)),
+                    .layer(axum::middleware::from_fn(hub::redact_stream_query))
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
             )
             .with_graceful_shutdown(shutdown(daemon))
             .await?;

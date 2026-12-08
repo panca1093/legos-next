@@ -444,3 +444,53 @@ async fn f9b_engine_agent_cannot_be_deleted_or_moved_and_rejects_bad_bodies() {
         .expect("malformed");
     assert_eq!(res.status(), 400);
 }
+
+#[tokio::test]
+async fn f9b_cli_revoke_makes_the_device_token_unauthorized() {
+    let env = server().await;
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let paired = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({"device_name":"Laptop","platform":"macos","code":code["code"]})),
+            201,
+        )
+        .await;
+    let id = paired["device"]["id"].as_str().unwrap().to_owned();
+    let status = || async {
+        env.client
+            .get(format!("{}/devices", env.base))
+            .bearer_auth(paired["token"].as_str().unwrap())
+            .send()
+            .await
+            .expect("devices")
+            .status()
+    };
+    assert_eq!(status().await, 200);
+    env.app
+        .scope(async || crate::node::revoke(&id).await)
+        .await
+        .expect("revoke");
+    assert_eq!(status().await, 401);
+    assert!(
+        env.app
+            .scope(async || crate::node::revoke(&id).await)
+            .await
+            .is_err()
+    );
+}
+
+#[test]
+fn f9b_only_loopback_peers_are_local() {
+    assert!(crate::http::device::is_local_peer(
+        "127.0.0.1".parse().unwrap()
+    ));
+    assert!(crate::http::device::is_local_peer("::1".parse().unwrap()));
+    assert!(!crate::http::device::is_local_peer(
+        "192.168.1.5".parse().unwrap()
+    ));
+    assert!(!crate::http::device::is_local_peer(
+        "0.0.0.0".parse().unwrap()
+    ));
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentMark, Button, Field, Icon, IconButton, Meter, Segmented, Status } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
+import { agentDisplayName } from '../lib/conversations';
 import type { operations } from '../lib/schema';
 import type { Tree } from './WorkspaceSidebar';
 import { usd, workspaceBudget, type BudgetTarget } from './BudgetEditor';
@@ -125,8 +126,8 @@ function Tile({ label, value, detail, icon, tone, onClick }: {
   return onClick ? <button className={classes} type="button" onClick={onClick}>{content}</button> : <div className={classes}>{content}</div>;
 }
 
-export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pendingSessions, onNeeds, onAddSpace, onNewSession, onOpenSpace, onBudget, onHistory, onReload }: {
-  api: Client; refresh: number; agents: Schema['Agent'][]; engines: Schema['Engine'][]; trees: Tree[];
+export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees, needs, pendingSessions, onNeeds, onAddSpace, onNewSession, onOpenSpace, onBudget, onHistory, onReload }: {
+  api: Client; refresh: number; agents: Schema['Agent'][]; allAgents: Schema['Agent'][]; engines: Schema['Engine'][]; trees: Tree[];
   needs: number; pendingSessions: ReadonlySet<string>;
   onNeeds: () => void; onAddSpace: (spaceId?: string) => void; onOpenSpace: (spaceId: string) => void; onNewSession: (spaceId?: string) => void;
   onBudget: (target: BudgetTarget) => void; onHistory: (target: HistoryTarget) => void; onReload: () => void;
@@ -174,7 +175,7 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
     ...(month?.resets_at && { until: month.resets_at }),
   }).toString();
   const workspaceRepos = trees.reduce((count, tree) => count + (tree.repos?.length || 0), 0);
-  const agentFor = (id?: string) => agents.find((agent) => agent.id === id);
+  const agentFor = (id?: string) => allAgents.find((agent) => agent.id === id);
   const engineFor = (agent?: Schema['Agent']) => engines.find((engine) => engine.id === agent?.engine_id)?.name;
   const metricHistory = (label: string, extra: Record<string, string> = {}) => onHistory({
     label, search: new URLSearchParams({ ...Object.fromEntries(periodSearch), ...extra }).toString(),
@@ -182,13 +183,13 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
   const activityRows = (data?.activity || []).map((activity) => ({
     id: activity.id, code: '', title: actionName(activity.action),
     agent: agentFor(activity.actor?.startsWith('agent:') ? activity.actor.slice(6) : undefined),
-    owner: activity.actor?.startsWith('agent:') ? agentFor(activity.actor.slice(6))?.name || 'Agent' : activity.actor || 'Daemon',
+    owner: activity.actor?.startsWith('agent:') ? agentDisplayName(agentFor(activity.actor.slice(6)), engines) || 'Agent' : activity.actor || 'Daemon',
     space: activity.space_id, at: activity.at, status: 'Change', cost: null, tokens: null,
     detail: { label: actionName(activity.action), activity } as Detail,
   }));
   const runRows = (data?.runs || []).map((run) => ({
     id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : run.chat_kind === 'goals_chat' ? 'Goals chat' : 'Chat turn',
-    owner: agentFor(run.agent_id)?.name || 'Agent', agent: agentFor(run.agent_id), space: run.space_id,
+    owner: agentDisplayName(agentFor(run.agent_id), engines) || 'Agent', agent: agentFor(run.agent_id), space: run.space_id,
     at: run.created_at, status: run.session_id && pendingSessions.has(run.session_id) && runStatus(run) === 'In progress'
       ? 'Needs approval' : runStatus(run), cost: run.cost, tokens: run.usage?.total_tokens,
     detail: { label: `Run ${runCode(run)}`, run } as Detail,

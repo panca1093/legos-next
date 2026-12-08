@@ -295,6 +295,10 @@ pub fn origin_allowed(origin: &str) -> bool {
     })
 }
 
+pub fn is_local_peer(ip: std::net::IpAddr) -> bool {
+    ip.is_loopback()
+}
+
 fn same_machine(headers: &HeaderMap) -> bool {
     let host_ok = headers
         .get("host")
@@ -309,7 +313,7 @@ fn same_machine(headers: &HeaderMap) -> bool {
 }
 
 async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
-    if !same_machine(req.headers()) {
+    if !same_machine(req.headers()) || !is_local_peer(req.ip()) {
         return Err(Error::new(
             StatusCode::FORBIDDEN,
             "forbidden",

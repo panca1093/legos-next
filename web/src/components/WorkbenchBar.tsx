@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, Brain, FolderTree, History, Inbox, PanelLeft, Pa
 import { useState } from 'react';
 import { Icon, IconButton } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
-import { isConversationTab, type Tab } from '../lib/conversations';
+import { agentDisplayName, isConversationTab, isCustomAgent, type Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
 import { agentTab } from './WorkspaceSidebar';
 
@@ -10,6 +10,7 @@ export type InspectorTab = 'now' | 'explorer' | 'memory' | 'history';
 
 type Props = {
   agents: Schema['Agent'][];
+  engines: Schema['Engine'][];
   tabs: Tab[];
   active: string;
   needsCount: number;
@@ -39,11 +40,13 @@ const sections: { label: string; icon: typeof Inbox; tab?: InspectorTab }[] = [
 ];
 
 export function WorkbenchBar({
-  agents, tabs, active, needsCount, needsSessions, sidebarOpen, inspectorOpen,
+  agents, engines, tabs, active, needsCount, needsSessions, sidebarOpen, inspectorOpen,
   sidebarWidth, inspectorWidth, inspectorTab, canBack, canForward, label, onInspectorTab, onToggleSidebar,
   onToggleInspector, onNavigate, onOpen, onClose,
 }: Props) {
   const [picker, setPicker] = useState(false);
+  const seenEngines = new Set<string>();
+  const pickable = agents.filter((agent) => isCustomAgent(agent) || (!seenEngines.has(agent.implicit_engine!) && seenEngines.add(agent.implicit_engine!)));
 
   return (
     <header className="workbench-header" aria-label="Workbench bar">
@@ -82,7 +85,7 @@ export function WorkbenchBar({
           );
         })}
         <button type="button" className="icon-button" aria-label="New agent tab" aria-expanded={picker}
-          disabled={!agents.length} onClick={() => setPicker(!picker)}><Plus size={16} aria-hidden /></button>
+          disabled={!pickable.length} onClick={() => setPicker(!picker)}><Plus size={16} aria-hidden /></button>
       </div>
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
@@ -107,13 +110,13 @@ export function WorkbenchBar({
       {picker && <div className="agent-picker" aria-label="Open a conversation" onKeyDown={(event) => {
         if (event.key === 'Escape') setPicker(false);
       }}>
-        {agents.map((agent) => (
+        {pickable.map((agent) => (
           <button key={agent.id} type="button" className="agent-picker-row" onClick={() => {
             onOpen(agentTab(agent));
             setPicker(false);
           }}>
             <AgentIcon agent={agent} />
-            <span>{agent.name}<small>{agent.role}</small></span>
+            <span>{agentDisplayName(agent, engines)}<small>{agent.role}</small></span>
           </button>
         ))}
       </div>}

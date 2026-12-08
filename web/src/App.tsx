@@ -691,7 +691,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             Forget paired node
           </button>
         </div>}
-        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} engines={engines} trees={trees}
+        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
         : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
@@ -759,7 +759,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
-          <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
+          <WorkbenchBar agents={agents} engines={engines} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
