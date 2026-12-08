@@ -127,7 +127,38 @@ async fn events(after: i64) -> http::Result<Vec<EventRow>> {
         .bind(after).fetch_all(&mut *db).await?)
 }
 
+struct NodeSubGuard {
+    daemon: Arc<Daemon>,
+    active: bool,
+}
+
+impl NodeSubGuard {
+    fn set(&mut self, subscribed: bool) {
+        if self.active == subscribed {
+            return;
+        }
+        if subscribed {
+            self.daemon.usage.add_node_subscriber();
+        } else {
+            self.daemon.usage.remove_node_subscriber();
+        }
+        self.active = subscribed;
+    }
+}
+
+impl Drop for NodeSubGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.daemon.usage.remove_node_subscriber();
+        }
+    }
+}
+
 async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
+    let mut node_sub = NodeSubGuard {
+        daemon: Arc::clone(&daemon),
+        active: false,
+    };
     let mut changed = daemon.changed.subscribe();
     let Ok((mut baseline, _)) = bounds().await else {
         return;
@@ -212,6 +243,7 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
                         if subscribe && cursor.is_none() && start.is_none() && !topics.is_empty() {
                             start = Some(Instant::now()+Duration::from_millis(250));
                         }
+                        node_sub.set(topics.contains("node"));
                         valid || error(&mut socket,"One or more topics are invalid").await
                     }
                     "resume" => {

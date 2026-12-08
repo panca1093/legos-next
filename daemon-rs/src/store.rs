@@ -165,6 +165,8 @@ pub async fn in_app<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> 
         data: path.clone(),
         port: 0,
         bind: "loopback".into(),
+        name: None,
+        kind: None,
         terminal: crate::node::Terminal { enabled: false },
         detected: vec![],
     };
