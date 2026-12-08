@@ -2,7 +2,7 @@
 // F9 Onboarding UI + CLI verification against a fresh daemon with fakeengine.
 // Usage: node e2e/f9-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -243,6 +243,19 @@ try {
     body: JSON.stringify({ kind: 'repo', name: 'bad-repo', path: badRepo }),
   });
   assert.equal(attachRes.status, 201);
+  const base = `http://127.0.0.1:${portB}/api/v1`;
+  const localToken = readFileSync(join(homeB, '.legos', 'local.token'), 'utf8').trim();
+  const pairLocal = (token, headers = {}) => fetch(`${base}/pair/local`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ token, device_name: 'e2e', platform: 'cli' }),
+  });
+  assert.equal((await pairLocal('wrong')).status, 403);
+  assert.equal((await pairLocal(localToken, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await pairLocal(localToken)).status, 201);
+  pass('local.token pairs without a code; wrong token and foreign Origin are refused');
+  const agentsB = await (await fetch(`${base}/agents`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
+  assert.ok(agentsB.items.length >= 1 && agentsB.items.every((agent) => agent.implicit_engine), 'onboarding creates only implicit engine agents');
+  pass('onboarding created no custom agent, only the implicit engine agent');
   await ctxB.close();
   daemonB.kill();
   await sleep(300);

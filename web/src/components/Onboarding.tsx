@@ -237,7 +237,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const withRepo = sources.includes('repo');
 
   useEffect(() => {
-    if (step !== 5 || !pairing) return;
+    if (step !== 4 || !pairing) return;
     if (!withRepo || !repo.trim()) {
       void runDoctor(pairing);
       return;
