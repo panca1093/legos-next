@@ -111,11 +111,11 @@ try {
   await page.getByRole('tab', { name: 'New isolated worktree' }).click();
   await page.getByLabel(/What should the team accomplish/).fill('run the session command');
   await page.getByRole('button', { name: /^Start session/ }).click();
-  await page.getByText('Permission requested').first().waitFor();
+  await page.getByText(/Allow Rhea to .*\?/).first().waitFor();
   assert.equal(await page.getByText('Welcome to', { exact: false }).count() > 0, true, 'text streamed before the approval card');
   await page.screenshot({ path: join(shots, 'f0-ui-permission.png') });
   await page.getByRole('button', { name: 'Allow once' }).first().click();
-  await page.getByText('Permission resolved').waitFor();
+  await page.locator('.permission-result').waitFor();
   await page.getByText('the F0 test space.').waitFor();
   step('repo card → worktree modes → new worktree session → approval card → allow once → reply completes');
 
@@ -126,11 +126,11 @@ try {
     await expand.or(row).first().waitFor();
     if (await expand.count()) await expand.click();
     await row.click();
-    await page.getByText('Permission resolved').waitFor();
+    await page.locator('.permission-result').waitFor();
   };
   await page.reload();
   await reopen();
-  assert.equal(await page.getByText('Permission resolved').count(), 1, 'history is not duplicated after reload');
+  assert.equal(await page.locator('.permission-result').count(), 1, 'history is not duplicated after reload');
   step('reload keeps history exactly once');
 
   await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));

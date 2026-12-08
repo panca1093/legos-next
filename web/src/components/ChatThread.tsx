@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CircleAlert, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, X } from 'lucide-react';
+import { ArrowUp, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, SquareTerminal, TriangleAlert, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
@@ -7,28 +7,45 @@ import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 
-export function PermissionCard({ value, onAnswer }: {
-  value: Schema['PermissionRequest']; onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
+function Countdown({ until }: { until?: string }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  if (!until) return null;
+  const seconds = Math.max(0, Math.ceil((Date.parse(until) - now) / 1000));
+  return <span className="permission-timer">Auto-reject in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>;
+}
+
+export function PermissionCard({ value, agents = [], onAnswer }: {
+  value: Schema['PermissionRequest']; agents?: Schema['Agent'][]; onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
 }) {
   const [pending, setPending] = useState(false);
-  const title = value.tool_call?.title;
-  const details = (value.tool_call?.rawInput as { command?: unknown } | undefined)?.command;
+  const title = typeof value.tool_call?.title === 'string' ? value.tool_call.title : undefined;
+  const command = (value.tool_call?.rawInput as { command?: unknown } | undefined)?.command;
+  const name = agents.find((agent) => agent.id === value.agent_id)?.name || 'the agent';
+  const action = value.tool_call?.kind === 'execute' ? 'run a command' : title || 'continue';
+  const chosen = value.options?.find((option) => option.optionId === value.selected_option_id);
+  if (value.state === 'resolved') {
+    const rejected = chosen ? chosen.kind?.startsWith('reject') : value.outcome !== 'selected';
+    return <p className="permission-result" data-rejected={rejected}>{chosen?.name || value.outcome?.replaceAll('_', ' ')}</p>;
+  }
   return <section className="permission-card">
-    <div className="flex items-center gap-2 font-semibold"><CircleAlert size={15} aria-hidden /> {value.state === 'resolved' ? 'Permission resolved' : 'Permission requested'}</div>
-    {typeof title === 'string' && <p>{title}</p>}
-    {typeof details === 'string' && <code>{details}</code>}
-    {value.state === 'resolved' ? <p className="text-[var(--muted)]">
-      {value.options?.find((option) => option.optionId === value.selected_option_id)?.name || value.outcome?.replaceAll('_', ' ')}
-    </p> : <div className="flex flex-wrap gap-2">
+    <div className="permission-head">
+      <span className="flex items-center gap-2 font-semibold"><TriangleAlert size={16} aria-hidden /> Allow {name} to {action}?</span>
+      <Countdown until={value.expires_at} />
+    </div>
+    {(typeof command === 'string' || title) && <code className="permission-command"><SquareTerminal size={14} aria-hidden />
+      <span>{typeof command === 'string' ? `$ ${command}` : title}</span></code>}
+    <div className="flex flex-wrap items-center gap-2">
       {value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember).map((option) =>
-        <button className="secondary-button" key={option.optionId} type="button" disabled={pending || !option.optionId}
+        <button className={option.kind === 'allow_once' ? 'primary-button' : option.kind?.startsWith('reject') ? 'ghost-button' : 'secondary-button'}
+          key={option.optionId} type="button" disabled={pending || !option.optionId}
           onClick={() => {
             if (!value.id || !option.optionId) return;
             setPending(true);
             void onAnswer(value.id, option.optionId, option.kind === 'allow_always').finally(() => setPending(false));
           }}>{option.name || 'Answer'}</button>
       )}
-    </div>}
+    </div>
   </section>;
 }
 
@@ -164,7 +181,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 if (part.type === 'tool') return <p className="tool-row" key={index}>{part.title || part.kind} <span>{part.status?.replaceAll('_', ' ')}</span></p>;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
-                  return permission && <PermissionCard key={part.ref} value={permission} onAnswer={onAnswer} />;
+                  return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
                   return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} />;

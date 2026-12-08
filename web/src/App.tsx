@@ -844,7 +844,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                             {typeof command === 'string' && <small>{command}</small>}
                           </span>
                         </summary>
-                        <PermissionCard value={item} onAnswer={answer} />
+                        <PermissionCard value={item} agents={agents} onAnswer={answer} />
                       </details>;
                     })}
                   </> : <p>Nothing needs you right now.</p>}
