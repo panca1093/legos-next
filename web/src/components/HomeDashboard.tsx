@@ -58,6 +58,16 @@ function agentRole(role?: string) {
   return 'builder';
 }
 
+function initial(name?: string, fallback = 'A') {
+  return (name || fallback).trim().charAt(0).toUpperCase() || fallback;
+}
+
+function badgeTone(key: string) {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return hash % 3;
+}
+
 function count(value: number, unit: string) {
   return `${number(value)} ${unit}${value === 1 ? '' : 's'}`;
 }
@@ -187,10 +197,13 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
   return <section className="home-dashboard" aria-label="Home dashboard">
     <div className="home-content">
       <header className="home-header">
-        <h1>Home</h1>
+        <div className="home-header-title">
+          <h1>Home</h1>
+          <p className="home-subtitle">Universal control plane for distributed workflows — build alongside autonomous agents.</p>
+        </div>
         <div className="home-actions">
           <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add space</Button>
-          <Button size="md" variant="primary" icon="plus" onClick={() => onNewSession()}>New session</Button>
+          <Button size="md" variant="primary" icon="plus" className="home-new-session" onClick={() => onNewSession()}>New session</Button>
         </div>
       </header>
       {(error || saveError) && <p role="alert" className="form-error">{error || saveError}</p>}
@@ -209,7 +222,8 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
                   label: 'Monthly workspace spend',
                   search: monthlySearch(),
                 })}><strong>{usd(month?.cost)}</strong> <span>{cap == null ? 'USD · no cap' : `/ ${usd(cap)} · ${usdUsed}%`}</span></button>
-                <Button variant="ghost" size="sm" icon="settings" className="home-link" onClick={() => setAdjust(!adjust)}>
+                <Button variant="ghost" size="sm" icon="settings" className={adjust ? 'home-link home-link-active' : 'home-link'}
+                  aria-expanded={adjust} onClick={() => setAdjust(!adjust)}>
                   {adjust ? 'Done' : 'Adjust cap'}</Button>
               </div>
             </div>
@@ -323,8 +337,9 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
                       const health = item.health === 'ok' ? 'Healthy' : item.health === 'degraded' ? 'Degraded' : 'Idle';
                       return <tr key={item.agent_id}>
                         <td><div className="home-agent-cell">
-                          <button type="button" className="home-plain" onClick={() => metricHistory(`${item.name} runs`, { agent_id: item.agent_id || '' })}>
-                            <AgentMark name={item.name || 'Agent'} role={agentRole(agent?.role)} engine={engineFor(agent)} size="sm" />
+                          <button type="button" className="home-plain home-agent-name" onClick={() => metricHistory(`${item.name} runs`, { agent_id: item.agent_id || '' })}>
+                            <span className="home-badge" data-tone={badgeTone(item.agent_id || item.name || '')} aria-hidden>{initial(item.name, 'A')}</span>
+                            <span>{item.name || 'Agent'}</span>
                           </button>
                           {item.agent_id && <IconButton icon="settings" label={`Edit ${item.name} budget`}
                             onClick={() => onBudget({ scope: 'agent', scope_id: item.agent_id!, name: item.name || 'Agent' })} />}
@@ -368,7 +383,7 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
                   <button type="button" className="home-space-name home-plain" aria-pressed={spaceFilter === id}
                     title={spaceFilter === id ? `Clear ${space.name} filter` : `Filter activity by ${space.name}`}
                     onClick={() => setSpaceFilter(spaceFilter === id ? undefined : id)}>
-                    <span className="home-space-mark"><Icon name="folder" size={14} /></span>
+                    <span className="home-space-mark home-badge" data-tone={badgeTone(id)} aria-hidden>{initial(space.name, 'S')}</span>
                     <span className="home-space-detail">
                       <span><strong>{space.name}</strong> <small data-active={active}>{active ? 'Active' : 'Idle'}</small></span>
                       <small className="home-muted">{count(repos.length, 'repo')} · {count(chats, 'chat')}</small>
@@ -430,7 +445,10 @@ export function HomeDashboard({ api, refresh, agents, engines, trees, needs, pen
                   <td><button type="button" className="home-plain" onClick={() => onHistory(row.detail)}>{row.title}</button>
                     {row.space && <div className="home-activity-space home-muted"><Icon name="folder" size={13} />
                       {data.spaces.find((space) => space.id === row.space)?.name}</div>}</td>
-                  <td>{row.agent ? <AgentMark name={row.owner} role={agentRole(row.agent.role)} size="sm" /> : row.owner}</td>
+                  <td>{row.agent ? <span className="home-agent-name">
+                    <span className="home-badge" data-tone={badgeTone(row.agent.id || row.owner)} aria-hidden>{initial(row.owner, 'A')}</span>
+                    <span>{row.owner}</span>
+                  </span> : row.owner}</td>
                   <td className="home-numbers home-align-end">{usd(row.cost)} {row.tokens != null && <span className="home-muted">({number(row.tokens)})</span>}</td>
                   <td>{row.status === 'Change' ? row.status : <Status state={statusTone(row.status)}>{row.status}</Status>}</td>
                   <td className="home-numbers home-muted home-align-end">{date(row.at)}</td>
