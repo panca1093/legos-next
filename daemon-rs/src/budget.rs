@@ -347,7 +347,7 @@ async fn resume_one(db: &mut SqliteConnection, daemon: &Arc<Daemon>, wait: &Valu
         Err(error) => return Err(error),
     };
     if let Some(engine) = engine {
-        if blocked(db, field(wait, "space_id"), agent_id, &engine.key)
+        if blocked(db, field(wait, "space_id"), agent_id, &engine.id())
             .await?
             .is_some()
         {

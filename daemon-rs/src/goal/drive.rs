@@ -325,7 +325,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     let chat = Chat {
         kind: Kind::Issue,
         data: json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"session_id":goal["session_id"],
-            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run}),
+            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run,"wake_reason":issue["wake_reason"]}),
     };
     let mut prompt = format!(
         "Issue: {}\n{}\n\nDone when:\n",

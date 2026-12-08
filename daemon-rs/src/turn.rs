@@ -52,7 +52,7 @@ impl Turns {
         engine: &acp::Engine,
     ) -> Result<Reservation> {
         if let Some(card) =
-            budget::blocked(db, chat.space(), field(agent, "id"), &engine.key).await?
+            budget::blocked(db, chat.space(), field(agent, "id"), &engine.id()).await?
         {
             return Err(Error::budget(&card));
         }
@@ -500,12 +500,20 @@ async fn run_turn(
         .as_str()
         .map_or_else(|| store::id("run"), str::to_owned);
     let issue = (chat.kind == Kind::Issue).then(|| chat.id());
+    let wake_reason = if issue.is_some() {
+        match field(&chat.data, "wake_reason") {
+            "" => "assigned",
+            other => other,
+        }
+    } else {
+        "chat"
+    };
     let mut record = json!({
-        "id":id,"space_id":chat.space(),"agent_id":reservation.agent,"engine":reservation.engine.key,
+        "id":id,"space_id":chat.space(),"agent_id":reservation.agent,"engine":reservation.engine.id(),
         "chat_id":chat.id(),"chat_kind":chat.kind.name(),
         "goal_id":chat.data["goal_id"],"issue_id":issue,
         "session_id":if chat.kind == Kind::Session {Some(chat.id())} else {chat.data["session_id"].as_str()},
-        "state":"running","wake_reason":if issue.is_some() {"assigned"} else {"chat"},
+        "state":"running","wake_reason":wake_reason,
         "cost":null,"usage":null,"skills":[],"stop_reason":null,"ttft_ms":null,"permission_wait_ms":null,
         "elapsed_ms":null,"stderr_tail":null,"created_at":store::now(),
     });
