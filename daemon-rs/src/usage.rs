@@ -724,6 +724,7 @@ done
             command: dir.path().join("codex-acp").to_string_lossy().into_owned(),
             args: vec![],
             custom: false,
+            read_only: None,
         };
         let polled = poll_engine(&codex_engine).await;
         assert_eq!(
@@ -755,6 +756,7 @@ done
                 .into_owned(),
             args: vec![],
             custom: false,
+            read_only: None,
         };
         assert_eq!(poll_engine(&claude_engine).await, PollResult::Unavailable);
     }

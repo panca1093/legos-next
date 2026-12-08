@@ -147,6 +147,8 @@ sys.exit(proc.wait())
                 data: dir.clone(),
                 port,
                 bind: "loopback".into(),
+                name: None,
+                kind: None,
                 terminal: node::Terminal { enabled: true },
                 detected: vec![],
             };
@@ -172,6 +174,7 @@ sys.exit(proc.wait())
                             app_config.data.join("models/multilingual-e5-small"),
                         ),
                         settings: tokio::sync::Mutex::new(app_config),
+                        usage: Default::default(),
                         shutting_down: AtomicBool::new(false),
                         config_rev: AtomicU64::new(0),
                     });

@@ -452,7 +452,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         : view === 'settings' ? (
           <SettingsView
             api={api}
-            daemonOrigin={pairing.origin}
+            daemonOrigin={node.origin}
             activeTab={settingsTab}
             onChangeTab={setSettingsTab}
             dark={dark}
