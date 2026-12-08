@@ -268,7 +268,11 @@ pub fn ensure_local_token(data: &Path) -> Result<()> {
     let mut raw = [0_u8; 32];
     getrandom::fill(&mut raw).map_err(|_| anyhow::anyhow!("could not generate a token"))?;
     let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
-    secure_file(&data.join("local.token"), hex.as_bytes())
+    let path = data.join("local.token");
+    secure_file(&path, hex.as_bytes())?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
 }
 
 pub fn health_dir(config: &Config) -> Result<()> {

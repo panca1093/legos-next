@@ -249,7 +249,7 @@ async fn f9b_local_pairing_needs_the_token_and_a_local_origin() {
         }
         async move { req.send().await.expect("pair/local") }
     };
-    assert_eq!(pair("wrong".into(), None).await.status(), 400);
+    assert_eq!(pair("wrong".into(), None).await.status(), 403);
     assert_eq!(
         pair(token.clone(), Some("https://evil.example"))
             .await
@@ -336,4 +336,111 @@ async fn f9b_engine_agent_is_implicit_idempotent_and_leads_a_linked_space() {
         )
         .await;
     assert_eq!(space["lead_agent_id"], first["id"]);
+}
+
+#[tokio::test]
+async fn f9b_local_pairing_rejects_non_loopback_host_and_missing_token() {
+    let env = server().await;
+    crate::node::ensure_local_token(&env.data).expect("local.token");
+    let token = fs::read_to_string(env.data.join("local.token")).expect("read local.token");
+    let body = json!({"device_name":"This Mac","platform":"macos","token":token});
+    let url = format!("{}/pair/local", env.base);
+    let payload = body.to_string();
+    let mut stream = tokio::net::TcpStream::connect(
+        env.base
+            .trim_start_matches("http://")
+            .trim_end_matches("/api/v1"),
+    )
+    .await
+    .expect("connect");
+    let request = format!(
+        "POST /api/v1/pair/local HTTP/1.1\r\nHost: 192.168.1.5\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes())
+        .await
+        .expect("write");
+    let mut reply = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut reply)
+        .await
+        .expect("read");
+    // the framework host filter answers 400 before the handler's own 403
+    assert!(
+        reply.starts_with("HTTP/1.1 403") || reply.starts_with("HTTP/1.1 400"),
+        "{reply}"
+    );
+    fs::remove_file(env.data.join("local.token")).expect("remove local.token");
+    let res = env
+        .client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .expect("pair/local");
+    assert_eq!(res.status(), 400);
+    crate::node::ensure_local_token(&env.data).expect("local.token");
+}
+
+#[tokio::test]
+async fn f9b_only_the_first_device_gets_terminal_and_it_can_revoke_others() {
+    let env = server().await;
+    let first = env.call(Method::GET, "/devices", None, 200).await["items"][0].clone();
+    assert_eq!(first["permissions"], json!(["terminal"]));
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let later = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({"device_name":"Tablet","platform":"android","code":code["code"]})),
+            201,
+        )
+        .await;
+    assert_eq!(later["device"]["permissions"], json!([]));
+    let id = later["device"]["id"].as_str().unwrap();
+    env.call(Method::DELETE, &format!("/devices/{id}"), None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn f9b_engine_agent_cannot_be_deleted_or_moved_and_rejects_bad_bodies() {
+    let env = server().await;
+    let engines = env.call(Method::GET, "/engines", None, 200).await;
+    let engine = engines["items"][0]["id"].as_str().unwrap().to_owned();
+    let other = engines["items"][1]["id"].as_str().unwrap().to_owned();
+    let path = format!("/engines/{engine}/agent");
+    let agent = env.call(Method::POST, &path, None, 200).await;
+    let agent_path = format!("/agents/{}", agent["id"].as_str().unwrap());
+    env.call(Method::DELETE, &agent_path, None, 409).await;
+    let (_, _, etag) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
+    let if_match = [("If-Match", etag.as_deref().unwrap())];
+    let (status, ..) = env
+        .call_raw(
+            Method::PATCH,
+            &agent_path,
+            Some(json!({"engine_id":other})),
+            &if_match,
+        )
+        .await;
+    assert_eq!(status, 409);
+    let (status, ..) = env
+        .call_raw(
+            Method::PATCH,
+            &agent_path,
+            Some(json!({"title":"Lead"})),
+            &if_match,
+        )
+        .await;
+    assert_eq!(status, 200);
+    env.call(Method::POST, &path, Some(json!({"space_id":5})), 400)
+        .await;
+    let res = env
+        .client
+        .post(format!("{}{path}", env.base))
+        .bearer_auth(&env.token)
+        .header("content-type", "application/json")
+        .body("{nope")
+        .send()
+        .await
+        .expect("malformed");
+    assert_eq!(res.status(), 400);
 }

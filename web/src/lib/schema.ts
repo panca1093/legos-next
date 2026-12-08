@@ -81,7 +81,7 @@ export interface paths {
         /**
          * @description For a client on the node's own machine (D23). `token` is the contents of `<data>/local.token` (mode 0600), which only a process
          *     with read access to that file has. `Host` must be loopback and `Origin`, when present, must be a Tauri or loopback origin (`403` otherwise).
-         *     The first device still gets the `terminal` permission. Shares the pairing rate limit.
+         *     The first device still gets the `terminal` permission. A wrong token is `403`. Has its own rate limit, separate from `/pair`.
          */
         post: operations["pairLocalDevice"];
         delete?: never;
@@ -190,7 +190,8 @@ export interface paths {
         /**
          * @description Returns the implicit agent that backs direct chats on this engine (D20), creating it on first use. Idempotent. With `space_id`
          *     the agent is also added to that space; the first lead-capable agent added to a space leads its goals chat, so linking the
-         *     ready engines in order makes the first ready engine the lead.
+         *     ready engines in order makes the first ready engine the lead. `400` for a malformed body or non-string `space_id`; `409` when the engine is not installed.
+         *     The agent cannot be deleted (`409`) or moved to another engine (`409`); other fields may be patched.
          */
         post: operations["ensureEngineAgent"];
         delete?: never;
@@ -3187,7 +3188,9 @@ export interface operations {
                     "application/json": components["schemas"]["Agent"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     testEngine: {

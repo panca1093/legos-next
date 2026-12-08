@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, Loader2, MessageSquare, Plus, Search, Target } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
-import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
+import { isCustomAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
 
 export type Tree = Schema['SpaceTree'];
 type Repo = NonNullable<Tree['repos']>[number];
@@ -71,8 +71,8 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
         onClick={() => firstSpace && onNew({ spaceId: firstSpace })}><Plus size={16} aria-hidden /></button>
     </div>
     <div className="sidebar-tree">
-      {agents.length > 0 && <div className="direct-agents" aria-label="Direct agents">
-        {agents.filter((agent) => matches(agent.name) || matches(agent.role)).map((agent) => {
+      {agents.some(isCustomAgent) && <div className="direct-agents" aria-label="Direct agents">
+        {agents.filter(isCustomAgent).filter((agent) => matches(agent.name) || matches(agent.role)).map((agent) => {
           const tab = agentTab(agent);
           if (!tab) return null;
           return <button key={agent.id} type="button" className="direct-agent-row"

@@ -212,11 +212,8 @@ async fn pairing_code(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     ))
 }
 
-fn rate_limit(daemon: &Daemon) -> Result<()> {
-    let mut attempts = daemon
-        .pairing_attempts
-        .lock()
-        .map_err(|_| Error::internal())?;
+fn rate_limit(attempts: &std::sync::Mutex<(Instant, u8)>) -> Result<()> {
+    let mut attempts = attempts.lock().map_err(|_| Error::internal())?;
     if attempts.0.elapsed() >= Duration::from_secs(60) {
         *attempts = (Instant::now(), 0);
     }
@@ -273,7 +270,7 @@ async fn pair(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             "Enter the six-character code printed by studio pair",
         ));
     }
-    rate_limit(&daemon)?;
+    rate_limit(&daemon.pairing_attempts)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let deleted = sqlx::query("DELETE FROM pair_codes WHERE hash = ? AND expires_at > unixepoch()")
@@ -321,7 +318,7 @@ async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     }
     let data = body(&req)?;
     let (name, platform) = device_input(&data)?;
-    rate_limit(&daemon)?;
+    rate_limit(&daemon.local_pairing_attempts)?;
     let expected = std::fs::read_to_string(daemon.config.data.join("local.token"))
         .map_err(|_| Error::invalid("local.token is missing; run studio init"))?;
     let given = field(&data, "token");
@@ -333,7 +330,11 @@ async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             .fold(0, |acc, (a, b)| acc | (a ^ b))
             == 0;
     if expected.is_empty() || !matches {
-        return Err(Error::invalid("local.token does not match"));
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "local.token does not match",
+        ));
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;

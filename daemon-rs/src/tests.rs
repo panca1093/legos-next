@@ -166,6 +166,10 @@ sys.exit(proc.wait())
                         engines,
                         changed: watch::channel(()).0,
                         pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+                        local_pairing_attempts: std::sync::Mutex::new((
+                            std::time::Instant::now(),
+                            0,
+                        )),
                         turns: Default::default(),
                         peers: Default::default(),
                         mcp: Default::default(),

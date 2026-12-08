@@ -129,12 +129,16 @@ export async function removeNode(nodeId: string): Promise<NodeStore | null> {
   return next;
 }
 
+const devicePlatform = () => /mac/i.test(navigator.platform) ? 'macos' : /win/i.test(navigator.platform) ? 'windows' : 'cli';
+
+export class LocalTokenError extends Error {}
+
 export async function pairNode(address: string, code: string): Promise<PairedNode> {
   const origin = daemonUrl(address);
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair', 'POST', {
     code: code.trim().toUpperCase(),
     device_name: 'Legos Studio',
-    platform: 'macos',
+    platform: devicePlatform(),
   });
   const api = new Client(origin, data.token);
   const nodeInfo = await api.request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
@@ -150,11 +154,11 @@ export async function pairNode(address: string, code: string): Promise<PairedNod
 
 export async function pairLocal(address: string): Promise<PairedNode> {
   const origin = daemonUrl(address);
-  const token = await invoke<string>('read_local_token');
+  const token = await invoke<string>('read_local_token').catch((reason) => { throw new LocalTokenError(String(reason)); });
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair/local', 'POST', {
     token,
     device_name: 'Legos Studio',
-    platform: 'macos',
+    platform: devicePlatform(),
   });
   const nodeInfo = await new Client(origin, data.token).request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
   return normalizeNode({ id: nodeInfo?.id, name: nodeInfo?.name, kind: nodeInfo?.kind, origin, token: data.token, deviceId: data.device.id });

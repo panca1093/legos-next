@@ -395,13 +395,22 @@ async fn engine_agent(
 ) -> Result<Response> {
     auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
+    if !installed(engine) {
+        return Err(Error::conflict("Engine is not installed"));
+    }
+    let input = match req.header("content-length") {
+        None | Some("0") => json!({}),
+        _ => body(&req)?,
+    };
+    let space = match &input["space_id"] {
+        Value::Null => None,
+        Value::String(space) => Some(space.clone()),
+        _ => return Err(Error::invalid("space_id must be a string")),
+    };
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let mut data = ensure_engine_agent(&mut tx, engine).await?;
-    if let Some(space) = body(&req)
-        .ok()
-        .and_then(|b| b["space_id"].as_str().map(str::to_owned))
-    {
+    if let Some(space) = space {
         get_space(&mut tx, &space).await?;
         let before = data.clone();
         let ids = data["space_ids"]
@@ -474,6 +483,11 @@ async fn update_agent(
     assert_etag(req.headers(), version)?;
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
+    if after["engine_id"] != before["engine_id"] && !before["implicit_engine"].is_null() {
+        return Err(Error::conflict(
+            "An engine's built-in agent cannot change engine",
+        ));
+    }
     if after["engine_id"] != before["engine_id"] && daemon.turns.status(&id) != "idle" {
         return Err(Error::conflict("Agent is busy"));
     }
@@ -506,6 +520,11 @@ async fn delete_agent(
         return Err(Error::conflict("Agent is busy"));
     }
     let (agent, _) = store::get(&mut tx, "agent", &id).await?;
+    if !agent["implicit_engine"].is_null() {
+        return Err(Error::conflict(
+            "An engine's built-in agent cannot be deleted",
+        ));
+    }
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
         .bind(&id).fetch_one(&mut *tx).await?;
     if active {

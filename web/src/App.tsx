@@ -34,7 +34,7 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isCustomAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
 import { StreamClient, type StreamEvent } from './lib/stream';
@@ -586,6 +586,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     conversation?.kind === 'session' ? { session_id: conversation.id } : conversation?.kind === 'agent' ? { agent_id: conversation.id } :
       conversation?.kind === 'goals' ? { space_id: conversation.id } : {}
   ).toString() }), [conversation?.kind, conversation?.id]);
+  const customAgents = agents.filter(isCustomAgent);
   const lead = agents.find((agent) => agent.id === conversation?.agentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
   const worktrees = trees.flatMap(({ space, repos }) => (repos || []).flatMap(({ source, worktrees }) =>
@@ -690,14 +691,14 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             Forget paired node
           </button>
         </div>}
-        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={agents} engines={engines} trees={trees}
+        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
         : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
         : view === 'agents' ? (
           <AgentsView
             api={api}
-            agents={agents}
+            agents={customAgents}
             engines={engines}
             spaces={trees.flatMap(({ space }) => space ? [space] : [])}
             goals={goals}
@@ -776,7 +777,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents}
+              {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={customAgents}
                 target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />}
               {!sessionTarget && isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
@@ -871,7 +872,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}
-    {spaceModal && <AddSpaceModal api={api} trees={trees} agents={agents} defaultSpaceId={spaceModal.defaultSpaceId}
+    {spaceModal && <AddSpaceModal api={api} trees={trees} agents={customAgents} defaultSpaceId={spaceModal.defaultSpaceId}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
   </main>;
 }

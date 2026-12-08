@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   Terminal as TerminalIcon,
 } from 'lucide-react';
-import { attachRepository, Client, daemonUrl, errorText, pairLocal, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
+import { attachRepository, Client, daemonUrl, errorText, LocalTokenError, pairLocal, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
 import { TYPE_NAME, type GoalType } from '../lib/goals';
 import { GoalTypeIcon } from './GoalTypeIcon';
 import { NodeSwitcher } from './StatusBar';
@@ -147,6 +147,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [leadAgentId, setLeadAgentId] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [localTokenFailed, setLocalTokenFailed] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
   const doctorReqId = useRef(0);
@@ -271,7 +272,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const activeEngineId = enabledUsable[0]?.id || '';
   const engineName = engines.find((engine) => engine.id === activeEngineId)?.name || '';
   const codeFull = code.every(Boolean);
-  const needsCode = where === 'remote' || !isTauri();
+  const needsCode = where === 'remote' || !isTauri() || localTokenFailed;
   const toggleItem = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const sourcesValid =
@@ -357,7 +358,10 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       }
       onFinish(pairing, leadAgentId);
     } catch (err) {
-      setError(errorText(err));
+      if (err instanceof LocalTokenError) {
+        setLocalTokenFailed(true);
+        setError(`Could not read the local token (${err.message}). Enter a pairing code instead.`);
+      } else setError(errorText(err));
     } finally {
       setPending(false);
     }
@@ -610,8 +614,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
               {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
               {step > 0 && (
                 <div className="flex items-center gap-2 pt-2">
-                  {step < 5 && !(step === 3 && initial) && !(step === 3 && pairing) && !spaceId && (
-                    <button type="button" className={ghost} onClick={() => setStep(step - 1)}><ArrowLeft className="h-4 w-4" /> Back</button>
+                  {step < 5 && !(step === 3 && initial) && !(step === 3 && pairing) && (
+                    <button type="button" className={ghost} onClick={() => { if (step === 4) setLeadAgentId(''); setStep(step - 1); }}><ArrowLeft className="h-4 w-4" /> Back</button>
                   )}
                   <span className="flex-1" />
                   <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
