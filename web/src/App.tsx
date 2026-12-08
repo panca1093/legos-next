@@ -493,10 +493,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     }
   }
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
-  const memoryTarget: MemoryScope | undefined = tab?.kind === 'agent' ? { scope: 'agent', id: tab.id, label: 'Agent memory' }
-    : tab?.kind === 'goals' ? { scope: 'space', id: tab.id, label: 'Space memory' }
-    : tab?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
-      .filter((tree) => tree.loose_sessions?.some((item) => item.id === tab.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === tab.id))))
+  const memoryTarget: MemoryScope | undefined = conversation?.kind === 'agent' ? { scope: 'agent', id: conversation.id, label: 'Agent memory' }
+    : conversation?.kind === 'goals' ? { scope: 'space', id: conversation.id, label: 'Space memory' }
+    : conversation?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
+      .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const sessionHistory = useMemo(() => ({ label: 'Session history', search: new URLSearchParams(
     conversation?.kind === 'session' ? { session_id: conversation.id } : conversation?.kind === 'agent' ? { agent_id: conversation.id } :
