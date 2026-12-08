@@ -29,7 +29,7 @@ fn init_git_repo(dir: &Path, remote_url: Option<&str>) {
     run(&["init", "-b", "main"]);
     run(&["commit", "--allow-empty", "-m", "init"]);
     if let Some(url) = remote_url {
-        run(&["remote", "add", "origin", url]);
+        run(&["config", "remote.origin.url", url]);
     }
 }
 
@@ -147,4 +147,89 @@ async fn f9_doctor_endpoint_checks_attached_and_candidate_remotes() {
     // Clean up space so subsequent tests in the shared server aren't affected by the bad remote.
     env.call(Method::DELETE, &format!("/spaces/{space_id}"), None, 204)
         .await;
+}
+
+#[tokio::test]
+async fn f9_doctor_redacts_remote_credentials_and_refuses_option_injection() {
+    let env = server().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // 1. Remote URL with embedded token must never leak the token in /node/doctor.
+    let secret_repo = tmp.path().join("secret-repo");
+    fs::create_dir_all(&secret_repo).unwrap();
+    let token = "ghp_superSecretToken12345";
+    init_git_repo(
+        &secret_repo,
+        Some(&format!("https://user:{token}@127.0.0.1:1/org/repo.git")),
+    );
+    let report = env
+        .call(
+            Method::GET,
+            &format!(
+                "/node/doctor?repo_path={}",
+                encode_query(secret_repo.to_str().unwrap())
+            ),
+            None,
+            200,
+        )
+        .await;
+    let body = report.to_string();
+    assert!(
+        !body.contains(token),
+        "remote credentials must never leak in doctor response: {body}"
+    );
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "remote:candidate")
+        .expect("candidate remote check present");
+    assert_eq!(check["status"], "fail");
+    assert!(
+        check["message"]
+            .as_str()
+            .unwrap()
+            .contains("https://127.0.0.1:1/org/repo.git"),
+        "expected redacted host/path in message: {}",
+        check["message"]
+    );
+
+    // 2. Remote URL starting with '-' must be refused without executing --upload-pack.
+    let marker = tmp.path().join("pwned");
+    let inject_repo = tmp.path().join("inject-repo");
+    fs::create_dir_all(&inject_repo).unwrap();
+    init_git_repo(
+        &inject_repo,
+        Some(&format!("--upload-pack=touch {}", marker.display())),
+    );
+    let inject_report = env
+        .call(
+            Method::GET,
+            &format!(
+                "/node/doctor?repo_path={}",
+                encode_query(inject_repo.to_str().unwrap())
+            ),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        !marker.exists(),
+        "option injection must not execute upload-pack"
+    );
+    let inject_check = inject_report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "remote:candidate")
+        .expect("candidate check present");
+    assert_eq!(inject_check["status"], "fail");
+    assert!(
+        inject_check["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid remote URL"),
+        "unexpected message: {}",
+        inject_check["message"]
+    );
 }

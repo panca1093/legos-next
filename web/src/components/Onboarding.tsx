@@ -112,9 +112,9 @@ function PrerequisiteNotices({ report, onRecheck, checking }: { report: DoctorRe
       </div>
       <ul className="space-y-1">
         {failures.map((check) => (
-          <li key={check.id} data-doctor-check={check.id} className="flex items-center gap-2 font-mono text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink)]">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
-            <span className="truncate">{check.message}</span>
+          <li key={check.id} data-doctor-check={check.id} className="flex items-start gap-2 font-mono text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink)]">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
+            <span title={check.message} className="min-w-0 flex-1 break-words">{check.message}</span>
           </li>
         ))}
       </ul>
@@ -158,6 +158,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [error, setError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
   const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const doctorReqId = useRef(0);
 
   const applyEngines = useCallback((items: Schema['Engine'][]) => {
     setEngines(items);
@@ -177,19 +178,21 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   }, []);
 
   const runDoctor = useCallback(async (creds: Pairing, repoPath?: string) => {
+    const reqId = ++doctorReqId.current;
     setDoctorLoading(true);
     try {
       const qs = repoPath?.trim() ? `?repo_path=${encodeURIComponent(repoPath.trim())}` : '';
       const res = await new Client(creds.origin, creds.token).request<DoctorReport>(`/node/doctor${qs}`);
-      setDoctor(res.data);
+      if (reqId === doctorReqId.current) setDoctor(res.data);
     } catch {
       // Doctor failure should not block the wizard if the endpoint is unreachable
     } finally {
-      setDoctorLoading(false);
+      if (reqId === doctorReqId.current) setDoctorLoading(false);
     }
   }, []);
 
   const refreshEngines = useCallback(async (creds: Pairing) => {
+    const reqId = ++doctorReqId.current;
     setDoctorLoading(true);
     try {
       const api = new Client(creds.origin, creds.token);
@@ -197,12 +200,13 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         api.request<Page<Schema['Engine']>>('/engines'),
         api.request<DoctorReport>('/node/doctor').catch(() => null),
       ]);
+      if (reqId !== doctorReqId.current) return;
       applyEngines(list.data.items || []);
       if (doc) setDoctor(doc.data);
     } catch (reason) {
-      setError(errorText(reason));
+      if (reqId === doctorReqId.current) setError(errorText(reason));
     } finally {
-      setDoctorLoading(false);
+      if (reqId === doctorReqId.current) setDoctorLoading(false);
     }
   }, [applyEngines]);
 
@@ -229,16 +233,18 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   }, [step, where, probeTick]);
 
   useEffect(() => {
-    if (step !== 3 || !pairing) return;
+    if (step !== 3 || !pairing || engines.length) return;
     let alive = true;
-    if (!engines.length) {
-      new Client(pairing.origin, pairing.token).request<Page<Schema['Engine']>>('/engines')
-        .then((list) => { if (alive) applyEngines(list.data.items || []); })
-        .catch((reason) => { if (alive) setError(errorText(reason)); });
-    }
-    void runDoctor(pairing);
+    new Client(pairing.origin, pairing.token).request<Page<Schema['Engine']>>('/engines')
+      .then((list) => { if (alive) applyEngines(list.data.items || []); })
+      .catch((reason) => { if (alive) setError(errorText(reason)); });
     return () => { alive = false; };
-  }, [step, pairing, engines.length, applyEngines, runDoctor]);
+  }, [step, pairing, engines.length, applyEngines]);
+
+  useEffect(() => {
+    if (step !== 3 || !pairing) return;
+    void runDoctor(pairing);
+  }, [step, pairing, runDoctor]);
 
   const withRepo = sources.includes('repo');
 
@@ -492,7 +498,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                     onClick={() => setEnabledEngines((s) => ({ ...s, [id]: !on }))}
                     className={`relative h-5 w-9 shrink-0 rounded-[var(--ds-radius-radius-pill)] transition-colors ${on ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'}`}
                   >
-                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-[var(--surface)] transition-[left] ${on ? 'left-[18px]' : 'left-0.5'}`} />
+                    <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-[var(--surface)] transition-transform ${on ? 'translate-x-4' : 'translate-x-0'}`} />
                   </button>
                 </div>
                 {hint && (
@@ -595,7 +601,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       <div className="flex h-full flex-col overflow-hidden rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface)]">
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-[var(--space-6)] text-[var(--on-deep)] md:flex" aria-label="Setup steps">
-            <div className="font-display text-[15px] font-semibold">Legos Studio</div>
+            <div className="font-display text-[length:var(--type-heading-size)] font-semibold">Legos Studio</div>
             <ol className="space-y-1">
               {STEP_NAMES.map((n, i) => {
                 const state = step === 6 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
@@ -612,7 +618,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                         state === 'current' ? 'bg-[var(--on-deep)]/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
                       }`}
                     >
-                      <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
+                      <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[length:var(--type-overline-size)] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
                         {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
                       </span>
                       {n}

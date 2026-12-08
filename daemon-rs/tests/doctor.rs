@@ -226,4 +226,20 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     let out = String::from_utf8_lossy(&doc_ok.stdout);
     assert!(out.contains("ok Codex initializes ACP v1"), "{out}");
     assert!(out.contains("ok gh auth authenticated"), "{out}");
+
+    // Case 4: gh missing from PATH entirely -> clear install message instead of OS error.
+    let bin_no_gh = tmp.path().join("bin-no-gh");
+    fs::create_dir_all(&bin_no_gh).unwrap();
+    symlink(fakeengine_path(), bin_no_gh.join("codex-acp")).expect("symlink fakeengine");
+    let doc_no_gh = Command::new(factory_bin())
+        .args(["doctor", "--data", data.to_str().unwrap()])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin_no_gh.display()))
+        .output()
+        .expect("doctor no gh");
+    assert!(!doc_no_gh.status.success());
+    let out = String::from_utf8_lossy(&doc_no_gh.stdout);
+    assert!(
+        out.contains("fail gh: not installed (brew install gh)"),
+        "expected missing gh message, got: {out}"
+    );
 }

@@ -139,7 +139,10 @@ async fn doctor(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         repo_path.as_deref().map(std::path::Path::new),
     )
     .await
-    .map_err(|_| Error::internal())?;
+    .map_err(|error| {
+        eprintln!("node/doctor failed: {error:#}");
+        Error::internal()
+    })?;
     let mut db = store::connection().await?;
     let seq = store::head(&mut db).await?;
     Ok(snapshot(
