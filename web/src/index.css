@@ -1128,7 +1128,7 @@ a.explorer-source:hover { background: var(--surface-3); }
   margin: 0 var(--space-3) var(--space-3);
 }
 .terminal-screen > .xterm { height: 100%; background: var(--surface); }
-.terminal-screen .xterm-viewport { background: var(--surface); }
+.terminal-screen > .xterm .xterm-viewport { background-color: var(--surface); }
 .terminal-notice {
   display: flex;
   align-items: center;
