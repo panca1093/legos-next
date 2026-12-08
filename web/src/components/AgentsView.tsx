@@ -160,6 +160,7 @@ export function AgentsView({
 }: AgentsViewProps) {
   const [subView, setSubView] = useState<'org' | 'roster'>('org');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting' | 'completed'>('all');
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [drawerError, setDrawerError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -377,13 +378,16 @@ export function AgentsView({
     agents.filter((a) => a.reports_to === managerId);
 
   const focusedPackets = useMemo(() => {
-    if (!selectedNodeId || selectedNodeId === 'all') return packets;
     return packets.filter((p) => {
-      const fromKey = p.from?.kind === 'human' ? 'human' : p.from?.agent_id;
-      const toKey = p.to?.kind === 'human' ? 'human' : p.to?.agent_id;
-      return fromKey === selectedNodeId || toKey === selectedNodeId;
+      if (selectedNodeId && selectedNodeId !== 'all') {
+        const fromKey = p.from?.kind === 'human' ? 'human' : p.from?.agent_id;
+        const toKey = p.to?.kind === 'human' ? 'human' : p.to?.agent_id;
+        if (fromKey !== selectedNodeId && toKey !== selectedNodeId) return false;
+      }
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      return true;
     });
-  }, [packets, selectedNodeId]);
+  }, [packets, selectedNodeId, statusFilter]);
 
   const workingCount = agents.filter((a) => a.status === 'working').length;
   const awaitingHumanCount = packets.filter(
@@ -701,10 +705,10 @@ export function AgentsView({
   };
 
   return (
-    <main className="relative flex-1 overflow-y-auto bg-[var(--canvas)] px-6 py-6">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <main className="relative flex-1 overflow-y-auto bg-[var(--canvas)] px-6 py-5">
+      <div className="mx-auto max-w-7xl space-y-5">
         {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
               Org chart &amp; structured A2A
@@ -835,32 +839,59 @@ export function AgentsView({
             </section>
 
             {/* Right Column: Structured A2A Protocol Bus & Dispatcher (5 cols) */}
-            <section className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 xl:col-span-5">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
+            <section className="flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 xl:col-span-5">
+              <div className="flex min-h-0 flex-1 flex-col gap-3">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
                       Structured A2A Bus
                     </h2>
                     <p className="text-xs text-[var(--ink-muted)]">
                       {selectedNodeId === 'all'
-                        ? `Showing all typed inter-agent handoffs (${focusedPackets.length})`
+                        ? `Showing typed inter-agent handoffs (${focusedPackets.length})`
                         : `Filtered by ${entityLabel(selectedNodeId)} (${focusedPackets.length})`}
                     </p>
                   </div>
-                  {selectedNodeId !== 'all' ? (
+                  <div className="flex items-center gap-1.5">
+                    {selectedNodeId !== 'all' ? (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNodeId('all')}
+                        className="text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        Show all
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Status filter pills */}
+                <div className="flex items-center gap-1.5" role="group" aria-label="Filter packets by status">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['awaiting', 'Awaiting'],
+                      ['completed', 'Completed'],
+                    ] as const
+                  ).map(([val, label]) => (
                     <button
+                      key={val}
                       type="button"
-                      onClick={() => setSelectedNodeId('all')}
-                      className="text-xs font-medium text-[var(--accent)] hover:underline"
+                      aria-pressed={statusFilter === val}
+                      onClick={() => setStatusFilter(val)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        statusFilter === val
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
+                      }`}
                     >
-                      Show all
+                      {label}
                     </button>
-                  ) : null}
+                  ))}
                 </div>
 
                 {/* Live A2A Envelopes */}
-                <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                <div className="min-h-0 flex-1 max-h-[500px] space-y-2.5 overflow-y-auto pr-1">
                   {focusedPackets.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--ink-muted)]">
                       No A2A packets recorded yet.
@@ -991,7 +1022,7 @@ export function AgentsView({
               {/* Interactive A2A Dispatcher */}
               <form
                 onSubmit={(e) => void handleDispatch(e)}
-                className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-4"
+                className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-3.5"
               >
                 <div className="text-xs font-semibold text-[var(--ink)]">
                   Dispatch structured A2A handoff
@@ -1228,7 +1259,12 @@ export function AgentsView({
                           {eng?.name || ag.engine_id}
                         </strong>
                         {eng?.command ? (
-                          <span className="ml-1 font-mono text-xs">({eng.command})</span>
+                          <span
+                            className="ml-1 font-mono text-xs"
+                            title={eng.command}
+                          >
+                            ({eng.command.split(/[\\/]/).at(-1) || eng.command})
+                          </span>
                         ) : null}
                       </div>
                     </div>

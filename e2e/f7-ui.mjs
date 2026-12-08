@@ -385,7 +385,7 @@ try {
   }));
   const humanPkt = escHops.find((p) => p.to?.kind === 'human');
   await page.getByLabel(`Answer for ${humanPkt.id}`).fill('Approved: use vault key #42');
-  await page.getByRole('button', { name: 'Complete' }).first().click();
+  await page.getByRole('button', { name: 'Complete', exact: true }).first().click();
   await waitFor(
     async () => (await request(`/packets/${humanPkt.id}`)).data,
     (p) => p.status === 'completed' && p.answer === 'Approved: use vault key #42',
