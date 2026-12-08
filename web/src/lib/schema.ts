@@ -36,6 +36,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/node/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Runs node prerequisite checks (data dir, migrations/sqlite-vec, installed engines, gh auth status, and remote reachability for attached repos or an optional repo_path) and returns one line per check. */
+        get: operations["getNodeDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pair": {
         parameters: {
             query?: never;
@@ -1862,6 +1879,17 @@ export interface components {
                 worktrees?: number;
             };
         };
+        DoctorCheck: {
+            id: string;
+            /** @enum {string} */
+            status: "ok" | "warn" | "fail";
+            /** @description Single-line prerequisite check result */
+            message: string;
+        };
+        DoctorReport: {
+            ok: boolean;
+            checks: components["schemas"]["DoctorCheck"][];
+        };
         Device: {
             id?: string;
             name?: string;
@@ -1883,6 +1911,8 @@ export interface components {
             driver?: "acp";
             /** @description Executable configured on the daemon host */
             command?: string;
+            /** @description Suggested command to install this engine when missing */
+            install_hint?: string;
             args?: string[];
             /** @description Loaded from daemon host configuration */
             custom?: boolean;
@@ -2875,6 +2905,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Node"];
+                };
+            };
+        };
+    };
+    getNodeDoctor: {
+        parameters: {
+            query?: {
+                /** @description Optional repository path to check remote reachability before attaching it. */
+                repo_path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
                 };
             };
         };

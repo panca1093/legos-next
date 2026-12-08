@@ -42,6 +42,19 @@ paths:
       operationId: getNode
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Node"}}}}
+  /node/doctor:
+    get:
+      tags: [system]
+      operationId: getNodeDoctor
+      description: Runs node prerequisite checks (data dir, migrations/sqlite-vec, installed engines, gh auth status, and remote reachability for attached repos or an optional repo_path) and returns one line per check.
+      parameters:
+        - name: repo_path
+          in: query
+          required: false
+          schema: {type: string}
+          description: Optional repository path to check remote reachability before attaching it.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/DoctorReport"}}}}
   /pair:
     post:
       tags: [system]
@@ -1535,6 +1548,19 @@ components:
         acp_protocol_version: {type: integer, const: 1}
         engines_ready: {type: integer}
         counts: {type: object, properties: {spaces: {type: integer}, agents: {type: integer}, active_goals: {type: integer}, worktrees: {type: integer}}}
+    DoctorCheck:
+      type: object
+      required: [id, status, message]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [ok, warn, fail]}
+        message: {type: string, description: Single-line prerequisite check result}
+    DoctorReport:
+      type: object
+      required: [ok, checks]
+      properties:
+        ok: {type: boolean}
+        checks: {type: array, items: {$ref: "#/components/schemas/DoctorCheck"}}
     Device:
       type: object
       properties:
@@ -1556,6 +1582,7 @@ components:
         name: {type: string}
         driver: {type: string, const: acp}
         command: {type: string, description: Executable configured on the daemon host}
+        install_hint: {type: string, description: Suggested command to install this engine when missing}
         args: {type: array, items: {type: string}}
         custom: {type: boolean, description: Loaded from daemon host configuration}
         max_processes: {type: integer}
