@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds daemon/testdata/fakeengine into daemon-rs/target/fakeengine via a go build overlay (daemon/ stays untouched).
+# Builds daemon-go/testdata/fakeengine into daemon/target/fakeengine via a go build overlay (daemon-go/ stays untouched).
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-D="$HERE/../daemon"
+D="$HERE/../daemon-go"
 mkdir -p "$HERE/target"
 cat > "$HERE/target/fake_main.go" <<'GO'
 package main

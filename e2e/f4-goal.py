@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """F4 + F1: a note saved inside a goal stays pending, is saved when the goal ends `done` and deleted when it is discarded.
 
-Usage: python3 e2e/f4-goal.py --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine
+Usage: python3 e2e/f4-goal.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine
 """
 
 import argparse

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Trimmed port of daemon/handlers/headless_test.go TestHeadlessApproval (session + message + stream slice) against a running daemon-rs.
+# Trimmed port of daemon-go/handlers/headless_test.go TestHeadlessApproval (session + message + stream slice) against a running daemon.
 BASE=${BASE:-http://127.0.0.1:8000/api/v1}
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "PASS $1"; else fail=$((fail+1)); echo "FAIL $1: got [$2] want [$3]"; fi; }
@@ -9,7 +9,7 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 SES=$(curl -s -X POST "$BASE/spaces/spc_fixture/sessions" -H 'content-type: application/json' -d '{}' | sed 's/.*"id":"\([^"]*\)".*/\1/')
 has "create session" "$SES" ses_
 
-curl -s -N -m 6 "$BASE/sessions/$SES/stream" > "${TMPDIR:-/tmp}/daemon-rs-sse.txt" &
+curl -s -N -m 6 "$BASE/sessions/$SES/stream" > "${TMPDIR:-/tmp}/daemon-sse.txt" &
 SSE=$!
 sleep 0.5
 
@@ -31,7 +31,7 @@ has "turn 2 on reused engine" "$(curl -s "$BASE/sessions/$SES/messages")" 'Turn 
 check "one engine process (reuse)" "$(pgrep -f 'target/fakeengine' | wc -l | tr -d ' ')" 1
 
 wait $SSE 2>/dev/null
-SSEOUT=$(cat "${TMPDIR:-/tmp}/daemon-rs-sse.txt")
+SSEOUT=$(cat "${TMPDIR:-/tmp}/daemon-sse.txt")
 has "sse: session.update chunk 1" "$SSEOUT" 'Ready. '
 has "sse: session.update chunk 2" "$SSEOUT" 'Approved.'
 has "sse: message.created" "$SSEOUT" 'message.created'

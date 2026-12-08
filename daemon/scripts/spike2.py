@@ -1,4 +1,4 @@
-"""Spike 2 checks against a running daemon-rs: sqlite-vec on pooled connections, and WS hub replay with a dropped connection.
+"""Spike 2 checks against a running daemon: sqlite-vec on pooled connections, and WS hub replay with a dropped connection.
 Needs `pip install websockets` (present on this machine). Run: python3 scripts/spike2.py"""
 import asyncio, json, math, random, urllib.request, urllib.error
 import websockets

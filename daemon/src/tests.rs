@@ -32,7 +32,7 @@ fn fakeengine_path() -> PathBuf {
         .join("fakeengine");
     assert!(
         path.is_file(),
-        "fakeengine binary missing at {}; run daemon-rs/scripts/build-fakeengine.sh first",
+        "fakeengine binary missing at {}; run daemon/scripts/build-fakeengine.sh first",
         path.display()
     );
     path

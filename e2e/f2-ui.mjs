@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node e2e/f2-ui.mjs [--studio daemon-rs/target/debug/studio] [--fakeengine daemon-rs/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f2-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -13,8 +13,8 @@ import { once } from 'node:events';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(i * 2 + 2, i * 2 + 4)));
-const studio = resolve(args.get('--studio') || 'daemon-rs/target/debug/studio');
-const fakeengine = resolve(args.get('--fakeengine') || 'daemon-rs/target/fakeengine');
+const studio = resolve(args.get('--studio') || 'daemon/target/debug/studio');
+const fakeengine = resolve(args.get('--fakeengine') || 'daemon/target/fakeengine');
 const shots = resolve(args.get('--shots') || 'e2e/screenshots');
 const prototype = args.get('--prototype');
 const freePort = () => new Promise((resolve) => {
