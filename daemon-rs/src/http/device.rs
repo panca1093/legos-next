@@ -17,6 +17,7 @@ use crate::{
 pub fn routes(route: &mut Router) {
     route.get("/health", health);
     route.get("/node", node);
+    route.get("/node/doctor", doctor);
     route.get("/node/settings", settings);
     route.patch("/node/settings", update_settings);
     route.post("/pair", pair);
@@ -120,6 +121,29 @@ async fn node(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     Ok(snapshot(
         json!({"id":id,"name":name,"kind":kind,"port":daemon.config.port,"version":env!("CARGO_PKG_VERSION"),
         "acp_protocol_version":1,"engines_ready":ready,"counts":{"spaces":spaces,"agents":agents,"active_goals":0,"worktrees":0}}),
+        seq,
+        None,
+    ))
+}
+
+async fn doctor(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let repo_path = super::query(&req, "repo_path")
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty());
+    let report = crate::node::diagnose(
+        &daemon.config,
+        &daemon.engines,
+        false,
+        false,
+        repo_path.as_deref().map(std::path::Path::new),
+    )
+    .await
+    .map_err(|_| Error::internal())?;
+    let mut db = store::connection().await?;
+    let seq = store::head(&mut db).await?;
+    Ok(snapshot(
+        serde_json::to_value(report).map_err(|_| Error::internal())?,
         seq,
         None,
     ))

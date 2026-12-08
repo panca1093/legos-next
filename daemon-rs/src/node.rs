@@ -294,59 +294,271 @@ pub async fn pair(config: &Config) -> Result<()> {
     Ok(())
 }
 
-pub async fn doctor(config: &Config, engines: &[acp::Engine]) -> Result<()> {
+#[derive(Clone, Debug, Serialize)]
+pub struct DoctorCheck {
+    pub id: String,
+    pub status: &'static str,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub checks: Vec<DoctorCheck>,
+}
+
+fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}
+
+fn expand_home(path: &Path) -> Option<PathBuf> {
+    let raw = path.to_str()?;
+    let expanded = match raw.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        None => path.to_path_buf(),
+    };
+    expanded.is_absolute().then_some(expanded)
+}
+
+async fn check_remote(id: String, name: &str, cwd: &Path, remote_url: &str) -> DoctorCheck {
+    let out = crate::exec::run("git", &["ls-remote", remote_url], cwd, 5, true).await;
+    if out.ok {
+        DoctorCheck {
+            id,
+            status: "ok",
+            message: format!("remote {name} ({remote_url}) reachable"),
+        }
+    } else {
+        let detail = one_line(&out.text());
+        let message = if detail.is_empty() {
+            format!("remote {name} ({remote_url}) unreachable")
+        } else {
+            format!("remote {name} ({remote_url}) unreachable: {detail}")
+        };
+        DoctorCheck {
+            id,
+            status: "fail",
+            message,
+        }
+    }
+}
+
+pub async fn diagnose(
+    config: &Config,
+    engines: &[acp::Engine],
+    probe_engines: bool,
+    check_port: bool,
+    extra_repo: Option<&Path>,
+) -> Result<DoctorReport> {
     use laravel::db::sqlx;
-    health_dir(config)?;
-    println!("ok data dir");
+    let mut checks = Vec::new();
+    match health_dir(config) {
+        Ok(()) => checks.push(DoctorCheck {
+            id: "data_dir".into(),
+            status: "ok",
+            message: "data dir".into(),
+        }),
+        Err(err) => checks.push(DoctorCheck {
+            id: "data_dir".into(),
+            status: "fail",
+            message: format!("data dir: {}", one_line(&err.to_string())),
+        }),
+    }
     let mut db = store::connection().await.context("migrations")?;
-    let version: String = sqlx::query_scalar("SELECT vec_version()")
+    match sqlx::query_scalar::<_, String>("SELECT vec_version()")
         .fetch_one(&mut *db)
         .await
-        .context("sqlite-vec")?;
-    println!("ok migrations and sqlite-vec {version}");
-    if crate::embed::Embedder::new(config.data.join("models/multilingual-e5-small")).installed() {
-        println!("ok memory model installed");
-    } else {
-        println!("warn memory model downloads on first serve (118 MB)");
+    {
+        Ok(version) => checks.push(DoctorCheck {
+            id: "database".into(),
+            status: "ok",
+            message: format!("migrations and sqlite-vec {version}"),
+        }),
+        Err(err) => checks.push(DoctorCheck {
+            id: "database".into(),
+            status: "fail",
+            message: format!("sqlite-vec: {}", one_line(&err.to_string())),
+        }),
     }
-    let mut failed = false;
+    if crate::embed::Embedder::new(config.data.join("models/multilingual-e5-small")).installed() {
+        checks.push(DoctorCheck {
+            id: "memory_model".into(),
+            status: "ok",
+            message: "memory model installed".into(),
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "memory_model".into(),
+            status: "warn",
+            message: "memory model downloads on first serve (118 MB)".into(),
+        });
+    }
     let mut installed = false;
     for engine in engines {
         if executable(Path::new(&engine.command)).is_none() {
-            println!(
-                "engine {} missing ({})",
-                engine.command,
-                engine.install_hint()
-            );
+            if probe_engines {
+                checks.push(DoctorCheck {
+                    id: format!("engine:{}", engine.key),
+                    status: "warn",
+                    message: format!(
+                        "engine {} missing ({})",
+                        engine.command,
+                        engine.install_hint()
+                    ),
+                });
+            }
             continue;
         }
         installed = true;
-        let cwd = tempfile::tempdir_in(&config.data)?;
-        let probe = async {
-            let mut peer = acp::Peer::spawn(engine, cwd.path(), false)?;
-            peer.initialize(cwd.path(), false).await?;
-            anyhow::Ok(())
-        };
-        match probe.await {
-            Ok(()) => println!("ok {} initializes ACP v1", engine.name),
-            Err(err) => {
-                failed = true;
-                println!("fail {}: {err}", engine.name);
+        if probe_engines {
+            let cwd = tempfile::tempdir_in(&config.data)?;
+            let probe = async {
+                let mut peer = acp::Peer::spawn(engine, cwd.path(), false)?;
+                peer.initialize(cwd.path(), false).await?;
+                anyhow::Ok(())
+            };
+            match probe.await {
+                Ok(()) => checks.push(DoctorCheck {
+                    id: format!("engine:{}", engine.key),
+                    status: "ok",
+                    message: format!("{} initializes ACP v1", engine.name),
+                }),
+                Err(err) => checks.push(DoctorCheck {
+                    id: format!("engine:{}", engine.key),
+                    status: "fail",
+                    message: format!("{}: {}", engine.name, one_line(&err.to_string())),
+                }),
+            }
+        } else {
+            let probe: Option<String> =
+                sqlx::query_scalar("SELECT result FROM engine_probes WHERE engine_id = ?")
+                    .bind(engine.probe_key())
+                    .fetch_optional(&mut *db)
+                    .await?;
+            let parsed = probe
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+            if parsed.as_ref().is_some_and(|v| v["ok"] == false) {
+                let detail = one_line(
+                    parsed
+                        .as_ref()
+                        .and_then(|v| v["detail"].as_str())
+                        .unwrap_or("probe failed"),
+                );
+                checks.push(DoctorCheck {
+                    id: format!("engine:{}", engine.key),
+                    status: "fail",
+                    message: format!("{}: {detail}", engine.name),
+                });
+            } else {
+                checks.push(DoctorCheck {
+                    id: format!("engine:{}", engine.key),
+                    status: "ok",
+                    message: format!("{} installed", engine.name),
+                });
             }
         }
     }
     if !installed {
-        failed = true;
-        println!("fail install an ACP engine");
+        checks.push(DoctorCheck {
+            id: "engines".into(),
+            status: "fail",
+            message: "no ACP engine installed; install claude-agent-acp, codex-acp, agy, or pi-acp"
+                .into(),
+        });
     }
-    match tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await {
-        Ok(_) => println!("ok port {} free", config.port),
-        Err(err) => {
-            failed = true;
-            println!("fail port {}: {err}", config.port);
+    if check_port {
+        match tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await {
+            Ok(_) => checks.push(DoctorCheck {
+                id: "port".into(),
+                status: "ok",
+                message: format!("port {} free", config.port),
+            }),
+            Err(err) => checks.push(DoctorCheck {
+                id: "port".into(),
+                status: "fail",
+                message: format!("port {}: {}", config.port, one_line(&err.to_string())),
+            }),
         }
     }
-    if failed {
+    let gh = crate::exec::run("gh", &["auth", "status"], &config.data, 5, true).await;
+    if gh.ok {
+        checks.push(DoctorCheck {
+            id: "gh_auth".into(),
+            status: "ok",
+            message: "gh auth authenticated".into(),
+        });
+    } else {
+        let detail = one_line(&gh.text());
+        checks.push(DoctorCheck {
+            id: "gh_auth".into(),
+            status: "fail",
+            message: if detail.is_empty() {
+                "gh auth status failed; run gh auth login".into()
+            } else {
+                format!("gh auth: {detail}")
+            },
+        });
+    }
+    let repo_rows: Vec<String> = sqlx::query_scalar(
+        "SELECT s.data FROM entities s JOIN entities p ON s.parent = p.id \
+         WHERE s.kind = 'source' AND json_extract(s.data, '$.kind') = 'repo' \
+         AND json_extract(p.data, '$.archived') IS NOT 1",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    let mut checked_remotes = std::collections::HashSet::new();
+    for raw in repo_rows {
+        let Ok(source) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(remote_url) = source["remote_url"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let source_id = store::field(&source, "id");
+        let name = store::field(&source, "name");
+        let path = Path::new(store::field(&source, "path"));
+        let cwd = if path.is_dir() { path } else { &config.data };
+        checked_remotes.insert(remote_url.to_owned());
+        checks.push(check_remote(format!("remote:{source_id}"), name, cwd, remote_url).await);
+    }
+    if let Some(candidate) = extra_repo
+        && let Some(expanded) = expand_home(candidate)
+        && let Ok(canon) = expanded.canonicalize()
+    {
+        let top = crate::exec::run("git", &["rev-parse", "--show-toplevel"], &canon, 5, true).await;
+        if top.ok {
+            let root = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
+            let remote =
+                crate::exec::run("git", &["remote", "get-url", "origin"], &root, 5, true).await;
+            if remote.ok {
+                let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_owned();
+                if !remote_url.is_empty() && !checked_remotes.contains(&remote_url) {
+                    let name = root
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("repository");
+                    checks.push(
+                        check_remote("remote:candidate".into(), name, &root, &remote_url).await,
+                    );
+                }
+            }
+        }
+    }
+    let ok = !checks.iter().any(|check| check.status == "fail");
+    Ok(DoctorReport { ok, checks })
+}
+
+pub async fn doctor(config: &Config, engines: &[acp::Engine]) -> Result<()> {
+    let report = diagnose(config, engines, true, true, None).await?;
+    for check in &report.checks {
+        println!("{} {}", check.status, check.message);
+    }
+    if !report.ok {
         bail!("doctor checks failed");
     }
     Ok(())
