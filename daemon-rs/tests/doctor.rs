@@ -30,8 +30,8 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn factory_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_factory")
+fn studio_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_studio")
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
     let port1 = free_port();
     let port2 = free_port();
 
-    let out_local = Command::new(factory_bin())
+    let out_local = Command::new(studio_bin())
         .args([
             "init",
             "--data",
@@ -52,7 +52,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
         ])
         .env("PATH", "/usr/bin:/bin")
         .output()
-        .expect("run factory init local");
+        .expect("run studio init local");
     assert!(
         out_local.status.success(),
         "local init failed: {}",
@@ -77,7 +77,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
         "local node must default terminal.enabled = true: {local_cfg}"
     );
 
-    let out_remote = Command::new(factory_bin())
+    let out_remote = Command::new(studio_bin())
         .args([
             "init",
             "--data",
@@ -89,7 +89,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
         ])
         .env("PATH", "/usr/bin:/bin")
         .output()
-        .expect("run factory init remote");
+        .expect("run studio init remote");
     assert!(out_remote.status.success());
     let remote_cfg = fs::read_to_string(remote_data.join("config.toml")).unwrap();
     assert!(
@@ -97,7 +97,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
         "remote node must default terminal.enabled = false: {remote_cfg}"
     );
 
-    let bad_bind = Command::new(factory_bin())
+    let bad_bind = Command::new(studio_bin())
         .args([
             "init",
             "--data",
@@ -107,7 +107,7 @@ fn f9_init_defaults_local_vs_remote_and_bind_refusal() {
         ])
         .env("PATH", "/usr/bin:/bin")
         .output()
-        .expect("run factory init bad bind");
+        .expect("run studio init bad bind");
     assert!(
         !bad_bind.status.success(),
         "--bind tailnet must be refused without TLS"
@@ -132,7 +132,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
         "#!/bin/sh\necho 'not logged into any GitHub hosts' >&2\necho 'run gh auth login' >&2\nexit 1\n",
     );
     let port = free_port();
-    let init = Command::new(factory_bin())
+    let init = Command::new(studio_bin())
         .args([
             "init",
             "--data",
@@ -145,7 +145,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
         .expect("init");
     assert!(init.status.success());
 
-    let doc_both = Command::new(factory_bin())
+    let doc_both = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
         .env("PATH", format!("{}:/usr/bin:/bin", bin_no_engine.display()))
         .output()
@@ -183,7 +183,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
         "gh",
         "#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n",
     );
-    let doc_bad_gh = Command::new(factory_bin())
+    let doc_bad_gh = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
         .env("PATH", format!("{}:/usr/bin:/bin", bin_bad_gh.display()))
         .output()
@@ -212,7 +212,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
         "gh",
         "#!/bin/sh\necho 'Logged in to github.com'\nexit 0\n",
     );
-    let doc_ok = Command::new(factory_bin())
+    let doc_ok = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
         .env("PATH", format!("{}:/usr/bin:/bin", bin_ok_gh.display()))
         .output()
@@ -231,7 +231,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     let bin_no_gh = tmp.path().join("bin-no-gh");
     fs::create_dir_all(&bin_no_gh).unwrap();
     symlink(fakeengine_path(), bin_no_gh.join("codex-acp")).expect("symlink fakeengine");
-    let doc_no_gh = Command::new(factory_bin())
+    let doc_no_gh = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
         .env("PATH", format!("{}:/usr/bin:/bin", bin_no_gh.display()))
         .output()

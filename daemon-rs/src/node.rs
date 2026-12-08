@@ -47,7 +47,7 @@ impl Args {
             if args.next().as_deref() != Some("set")
                 || args.next().as_deref() != Some("terminal.enabled")
             {
-                bail!("usage: factory config set terminal.enabled <true|false> [--data PATH]");
+                bail!("usage: studio config set terminal.enabled <true|false> [--data PATH]");
             }
             Some(
                 args.next()
@@ -268,7 +268,7 @@ pub fn health_dir(config: &Config) -> Result<()> {
     let mode = config
         .data
         .metadata()
-        .context("data dir missing; run factory init")?
+        .context("data dir missing; run studio init")?
         .permissions()
         .mode()
         & 0o777;

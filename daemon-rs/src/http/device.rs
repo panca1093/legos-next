@@ -221,7 +221,7 @@ async fn pair(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let code = field(&data, "code").trim().to_ascii_uppercase();
     if code.len() != 6 {
         return Err(Error::invalid(
-            "Enter the six-character code printed by factory pair",
+            "Enter the six-character code printed by studio pair",
         ));
     }
     {

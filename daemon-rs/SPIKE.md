@@ -12,7 +12,7 @@ Porting those buys nothing the Go daemon doesn't already do, while the framework
 
 ## What was built (413 lines including scripts)
 
-- `src/acp.rs` (166 lines): `Message` with lowercase `id`, `Peer::spawn` (tokio::process, FACTORY_* env stripped, `kill_on_drop`), a 2 KB stderr tail, `write`, `call`, `initialize` and `new_session`.
+- `src/acp.rs` (166 lines): `Message` with lowercase `id`, `Peer::spawn` (tokio::process, STUDIO_* env stripped, `kill_on_drop`), a 2 KB stderr tail, `write`, `call`, `initialize` and `new_session`.
   `call` forwards `session/update` notifications to a callback and answers agent requests. It auto-picks the first `allow_*` option for `session/request_permission` and sends -32601 for anything else.
 - `src/main.rs` (183 lines):
   - routes under `/api/v1`:

@@ -110,7 +110,7 @@ async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(std::env::args().skip(1))?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "factory <init|pair|doctor|serve|config> [--data PATH] [--port PORT] [--engines PATH]"
+            "studio <init|pair|doctor|serve|config> [--data PATH] [--port PORT] [--engines PATH]"
         );
         return Ok(());
     }
@@ -124,7 +124,7 @@ async fn run() -> anyhow::Result<()> {
     if let Some(enabled) = args.terminal_enabled {
         node::health_dir(&config)?;
         if !config.data.join("config.toml").is_file() {
-            anyhow::bail!("config.toml missing; run factory init");
+            anyhow::bail!("config.toml missing; run studio init");
         }
         config.terminal.enabled = enabled;
         node::save_config(&config)?;
