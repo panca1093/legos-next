@@ -168,6 +168,8 @@ try {
   step('authenticated, one-level listing and filter, raw source, untracked, deleted, mode-only, type-change and rename diffs and path containment');
   step('binary, non-UTF-8 and oversized previews return 422, and inactive checkouts return 409');
 
+  const paged = Array.from({ length: 1300 }, (_, i) => i === 0 ? '<b>literal source</b>' : `paged-${i + 1}`).join('\n');
+  writeFileSync(join(repo, 'docs/paged.txt'), paged);
   procs.push(spawn(join(root, 'web/node_modules/.bin/vite'),
     ['--port', new URL(webUrl).port, '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'inherit' }));
   await ready(webUrl);
@@ -192,9 +194,10 @@ try {
   await page.keyboard.press('Enter');
   await workspace.getByRole('heading', { name: 'Workspace Explorer' }).waitFor();
   assert.equal(await workspace.getByRole('link', { name: /Payments service/ }).getAttribute('href'), 'https://example.test/payments');
-  const filter = workspace.getByRole('searchbox', { name: 'Filter files' });
+  assert.equal(await workspace.locator('.lx-field').count(), 1, 'Explorer must use the design-system Field');
+  const filter = workspace.getByRole('textbox', { name: 'Filter files' });
   await filter.focus();
-  assert.equal(await filter.evaluate((node) => getComputedStyle(node.parentElement).outlineStyle), 'solid');
+  assert.notEqual(await filter.evaluate((node) => getComputedStyle(node.parentElement).boxShadow), 'none');
   await filter.fill('LARGE');
   const largeRow = workspace.getByRole('button', { name: 'large.txt' });
   await largeRow.focus();
@@ -228,7 +231,28 @@ try {
   await page.getByRole('button', { name: 'Remove note.txt' }).waitFor();
   step('source tab preserves the originating session draft and attachment');
 
+  await page.getByRole('button', { name: 'Close large.txt' }).click();
+  await filter.fill('paged.txt');
+  await workspace.getByRole('button', { name: /paged.txt/ }).click();
+  const pagedView = page.getByRole('region', { name: 'docs/paged.txt' });
+  await pagedView.getByRole('button', { name: 'Unified diff' }).click();
+  const largeDiff = pagedView.locator('.lx-diff');
+  await largeDiff.getByText('<b>literal source</b>').waitFor();
+  assert.equal(await largeDiff.locator('.lx-diff-line').count(), 600);
+  assert.equal(await largeDiff.locator('b').count(), 0);
+  const nextPage = pagedView.getByRole('button', { name: 'Next', exact: true });
+  await nextPage.click();
+  await nextPage.click();
+  await largeDiff.getByText('paged-1300').waitFor();
+  assert.equal(await largeDiff.locator('.lx-diff-line').count(), 102);
+  await pagedView.getByRole('button', { name: 'Back to session thread' }).click();
+  assert.equal(await sessionMessage.inputValue(), 'Unsent checkout draft');
+  await page.getByRole('button', { name: 'Close paged.txt' }).click();
+  rmSync(join(repo, 'docs/paged.txt'));
+  step('large diffs page through all rows with the design-system DiffView and escape Git text');
+
   await page.getByRole('button', { name: 'Goals chat' }).click();
+  await page.getByRole('button', { name: 'Close Inspect main checkout' }).click();
   await page.getByRole('textbox', { name: 'Message' }).fill('Propose a health check');
   await page.getByRole('button', { name: 'Send message' }).click();
   const result = page.getByRole('region', { name: title }).filter({ hasText: 'Result' });
@@ -249,21 +273,28 @@ try {
   await goalsMessage.fill('Unsent goals chat draft');
   await result.getByRole('button', { name: 'Preview diff' }).click();
   const diff = page.getByRole('region', { name: `Diff for ${title}` });
-  await diff.getByText('-\treturn 200', { exact: true }).waitFor();
-  await diff.getByText('+\treturn 503', { exact: true }).waitFor();
+  await diff.locator('.lx-diff-del').getByText('return 200', { exact: true }).waitFor();
+  await diff.locator('.lx-diff-add').getByText('return 503', { exact: true }).waitFor();
   await diff.getByRole('button', { name: 'Copy', exact: true }).click();
   await diff.getByRole('button', { name: 'Copied', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), clean.files[0].patch);
   step('goal review opens the checked candidate diff, matches git diff byte-for-byte and ignores subsequent live edits');
   await diff.getByRole('button', { name: 'Back to session thread' }).click();
+  await page.getByRole('button', { name: 'Close Diff', exact: true }).click();
   assert.equal(await goalsMessage.inputValue(), 'Unsent goals chat draft');
   step('candidate diff tab preserves the originating goals-chat draft');
   await workspace.getByRole('combobox', { name: 'Worktree' }).selectOption(goal.candidate.worktree_id);
-  await workspace.getByRole('button', { name: 'handlers/' }).click();
+  const handlers = workspace.getByRole('button', { name: 'handlers/' });
+  if (await handlers.getAttribute('aria-expanded') === 'false') await handlers.click();
   await workspace.getByRole('button', { name: /health.go/ }).click();
   const health = page.getByRole('region', { name: 'handlers/health.go' });
   await health.getByText('Keep the status code explicit.').waitFor();
-  await health.getByRole('button', { name: 'Ask for a fix' }).waitFor();
+  const askFix = health.getByRole('button', { name: 'Ask Kai to fix' });
+  await askFix.waitFor();
+  assert.equal(await health.locator('.code-review-note .lx-agent').count(), 1);
+  assert.equal(await askFix.evaluate((node) => node.classList.contains('lx-btn-accent')), true);
+  assert.equal(await health.getByRole('group', { name: 'File view mode' }).evaluate((node) => node.classList.contains('lx-seg')), true);
+  assert.equal(await health.getByRole('button', { name: 'Copy', exact: true }).evaluate((node) => node.classList.contains('lx-btn-quiet')), true);
   step('Explorer opens the candidate source with its real review note, change status, and keyboard-accessible controls');
 
   async function shot(page, prefix, mode) {
@@ -287,32 +318,47 @@ try {
   });
   assert(layout.every((distance) => distance <= 1), JSON.stringify(layout));
   assert(await workspace.getByText('1 changed').evaluate((node) => node.getBoundingClientRect().right <= node.closest('aside').getBoundingClientRect().right));
+  const geometry = async (landmarks) => Promise.all(landmarks.map(async (locator) => {
+    const rect = await locator.boundingBox();
+    assert(rect, `missing landmark: ${locator}`);
+    return rect.y + rect.height / 2;
+  }));
+  const appGeometry = await geometry([
+    health.getByText('payments-api / handlers/health.go', { exact: true }),
+    health.getByRole('button', { name: 'Source', exact: true }),
+    health.getByRole('button', { name: 'Copy', exact: true }),
+    filter,
+    workspace.getByRole('button', { name: 'docs/', exact: true }),
+    health.getByRole('button', { name: 'Back to session thread' }),
+  ]);
   await shot(page, 'ui', 'source');
   await health.getByRole('button', { name: 'Unified diff' }).click();
-  await health.getByText('+\treturn 503', { exact: true }).waitFor();
-  await page.waitForFunction(() => {
-    const editor = document.querySelector('.code-viewport .cm-editor');
-    const gutters = editor?.querySelectorAll('.code-diff-gutter');
-    return ['remove', 'add'].every((change, i) => {
-      const gutter = [...(gutters?.[i]?.querySelectorAll('.cm-gutterElement') || [])].find((node) => node.textContent.trim() === '4');
-      const line = editor?.querySelector(`.code-line-${change}`);
-      return gutter && line && Math.abs(gutter.getBoundingClientRect().top - line.getBoundingClientRect().top) <= 1;
-    });
-  });
+  const addition = health.locator('.lx-diff-add').filter({ hasText: 'return 503' });
+  await addition.waitFor();
+  assert.equal(await addition.locator('.lx-diff-n').innerText(), '4');
+  assert.equal(await addition.locator('.lx-diff-s').innerText(), '+');
+  assert.equal(await health.locator('.lx-diff-del .lx-diff-n').innerText(), '4');
   await shot(page, 'ui', 'diff');
   const contrast = await page.evaluate(() => {
-    function luminance(hex) {
-      const [r, g, b] = hex.match(/[0-9a-f]{2}/gi).map((part) => Number.parseInt(part, 16) / 255)
-        .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    function rgb(hex, ground = []) {
+      const channels = hex.match(/[0-9a-f]{2}/gi).map((part) => Number.parseInt(part, 16) / 255);
+      const alpha = channels[3] ?? 1;
+      return channels.slice(0, 3).map((value, index) => alpha === 1 ? value : alpha * value + (1 - alpha) * ground[index]);
     }
-    const pairs = [['code-cm', 'surface-2'], ['muted', 'surface-2'], ['ink', 'surface-2'], ['accent', 'surface-2'], ['on-accent', 'accent']];
+    function luminance(channels) {
+      return channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+    }
+    const pairs = [['code-cm', 'surface'], ['ink-2', 'accent-tint'], ['muted', 'surface-2'],
+      ['accent', 'surface-2'], ['on-accent', 'accent'], ['ink-2', 'warn-tint'],
+      ['muted', 'ok-tint'], ['muted', 'danger-tint'], ['ok', 'ok-tint'], ['danger', 'danger-tint']];
     const root = document.documentElement;
     const ratios = [false, true].map((dark) => {
       root.classList.toggle('dark', dark);
       return pairs.map(([foreground, background]) => {
         const css = getComputedStyle(root);
-        const light = [foreground, background].map((name) => luminance(css.getPropertyValue(`--${name}`).trim()));
+        const token = (name) => css.getPropertyValue(`--${name}`).trim();
+        const light = [luminance(rgb(token(foreground))), luminance(rgb(token(background), rgb(token('surface'))))];
         return (Math.max(...light) + .05) / (Math.min(...light) + .05);
       });
     });
@@ -320,7 +366,13 @@ try {
     return ratios;
   });
   assert(contrast.flat().every((ratio) => ratio >= 4.5), JSON.stringify(contrast));
-  step(`aligned source and diff gutters and unclipped Explorer summary; measured token-pair minimum contrast ${contrast.map((ratios) => Math.min(...ratios).toFixed(2)).join(' light, ')} dark`);
+  step(`aligned source gutters, correct DiffView line labels and unclipped Explorer summary; measured token-pair minimum contrast ${contrast.map((ratios) => Math.min(...ratios).toFixed(2)).join(' light, ')} dark`);
+  await health.getByRole('button', { name: 'Source', exact: true }).click();
+  await askFix.click();
+  await goalsMessage.waitFor();
+  assert.equal(await goalsMessage.inputValue(), 'Unsent goals chat draft');
+  assert((await api(`/goals/${goal.id}`)).issues.some(({ title }) => title === 'Fix review note'));
+  step('the artifact review action requests the existing fix flow and returns to the originating draft');
   assert.deepEqual(errors, []);
   if (prototype) {
     const reference = await context.newPage();
@@ -328,13 +380,26 @@ try {
     reference.setDefaultTimeout(12000);
     await reference.goto(prototype);
     await reference.getByRole('button', { name: 'Sessions & code' }).click();
+    await reference.getByRole('button', { name: 'Allow once', exact: true }).click();
     const showInspector = reference.getByRole('button', { name: 'Show right inspector' });
     if (await showInspector.isVisible()) await showInspector.click();
     await reference.getByRole('tab', { name: 'Explorer', exact: true }).click();
-    await reference.getByRole('complementary', { name: 'Workspace inspector' })
-      .getByRole('button', { name: /^health\.go/ }).click();
+    const referenceExplorer = reference.getByRole('complementary', { name: 'Workspace inspector' });
+    await referenceExplorer.getByRole('button', { name: /^health\.go/ }).click();
     const file = reference.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { name: /health.go/ });
     await file.waitFor();
+    await reference.getByText('Review note on line 9', { exact: true }).waitFor();
+    const prototypeGeometry = await geometry([
+      reference.getByText('payments-api / handlers/health.go', { exact: true }),
+      reference.getByRole('tab', { name: 'Source', exact: true }),
+      reference.getByRole('button', { name: 'Copy', exact: true }),
+      reference.getByPlaceholder('Filter files…'),
+      referenceExplorer.getByRole('button', { name: 'handlers/', exact: true }),
+      reference.getByRole('button', { name: 'Back to session thread' }),
+    ]);
+    const offsets = appGeometry.map((position, i) => Math.abs(position - prototypeGeometry[i]));
+    assert(offsets.every((offset) => offset <= 6), JSON.stringify({ appGeometry, prototypeGeometry }));
+    step(`file title, mode, copy, Explorer filter and first folder, and thread link align within ${Math.max(...offsets).toFixed(1)} px vertically`);
     await shot(reference, 'prototype', 'source');
     await reference.getByRole('tab', { name: 'Unified diff' }).click();
     await shot(reference, 'prototype', 'diff');

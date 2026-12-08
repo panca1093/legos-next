@@ -1,5 +1,5 @@
 import { EditorState } from '@codemirror/state';
-import { Decoration, EditorView, GutterMarker, WidgetType, gutter, highlightActiveLine, lineNumbers } from '@codemirror/view';
+import { Decoration, EditorView, GutterMarker, WidgetType, gutter, highlightActiveLine, highlightActiveLineGutter, lineNumbers } from '@codemirror/view';
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser } from '@codemirror/language';
 import { go } from '@codemirror/legacy-modes/mode/go';
 import { javascript, json, typescript } from '@codemirror/legacy-modes/mode/javascript';
@@ -10,10 +10,11 @@ import { standardSQL } from '@codemirror/legacy-modes/mode/sql';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { tags } from '@lezer/highlight';
-import { useEffect, useRef } from 'react';
-import { patchRows } from '../lib/code';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AgentMark, Button } from 'virtual:legos-design-system';
 
-export type ReviewNote = { id: string; line: number; author: string; text: string; onFix?: () => Promise<void> };
+export type ReviewNote = { id: string; line: number; author: string; text: string; fixer?: string; onFix?: () => Promise<boolean> };
 
 const languages: Record<string, [string, StreamParser<unknown>?]> = {
   go: ['Go', go], mod: ['Go Module', go], rs: ['Rust', rust],
@@ -31,89 +32,78 @@ const highlighting = syntaxHighlighting(HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--code-kw)' },
   { tag: [tags.string, tags.regexp], color: 'var(--code-str)' },
   { tag: [tags.typeName, tags.function(tags.variableName), tags.number, tags.bool], color: 'var(--code-fn)' },
-  { tag: tags.comment, color: 'var(--code-cm)' },
+  { tag: tags.comment, class: 'code-comment' },
 ]));
 
-class NumberMarker extends GutterMarker {
-  constructor(readonly value: string) { super(); }
-  eq(other: NumberMarker) { return this.value === other.value; }
-  toDOM() { return document.createTextNode(this.value); }
+class ChangedLineMarker extends GutterMarker {
+  elementClass = 'code-line-changed';
 }
+
+const changedLine = new ChangedLineMarker();
 
 class NoteWidget extends WidgetType {
-  constructor(readonly note: ReviewNote) { super(); }
-  toDOM() {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'code-review-widget';
-    const box = document.createElement('div');
-    box.className = 'code-review-note';
-    wrapper.append(box);
-    box.setAttribute('role', 'note');
-    const title = document.createElement('strong');
-    title.textContent = `${this.note.author} · Review note on line ${this.note.line}`;
-    const text = document.createElement('p');
-    text.textContent = this.note.text;
-    box.append(title, text);
-    if (this.note.onFix) {
-      const button = document.createElement('button');
-      button.className = 'secondary-button';
-      button.type = 'button';
-      button.textContent = 'Ask for a fix';
-      const fix = this.note.onFix;
-      button.onclick = async () => {
-        button.disabled = true;
-        await fix();
-        button.disabled = false;
-      };
-      box.append(button);
-    }
-    return wrapper;
-  }
+  constructor(readonly element: HTMLDivElement) { super(); }
+  toDOM() { return this.element; }
 }
 
-export function CodeEditor({ content, language = '', diff = false, notes, added, onLine }: {
+function ReviewNoteCard({ note, onBack }: { note: ReviewNote; onBack?: () => void }) {
+  const [pending, setPending] = useState(false);
+  async function askForFix() {
+    if (!note.onFix || pending) return;
+    setPending(true);
+    try { if (await note.onFix() !== false) onBack?.(); }
+    finally { setPending(false); }
+  }
+  return <div className="code-review-note" role="note">
+    <AgentMark name={note.author} role="reviewer" size="sm" iconOnly />
+    <div className="code-review-body">
+      <div><strong>{note.author}</strong><span>Review note on line {note.line}</span></div>
+      <p>{note.text}</p>
+    </div>
+    {note.onFix && <Button variant="accent" size="sm" disabled={pending} onClick={() => void askForFix()}>
+      {note.fixer ? `Ask ${note.fixer} to fix` : 'Ask for a fix'}
+    </Button>}
+  </div>;
+}
+
+export function CodeEditor({ content, language = '', notes, added, onLine, onBack }: {
   content: string;
   language?: string;
-  diff?: boolean;
   notes?: readonly ReviewNote[];
   added?: ReadonlySet<number>;
   onLine?: (line: number) => void;
+  onBack?: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const lineChanged = useRef(onLine);
   lineChanged.current = onLine;
+  const widgets = useMemo(() => (notes || []).map((note) => {
+    const element = document.createElement('div');
+    element.className = 'code-review-widget';
+    return { note, element };
+  }), [notes]);
 
   useEffect(() => {
     if (!container.current) return;
-    const rows = diff ? patchRows(content) : undefined;
-    const doc = rows ? rows.map((row) => row.text).join('\n') : content;
     const parser = languages[language.toLowerCase()]?.[1];
-    const lineDecoration = (line: number) => rows?.[line - 1]?.kind || (added?.has(line) ? 'changed' : undefined);
     const state = EditorState.create({
-      doc,
+      doc: content,
       extensions: [
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
-        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': diff ? 'Unified diff content' : 'Read-only source' }),
-        ...(!rows && parser ? [StreamLanguage.define(parser), highlighting] : []),
-        rows ? [false, true].map((current) => gutter({
-          class: 'code-diff-gutter',
-          initialSpacer: () => new NumberMarker('00000'),
-          lineMarker: (view, block) => {
-            const row = rows[view.state.doc.lineAt(block.from).number - 1];
-            return new NumberMarker(String((current ? row?.next : row?.old) ?? ''));
-          },
-        })) : [lineNumbers(), highlightActiveLine()],
-        EditorView.decorations.of((view) => {
-          return Decoration.set(view.viewportLineBlocks.flatMap((block) => {
-            const line = view.state.doc.lineAt(block.from).number;
-            const kind = lineDecoration(line);
-            return kind ? [Decoration.line({ class: `code-line-${kind}` }).range(block.from)] : [];
-          }));
+        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': 'Read-only source' }),
+        ...(parser ? [StreamLanguage.define(parser), highlighting] : []),
+        gutter({
+          class: 'code-change-gutter',
+          renderEmptyElements: true,
+          lineMarker: (view, line) => added?.has(view.state.doc.lineAt(line.from).number) ? changedLine : null,
         }),
-        EditorView.decorations.compute(['doc'], (state) => Decoration.set((notes || [])
-          .filter(({ line }) => line >= 1 && line <= state.doc.lines)
-          .map((note) => Decoration.widget({ widget: new NoteWidget(note), block: true, side: 1 })
+        lineNumbers(),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        EditorView.decorations.compute(['doc'], (state) => Decoration.set(widgets
+          .filter(({ note }) => note.line >= 1 && note.line <= state.doc.lines)
+          .map(({ note, element }) => Decoration.widget({ widget: new NoteWidget(element), block: true, side: 1 })
             .range(state.doc.line(note.line).to)), true)),
         EditorView.updateListener.of(({ state, selectionSet }) => {
           if (selectionSet) lineChanged.current?.(state.doc.lineAt(state.selection.main.head).number);
@@ -121,13 +111,15 @@ export function CodeEditor({ content, language = '', diff = false, notes, added,
       ],
     });
     const view = new EditorView({ state, parent: container.current });
-    const first = notes?.[0]?.line;
+    const first = widgets[0]?.note.line;
     if (first && first <= state.doc.lines) {
       const anchor = state.doc.line(first).from;
       view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor) });
     } else lineChanged.current?.(1);
     return () => view.destroy();
-  }, [content, language, diff, notes, added]);
+  }, [content, language, widgets, added]);
 
-  return <div className="code-viewport" ref={container} />;
+  return <div className="code-viewport" ref={container}>
+    {widgets.map(({ note, element }) => createPortal(<ReviewNoteCard note={note} onBack={onBack} />, element, note.id))}
+  </div>;
 }

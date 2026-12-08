@@ -1,9 +1,11 @@
-import { Check, Copy, GitBranch } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Button, DiffView, Icon, Segmented } from 'virtual:legos-design-system';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Client } from '../lib/client';
-import { changeName, patchRows, previewUrl, usePreview, type SourceFile, type Worktree, type WorktreeDiff } from '../lib/code';
+import { changeName, patchRows, previewUrl, usePreview, type DiffFile, type SourceFile, type Worktree, type WorktreeDiff } from '../lib/code';
 import { CodeEditor, languageName, type ReviewNote } from './CodeEditor';
 
+const FILE_MODES = [{ value: 'source', label: 'Source' }, { value: 'diff', label: 'Unified diff' }];
+const DIFF_ROWS_PER_PAGE = 600;
 const NO_NOTES: readonly ReviewNote[] = [];
 
 export function CodeViewer({ api, worktree, path, refresh, diff, notes = NO_NOTES, onBack }: {
@@ -15,7 +17,7 @@ export function CodeViewer({ api, worktree, path, refresh, diff, notes = NO_NOTE
   notes?: readonly ReviewNote[];
   onBack?: () => void;
 }) {
-  const [mode, setMode] = useState<'source' | 'diff'>('source');
+  const [mode, setMode] = useState('source');
   const [line, setLine] = useState(1);
   const source = usePreview<SourceFile>(api, previewUrl(worktree.id, 'file', { path }), refresh);
   const change = diff?.files.find((file) => file.path === path);
@@ -32,20 +34,17 @@ export function CodeViewer({ api, worktree, path, refresh, diff, notes = NO_NOTE
       </div>
       <div className="code-actions">
         <BranchLabel branch={worktree.branch} />
-        {change && <div className="code-modes" role="group" aria-label="File view mode">
-          <button type="button" aria-pressed={!showingDiff} onClick={() => setMode('source')}>Source</button>
-          <button type="button" aria-pressed={showingDiff} onClick={() => setMode('diff')}>Unified diff</button>
-        </div>}
+        {change && <Segmented label="File view mode" options={FILE_MODES}
+          value={showingDiff ? 'diff' : 'source'} onChange={setMode} />}
         <CopyButton content={showingDiff ? change.patch : content} />
       </div>
     </div>
-    {showingDiff ? <CodeEditor content={change.patch} diff onLine={setLine} />
-      : content !== undefined ? <CodeEditor content={content} language={source.data?.language} added={added} notes={notes} onLine={setLine} />
+    {showingDiff ? <FileDiff file={change} />
+      : content !== undefined ? <CodeEditor content={content} language={source.data?.language} added={added} notes={notes} onLine={setLine} onBack={onBack} />
       : <p className="code-preview-state code-view-message" role={source?.error ? 'alert' : 'status'}>{source?.error || 'Loading file…'}</p>}
     <div className="code-footer">
-      {showingDiff ? <DiffCounts added={change.added} removed={change.removed} /> :
-        content !== undefined ? <div className="code-metadata">Ln {line} · {Math.max(1, content.split('\n').length - Number(content.endsWith('\n')))} lines · {languageName(source.data?.language || '')} · UTF-8</div> : <span />}
-      {onBack && <button type="button" onClick={onBack}>Back to session thread</button>}
+      {content !== undefined ? <div className="code-metadata">Ln {line} · {Math.max(1, content.split('\n').length - Number(content.endsWith('\n')))} lines · {languageName(source.data?.language || '')} · UTF-8</div> : <span />}
+      {onBack && <Button variant="ghost" size="sm" onClick={onBack}>Back to session thread</Button>}
     </div>
   </section>;
 }
@@ -71,21 +70,52 @@ export function CandidateDiff({ title, worktree, diff, error, onBack }: {
       <select aria-label="Changed file" value={file.path} onChange={(event) => setSelected(event.target.value)}>
         {diff?.files.map(({ path, change }) => <option key={path} value={path}>{change} · {path}</option>)}
       </select>
-      <DiffCounts added={file.added} removed={file.removed} />
     </div>}
-    {file ? <CodeEditor content={file.patch} diff /> :
+    {file ? <FileDiff key={file.path} file={file} /> :
       <p className="code-preview-state code-view-message" role={error ? 'alert' : 'status'}>
         {error || (diff ? 'No changes against the base commit.' : 'Loading diff…')}
       </p>}
     <div className="code-footer">
       {diff ? <div className="code-title code-metadata"><span>{diff.files.length} changed</span><DiffCounts added={diff.added} removed={diff.removed} /></div> : <span />}
-      {onBack && <button type="button" onClick={onBack}>Back to session thread</button>}
+      {onBack && <Button variant="ghost" size="sm" onClick={onBack}>Back to session thread</Button>}
     </div>
   </section>;
 }
 
+function FileDiff({ file }: { file: DiffFile }) {
+  const [page, setPage] = useState(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => patchRows(file.patch).map((row) => {
+    const t: '+' | '-' | undefined = row.kind === 'add' ? '+' : row.kind === 'remove' ? '-' : undefined;
+    return {
+      n: row.next ?? row.old,
+      t,
+      code: row.next !== undefined || row.old !== undefined ? row.text.slice(1) : row.text,
+    };
+  }), [file.patch]);
+  const pages = Math.ceil(lines.length / DIFF_ROWS_PER_PAGE);
+  const current = Math.min(page, pages - 1);
+  const start = current * DIFF_ROWS_PER_PAGE;
+
+  function goTo(next: number) {
+    setPage(next);
+    viewport.current?.scrollTo({ top: 0 });
+  }
+
+  return <div className="file-diff">
+    {pages > 1 && <div className="diff-pagination">
+      <span className="code-metadata">Page {current + 1} of {pages}</span>
+      <Button variant="ghost" size="sm" icon="arrowLeft" disabled={!current} onClick={() => goTo(current - 1)}>Previous</Button>
+      <Button variant="ghost" size="sm" trailing="arrowRight" disabled={current + 1 === pages} onClick={() => goTo(current + 1)}>Next</Button>
+    </div>}
+    <div className="diff-viewport" role="region" aria-label="Unified diff content" tabIndex={0} ref={viewport}>
+      <DiffView path={file.path} lines={lines.slice(start, start + DIFF_ROWS_PER_PAGE)} />
+    </div>
+  </div>;
+}
+
 function BranchLabel({ branch }: { branch?: string }) {
-  return branch ? <span className="code-branch" title={branch}><GitBranch size={14} aria-hidden /><span className="truncate">{branch}</span></span> : null;
+  return branch ? <span className="code-branch" title={branch}><Icon name="branch" size={14} /><span className="truncate">{branch}</span></span> : null;
 }
 
 function DiffCounts({ added, removed }: { added: number; removed: number }) {
@@ -110,8 +140,7 @@ function CopyButton({ content }: { content?: string }) {
       setState('Copy failed');
     }
   }
-  return <><button type="button" className="code-copy" onClick={() => void copy()} disabled={content === undefined}>
-    {state === 'Copied' ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-    <span>{state || 'Copy'}</span>
-  </button><span className="sr-only" role="status">{state}</span></>;
+  return <><Button variant="quiet" size="sm" icon={state === 'Copied' ? 'check' : 'copy'}
+    onClick={() => void copy()} disabled={content === undefined}>{state || 'Copy'}</Button>
+    <span className="sr-only" role="status">{state}</span></>;
 }

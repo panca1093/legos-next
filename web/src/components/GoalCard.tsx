@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button } from 'virtual:legos-design-system';
 import { CircleAlert, ExternalLink, Loader2 } from 'lucide-react';
 import { GoalTypeIcon } from './GoalTypeIcon';
 import type { Schema } from '../lib/client';
@@ -69,7 +70,7 @@ export function GoalCard({ goal, agents, result, onAction, onDiff }: {
           <a href={delivery.pr_url} target="_blank" rel="noreferrer" aria-label={`Open PR #${delivery.pr_number}`}><ExternalLink size={12} aria-hidden /></a>}</>
           : delivery?.state === 'branch_ready' ? `Branch ready, no remote · ${delivery.branch}` : 'Accepted'}</span>}
       {result && type === 'code' && delivery?.state !== 'pr_open' && goal.candidate?.worktree_id && goal.candidate?.sha &&
-        <button type="button" className="secondary-button" onClick={() => onDiff(goal)}>Preview diff</button>}
+        <Button variant="quiet" size="sm" onClick={() => onDiff(goal)}>Preview diff</Button>}
       {goal.status === 'discarded' && <span className="goal-note">{goal.outcome === 'declined' ? 'Discarded' : 'Stopped'}</span>}
     </footer>
     {need && (result || goal.status !== 'review') && <p className="goal-need" role="status"><CircleAlert size={13} aria-hidden />{need}</p>}

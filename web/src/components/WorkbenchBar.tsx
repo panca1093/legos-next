@@ -1,5 +1,6 @@
-import { ArrowLeft, ArrowRight, Brain, FileCode2, FileDiff, FolderTree, History, Inbox, PanelLeft, PanelRight, Plus, Target, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Brain, FolderTree, History, Inbox, PanelLeft, PanelRight, Plus, Target, X } from 'lucide-react';
 import { useState } from 'react';
+import { Icon, IconButton } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
 import { isCodeTab, type Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
@@ -70,8 +71,8 @@ export function WorkbenchBar({
             <div className="tab" data-active={selected} key={tab.key}>
               <button type="button" className="tab-label" role="tab" aria-selected={selected}
                 onClick={() => { onOpen(tab); setPicker(false); }}>
-                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <FileCode2 size={14} aria-hidden />
-                  : tab.kind === 'diff' ? <FileDiff size={14} aria-hidden /> : <Target size={14} aria-hidden />}
+                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
+                  : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" /> : <Target size={14} aria-hidden />}
                 <span className="truncate">{label(tab)}</span>
                 {needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
               </button>
@@ -86,7 +87,10 @@ export function WorkbenchBar({
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
         {inspectorOpen && <div className="flex items-center gap-1" aria-label="Inspector sections">
-          {sections.map(({ label, icon: Icon, tab }) => (
+          {sections.map(({ label, icon: Icon, tab }) => tab === 'explorer'
+            ? <IconButton key={tab} icon="folder" label={label} pressed={inspectorTab === tab}
+                onClick={() => onInspectorTab(tab)} />
+            : (
             <button key={label} type="button" className="icon-button inspector-section"
               aria-label={label} title={label} disabled={!tab} aria-pressed={tab === inspectorTab}
               onClick={() => tab && onInspectorTab(tab)}>

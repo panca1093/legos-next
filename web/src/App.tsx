@@ -550,17 +550,22 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       await api.request(`/goals/${goalId}/review-notes/${noteId}/resolve`, 'POST', { action: 'fix', agent_id: agentId });
       const { data } = await api.request<Goal>(`/goals/${goalId}`);
       setGoals((items) => upsert(items, data));
-    } catch (reason) { setError(errorText(reason)); }
+      return true;
+    } catch (reason) {
+      setError(errorText(reason));
+      return false;
+    }
   }, [api]);
   const reviewNotes = useMemo((): ReviewNote[] | undefined => {
     if (!reviewGoal?.id) return undefined;
     const goalId = reviewGoal.id;
     const editor = reviewGoal.issues?.slice().reverse().find(({ kind, status }) => kind === 'edit' && status === 'done')?.agent_id;
+    const fixer = agents.find(({ id }) => id === editor)?.name;
     return reviewGoal.issues?.flatMap((issue) => {
       const author = agents.find(({ id }) => id === issue.agent_id)?.name || 'Reviewer';
       return (issue.review_notes || []).flatMap(({ id, file, line, text, state }) => {
         if (!id || file !== reviewPath || !line || !text || state !== 'open') return [];
-        return [{ id, line, text, author, onFix: editor && reviewGoal.status === 'review'
+        return [{ id, line, text, author, fixer, onFix: editor && reviewGoal.status === 'review'
           ? () => fixReviewNote(goalId, id, editor) : undefined }];
       });
     });
