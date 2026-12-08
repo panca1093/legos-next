@@ -249,6 +249,7 @@ async fn toggle_skill(
         .ok_or_else(Error::not_found)?;
     hub::emit(&mut tx, "node", "skill.updated", &view).await?;
     tx.commit().await?;
+    daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(json_response(StatusCode::OK, view))
 }
@@ -419,6 +420,7 @@ async fn add_skill(daemon: &Daemon, src: &Path, source: Value) -> Result<(Value,
     }
     tx.commit().await?;
     if created {
+        daemon.invalidate_peers();
         hub::notify(daemon);
     }
     Ok((view, created))
@@ -732,6 +734,7 @@ async fn promote_skill(daemon: &Daemon, slug: &str, hash: &str) -> Result<Value>
     }
     tx.commit().await?;
     if promoted {
+        daemon.invalidate_peers();
         hub::notify(daemon);
     }
     Ok(view)
@@ -989,14 +992,18 @@ pub fn delivered_skill_records(refs: &[SkillRef]) -> Vec<Value> {
         .collect()
 }
 
-pub fn skill_listing(refs: &[SkillRef], commands: &[String]) -> Vec<Value> {
+pub fn skill_listing(
+    refs: &[SkillRef],
+    commands: &[String],
+    supports_additional_directories: bool,
+) -> Vec<Value> {
     let listed: HashSet<String> = commands
         .iter()
         .map(|c| c.trim_start_matches('/').to_lowercase())
         .collect();
     refs.iter()
         .map(|r| {
-            let del = r.delivered();
+            let del = supports_additional_directories && r.delivered();
             let is_listed =
                 del && (listed.contains(&r.slug) || listed.contains(&r.name.to_lowercase()));
             json!({

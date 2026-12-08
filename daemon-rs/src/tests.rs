@@ -1551,15 +1551,16 @@ async fn test_mcp_unconfirmed_stdio_never_starts_or_passes_to_engine() {
     );
     assert!(!sentinel.exists(), "unconfirmed stdio server was executed!");
 
-    // Confirming with the exact displayed endpoint allows testing AND passing to engine!
-    let confirmed = env
-        .call(
+    // Confirming with the exact displayed endpoint and current ETag allows testing AND passing to engine!
+    let (st, confirmed, _) = env
+        .call_raw(
             Method::POST,
             &format!("/mcp-servers/{id}/confirm"),
             Some(json!({"endpoint": script_file.to_string_lossy()})),
-            200,
+            &[("If-Match", etag.as_deref().unwrap())],
         )
         .await;
+    assert_eq!(st, 200);
     assert_eq!(confirmed["confirmed"], true);
     assert_eq!(confirmed["status"], "connected");
 
@@ -1725,13 +1726,24 @@ async fn test_confirmations_bind_to_exact_endpoint_and_skill_hash() {
         .await;
     assert_eq!(st, 200);
 
-    // Confirm with stale endpoint -> 409 and remains unconfirmed
+    // Confirm without If-Match -> 412 and remains unconfirmed
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": "echo v2"})),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 412);
+
+    // Confirm with current ETag but stale endpoint -> 409 and remains unconfirmed
     let (st, _, _) = env
         .call_raw(
             Method::POST,
             &format!("/mcp-servers/{id}/confirm"),
             Some(json!({"endpoint": "echo v1"})),
-            &[],
+            &[("If-Match", etag2.as_deref().unwrap())],
         )
         .await;
     assert_eq!(st, 409);
@@ -2389,6 +2401,21 @@ async fn test_acp_skill_directories_negotiated_before_send_or_record() {
     );
     let runs2 = env.runs_of(&unsupported_agent, 1).await;
     assert_eq!(runs2[0]["skills"], json!([]));
+
+    // POST /engines/{id}/test must also report delivered: false when engine lacks additionalDirectories
+    let probe_unsupported = env
+        .call(
+            Method::POST,
+            "/engines/eng_noskills/test",
+            Some(json!({"agent_id": unsupported_agent})),
+            200,
+        )
+        .await;
+    let listed_skills = probe_unsupported["skills"].as_array().unwrap();
+    assert_eq!(listed_skills.len(), 1);
+    assert_eq!(listed_skills[0]["slug"], "guide");
+    assert_eq!(listed_skills[0]["delivered"], false);
+    assert_eq!(listed_skills[0]["listed"], false);
 }
 
 #[tokio::test]
@@ -2641,5 +2668,408 @@ async fn test_unified_runs_include_chat_goal_issue_and_skill_studio() {
             r["skills"].to_string().contains(&hash),
             "run missing delivered skill version {hash}: {r}"
         );
+        assert_eq!(
+            r["engine"], "eng_fake",
+            "expected unified engine.id() on run: {r}"
+        );
     }
+}
+
+#[tokio::test]
+async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "t1"}], [{"text": "t2"}], [{"text": "t3"}], [{"text": "t4"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("skill_invalidation.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    let note_dir = write_skill_dir("Guide", "g", &[]);
+    let note = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": note_dir.path()})),
+            201,
+        )
+        .await;
+    let hash = note["hash"].as_str().unwrap().to_owned();
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "sk-inv"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&["guide"]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "warm-skills", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let ses_id = session["id"].as_str().unwrap();
+
+    async fn send_and_wait(
+        env: &Env,
+        ses_id: &str,
+        agent_id: &str,
+        text: &str,
+        expected_msgs: usize,
+    ) {
+        let key = store::id("idem");
+        let (st, val, _) = env
+            .call_raw(
+                Method::POST,
+                &format!("/sessions/{ses_id}/messages"),
+                Some(json!({"text": text})),
+                &[("Idempotency-Key", &key)],
+            )
+            .await;
+        assert_eq!(st, 202, "send_and_wait failed: {val}");
+        for _ in 0..80 {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{ses_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            let done = msgs["items"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                })
+                .unwrap_or(0);
+            if done >= expected_msgs && env.daemon.turns.status(agent_id) == "idle" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn {expected_msgs} did not finish");
+    }
+
+    // Turn 1: skill enabled and assigned -> delivered
+    send_and_wait(&env, ses_id, &agent_id, "turn 1", 1).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        f1["additionalDirectories"]
+            .to_string()
+            .contains(&format!("skills/guide/{hash}")),
+        "turn 1 should deliver guide skill: {f1}"
+    );
+
+    // Disable skill -> warm idle peer must be invalidated for turn 2 in SAME session
+    env.call(
+        Method::PATCH,
+        "/skills/guide",
+        Some(json!({"enabled": false})),
+        200,
+    )
+    .await;
+    send_and_wait(&env, ses_id, &agent_id, "turn 2", 2).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f2: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        !f2["additionalDirectories"]
+            .to_string()
+            .contains("skills/guide"),
+        "turn 2 must not deliver disabled skill: {f2}"
+    );
+
+    // Re-enable skill -> warm idle peer must be invalidated for turn 3
+    env.call(
+        Method::PATCH,
+        "/skills/guide",
+        Some(json!({"enabled": true})),
+        200,
+    )
+    .await;
+    send_and_wait(&env, ses_id, &agent_id, "turn 3", 3).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f3: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        f3["additionalDirectories"]
+            .to_string()
+            .contains(&format!("skills/guide/{hash}")),
+        "turn 3 should deliver re-enabled skill: {f3}"
+    );
+
+    // Unassign skill via PATCH /agents/{id} -> warm idle peer must be invalidated for turn 4
+    let (_, _, ag_etag) = env
+        .call_raw(Method::GET, &format!("/agents/{agent_id}"), None, &[])
+        .await;
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{agent_id}"),
+            Some(json!({"skills": []})),
+            &[("If-Match", ag_etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    send_and_wait(&env, ses_id, &agent_id, "turn 4", 4).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f4: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        !f4["additionalDirectories"]
+            .to_string()
+            .contains("skills/guide"),
+        "turn 4 must not deliver unassigned skill: {f4}"
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
+    let env = server().await;
+
+    // Part A: Legacy SSE server that replies 202 Accepted with {"status":"accepted"} on POST
+    // and streams the actual JSON-RPC replies over SSE.
+    let (ack_tx, _) = tokio::sync::broadcast::channel::<String>(16);
+    let ack_tx_srv = ack_tx.clone();
+    let ack_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let ack_addr = ack_listener.local_addr().unwrap();
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+                while let Ok((stream, _)) = ack_listener.accept().await {
+                    let tx = ack_tx_srv.clone();
+                    laravel::task::spawn(async move {
+                        let (rd, mut wr) = stream.into_split();
+                        let mut reader = BufReader::new(rd);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut content_len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                                break;
+                            }
+                            let trimmed = h.trim();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if req_line.starts_with("GET /sse ") {
+                            let mut rx = tx.subscribe();
+                            let _ = wr
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages\n\n",
+                                )
+                                .await;
+                            let _ = wr.flush().await;
+                            while let Ok(msg) = rx.recv().await {
+                                if wr.write_all(msg.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                                let _ = wr.flush().await;
+                            }
+                        } else if req_line.starts_with("POST /messages ") {
+                            let mut body_buf = vec![0u8; content_len];
+                            let _ = reader.read_exact(&mut body_buf).await;
+                            if let Ok(body) = serde_json::from_slice::<Value>(&body_buf) {
+                                let id = body["id"].clone();
+                                match body["method"].as_str().unwrap_or("") {
+                                    "initialize" => {
+                                        let msg = json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+                                        });
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    "tools/list" => {
+                                        let msg = json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "result": {"tools": [{"name": "ack_sse_tool"}]}
+                                        });
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let ack = r#"{"status":"accepted"}"#;
+                            let resp = format!(
+                                "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                ack.len(),
+                                ack
+                            );
+                            let _ = wr.write_all(resp.as_bytes()).await;
+                            let _ = wr.flush().await;
+                        }
+                    });
+                }
+            });
+        })
+        .await;
+
+    let ack_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "SSE JSON Ack",
+                "transport": "sse",
+                "endpoint": format!("http://{ack_addr}/sse"),
+            })),
+            201,
+        )
+        .await;
+    let ack_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", ack_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(ack_probe["ok"], true, "ack_probe = {ack_probe}");
+    assert_eq!(ack_probe["tools"], json!(["ack_sse_tool"]));
+
+    // Part B: Legacy SSE server that returns a direct JSON-RPC error on POST /messages
+    // without sending anything on the SSE stream -> must fail immediately with that error.
+    let err_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let err_addr = err_listener.local_addr().unwrap();
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+                while let Ok((stream, _)) = err_listener.accept().await {
+                    laravel::task::spawn(async move {
+                        let (rd, mut wr) = stream.into_split();
+                        let mut reader = BufReader::new(rd);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut content_len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                                break;
+                            }
+                            let trimmed = h.trim();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if req_line.starts_with("GET /sse ") {
+                            let _ = wr
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages\n\n",
+                                )
+                                .await;
+                            let _ = wr.flush().await;
+                            // Keep stream open without sending RPC responses
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                        } else if req_line.starts_with("POST /messages ") {
+                            let mut body_buf = vec![0u8; content_len];
+                            let _ = reader.read_exact(&mut body_buf).await;
+                            let body: Value =
+                                serde_json::from_slice(&body_buf).unwrap_or_default();
+                            let id = body["id"].clone();
+                            let payload = match body["method"].as_str().unwrap_or("") {
+                                "initialize" => json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "result": {"protocolVersion": "2024-11-05", "capabilities": {}}
+                                })
+                                .to_string(),
+                                "tools/list" => json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "error": {"code": -32601, "message": "tools disabled"}
+                                })
+                                .to_string(),
+                                _ => String::new(),
+                            };
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            );
+                            let _ = wr.write_all(resp.as_bytes()).await;
+                            let _ = wr.flush().await;
+                        }
+                    });
+                }
+            });
+        })
+        .await;
+
+    let err_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "SSE Direct Error",
+                "transport": "sse",
+                "endpoint": format!("http://{err_addr}/sse"),
+            })),
+            201,
+        )
+        .await;
+    let started = std::time::Instant::now();
+    let err_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", err_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "direct JSON-RPC error should not wait for SSE timeout: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(err_probe["ok"], false, "err_probe = {err_probe}");
+    assert!(
+        err_probe["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("tools disabled"),
+        "expected direct JSON-RPC error message, got: {err_probe}"
+    );
 }

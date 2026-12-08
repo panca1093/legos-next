@@ -73,7 +73,7 @@ pub async fn request(
     }
     let ws_read_only = crate::http::workspace::is_read_only_now()
         .await
-        .unwrap_or(false);
+        .unwrap_or(true);
     if ws_read_only {
         return Ok(if ordinary {
             acp::outcome(allow.as_deref())

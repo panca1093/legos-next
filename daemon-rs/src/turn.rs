@@ -257,6 +257,7 @@ async fn acquire(
     let engine_key = engine.probe_key();
     let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat).await?;
+    can_start(engine, read_only)?;
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
         && cached.config_rev == config_rev

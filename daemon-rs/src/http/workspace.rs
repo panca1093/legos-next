@@ -136,11 +136,8 @@ async fn test_engine(
         let at = Instant::now();
         let caps = peer.initialize(tmp.path(), false).await?;
         let initialize = at.elapsed().as_millis();
-        let active_skill_dirs = if peer.supports_additional_directories() {
-            &skill_dirs[..]
-        } else {
-            &[]
-        };
+        let supports_dirs = peer.supports_additional_directories();
+        let active_skill_dirs = if supports_dirs { &skill_dirs[..] } else { &[] };
         peer.session(
             engine,
             tmp.path(),
@@ -156,7 +153,7 @@ async fn test_engine(
         } else {
             vec![]
         };
-        let listed = crate::skills::skill_listing(&skill_refs, &commands);
+        let listed = crate::skills::skill_listing(&skill_refs, &commands, supports_dirs);
         let agent_caps = caps["agentCapabilities"].clone();
         anyhow::Ok(json!({
             "ok": true,
@@ -381,6 +378,9 @@ async fn update_agent(
     link_agent(&mut tx, &after, Some(&before)).await?;
     hub::emit(&mut tx, "node", "agent.updated", &after).await?;
     tx.commit().await?;
+    if after["skills"] != before["skills"] {
+        daemon.invalidate_peers();
+    }
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,

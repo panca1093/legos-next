@@ -597,9 +597,7 @@ async fn confirm_server(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut data, version) = store::get(&mut tx, "mcp_server", &id).await?;
-    if req.headers().get("if-match").is_some() {
-        assert_etag(req.headers(), version)?;
-    }
+    assert_etag(req.headers(), version)?;
     if field(&data, "endpoint") != expected_endpoint {
         return Err(Error::conflict(
             "MCP server command changed since it was displayed; reload and confirm again",
@@ -959,8 +957,12 @@ async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
             anyhow::bail!("HTTP {} on SSE initialize", init_resp.status());
         }
         let init_body = init_resp.text().await?;
-        if parse_mcp_http_body(&init_body).is_err() {
-            reader.read_rpc_response(1).await?;
+        match try_parse_mcp_http_body(&init_body, Some(1)) {
+            RpcBody::Result(_) => {}
+            RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
+            RpcBody::None => {
+                reader.read_rpc_response(1).await?;
+            }
         }
 
         let notif_resp = client
@@ -984,9 +986,10 @@ async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
             anyhow::bail!("HTTP {} on SSE tools/list", list_resp.status());
         }
         let list_body = list_resp.text().await?;
-        let result = match parse_mcp_http_body(&list_body) {
-            Ok(val) => val,
-            Err(_) => reader.read_rpc_response(2).await?,
+        let result = match try_parse_mcp_http_body(&list_body, Some(2)) {
+            RpcBody::Result(val) => val,
+            RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
+            RpcBody::None => reader.read_rpc_response(2).await?,
         };
         anyhow::Ok(extract_tools(&result))
     })
@@ -994,36 +997,67 @@ async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
     .map_err(|_| anyhow::anyhow!("MCP SSE probe timed out"))?
 }
 
-fn parse_mcp_http_body(body: &str) -> anyhow::Result<Value> {
+enum RpcBody {
+    Result(Value),
+    Error(String),
+    None,
+}
+
+fn match_rpc_frame(frame: &Value, want_id: Option<i64>) -> Option<RpcBody> {
+    let has_result = frame.get("result").is_some();
+    let has_error = frame.get("error").is_some();
+    if !has_result && !has_error {
+        return None;
+    }
+    if let Some(id) = want_id {
+        let id_matches = frame["id"].as_i64() == Some(id)
+            || frame["id"].as_str().and_then(|s| s.parse::<i64>().ok()) == Some(id);
+        let null_error_id = has_error && frame["id"].is_null();
+        if !id_matches && !null_error_id {
+            return None;
+        }
+    }
+    if let Some(err) = frame.get("error") {
+        return Some(RpcBody::Error(
+            err["message"]
+                .as_str()
+                .unwrap_or("unknown error")
+                .to_owned(),
+        ));
+    }
+    Some(RpcBody::Result(frame["result"].clone()))
+}
+
+fn try_parse_mcp_http_body(body: &str, want_id: Option<i64>) -> RpcBody {
     let trimmed = body.trim();
     if trimmed.starts_with('{') {
-        let frame: Value = serde_json::from_str(trimmed)?;
-        if let Some(err) = frame.get("error") {
-            anyhow::bail!(
-                "MCP error: {}",
-                err["message"].as_str().unwrap_or("unknown error")
-            );
+        if let Ok(frame) = serde_json::from_str::<Value>(trimmed)
+            && let Some(parsed) = match_rpc_frame(&frame, want_id)
+        {
+            return parsed;
         }
-        return Ok(frame["result"].clone());
+        return RpcBody::None;
     }
     for line in body.lines() {
         if let Some(data) = line.strip_prefix("data:") {
             let data = data.trim();
             if data.starts_with('{')
                 && let Ok(frame) = serde_json::from_str::<Value>(data)
-                && (frame.get("result").is_some() || frame.get("error").is_some())
+                && let Some(parsed) = match_rpc_frame(&frame, want_id)
             {
-                if let Some(err) = frame.get("error") {
-                    anyhow::bail!(
-                        "MCP error: {}",
-                        err["message"].as_str().unwrap_or("unknown error")
-                    );
-                }
-                return Ok(frame["result"].clone());
+                return parsed;
             }
         }
     }
-    anyhow::bail!("Invalid MCP HTTP/SSE response")
+    RpcBody::None
+}
+
+fn parse_mcp_http_body(body: &str) -> anyhow::Result<Value> {
+    match try_parse_mcp_http_body(body, None) {
+        RpcBody::Result(val) => Ok(val),
+        RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
+        RpcBody::None => anyhow::bail!("Invalid MCP HTTP/SSE response"),
+    }
 }
 
 fn extract_tools(result: &Value) -> Vec<String> {

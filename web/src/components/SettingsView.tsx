@@ -178,10 +178,12 @@ export function SettingsView({
     setError('');
     setNotice('');
     try {
+      const fresh = await api.request<Schema['McpServer']>(`/mcp-servers/${srv.id}`);
       const { data } = await api.request<Schema['McpServer']>(
         `/mcp-servers/${srv.id}/confirm`,
         'POST',
-        { endpoint: srv.endpoint, transport: srv.transport }
+        { endpoint: srv.endpoint, transport: srv.transport },
+        fresh.etag ? { 'If-Match': fresh.etag } : undefined
       );
       setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
       setNotice(`Confirmed stdio command for "${data.name}".`);

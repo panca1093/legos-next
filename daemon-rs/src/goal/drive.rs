@@ -348,16 +348,14 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         let record = json!({"id":run,"issue_id":id,"goal_id":goal["id"],"space_id":goal["space_id"],"session_id":null,
-            "agent_id":agent["id"],"state":"running","wake_reason":wake_reason,"engine":engine.key,
+            "agent_id":agent["id"],"state":"running","wake_reason":wake_reason,"engine":engine.id(),
             "stop_reason":null,"usage":null,"skills":[],"elapsed_ms":null,"started_at":started_at,"created_at":started_at});
         store::add(&mut tx, "run", &id, &record).await?;
         let data = json!({"issue_id":id,"run_id":run,"from":"queued","to":"running"});
         emit_issue(&mut tx, issue, "run.state_changed", &data).await?;
         tx.commit().await?;
     }
-    let effective_ro = turn::effective_read_only(&chat)
-        .await
-        .unwrap_or(chat.read_only());
+    let effective_ro = turn::effective_read_only(&chat).await.unwrap_or(true);
     let outcome = match turn::can_start(&engine, effective_ro) {
         Err(error) => json!({"state":"failed","error":error.to_string()}),
         Ok(()) => {
