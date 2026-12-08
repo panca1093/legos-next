@@ -19,7 +19,7 @@ Coding agents (Claude Code, Codex, Gemini CLI, pi, Antigravity, …) are each st
 
 It is developer-first and chat-first. Conversation is the primary interface; panels show state (files, history, memory, goals) and never force a step-by-step flow.
 
-One headless daemon (Rust, single binary; the Go daemon in `daemon/` is the behavioural reference until cutover) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
+One headless daemon (Rust, single binary; the frozen Go daemon in `daemon-go/` is the behavioural reference) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
 
 **Stack (D8, D9).** Client: Tauri 2 + React + TypeScript (Vite, Tailwind v4), xterm.js terminal, CodeMirror 6 editor and diffs; `prototype/` is the visual spec and the seed of `web/`. Daemon: Rust on Laravel Rust (axum + sqlx), SQLite + sqlite-vec. Design tokens come from `prototype/design/tokens.json`.
 
@@ -147,7 +147,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | GO-17 | Monthly budgets in USD: workspace limit, per-space, per-agent. Hard stop at 100%: no new agent turns for that scope and one Needs-you card. Engines that report no cost count tokens against the workspace token budget. No daily caps | P1 |
 | GO-18 | Goal types: `code`, `doc`, `research`, `decision`, `ops`, `data`. The type decides the plan and the deliverable you accept; it shows only as a small icon (name in the tooltip), never as its own color or flow. Only code goals use a worktree and end in a PR | P0 |
 | GO-19 | Progress is quiet: steps done and plan changes show on the goal card and in the goals chat; only questions, permission requests and results go to Needs you | P0 |
-| GO-20 | Goal statuses `proposed`, `running`, `review`, `done`, `discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them until cutover ([03-api-spec.md](03-api-spec.md)) | P0 |
+| GO-20 | Goal statuses `proposed`, `running`, `review`, `done`, `discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them ([03-api-spec.md](03-api-spec.md)) | P0 |
 
 ### 6.5 Permissions
 | ID | Requirement | Pri |
@@ -232,7 +232,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | CL-5 | Live updates over one WebSocket with resume. The client gets a single-use stream ticket (`POST /stream-tickets` with the device bearer token → `{ticket, expires_at}`, 30 s, bound to the device and to the event stream or one terminal id) and passes `?ticket=` on upgrade; tickets are stored hashed and never logged; web, PWA and Tauri share this path; no bearer token in URLs | P0 |
 | CL-6 | Remote access: TLS, or a private network (Tailscale/WireGuard/SSH tunnel) | P0 |
 | CL-7 | Light and dark themes (dark is neutral graphite); design tokens come from `prototype/design/tokens.json` | P0 |
-| CL-8 | Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven; Kotlin Multiplatform / Compose is retired and `client/` is deleted once the web client reaches parity | P0 |
+| CL-8 | Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven; Kotlin Multiplatform / Compose is retired and `client/` is deleted | P0 |
 
 ## 7. Key user flows (prototype)
 
@@ -270,7 +270,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 
 | # | Risk / question | Mitigation |
 |---|---|---|
-| R1 | Rust daemon on Laravel Rust (D9): sqlite-vec and background-task rules | Pin `sqlite-vec =0.1.9`; background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); raw WebSocket via axum `ws`; long-lived child stdio via raw `tokio::process`. Evidence: `daemon-rs/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md` |
+| R1 | Rust daemon on Laravel Rust (D9): sqlite-vec and background-task rules | Pin `sqlite-vec =0.1.9`; background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); raw WebSocket via axum `ws`; long-lived child stdio via raw `tokio::process`. Evidence: `daemon/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md` |
 | R2 | Lead-agent plans may be vague or unsafe | Plans are structured (JSON via a Studio tool), validated by the daemon (known agents, repos in the space, acyclic), and always shown before starting |
 | R3 | Agents need Studio tools (save memory, propose goal, report) | Daemon serves an MCP endpoint passed in `session/new.mcpServers`; verify each engine's MCP-over-HTTP support (spike S5) |
 | R4 | Multi-agent context: each engine has its own ACP session | Daemon composes each prompt from the session transcript summary, the issue brief and its comments, and memory notes; agents never read each other's raw sessions |

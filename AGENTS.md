@@ -12,13 +12,12 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 | Path | Status |
 |---|---|
-| `daemon-rs/` | The Rust daemon (Laravel Rust). All new daemon work goes here. Becomes `daemon/` at cutover |
-| `daemon/` | Go daemon. **Frozen**: bug fixes only. It is the behavioural reference: port its tests, don't extend it |
+| `daemon/` | The Rust daemon (Laravel Rust), the default. All new daemon work goes here |
+| `daemon-go/` | Go daemon. **Frozen**: bug fixes only. It is the behavioural reference: port its tests, don't extend it. Removed one milestone after cutover; its `testdata/fakeengine` is still used to build the test fake engine |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |
 | `design/system/` | Copy of the design system artifact. Read-only (design changes go through the artifact) |
-| `client/` | Retired Kotlin client. Don't touch; deleted in F10 |
 
 ## How to work
 
@@ -41,9 +40,9 @@ The code is organized by module as in `docs/04-skeleton.md`, **not by feature**.
 - Files stay flat until about 500 lines; split by responsibility, not by feature.
 - Match the surrounding style. No new dependency for something a few lines or an existing dependency can do.
 
-## Rust rules (`daemon-rs/`)
+## Rust rules (`daemon/`)
 
-From `daemon-rs/SPIKE.md` and `docs/rust-spike/laravel-rust-notes.md`:
+From `daemon/SPIKE.md` and `docs/rust-spike/laravel-rust-notes.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.

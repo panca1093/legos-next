@@ -4581,5 +4581,6 @@ async fn f7_security_and_edge_cases() {
     );
 }
 
+mod cutover;
 mod onboarding;
 mod terminal;
