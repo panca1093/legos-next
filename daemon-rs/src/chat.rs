@@ -325,9 +325,10 @@ async fn send_to(
     };
     let mut reservations = vec![];
     if answered.is_none() && command.is_none() {
+        let read_only = chat.read_only() || crate::http::workspace::is_read_only(&mut tx).await?;
         for agent in &targets {
             let engine = daemon.engine(field(agent, "engine_id"))?;
-            turn::can_start(engine, chat.read_only())?;
+            turn::can_start(engine, read_only)?;
             reservations.push(daemon.turns.reserve(&chat, agent, engine)?);
         }
     }

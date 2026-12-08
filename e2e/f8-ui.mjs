@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+// F8 UI acceptance in system Chrome against a fresh Rust daemon with fakeengine.
+// Usage: node e2e/f8-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
+import { spawn, execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createNetServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const step = (text) => console.log(`PASS ${text}`);
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-f8-ui-'));
+mkdirSync(join(dir, 'home'));
+mkdirSync(join(dir, 'bin'));
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [[{ text: 'Welcome to the F8 test space.' }]] }));
+
+// Stdio MCP server script with sentinel file to prove unconfirmed commands never run.
+const sentinel = join(dir, 'stdio-ran.sentinel');
+const stdioScript = join(dir, 'fake-mcp.sh');
+writeFileSync(
+  stdioScript,
+  `#!/bin/sh
+touch '${sentinel}'
+while IFS= read -r line; do
+  case "$line" in
+    *initialize*) printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{}}}\\n' ;;
+    *tools/list*) printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping_stdio"},{"name":"read_status"}]}}\\n' ;;
+  esac
+done
+`
+);
+chmodSync(stdioScript, 0o755);
+
+// Mock Streamable HTTP MCP server enforcing notifications/initialized
+const mockMcpPort = await freePort();
+let mockHttpInitialized = false;
+const mockMcp = createHttpServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    const parsed = JSON.parse(body || '{}');
+    res.setHeader('content-type', 'application/json');
+    if (parsed.method === 'initialize') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }));
+    } else if (parsed.method === 'notifications/initialized') {
+      mockHttpInitialized = true;
+      res.statusCode = 202;
+      res.end('');
+    } else if (parsed.method === 'tools/list') {
+      if (!mockHttpInitialized) {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32002, message: 'notifications/initialized required' } }));
+      } else {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: [{ name: 'query_metrics' }, { name: 'list_alerts' }] } }));
+      }
+    } else {
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: {} }));
+    }
+  });
+});
+await new Promise((done) => mockMcp.listen(mockMcpPort, '127.0.0.1', done));
+
+const env = {
+  ...process.env,
+  HOME: join(dir, 'home'),
+  PATH: `${join(dir, 'bin')}:/usr/bin:/bin`,
+  LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
+};
+
+const daemonPort = await freePort();
+const webPort = await freePort();
+const protoPort = await freePort();
+const init = execFileSync(factory, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+
+const procs = [
+  spawn(factory, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'prototype/node_modules/.bin/vite'), ['--port', String(protoPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'prototype'), stdio: 'ignore' }),
+];
+const cleanup = () => { procs.forEach((p) => p.kill()); mockMcp.close(); };
+process.on('exit', cleanup);
+
+for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`, `http://127.0.0.1:${protoPort}/`]) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    assert(i < 100, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+// Pair via REST and create an agent + space so we can jump straight into the workbench.
+const pairRes = await fetch(`http://127.0.0.1:${daemonPort}/api/v1/pair`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ device_name: 'F8 Chrome', platform: 'macos', code }),
+}).then((r) => r.json());
+const token = pairRes.token;
+const deviceId = pairRes.device.id;
+const api = (path, method = 'GET', body) => fetch(`http://127.0.0.1:${daemonPort}/api/v1${path}`, {
+  method,
+  headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+  body: body ? JSON.stringify(body) : undefined,
+}).then((r) => r.json());
+
+const space = await api('/spaces', 'POST', { name: 'Payments platform' });
+const agent = await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', space_ids: [space.id], can_lead: true });
+await api('/engines/eng_codex/test', 'POST', {});
+
+// Also verify a routine can be created via API
+const routine = await api(`/spaces/${space.id}/routines`, 'POST', {
+  agent_id: agent.id,
+  title: 'Nightly check',
+  brief: 'Check health',
+  cron: '0 2 * * *',
+});
+assert.equal(routine.enabled, true);
+step('paired device, seeded space/agent, and verified routine creation');
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  const page = await ctx.newPage();
+  await page.addInitScript(({ origin, token, deviceId }) => {
+    sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
+  }, { origin: `http://127.0.0.1:${daemonPort}`, token, deviceId });
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+
+  // Open Settings from Account menu
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  step('opened Workspace settings from Account menu');
+
+  // TAB 1: General & Guardrails (verify read-only guardrail and allow-tests persistence)
+  await page.getByRole('button', { name: /Read-only inspection/ }).click();
+  await sleep(200);
+  const wsRo = await api('/workspace/settings');
+  assert.equal(wsRo.default_policy, 'read-only');
+  await page.getByRole('button', { name: /Auto-allow test suites/ }).click();
+  await sleep(200);
+  const wsAfter = await api('/workspace/settings');
+  assert.equal(wsAfter.default_policy, 'allow-tests');
+  await page.screenshot({ path: join(shots, 'f8-general-light.png') });
+  step('General & Guardrails policy update (read-only + allow-tests) persisted');
+
+  // TAB 2: MCP Connections (stdio confirmation + SSE probe)
+  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  await page.getByRole('button', { name: 'Add MCP server' }).click();
+  await page.getByLabel('Server name').fill('Local Filesystem');
+  await page.getByLabel('Transport').selectOption('stdio');
+  await page.getByLabel('Shell command').fill(stdioScript);
+  await page.getByLabel('Description').fill('Local stdio MCP tool server');
+  await page.getByRole('button', { name: 'Add server' }).click();
+
+  await page.getByText('Unconfirmed').waitFor();
+  await page.getByText('Confirmation required before starting local command').waitFor();
+  assert.equal(existsSync(sentinel), false, 'unconfirmed stdio server must never execute');
+  const testBtn = page.getByRole('button', { name: 'Test', exact: true }).first();
+  assert.equal(await testBtn.isDisabled(), true, 'Test button must be disabled before confirm');
+  step('unconfirmed stdio server shows confirmation banner, disables Test, and never starts');
+
+  // Add Streamable HTTP server too so both show nicely in screenshot
+  await page.getByRole('button', { name: 'Add MCP server' }).click();
+  await page.getByLabel('Server name').fill('Grafana Telemetry');
+  await page.getByLabel('Transport').selectOption('http');
+  await page.getByLabel('Endpoint URL').fill(`http://127.0.0.1:${mockMcpPort}/mcp`);
+  await page.getByLabel('Description').fill('Metrics and alerts over Streamable HTTP');
+  await page.getByRole('button', { name: 'Connect server' }).click();
+  await page.getByText('Grafana Telemetry').waitFor();
+
+  // Screenshot MCP tab showing unconfirmed stdio banner + SSE server in light mode
+  await page.screenshot({ path: join(shots, 'f8-mcp-light.png') });
+
+  // Now confirm stdio server and test both servers
+  await page.getByRole('button', { name: 'Confirm command' }).click();
+  await page.getByText('Confirmed stdio command').waitFor();
+  const testBtns = page.getByRole('button', { name: 'Test', exact: true });
+  await testBtns.nth(0).click();
+  await page.getByText('ping_stdio').waitFor();
+  assert.equal(existsSync(sentinel), true, 'confirmed stdio server should execute on Test');
+  await testBtns.nth(1).click();
+  await page.getByText('query_metrics').waitFor();
+  step('confirmed stdio server and SSE server probed and discovered tools');
+
+  // TAB 3: Plugin Skills
+  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await page.getByRole('button', { name: 'Install / create skill' }).click();
+  await page.getByLabel('Skill name').fill('Terraform Plan Diff Checker');
+  await page.getByLabel('Category').selectOption('Security');
+  await page.getByLabel('Trigger rule').fill('When infra/*.tf changes');
+  await page.getByLabel('Description').fill('Validates terraform plan diffs before execution.');
+  await page.getByRole('button', { name: 'Install skill' }).click();
+  await page.getByRole('heading', { name: 'Terraform Plan Diff Checker' }).waitFor();
+
+  // Assign exec skill to Rhea and confirm exec
+  await page.getByRole('button', { name: 'Rhea', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm exec' }).waitFor();
+  await page.getByRole('button', { name: 'Confirm exec' }).click();
+  await page.getByText('Confirmed exec skill').waitFor();
+  const agentSkills = await api(`/agents/${agent.id}/skills`);
+  assert.equal(agentSkills.items[0].confirmed, true);
+  assert.equal(agentSkills.items[0].delivered, true);
+  step('created exec skill, assigned to agent, and confirmed exec delivery');
+
+  // Add a second (auto-run text) skill
+  await page.getByRole('button', { name: 'Install / create skill' }).click();
+  await page.getByLabel('Skill name').fill('Go Test Coverage Guard');
+  await page.getByLabel('Category').selectOption('Testing');
+  await page.getByLabel('Trigger rule').fill('On go test runs');
+  await page.getByLabel(/Require human approval/).uncheck();
+  await page.getByLabel('Description').fill('Checks coverage thresholds across packages.');
+  await page.getByRole('button', { name: 'Install skill' }).click();
+  await page.getByRole('heading', { name: 'Go Test Coverage Guard' }).waitFor();
+  await page.screenshot({ path: join(shots, 'f8-skills-light.png') });
+
+  // Switch to Dark theme and capture dark screenshots of all 3 tabs
+  await page.getByRole('tab', { name: /General & Guardrails/ }).click();
+  await page.getByRole('button', { name: 'Switch to Dark' }).click();
+  await sleep(150);
+  await page.screenshot({ path: join(shots, 'f8-general-dark.png') });
+  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  await sleep(150);
+  await page.screenshot({ path: join(shots, 'f8-mcp-dark.png') });
+  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await sleep(150);
+  await page.screenshot({ path: join(shots, 'f8-skills-dark.png') });
+  step('captured light and dark screenshots for all 3 Settings tabs');
+
+  // Capture prototype Settings tabs for side-by-side comparison
+  const proto = await ctx.newPage();
+  await proto.addInitScript(() => { localStorage.setItem('legos.onboarded.v1', 'true'); });
+  await proto.goto(`http://127.0.0.1:${protoPort}/`);
+  await proto.getByRole('button', { name: 'Account menu' }).click();
+  await proto.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+  await proto.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  await proto.screenshot({ path: join(shots, 'f8-proto-general-light.png') });
+  await proto.getByRole('tab', { name: /MCP Connections/ }).click();
+  await proto.screenshot({ path: join(shots, 'f8-proto-mcp-light.png') });
+  await proto.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await proto.screenshot({ path: join(shots, 'f8-proto-skills-light.png') });
+  await proto.getByRole('tab', { name: /General & Guardrails/ }).click();
+  await proto.getByRole('button', { name: 'Switch to Dark' }).click();
+  await sleep(150);
+  await proto.screenshot({ path: join(shots, 'f8-proto-general-dark.png') });
+  await proto.getByRole('tab', { name: /MCP Connections/ }).click();
+  await proto.screenshot({ path: join(shots, 'f8-proto-mcp-dark.png') });
+  await proto.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await proto.screenshot({ path: join(shots, 'f8-proto-skills-dark.png') });
+  step('captured prototype Settings screenshots in light and dark');
+} catch (err) {
+  failed = true;
+  console.error(err);
+} finally {
+  await browser.close();
+  cleanup();
+}
+process.exit(failed ? 1 : 0);

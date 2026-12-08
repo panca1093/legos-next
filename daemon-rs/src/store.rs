@@ -35,15 +35,29 @@ pub async fn migrate(config: &Config) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
         .execute(&mut *tx)
         .await?;
-    let applied: bool =
+    let applied_v1: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 1)")
             .fetch_one(&mut *tx)
             .await?;
-    if !applied {
+    if !applied_v1 {
         sqlx::raw_sql(include_str!("../database/migrations/0001_workspace.sql"))
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations VALUES (1)")
+            .execute(&mut *tx)
+            .await?;
+    }
+    let applied_v2: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 2)")
+            .fetch_one(&mut *tx)
+            .await?;
+    if !applied_v2 {
+        sqlx::raw_sql(include_str!(
+            "../database/migrations/0002_mcp_skills_routines.sql"
+        ))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO schema_migrations VALUES (2)")
             .execute(&mut *tx)
             .await?;
     }
@@ -143,6 +157,75 @@ pub async fn head(db: &mut SqliteConnection) -> Result<i64> {
 }
 
 use sqlx::Connection;
+
+pub async fn record_activity(
+    db: &mut SqliteConnection,
+    space_id: &str,
+    actor: &str,
+    action: &str,
+    entity: &str,
+    entity_id: &str,
+    data: Option<&Value>,
+) -> Result<()> {
+    let encoded = data.map(ToString::to_string);
+    sqlx::query(
+        "INSERT INTO activity(id, space_id, actor, action, entity, entity_id, at, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id("act"))
+    .bind(space_id)
+    .bind(actor)
+    .bind(action)
+    .bind(entity)
+    .bind(entity_id)
+    .bind(now())
+    .bind(encoded)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn save_run(
+    db: &mut SqliteConnection,
+    issue_id: Option<&str>,
+    session_id: Option<&str>,
+    agent_id: &str,
+    wake_reason: &str,
+    engine: &str,
+    stop_reason: Option<&str>,
+    usage: Option<&Value>,
+    skills: &[Value],
+    elapsed_ms: i64,
+) -> Result<String> {
+    let run_id = id("run");
+    let now = now();
+    let state = match stop_reason {
+        Some("end_turn") => "ended",
+        Some("cancelled") => "cancelled",
+        _ => "failed",
+    };
+    let parent = issue_id.or(session_id).unwrap_or(agent_id);
+    let record = json!({
+        "id": run_id,
+        "issue_id": issue_id,
+        "goal_id": Value::Null,
+        "space_id": Value::Null,
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "state": state,
+        "wake_reason": wake_reason,
+        "engine": engine,
+        "stop_reason": stop_reason,
+        "usage": usage.cloned().unwrap_or(Value::Null),
+        "skills": skills,
+        "elapsed_ms": elapsed_ms,
+        "started_at": now,
+        "created_at": now,
+    });
+    add(db, "run", parent, &record).await?;
+    Ok(run_id)
+}
 
 pub async fn recover() -> Result<()> {
     let mut db = connection().await?;

@@ -71,6 +71,16 @@ pub async fn request(
     if allow.is_none() {
         return Ok(acp::reject(params));
     }
+    let ws_read_only = crate::http::workspace::is_read_only_now()
+        .await
+        .unwrap_or(true);
+    if ws_read_only {
+        return Ok(if ordinary {
+            acp::outcome(allow.as_deref())
+        } else {
+            acp::reject(params)
+        });
+    }
     if ordinary || (mutation && matches!(policy, "commands" | "none")) {
         return Ok(acp::outcome(allow.as_deref()));
     }

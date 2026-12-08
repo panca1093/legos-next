@@ -130,6 +130,13 @@ impl Turns {
 
 #[derive(Default)]
 pub struct Peers(Mutex<HashMap<Key, IdlePeer>>);
+impl Peers {
+    pub fn clear(&self) {
+        if let Ok(mut map) = self.0.lock() {
+            map.clear();
+        }
+    }
+}
 struct IdlePeer {
     peer: acp::Peer,
     engine: String,
@@ -137,6 +144,16 @@ struct IdlePeer {
     cwd: PathBuf,
     _lease: Option<mcp::Lease>,
     images: bool,
+    delivered_skills: Vec<Value>,
+    config_rev: u64,
+    read_only: bool,
+}
+
+pub async fn effective_read_only(chat: &Chat) -> Result<bool> {
+    if chat.read_only() {
+        return Ok(true);
+    }
+    workspace::is_read_only_now().await
 }
 
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
@@ -238,24 +255,49 @@ async fn acquire(
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let engine = &reservation.engine;
     let engine_key = engine.probe_key();
+    let config_rev = daemon.config_rev();
+    let read_only = effective_read_only(chat).await?;
+    can_start(engine, read_only)?;
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
+        && cached.config_rev == config_rev
+        && cached.read_only == read_only
         && cached.engine == engine_key
         && cached.cwd == cwd
         && cached.peer.alive()
     {
         return Ok((cached, true));
     }
-    let mut peer = acp::Peer::spawn(engine, cwd, chat.read_only())?;
-    let caps = peer.initialize(cwd, chat.read_only()).await?;
+    let skill_refs = {
+        let mut db = store::connection().await?;
+        crate::skills::agent_skills(&mut db, &reservation.agent).await?
+    };
+    let mut peer = acp::Peer::spawn(engine, cwd, read_only)?;
+    let caps = peer.initialize(cwd, read_only).await?;
     let capability = &caps["agentCapabilities"];
-    let lease = if capability["mcpCapabilities"]["http"] == true {
+    let allow_http = capability["mcpCapabilities"]["http"] == true;
+    let allow_sse = capability["mcpCapabilities"]["sse"] == true;
+    let extra_mcp = {
+        let mut db = store::connection().await?;
+        mcp::enabled_acp_servers(&mut db, allow_http, allow_sse).await?
+    };
+    let (skill_dirs, delivered_skills) = if peer.supports_additional_directories() {
+        (
+            crate::skills::skill_dirs(&daemon.config.data, &skill_refs),
+            crate::skills::delivered_skill_records(&skill_refs),
+        )
+    } else {
+        (vec![], vec![])
+    };
+    let lease = if allow_http || !extra_mcp.is_empty() {
         Some(mcp::Lease::issue(
             daemon,
             mcp::Scope {
                 chat: chat.clone(),
                 agent: reservation.agent.clone(),
             },
+            allow_http,
+            extra_mcp,
         )?)
     } else {
         None
@@ -276,8 +318,15 @@ async fn acquire(
     } else {
         None
     };
-    peer.session(engine, cwd, chat.read_only(), servers, native.as_deref())
-        .await?;
+    peer.session(
+        engine,
+        cwd,
+        read_only,
+        servers,
+        &skill_dirs,
+        native.as_deref(),
+    )
+    .await?;
     let requested = &chat.data["model"];
     if requested["engine_id"] == engine.id()
         && requested["agent_id"] == reservation.agent
@@ -297,6 +346,9 @@ async fn acquire(
             cwd: cwd.to_path_buf(),
             _lease: lease,
             images: capability["promptCapabilities"]["image"] == true,
+            delivered_skills,
+            config_rev,
+            read_only,
         },
         resumed,
     ))
@@ -442,22 +494,33 @@ async fn run_turn(
         hub::notify(daemon);
         msg
     };
+    let started = std::time::Instant::now();
     let result = prompt(daemon, chat, reservation, task, trigger, &mut msg).await;
+    let elapsed_ms = started.elapsed().as_millis() as i64;
     let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
-    let (reason, usage) = match &result {
-        Ok((reason, usage)) => (reason.as_str(), usage.clone()),
-        Err(_) => ("", Value::Null),
-    };
-    let stop = match reason {
-        "cancelled" => "cancelled",
-        "end_turn" => "completed",
-        _ => "failed",
+    let (stop, stop_reason, usage, delivered_skills) = match &result {
+        Ok(outcome) => {
+            let stop = if outcome.stop_reason == "cancelled" {
+                "cancelled"
+            } else if outcome.stop_reason == "end_turn" {
+                "completed"
+            } else {
+                "failed"
+            };
+            (
+                stop,
+                Some(outcome.stop_reason.clone()),
+                outcome.usage.clone(),
+                outcome.delivered_skills.clone(),
+            )
+        }
+        Err(_) => ("failed", None, None, vec![]),
     };
     msg["state"] = json!(stop);
-    let mut outcome = json!({"state":stop,"usage":usage});
+    let mut outcome = json!({"state": stop, "usage": usage.clone().unwrap_or(Value::Null), "delivered_skills": delivered_skills});
     let failure = match &result {
         Err(error) => Some(error.to_string()),
-        Ok(_) if stop == "failed" => Some(reason.to_owned()),
+        Ok(_) if stop == "failed" => stop_reason.clone(),
         Ok(_) => None,
     };
     if let Some(error) = failure {
@@ -467,6 +530,21 @@ async fn run_turn(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     chat::save_message(&mut tx, &msg).await?;
+    if chat.kind != Kind::Issue {
+        let _ = store::save_run(
+            &mut tx,
+            None,
+            Some(chat.id()),
+            &reservation.agent,
+            "chat",
+            &reservation.engine.id(),
+            stop_reason.as_deref(),
+            usage.as_ref(),
+            &delivered_skills,
+            elapsed_ms,
+        )
+        .await;
+    }
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
         .execute(&mut *tx)
         .await?;
@@ -476,6 +554,12 @@ async fn run_turn(
     Ok(outcome)
 }
 
+struct TurnOutcome {
+    stop_reason: String,
+    usage: Option<Value>,
+    delivered_skills: Vec<Value>,
+}
+
 async fn prompt(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -483,13 +567,18 @@ async fn prompt(
     task: &str,
     trigger: &str,
     msg: &mut Value,
-) -> anyhow::Result<(String, Value)> {
+) -> anyhow::Result<TurnOutcome> {
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
         peer = acquire(daemon,chat,reservation,&cwd) => peer?,
-        _ = cancelled.wait_for(|stop| *stop) => return Ok(("cancelled".into(), Value::Null)),
+        _ = cancelled.wait_for(|stop| *stop) => return Ok(TurnOutcome {
+            stop_reason: "cancelled".into(),
+            usage: None,
+            delivered_skills: vec![],
+        }),
     };
+    let delivered_skills = live.delivered_skills.clone();
     let mut task = compose(daemon, chat, &reservation.profile, task, trigger, resumed).await?;
     let images = crate::attachments::deliver(
         &daemon.config.data,
@@ -509,6 +598,7 @@ async fn prompt(
         agent: &reservation.profile,
         engine: &reservation.engine,
         cwd: &cwd,
+        read_only: live.read_only,
         message: &state,
         batch: tokio::sync::Mutex::new(Batch {
             pending: None,
@@ -526,14 +616,20 @@ async fn prompt(
     *msg = state.into_inner();
     let Some(result) = result else {
         let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
-        return Ok(("cancelled".into(), Value::Null));
+        return Ok(TurnOutcome {
+            stop_reason: "cancelled".into(),
+            usage: None,
+            delivered_skills,
+        });
     };
     let reply = result??;
+    let usage = reply.get("usage").filter(|u| !u.is_null()).cloned();
     keep_peer(daemon, reservation, live);
-    Ok((
-        field(&reply, "stopReason").to_owned(),
-        reply["usage"].clone(),
-    ))
+    Ok(TurnOutcome {
+        stop_reason: field(&reply, "stopReason").to_owned(),
+        usage,
+        delivered_skills,
+    })
 }
 
 struct FrameScope<'a> {
@@ -542,6 +638,7 @@ struct FrameScope<'a> {
     agent: &'a Value,
     engine: &'a acp::Engine,
     cwd: &'a Path,
+    read_only: bool,
     message: &'a tokio::sync::Mutex<Value>,
     batch: tokio::sync::Mutex<Batch>,
 }
@@ -585,14 +682,13 @@ impl FrameScope<'_> {
                         .await?,
                 ))
             }
-            "fs/read_text_file" | "fs/write_text_file" => Ok(file_request(
-                self.cwd,
-                field(&frame, "method"),
-                params,
-                self.chat.read_only(),
-            )
-            .await
-            .ok()),
+            "fs/read_text_file" | "fs/write_text_file" => {
+                Ok(
+                    file_request(self.cwd, field(&frame, "method"), params, self.read_only)
+                        .await
+                        .ok(),
+                )
+            }
             "session/update" => {
                 let mut msg = self.message.lock().await;
                 self.update(&params["update"], &mut msg).await?;
