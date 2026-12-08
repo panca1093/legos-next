@@ -123,14 +123,15 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
             } else {
                 None
             };
-            let a2a = if memory.is_none() && daemon.turns.busy(scope.chat.id()) {
+            let allowed_tool = tools.iter().any(|tool| tool["name"] == name);
+            let a2a = if memory.is_none() && allowed_tool && daemon.turns.busy(scope.chat.id()) {
                 crate::a2a::call(&std::sync::Arc::from(daemon.clone()), &scope, name, args).await
             } else {
                 None
             };
             let outcome = if let Some(outcome) = memory.or(a2a) {
                 outcome
-            } else if tools.iter().any(|tool| tool["name"] == name) {
+            } else if allowed_tool {
                 match name {
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,

@@ -199,6 +199,52 @@ async fn resolve_agent_in_space(
     Ok(agent)
 }
 
+async fn resolve_edit_source(
+    tx: &mut SqliteConnection,
+    goal: &Value,
+    space_id: &str,
+    preferred: Option<&str>,
+) -> Result<String> {
+    if let Some(cand_src) = goal["candidate"]["source_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(pref) = preferred.filter(|s| !s.is_empty())
+            && pref != cand_src
+        {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "plan_invalid",
+                "Edit issues may only modify the goal's candidate repository",
+            ));
+        }
+        return Ok(cand_src.to_owned());
+    }
+    let repos: Vec<Value> = store::list(tx, "source", Some(space_id))
+        .await?
+        .into_iter()
+        .filter(|s| s["kind"] == "repo")
+        .collect();
+    if let Some(pref) = preferred.filter(|s| !s.is_empty()) {
+        if let Some(repo) = repos.iter().find(|r| field(r, "id") == pref) {
+            return Ok(field(repo, "id").to_owned());
+        }
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "outside_space",
+            "Source is not a repository in this space",
+        ));
+    }
+    if repos.len() == 1 {
+        return Ok(field(&repos[0], "id").to_owned());
+    }
+    Err(Error::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "plan_invalid",
+        "An edit issue requires a single repository source in the space",
+    ))
+}
+
 fn validate_token_budget(args: &Value) -> Result<Option<i64>> {
     match args.get("token_budget") {
         None | Some(Value::Null) => Ok(None),
@@ -235,6 +281,38 @@ fn new_packet(
         "created_at": now,
         "updated_at": now,
     })
+}
+
+/// Validates every note_id before any write: must exist, be `saved`, and lie in an allowed scope.
+async fn load_syncable_notes(
+    tx: &mut SqliteConnection,
+    note_ids: &[String],
+    allowed_scopes: &[String],
+) -> Result<Vec<Value>> {
+    if note_ids.is_empty() {
+        return Err(Error::invalid("input.note_ids must be a non-empty array"));
+    }
+    let mut notes = Vec::with_capacity(note_ids.len());
+    for nid in note_ids {
+        let (note, _) = store::get(tx, "memory", nid).await?;
+        if note["state"] != "saved" {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                format!("Memory note {nid} is not in saved state"),
+            ));
+        }
+        let scope_key = field(&note, "scope_key");
+        if !allowed_scopes.iter().any(|s| s == scope_key) {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                format!("Memory note {nid} is outside the sender's visible scope"),
+            ));
+        }
+        notes.push(note);
+    }
+    Ok(notes)
 }
 
 async fn list_packets(req: Request) -> Result<Response> {
@@ -372,25 +450,32 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
 
     match kind {
         "MEMORY_SYNC" => {
-            insert_packet(&mut tx, &packet).await?;
             let note_ids: Vec<String> = extra["note_ids"]
                 .as_array()
-                .into_iter()
-                .flatten()
+                .ok_or_else(|| Error::invalid("input.note_ids must be a non-empty array"))?
+                .iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
-            let scope = match field(&extra, "scope") {
+            let target_scope = match field(&extra, "scope") {
                 "space" => format!("space:{space_id}"),
-                _ => format!("agent:{recipient_id}"),
+                "agent" | "" => format!("agent:{recipient_id}"),
+                _ => return Err(Error::invalid("input.scope must be agent or space")),
             };
-            for nid in &note_ids {
-                let (note, _) = store::get(&mut tx, "memory", nid).await?;
+            let allowed = vec![
+                "user".to_owned(),
+                format!("space:{space_id}"),
+                format!("agent:{recipient_id}"),
+            ];
+            let notes = load_syncable_notes(&mut tx, &note_ids, &allowed).await?;
+            insert_packet(&mut tx, &packet).await?;
+            update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
+            for note in &notes {
                 let saved = memory::insert(
                     &mut tx,
                     &memory::Input {
-                        scope_key: &scope,
-                        title: field(&note, "title"),
-                        body: field(&note, "body"),
+                        scope_key: &target_scope,
+                        title: field(note, "title"),
+                        body: field(note, "body"),
                         by: "you",
                         pinned: note["pinned"] == true,
                         goal: None,
@@ -399,12 +484,18 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
                 .await?;
                 index_notes.push(field(&saved, "id").to_owned());
             }
-            packet = update_packet(&mut tx, &packet_id, "completed", |_| {}).await?;
+            packet = update_packet(&mut tx, &packet_id, "completed", |p| {
+                p["completed_by"] = json!("you");
+            })
+            .await?;
         }
         "DELEGATE" | "REVIEW_REQUEST" | "CHANGE_REQUEST" | "ESCALATE_APPROVAL" => {
-            if !matches!(field(&goal, "status"), "running" | "review") {
-                return Err(Error::conflict(
-                    "The goal must be running or in review to dispatch work",
+            goal::editable(&goal)?;
+            if kind == "REVIEW_REQUEST" && field(&recipient, "engine_id") == "eng_pi" {
+                return Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "engine_unsupported",
+                    "Recipient runs on an engine without MCP over HTTP and cannot review",
                 ));
             }
             let issue_kind = match kind {
@@ -413,8 +504,17 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
                 "ESCALATE_APPROVAL" => "read",
                 _ => match field(&extra, "kind") {
                     "edit" => "edit",
-                    _ => "read",
+                    "read" | "" => "read",
+                    _ => return Err(Error::invalid("kind must be edit or read")),
                 },
+            };
+            let source_id = if issue_kind == "edit" {
+                json!(
+                    resolve_edit_source(&mut tx, &goal, &space_id, extra["source_id"].as_str())
+                        .await?
+                )
+            } else {
+                goal["candidate"]["source_id"].clone()
             };
             let title = match field(&extra, "title") {
                 "" => summary.chars().take(120).collect::<String>(),
@@ -424,12 +524,11 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
                 "" => summary.to_owned(),
                 b => b.to_owned(),
             };
-            let source_id = goal["candidate"]["source_id"].clone();
             let issue = goal::add_issue_in(
                 &mut tx,
                 &goal,
                 json!({
-                    "key": format!("pkt-{}", &store::id("k")[2..10]),
+                    "key": store::id("pktkey"),
                     "agent_id": recipient_id,
                     "kind": issue_kind,
                     "source_id": source_id,
@@ -473,19 +572,44 @@ async fn complete_packet(
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
-    let answer = http::body(&req)
-        .ok()
-        .and_then(|b| b["answer"].as_str().map(str::trim).map(str::to_owned))
-        .filter(|s| !s.is_empty());
+    let body_val = match req.json::<Value>() {
+        Ok(Value::Object(map)) => Value::Object(map),
+        Ok(_) => return Err(Error::invalid("Expected a JSON object")),
+        Err(_) => json!({}),
+    };
+    let answer = match body_val.get("answer") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Err(Error::invalid("answer must not be empty"));
+            }
+            Some(trimmed.to_owned())
+        }
+        Some(_) => return Err(Error::invalid("answer must be a string")),
+    };
 
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let current = load_packet(&mut tx, &id).await?;
+    if current["to"]["kind"] != "human" {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only packets addressed to the human may be completed via this endpoint",
+        ));
+    }
     if current["status"] == "completed" {
         return Err(Error::conflict("Packet is already completed"));
     }
     let goal_id = field(&current, "goal_id").to_owned();
     let is_escalation = current["type"] == "ESCALATE_APPROVAL";
+    if is_escalation && answer.is_none() {
+        return Err(Error::invalid(
+            "answer is required to complete an ESCALATE_APPROVAL packet",
+        ));
+    }
+    let chain_id = field(&current, "chain_id").to_owned();
     let escalates_issue = field(&current, "escalates_issue_id").to_owned();
 
     let updated = update_packet(&mut tx, &id, "completed", |p| {
@@ -496,25 +620,35 @@ async fn complete_packet(
     })
     .await?;
 
-    let mut resume_goal = false;
+    let mut spawn_goal = false;
     if is_escalation {
         complete_escalation_chain(
             &mut tx,
             &goal_id,
+            &chain_id,
             &escalates_issue,
             answer.as_deref(),
             "you",
             Some(&id),
         )
         .await?;
-        resume_goal = true;
+        if let Ok((before, _)) = store::get(&mut tx, "goal", &goal_id).await
+            && before["status"] == "running"
+        {
+            if before["phase"] == "blocked" {
+                let mut after = before.clone();
+                goal::drive_state(&mut after, Some("working"), None);
+                store::save(&mut tx, &after).await?;
+                goal::emit_changes(&mut tx, &before, &after).await?;
+            }
+            spawn_goal = true;
+        }
     }
 
     tx.commit().await?;
     hub::notify(&daemon);
-    if resume_goal {
-        let daemon_arc = Arc::from(daemon.clone());
-        let _ = goal::resume_goal(&daemon_arc, &goal_id).await;
+    if spawn_goal {
+        goal::spawn(Arc::from(daemon.clone()), goal_id);
     }
     Ok(json_response(StatusCode::OK, updated))
 }
@@ -522,31 +656,37 @@ async fn complete_packet(
 pub(crate) async fn complete_escalation_chain(
     tx: &mut SqliteConnection,
     goal_id: &str,
+    chain_id: &str,
     root_issue_id: &str,
     answer: Option<&str>,
     completed_by: &str,
     already_completed_packet: Option<&str>,
 ) -> Result<()> {
-    // Complete any other non-completed ESCALATE_APPROVAL packets for this root issue.
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL' AND status != 'completed'",
-    )
-    .bind(goal_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (pid, raw) in rows {
-        if already_completed_packet == Some(pid.as_str()) {
-            continue;
-        }
-        let pkt = store::parse(&raw)?;
-        if root_issue_id.is_empty() || field(&pkt, "escalates_issue_id") == root_issue_id {
-            update_packet(tx, &pid, "completed", |p| {
-                if let Some(ans) = answer {
-                    p["answer"] = json!(ans);
-                }
-                p["completed_by"] = json!(completed_by);
-            })
-            .await?;
+    if !chain_id.is_empty() || !root_issue_id.is_empty() {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL' AND status != 'completed'",
+        )
+        .bind(goal_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (pid, raw) in rows {
+            if already_completed_packet == Some(pid.as_str()) {
+                continue;
+            }
+            let pkt = store::parse(&raw)?;
+            let matches_chain = !chain_id.is_empty() && field(&pkt, "chain_id") == chain_id;
+            let matches_root = chain_id.is_empty()
+                && !root_issue_id.is_empty()
+                && field(&pkt, "escalates_issue_id") == root_issue_id;
+            if matches_chain || matches_root {
+                update_packet(tx, &pid, "completed", |p| {
+                    if let Some(ans) = answer {
+                        p["answer"] = json!(ans);
+                    }
+                    p["completed_by"] = json!(completed_by);
+                })
+                .await?;
+            }
         }
     }
 
@@ -554,38 +694,46 @@ pub(crate) async fn complete_escalation_chain(
         return Ok(());
     }
 
-    // Cancel any intermediate escalation issues for this root issue that are blocked or todo.
     let issues = goal::issues_of(tx, goal_id).await?;
     for issue in &issues {
-        if field(issue, "escalates") == root_issue_id
+        let same_chain = (!chain_id.is_empty() && field(issue, "chain_id") == chain_id)
+            || (chain_id.is_empty() && field(issue, "escalates") == root_issue_id);
+        if same_chain
+            && field(issue, "id") != root_issue_id
             && matches!(field(issue, "status"), "blocked" | "todo")
         {
             let _ = goal::set_issue_in(tx, field(issue, "id"), "cancelled", |_| {}).await;
         }
     }
 
-    // Restart the root blocked issue with the resolution/answer appended.
-    if let Ok((root, _)) = store::get(tx, "issue", root_issue_id).await
-        && root["status"] == "blocked"
-    {
-        let label = if completed_by == "you" {
-            "Answer"
-        } else {
-            "Lead"
-        };
-        goal::set_issue_in(tx, root_issue_id, "todo", |issue| {
-            if let Some(ans) = answer {
-                let brief = format!("{}\n\n{label}: {ans}", field(issue, "brief"));
-                issue["brief"] = json!(brief);
-            }
-            issue["reason"] = Value::Null;
-            issue["report"] = Value::Null;
-            issue["wake_reason"] = json!("answered");
-            issue["escalation"] = Value::Null;
-            issue["human_packet_id"] = Value::Null;
-            issue["escalation_requested"] = Value::Null;
-        })
-        .await?;
+    if let Ok((mut root, _)) = store::get(tx, "issue", root_issue_id).await {
+        if root["status"] == "blocked" {
+            let label = if completed_by == "you" {
+                "Answer"
+            } else {
+                "Lead"
+            };
+            goal::set_issue_in(tx, root_issue_id, "todo", |issue| {
+                if let Some(ans) = answer {
+                    let brief = format!("{}\n\n{label}: {ans}", field(issue, "brief"));
+                    issue["brief"] = json!(brief);
+                }
+                issue["reason"] = Value::Null;
+                issue["report"] = Value::Null;
+                issue["wake_reason"] = json!("answered");
+                issue["escalation"] = Value::Null;
+                issue["human_packet_id"] = Value::Null;
+                issue["escalation_requested"] = Value::Null;
+                issue["pending_answer"] = Value::Null;
+            })
+            .await?;
+        } else if matches!(field(&root, "status"), "in_progress" | "in_review")
+            && let Some(ans) = answer
+        {
+            // Fast answer arrived while root issue is still running; drive.rs will consume it on turn end.
+            root["pending_answer"] = json!(ans);
+            store::save(tx, &root).await?;
+        }
     }
     Ok(())
 }
@@ -600,7 +748,8 @@ pub(crate) async fn complete_from_issue_retry(
         return Ok(false);
     }
     let goal_id = field(issue, "goal_id");
-    complete_escalation_chain(tx, goal_id, root_id, answer, "you", None).await?;
+    let chain_id = field(issue, "chain_id");
+    complete_escalation_chain(tx, goal_id, chain_id, root_id, answer, "you", None).await?;
     Ok(true)
 }
 
@@ -641,9 +790,19 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
     }
     let summary = http::required(args, "summary", 4000)?;
     let token_budget = validate_token_budget(args)?;
-    let goal_id = match field(args, "goal_id") {
-        "" if scope.chat.kind == Kind::Issue => field(&scope.chat.data, "goal_id").to_owned(),
-        id => id.trim().to_owned(),
+    let supplied_goal = field(args, "goal_id").trim();
+    let goal_id = if scope.chat.kind == Kind::Issue {
+        let active_goal = field(&scope.chat.data, "goal_id");
+        if !supplied_goal.is_empty() && supplied_goal != active_goal {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "outside_space",
+                "goal_id must match the active issue's goal",
+            ));
+        }
+        active_goal.to_owned()
+    } else {
+        supplied_goal.to_owned()
     };
     if goal_id.is_empty() {
         return Err(Error::invalid("goal_id is required"));
@@ -725,6 +884,15 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 ));
             }
             let (mut current_issue, _) = store::get(&mut tx, "issue", scope.chat.id()).await?;
+            if field(&current_issue, "goal_id") != goal_id
+                || field(&current_issue, "agent_id") != scope.agent
+            {
+                return Err(Error::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Active issue does not match caller and goal",
+                ));
+            }
             if !matches!(field(&current_issue, "status"), "in_progress" | "in_review") {
                 return Err(Error::conflict("The issue is not running"));
             }
@@ -762,7 +930,20 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 k @ ("edit" | "read") => k,
                 _ => return Err(Error::invalid("kind must be edit or read")),
             };
-            let key = format!("sub-{}", &store::id("k")[2..10]);
+            let source_id = if sub_kind == "edit" {
+                json!(
+                    resolve_edit_source(
+                        &mut tx,
+                        &goal,
+                        &space_id,
+                        current_issue["source_id"].as_str(),
+                    )
+                    .await?
+                )
+            } else {
+                current_issue["source_id"].clone()
+            };
+            let key = store::id("sub");
             let sub_issue = goal::add_issue_in(
                 &mut tx,
                 &goal,
@@ -770,7 +951,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                     "key": key,
                     "agent_id": recipient_id,
                     "kind": sub_kind,
-                    "source_id": current_issue["source_id"],
+                    "source_id": source_id,
                     "parent_id": current_issue["id"],
                     "title": title,
                     "brief": brief,
@@ -807,6 +988,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                     "Recipient runs on an engine without MCP over HTTP and cannot review",
                 ));
             }
+            goal::editable(&goal)?;
             let target_issue_id = http::required(&input, "issue_id", 64)?;
             let (edit_issue, _) = store::get(&mut tx, "issue", target_issue_id).await?;
             if field(&edit_issue, "goal_id") != goal_id {
@@ -823,9 +1005,6 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                     "Only the assignee of that edit issue may send REVIEW_REQUEST",
                 ));
             }
-            if !matches!(field(&goal, "status"), "running" | "review") {
-                return Err(Error::conflict("The goal is not running"));
-            }
             let blocked_by = if edit_issue["status"] == "done" {
                 json!([])
             } else {
@@ -835,7 +1014,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 &mut tx,
                 &goal,
                 json!({
-                    "key": format!("review-{}", &store::id("k")[2..10]),
+                    "key": store::id("rev"),
                     "agent_id": recipient_id,
                     "kind": "review",
                     "source_id": edit_issue["source_id"],
@@ -862,6 +1041,7 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             }))
         }
         "CHANGE_REQUEST" => {
+            goal::editable(&goal)?;
             let note_id = http::required(&input, "note_id", 64)?;
             let all_issues = goal::issues_of(&mut tx, &goal_id).await?;
             let (review_issue, note) = all_issues
@@ -874,16 +1054,48 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                         .map(|n| (issue.clone(), n.clone()))
                 })
                 .ok_or_else(Error::not_found)?;
-            if field(&review_issue, "agent_id") != scope.agent {
+            if review_issue["kind"] != "review" || field(&review_issue, "agent_id") != scope.agent {
                 return Err(Error::new(
                     StatusCode::FORBIDDEN,
                     "forbidden",
-                    "Only the reviewer of the issue that note belongs to may send CHANGE_REQUEST",
+                    "Only the reviewer of the review issue that note belongs to may send CHANGE_REQUEST",
                 ));
             }
-            if !matches!(field(&goal, "status"), "running" | "review") {
-                return Err(Error::conflict("The goal is not running"));
+            // Derive the edit assignee from review_for (or last_editor for goal-wide reviews).
+            let expected_editor = review_issue["review_for"]
+                .as_str()
+                .and_then(|eid| {
+                    all_issues
+                        .iter()
+                        .find(|i| field(i, "id") == eid)
+                        .map(|i| field(i, "agent_id").to_owned())
+                })
+                .or_else(|| {
+                    let mut goal_with_issues = goal.clone();
+                    goal_with_issues["issues"] = json!(all_issues);
+                    goal::last_editor(&goal_with_issues)
+                })
+                .ok_or_else(|| {
+                    Error::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "plan_invalid",
+                        "No edit assignee found for this review note",
+                    )
+                })?;
+            if recipient_id != expected_editor {
+                return Err(Error::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "CHANGE_REQUEST must be addressed to the edit assignee",
+                ));
             }
+            let source_id = resolve_edit_source(
+                &mut tx,
+                &goal,
+                &space_id,
+                review_issue["source_id"].as_str(),
+            )
+            .await?;
             let blocked_by = if review_issue["status"] == "done" {
                 json!([])
             } else {
@@ -903,10 +1115,10 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 &mut tx,
                 &goal,
                 json!({
-                    "key": format!("fix-{}", &store::id("k")[2..10]),
-                    "agent_id": recipient_id,
+                    "key": store::id("fix"),
+                    "agent_id": expected_editor,
                     "kind": "edit",
-                    "source_id": goal["candidate"]["source_id"],
+                    "source_id": source_id,
                     "title": format!("Fix: {}", field(&note, "text").chars().take(80).collect::<String>()),
                     "brief": format!("{summary}\n\nReview note: {note_ref}"),
                     "blocked_by": blocked_by,
@@ -917,7 +1129,6 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             )
             .await?;
             let fix_id = field(&fix_issue, "id").to_owned();
-            // Reset checks so they re-run after the fix commits a new candidate_sha.
             for mut check in store::list(&mut tx, "check", Some(&goal_id)).await? {
                 if check["state"] == "passed" || check["state"] == "failed" {
                     check["state"] = json!("pending");
@@ -937,31 +1148,41 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             }))
         }
         "MEMORY_SYNC" => {
+            if !memory::memory_on(&mut tx, &scope.agent).await {
+                return Err(Error::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Memory is disabled for this agent",
+                ));
+            }
             let note_ids: Vec<String> = input["note_ids"]
                 .as_array()
                 .ok_or_else(|| Error::invalid("input.note_ids must be a non-empty array"))?
                 .iter()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
-            if note_ids.is_empty() {
-                return Err(Error::invalid("input.note_ids must be a non-empty array"));
-            }
             let target_scope = match field(&input, "scope") {
                 "agent" => format!("agent:{recipient_id}"),
                 "space" => format!("space:{space_id}"),
                 _ => return Err(Error::invalid("input.scope must be agent or space")),
             };
+            let allowed = vec![
+                "user".to_owned(),
+                format!("space:{space_id}"),
+                format!("agent:{}", scope.agent),
+            ];
+            let notes = load_syncable_notes(&mut tx, &note_ids, &allowed).await?;
             insert_packet(&mut tx, &packet).await?;
+            update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
             let by = format!("agent:{}", scope.agent);
-            let mut created_notes = Vec::with_capacity(note_ids.len());
-            for nid in &note_ids {
-                let (note, _) = store::get(&mut tx, "memory", nid).await?;
+            let mut created_notes = Vec::with_capacity(notes.len());
+            for note in &notes {
                 let saved = memory::insert(
                     &mut tx,
                     &memory::Input {
                         scope_key: &target_scope,
-                        title: field(&note, "title"),
-                        body: field(&note, "body"),
+                        title: field(note, "title"),
+                        body: field(note, "body"),
                         by: &by,
                         pinned: note["pinned"] == true,
                         goal: None,
@@ -970,7 +1191,10 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 .await?;
                 created_notes.push(field(&saved, "id").to_owned());
             }
-            update_packet(&mut tx, &packet_id, "completed", |_| {}).await?;
+            update_packet(&mut tx, &packet_id, "completed", |p| {
+                p["completed_by"] = json!(by);
+            })
+            .await?;
             tx.commit().await?;
             hub::notify(daemon);
             for note_id in &created_notes {
@@ -983,6 +1207,212 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
             }))
         }
         _ => unreachable!(),
+    }
+}
+
+enum EscalationOutcome {
+    ToAgent {
+        packet_id: String,
+        issue_id: String,
+        to_agent_id: String,
+    },
+    ToHuman {
+        packet_id: String,
+    },
+}
+
+/// Unified transactional one-hop escalation along `reports_to` with per-chain & visited-hop guards.
+#[allow(clippy::too_many_arguments)]
+async fn escalate_one_hop(
+    tx: &mut SqliteConnection,
+    goal: &Value,
+    space: &Value,
+    caller: &Value,
+    current_issue: Option<Value>,
+    question: &str,
+    token_budget: Option<i64>,
+    block_goal_on_human: bool,
+) -> Result<EscalationOutcome> {
+    let goal_id = field(goal, "id").to_owned();
+    let space_id = field(goal, "space_id").to_owned();
+    let caller_id = field(caller, "id").to_owned();
+    let all_issues = goal::issues_of(tx, &goal_id).await?;
+
+    let root_issue_id = current_issue
+        .as_ref()
+        .map(|i| match field(i, "escalates") {
+            "" => field(i, "id").to_owned(),
+            root => root.to_owned(),
+        })
+        .unwrap_or_default();
+
+    let chain_id = current_issue
+        .as_ref()
+        .and_then(|i| i["chain_id"].as_str().filter(|s| !s.is_empty()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| store::id("chn"));
+
+    // Idempotent guard: if this issue already spawned an active escalation issue or human packet, return it.
+    if let Some(ref cur) = current_issue {
+        if let Some(esc_id) = cur["escalation"].as_str()
+            && let Some(esc) = all_issues.iter().find(|i| field(i, "id") == esc_id)
+            && matches!(field(esc, "status"), "todo" | "in_progress" | "in_review")
+        {
+            return Ok(EscalationOutcome::ToAgent {
+                packet_id: field(esc, "packet_id").to_owned(),
+                issue_id: esc_id.to_owned(),
+                to_agent_id: field(esc, "agent_id").to_owned(),
+            });
+        }
+        if let Some(hp_id) = cur["human_packet_id"].as_str() {
+            return Ok(EscalationOutcome::ToHuman {
+                packet_id: hp_id.to_owned(),
+            });
+        }
+    }
+
+    // Collect every agent already visited in this escalation chain (issues + packets).
+    let mut visited = std::collections::HashSet::from([caller_id.clone()]);
+    for issue in &all_issues {
+        if (!chain_id.is_empty() && field(issue, "chain_id") == chain_id)
+            || (!root_issue_id.is_empty()
+                && (field(issue, "id") == root_issue_id
+                    || field(issue, "escalates") == root_issue_id))
+        {
+            visited.insert(field(issue, "agent_id").to_owned());
+        }
+    }
+    let existing_chain_pkts: Vec<String> = sqlx::query_scalar(
+        "SELECT data FROM packets WHERE goal_id = ? AND type = 'ESCALATE_APPROVAL'",
+    )
+    .bind(&goal_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for raw in existing_chain_pkts {
+        if let Ok(pkt) = store::parse(&raw)
+            && field(&pkt, "chain_id") == chain_id
+        {
+            if pkt["to"]["kind"] == "human" && pkt["status"] == "awaiting" {
+                return Ok(EscalationOutcome::ToHuman {
+                    packet_id: field(&pkt, "id").to_owned(),
+                });
+            }
+            if let Some(aid) = pkt["from"]["agent_id"].as_str() {
+                visited.insert(aid.to_owned());
+            }
+            if let Some(aid) = pkt["to"]["agent_id"].as_str() {
+                visited.insert(aid.to_owned());
+            }
+        }
+    }
+
+    let reports_to = match field(caller, "reports_to") {
+        "" => "human",
+        r => r,
+    };
+    let manager = if reports_to != "human" && !visited.contains(reports_to) {
+        store::get(tx, "agent", reports_to)
+            .await
+            .ok()
+            .map(|(a, _)| a)
+            .filter(|a| agent_allowed(space, a) && can_receive(a))
+    } else {
+        None
+    };
+
+    if let Some(mgr) = manager {
+        let mgr_id = field(&mgr, "id").to_owned();
+        let mut packet = new_packet(
+            "ESCALATE_APPROVAL",
+            json!({"kind": "agent", "agent_id": caller_id}),
+            json!({"kind": "agent", "agent_id": mgr_id}),
+            &goal_id,
+            &space_id,
+            question,
+            token_budget,
+        );
+        let packet_id = field(&packet, "id").to_owned();
+        packet["chain_id"] = json!(chain_id);
+        if !root_issue_id.is_empty() {
+            packet["escalates_issue_id"] = json!(root_issue_id);
+        }
+        let esc_title = current_issue
+            .as_ref()
+            .map(|i| format!("Escalation: {}", field(i, "title")))
+            .unwrap_or_else(|| format!("Escalation from {}", field(caller, "name")));
+        let esc_issue = goal::add_issue_in(
+            tx,
+            goal,
+            json!({
+                "key": store::id("esc"),
+                "agent_id": mgr_id,
+                "kind": "read",
+                "chain_id": chain_id,
+                "escalates": (!root_issue_id.is_empty()).then_some(&root_issue_id),
+                "title": esc_title,
+                "brief": format!(
+                    "Escalated approval request from {}: {question}\n\nIf you can resolve it, call issue_report with status done and your answer in summary. Otherwise escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked).",
+                    field(caller, "name")
+                ),
+                "wake_reason": "packet",
+                "packet_id": packet_id,
+                "token_budget": token_budget,
+            }),
+        )
+        .await?;
+        let esc_id = field(&esc_issue, "id").to_owned();
+        packet["issue_id"] = json!(esc_id);
+        insert_packet(tx, &packet).await?;
+        if let Some(mut cur) = current_issue {
+            cur["chain_id"] = json!(chain_id);
+            cur["escalation"] = json!(esc_id);
+            cur["escalated"] = json!(true);
+            cur["escalation_requested"] = json!(question);
+            store::save(tx, &cur).await?;
+        }
+        Ok(EscalationOutcome::ToAgent {
+            packet_id,
+            issue_id: esc_id,
+            to_agent_id: mgr_id,
+        })
+    } else {
+        let mut packet = new_packet(
+            "ESCALATE_APPROVAL",
+            json!({"kind": "agent", "agent_id": caller_id}),
+            json!({"kind": "human"}),
+            &goal_id,
+            &space_id,
+            question,
+            token_budget,
+        );
+        let packet_id = field(&packet, "id").to_owned();
+        packet["chain_id"] = json!(chain_id);
+        if !root_issue_id.is_empty() {
+            packet["escalates_issue_id"] = json!(root_issue_id);
+        }
+        insert_packet(tx, &packet).await?;
+        update_packet(tx, &packet_id, "awaiting", |_| {}).await?;
+        if let Some(mut cur) = current_issue {
+            cur["chain_id"] = json!(chain_id);
+            cur["human_packet_id"] = json!(packet_id);
+            cur["escalated"] = json!(true);
+            cur["escalation_requested"] = json!(question);
+            store::save(tx, &cur).await?;
+        }
+        if block_goal_on_human && goal["status"] == "running" {
+            let before = goal.clone();
+            let mut blocked = goal.clone();
+            goal::drive_state(&mut blocked, Some("blocked"), Some(question));
+            store::save(tx, &blocked).await?;
+            goal::emit_changes(tx, &before, &blocked).await?;
+            goal::say(
+                tx,
+                &blocked,
+                goal::words(&format!("Needs you: {} ({question})", field(goal, "title"))),
+            )
+            .await?;
+        }
+        Ok(EscalationOutcome::ToHuman { packet_id })
     }
 }
 
@@ -999,7 +1429,6 @@ async fn handle_escalate_send(
     input: &Value,
 ) -> Result<Value> {
     let goal_id = field(goal, "id").to_owned();
-    let space_id = field(goal, "space_id").to_owned();
     let question = match field(input, "question").trim() {
         "" => summary.trim(),
         q => q,
@@ -1008,7 +1437,6 @@ async fn handle_escalate_send(
         return Err(Error::invalid("question is required for ESCALATE_APPROVAL"));
     }
 
-    // Verify sender is on this goal (proposed_by or assigned to an issue in the goal).
     let all_issues = goal::issues_of(&mut tx, &goal_id).await?;
     let on_goal = field(goal, "proposed_by") == scope.agent
         || all_issues
@@ -1022,133 +1450,52 @@ async fn handle_escalate_send(
         ));
     }
 
-    // Determine root issue being escalated (if called inside an issue).
     let current_issue = if scope.chat.kind == Kind::Issue {
-        store::get(&mut tx, "issue", scope.chat.id())
-            .await
-            .ok()
-            .map(|(i, _)| i)
-    } else {
-        None
-    };
-    let root_issue_id = current_issue
-        .as_ref()
-        .map(|i| match field(i, "escalates") {
-            "" => field(i, "id").to_owned(),
-            root => root.to_owned(),
-        })
-        .unwrap_or_default();
-
-    // Daemon ignores `to` and sets it to the sender's `reports_to`.
-    let reports_to = match field(caller, "reports_to") {
-        "" => "human",
-        r => r,
-    };
-    let manager = if reports_to != "human" {
-        store::get(&mut tx, "agent", reports_to)
-            .await
-            .ok()
-            .map(|(a, _)| a)
-            .filter(|a| a["id"] != caller["id"] && agent_allowed(space, a) && can_receive(a))
-    } else {
-        None
-    };
-
-    if let Some(mgr) = manager {
-        let mgr_id = field(&mgr, "id").to_owned();
-        let mut packet = new_packet(
-            "ESCALATE_APPROVAL",
-            json!({"kind": "agent", "agent_id": scope.agent}),
-            json!({"kind": "agent", "agent_id": mgr_id}),
-            &goal_id,
-            &space_id,
-            question,
-            token_budget,
-        );
-        let packet_id = field(&packet, "id").to_owned();
-        if !root_issue_id.is_empty() {
-            packet["escalates_issue_id"] = json!(root_issue_id);
+        let (cur, _) = store::get(&mut tx, "issue", scope.chat.id()).await?;
+        if field(&cur, "goal_id") != goal_id || field(&cur, "agent_id") != scope.agent {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Active issue does not match caller and goal",
+            ));
         }
-        let esc_issue = goal::add_issue_in(
-            &mut tx,
-            goal,
-            json!({
-                "key": format!("esc-{}", &store::id("k")[2..10]),
-                "agent_id": mgr_id,
-                "kind": "read",
-                "escalates": (!root_issue_id.is_empty()).then_some(&root_issue_id),
-                "title": format!("Escalation from {}", field(caller, "name")),
-                "brief": format!(
-                    "Escalated approval request from {}: {question}\n\nIf you can resolve it, call issue_report with status done and your answer in summary. Otherwise escalate further with a2a_send(ESCALATE_APPROVAL) or issue_report(blocked).",
-                    field(caller, "name")
-                ),
-                "wake_reason": "packet",
+        Some(cur)
+    } else {
+        None
+    };
+
+    let outcome = escalate_one_hop(
+        &mut tx,
+        goal,
+        space,
+        caller,
+        current_issue,
+        question,
+        token_budget,
+        true,
+    )
+    .await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    match outcome {
+        EscalationOutcome::ToAgent {
+            packet_id,
+            issue_id,
+            to_agent_id,
+        } => {
+            goal::spawn(daemon.clone(), goal_id);
+            Ok(json!({
                 "packet_id": packet_id,
-                "token_budget": token_budget,
-            }),
-        )
-        .await?;
-        let esc_id = field(&esc_issue, "id").to_owned();
-        packet["issue_id"] = json!(esc_id);
-        insert_packet(&mut tx, &packet).await?;
-        if let Some(mut cur) = current_issue {
-            cur["escalation"] = json!(esc_id);
-            cur["escalated"] = json!(true);
-            cur["escalation_requested"] = json!(question);
-            store::save(&mut tx, &cur).await?;
+                "issue_id": issue_id,
+                "to": to_agent_id,
+                "status": "delivered",
+            }))
         }
-        tx.commit().await?;
-        hub::notify(daemon);
-        goal::spawn(daemon.clone(), goal_id);
-        Ok(json!({
-            "packet_id": packet_id,
-            "issue_id": esc_id,
-            "to": mgr_id,
-            "status": "delivered",
-        }))
-    } else {
-        // Reached the human! Create packet delivered -> awaiting, and block the goal with one Needs-you card.
-        let mut packet = new_packet(
-            "ESCALATE_APPROVAL",
-            json!({"kind": "agent", "agent_id": scope.agent}),
-            json!({"kind": "human"}),
-            &goal_id,
-            &space_id,
-            question,
-            token_budget,
-        );
-        let packet_id = field(&packet, "id").to_owned();
-        if !root_issue_id.is_empty() {
-            packet["escalates_issue_id"] = json!(root_issue_id);
-        }
-        insert_packet(&mut tx, &packet).await?;
-        update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
-        if let Some(mut cur) = current_issue {
-            cur["human_packet_id"] = json!(packet_id);
-            cur["escalated"] = json!(true);
-            cur["escalation_requested"] = json!(question);
-            store::save(&mut tx, &cur).await?;
-        }
-        if goal["status"] == "running" {
-            let before = goal.clone();
-            let mut blocked = goal.clone();
-            goal::drive_state(&mut blocked, Some("blocked"), Some(question));
-            store::save(&mut tx, &blocked).await?;
-            goal::emit_changes(&mut tx, &before, &blocked).await?;
-            goal::say(
-                &mut tx,
-                &blocked,
-                goal::words(&format!("Needs you: {} ({question})", field(goal, "title"))),
-            )
-            .await?;
-        }
-        tx.commit().await?;
-        hub::notify(daemon);
-        Ok(json!({
+        EscalationOutcome::ToHuman { packet_id } => Ok(json!({
             "packet_id": packet_id,
             "to": "human",
             "status": "awaiting",
-        }))
+        })),
     }
 }
 
@@ -1168,6 +1515,7 @@ pub(crate) async fn on_issue_started(tx: &mut SqliteConnection, issue: &Value) -
 pub(crate) async fn on_issue_done(tx: &mut SqliteConnection, issue: &Value) -> Result<()> {
     let packet_id = field(issue, "packet_id");
     let escalates = field(issue, "escalates");
+    let chain_id = field(issue, "chain_id");
     let summary = field(&issue["report"], "summary");
     if !packet_id.is_empty()
         && let Ok(packet) = load_packet(tx, packet_id).await
@@ -1187,6 +1535,7 @@ pub(crate) async fn on_issue_done(tx: &mut SqliteConnection, issue: &Value) -> R
         complete_escalation_chain(
             tx,
             field(issue, "goal_id"),
+            chain_id,
             escalates,
             answer,
             &by,
@@ -1209,38 +1558,35 @@ pub(crate) async fn maybe_escalate_blocked(
     if issue["status"] != "blocked" {
         return Ok(false);
     }
+    let is_escalation_issue = issue["escalates"].is_string();
     let is_sub_or_esc = issue["parent_id"].is_string()
-        || issue["escalates"].is_string()
+        || is_escalation_issue
         || issue["escalation_requested"].is_string();
     if !is_sub_or_esc {
         return Ok(false);
     }
-    // If this issue already spawned an escalation issue, check its state.
     if let Some(esc_id) = issue["escalation"].as_str()
         && let Some(esc) = all.iter().find(|i| field(i, "id") == esc_id)
     {
         return match field(esc, "status") {
             "todo" | "in_progress" | "in_review" => Ok(true),
-            // If the escalation issue is blocked or done or cancelled, this issue itself shouldn't re-escalate.
             _ => Ok(false),
         };
     }
-    // If a human packet was already created for this issue, let the goal block on the human.
     if issue["human_packet_id"].is_string() {
         return Ok(false);
     }
-    // Only auto-escalate when the agent explicitly reported blocked (or requested escalation).
-    if issue["report"]["status"] != "blocked" && !issue["escalation_requested"].is_string() {
+    // For sub-issues, require explicit blocked report or escalation request; for escalation issues, also forward on turn failure.
+    if !is_escalation_issue
+        && issue["report"]["status"] != "blocked"
+        && !issue["escalation_requested"].is_string()
+    {
         return Ok(false);
     }
     if issue["escalated"] == true {
         return Ok(false);
     }
 
-    let root_id = match field(issue, "escalates") {
-        "" => field(issue, "id").to_owned(),
-        root => root.to_owned(),
-    };
     let reason = match field(issue, "reason") {
         "" => match field(issue, "escalation_requested") {
             "" => "Blocked and requires escalation".to_owned(),
@@ -1253,102 +1599,49 @@ pub(crate) async fn maybe_escalate_blocked(
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (space, _) = workspace::get_space(&mut tx, field(goal, "space_id")).await?;
     let (agent, _) = store::get(&mut tx, "agent", field(issue, "agent_id")).await?;
-    let reports_to = match field(&agent, "reports_to") {
-        "" => "human",
-        r => r,
-    };
+    let (stored_issue, _) = store::get(&mut tx, "issue", field(issue, "id")).await?;
 
-    let already_visited = |agent_id: &str| {
-        all.iter().any(|other| {
-            (field(other, "id") == root_id || field(other, "escalates") == root_id)
-                && field(other, "agent_id") == agent_id
+    let outcome = escalate_one_hop(
+        &mut tx,
+        goal,
+        &space,
+        &agent,
+        Some(stored_issue),
+        &reason,
+        None,
+        false,
+    )
+    .await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(matches!(outcome, EscalationOutcome::ToAgent { .. }))
+}
+
+/// Settles any awaiting human packets when a goal closes (`done` or `discarded`).
+pub(crate) async fn settle_goal_packets(tx: &mut SqliteConnection, goal_id: &str) -> Result<()> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM packets WHERE goal_id = ? AND to_kind = 'human' AND status = 'awaiting'",
+    )
+    .bind(goal_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in rows {
+        update_packet(tx, &id, "completed", |p| {
+            p["answer"] = json!("Goal closed");
+            p["completed_by"] = json!("daemon");
         })
-    };
-
-    let manager = if reports_to != "human" {
-        store::get(&mut tx, "agent", reports_to)
-            .await
-            .ok()
-            .map(|(a, _)| a)
-            .filter(|a| {
-                let mid = field(a, "id");
-                mid != field(&agent, "id")
-                    && agent_allowed(&space, a)
-                    && can_receive(a)
-                    && !already_visited(mid)
-            })
-    } else {
-        None
-    };
-
-    let mut stored_issue = store::get(&mut tx, "issue", field(issue, "id")).await?.0;
-    if let Some(mgr) = manager {
-        let mgr_id = field(&mgr, "id").to_owned();
-        let mut packet = new_packet(
-            "ESCALATE_APPROVAL",
-            json!({"kind": "agent", "agent_id": field(&agent, "id")}),
-            json!({"kind": "agent", "agent_id": mgr_id}),
-            field(goal, "id"),
-            field(goal, "space_id"),
-            &reason,
-            None,
-        );
-        let packet_id = field(&packet, "id").to_owned();
-        packet["escalates_issue_id"] = json!(root_id);
-        let esc = goal::add_issue_in(
-            &mut tx,
-            goal,
-            json!({
-                "key": format!("esc-{}", &store::id("k")[2..10]),
-                "agent_id": mgr_id,
-                "kind": "read",
-                "escalates": root_id,
-                "title": format!("Escalation: {}", field(issue, "title")),
-                "brief": format!(
-                    "Sub-issue \"{}\" is blocked: {reason}\n\nIf you can resolve it, call issue_report with status done and your answer in summary and the sub-issue restarts with it. If only someone higher up or the human can resolve it, report blocked with the question to ask.",
-                    field(issue, "title")
-                ),
-                "wake_reason": "packet",
-                "packet_id": packet_id,
-            }),
-        )
         .await?;
-        let esc_id = field(&esc, "id").to_owned();
-        packet["issue_id"] = json!(esc_id);
-        insert_packet(&mut tx, &packet).await?;
-        stored_issue["escalation"] = json!(esc_id);
-        stored_issue["escalated"] = json!(true);
-        store::save(&mut tx, &stored_issue).await?;
-        tx.commit().await?;
-        hub::notify(daemon);
-        Ok(true)
-    } else {
-        // Reached the human: create ESCALATE_APPROVAL packet to human (delivered -> awaiting).
-        let mut packet = new_packet(
-            "ESCALATE_APPROVAL",
-            json!({"kind": "agent", "agent_id": field(&agent, "id")}),
-            json!({"kind": "human"}),
-            field(goal, "id"),
-            field(goal, "space_id"),
-            &reason,
-            None,
-        );
-        let packet_id = field(&packet, "id").to_owned();
-        packet["escalates_issue_id"] = json!(root_id);
-        insert_packet(&mut tx, &packet).await?;
-        update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
-        stored_issue["human_packet_id"] = json!(packet_id);
-        stored_issue["escalated"] = json!(true);
-        store::save(&mut tx, &stored_issue).await?;
-        tx.commit().await?;
-        hub::notify(daemon);
-        Ok(false)
     }
+    Ok(())
 }
 
 pub(crate) async fn pending_human_packets(tx: &mut SqliteConnection) -> Result<Vec<Value>> {
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT data FROM packets WHERE to_kind = 'human' AND status = 'awaiting' ORDER BY seq ASC",
+        "SELECT p.data FROM packets p
+         JOIN entities g ON g.id = p.goal_id AND g.kind = 'goal'
+         WHERE p.to_kind = 'human' AND p.status = 'awaiting'
+           AND json_extract(g.data, '$.status') = 'running'
+         ORDER BY p.seq ASC",
     )
     .fetch_all(&mut *tx)
     .await?;

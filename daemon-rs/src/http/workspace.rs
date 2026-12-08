@@ -256,6 +256,14 @@ async fn validate_agent(
     if !matches!(field(data, "access"), "edits" | "commands" | "none") {
         return Err(Error::invalid("Unknown agent access"));
     }
+    for flag in ["can_lead", "can_delegate", "can_receive", "memory_on"] {
+        if let Some(value) = data.get(flag)
+            && !value.is_null()
+            && !value.is_boolean()
+        {
+            return Err(Error::invalid(format!("{flag} must be a boolean")));
+        }
+    }
     daemon.engine(required(data, "engine_id", 60)?)?;
     if data["reports_to"].is_null() {
         data["reports_to"] = json!("human");

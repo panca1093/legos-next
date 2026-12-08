@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -16,21 +16,13 @@ import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
 type Agent = Schema['Agent'];
+type AgentStats = Schema['AgentStats'];
 type Engine = Schema['Engine'];
 type Space = Schema['Space'];
 type Packet = Schema['Packet'];
 type PacketType = NonNullable<Packet['type']>;
 type Skill = Schema['SkillVersion'];
-
-type AgentStats = {
-  agent_id: string;
-  issues_7d: number;
-  success_rate: number | null;
-  ttft_p50_ms: number | null;
-  ttft_p95_ms: number | null;
-  elapsed_p95_ms: number | null;
-  approval_waits: number;
-};
+type MemoryNote = Schema['MemoryNote'];
 
 interface AgentsViewProps {
   api: Client;
@@ -39,17 +31,21 @@ interface AgentsViewProps {
   spaces: Space[];
   goals: Goal[];
   packets: Packet[];
+  hasMorePackets?: boolean;
+  focusPacketId?: string;
+  onClearFocusPacket?: () => void;
   onMessageAgent: (agent: Agent) => void;
   onReload: () => Promise<void>;
-  onPacketsChanged: () => Promise<void>;
+  onPacketsChanged: (updated?: Packet) => Promise<void>;
+  onLoadMorePackets?: () => Promise<void>;
 }
 
 const PACKET_TYPES: { id: PacketType; label: string }[] = [
   { id: 'DELEGATE', label: 'Delegate task' },
   { id: 'REVIEW_REQUEST', label: 'Request review' },
   { id: 'CHANGE_REQUEST', label: 'Request changes' },
-  { id: 'ESCALATE_APPROVAL', label: 'Escalate to human' },
-  { id: 'MEMORY_SYNC', label: 'Sync space memory' },
+  { id: 'ESCALATE_APPROVAL', label: 'Request approval' },
+  { id: 'MEMORY_SYNC', label: 'Sync memory notes' },
 ];
 
 const AVATAR_TONES = [
@@ -58,6 +54,8 @@ const AVATAR_TONES = [
   'bg-[var(--primary)] text-[var(--on-primary)]',
   'bg-[var(--accent-soft)] text-[var(--accent)]',
 ];
+
+type TriBool = 'inherit' | 'true' | 'false';
 
 type DraftAgent = {
   id?: string;
@@ -71,9 +69,22 @@ type DraftAgent = {
   skills: string[];
   budget_monthly_usd: string;
   can_lead: boolean;
-  can_delegate: boolean;
+  can_delegate: TriBool;
   can_receive: boolean;
 };
+
+type EditingState = {
+  draft: DraftAgent;
+  initial: DraftAgent;
+  etag: string | null;
+  isNew: boolean;
+};
+
+function hasBudgetCap(value: number | string | null | undefined): boolean {
+  if (value === null || value === undefined || value === '') return false;
+  const parsed = typeof value === 'number' ? value : Number.parseFloat(value);
+  return Number.isFinite(parsed);
+}
 
 function usdAmount(value: number | string | null | undefined): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -91,6 +102,11 @@ function shortTime(iso?: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function shortPacketId(id?: string): string {
+  if (!id) return '';
+  return id.length > 12 ? `pkt_…${id.slice(-6)}` : id;
+}
+
 function shortTokens(tokens?: number | null): string {
   if (!tokens) return '';
   return tokens >= 1000 ? `${Math.round(tokens / 1000)}k tokens` : `${tokens} tokens`;
@@ -101,6 +117,32 @@ function formatMs(ms: number | null | undefined): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function toDraft(ag: Agent, fallbackEngine: string): DraftAgent {
+  return {
+    id: ag.id,
+    name: ag.name || '',
+    role: ag.role || 'builder',
+    title: ag.title || '',
+    reports_to: ag.reports_to || 'human',
+    soul: ag.soul || '',
+    engine_id: ag.engine_id || fallbackEngine,
+    space_ids: [...(ag.space_ids || [])],
+    skills: [...(ag.skills || [])],
+    budget_monthly_usd:
+      ag.budget_monthly_usd !== null && ag.budget_monthly_usd !== undefined
+        ? String(ag.budget_monthly_usd)
+        : '',
+    can_lead: Boolean(ag.can_lead),
+    can_delegate:
+      ag.can_delegate === true ? 'true' : ag.can_delegate === false ? 'false' : 'inherit',
+    can_receive: ag.can_receive !== false,
+  };
+}
+
 export function AgentsView({
   api,
   agents,
@@ -108,18 +150,25 @@ export function AgentsView({
   spaces,
   goals,
   packets,
+  hasMorePackets = false,
+  focusPacketId,
+  onClearFocusPacket,
   onMessageAgent,
   onReload,
   onPacketsChanged,
+  onLoadMorePackets,
 }: AgentsViewProps) {
   const [subView, setSubView] = useState<'org' | 'roster'>('org');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
-  const [editing, setEditing] = useState<{ draft: DraftAgent; isNew: boolean } | null>(null);
+  const [editing, setEditing] = useState<EditingState | null>(null);
   const [drawerError, setDrawerError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [skills, setSkills] = useState<Skill[]>([]);
   const [statsById, setStatsById] = useState<Record<string, AgentStats>>({});
+  const [syncNotes, setSyncNotes] = useState<MemoryNote[]>([]);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+  const [syncScope, setSyncScope] = useState<'agent' | 'space'>('agent');
 
   // A2A Dispatcher form state
   const [toId, setToId] = useState<string>('');
@@ -133,16 +182,56 @@ export function AgentsView({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [completingId, setCompletingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!toId && agents[0]?.id) setToId(agents[0].id);
-  }, [agents, toId]);
+  // Modal focus management
+  const drawerNameRef = useRef<HTMLInputElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  const eligibleGoals = useMemo(
+    () =>
+      packetType === 'MEMORY_SYNC'
+        ? goals
+        : goals.filter((g) => g.status === 'running' || g.status === 'review'),
+    [goals, packetType]
+  );
+
+  const selectedGoal = useMemo(
+    () => eligibleGoals.find((g) => g.id === goalId) || eligibleGoals[0],
+    [eligibleGoals, goalId]
+  );
+
+  const eligibleRecipients = useMemo(() => {
+    const spaceId = selectedGoal?.space_id;
+    return agents.filter((a) => {
+      if (a.can_receive === false) return false;
+      if (spaceId && a.space_ids?.length) {
+        return a.space_ids.includes(spaceId);
+      }
+      return true;
+    });
+  }, [agents, selectedGoal]);
 
   useEffect(() => {
-    if (!goalId && goals[0]?.id) {
-      const running = goals.find((g) => g.status === 'running' || g.status === 'review');
-      setGoalId(running?.id || goals[0].id);
+    if (selectedGoal?.id && selectedGoal.id !== goalId) {
+      setGoalId(selectedGoal.id);
+    } else if (!selectedGoal && goalId) {
+      setGoalId('');
     }
-  }, [goals, goalId]);
+  }, [selectedGoal, goalId]);
+
+  useEffect(() => {
+    if (!eligibleRecipients.some((a) => a.id === toId)) {
+      setToId(eligibleRecipients[0]?.id || '');
+    }
+  }, [eligibleRecipients, toId]);
+
+  useEffect(() => {
+    if (focusPacketId) {
+      setSubView('org');
+      setSelectedNodeId('all');
+      const el = document.getElementById(`packet-${focusPacketId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [focusPacketId]);
 
   useEffect(() => {
     let alive = true;
@@ -156,6 +245,24 @@ export function AgentsView({
       alive = false;
     };
   }, [api]);
+
+  useEffect(() => {
+    if (packetType !== 'MEMORY_SYNC' || !selectedGoal?.space_id) return;
+    let alive = true;
+    Promise.all([
+      api.request<Page<MemoryNote>>(`/memory?scope=space&scope_id=${selectedGoal.space_id}`).catch(() => ({ data: { items: [] } })),
+      api.request<Page<MemoryNote>>('/memory?scope=user').catch(() => ({ data: { items: [] } })),
+    ]).then(([spaceMem, userMem]) => {
+      if (!alive) return;
+      const saved = [...(spaceMem.data.items || []), ...(userMem.data.items || [])].filter(
+        (n) => n.state === 'saved' && n.id
+      );
+      setSyncNotes(saved);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [api, packetType, selectedGoal?.space_id]);
 
   useEffect(() => {
     let alive = true;
@@ -183,6 +290,25 @@ export function AgentsView({
       alive = false;
     };
   }, [api, agents, subView]);
+
+  useEffect(() => {
+    if (!editing) return;
+    drawerNameRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing]);
+
+  const closeDrawer = () => {
+    setEditing(null);
+    setDrawerError('');
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  };
 
   const agentById = (id?: string | null) => agents.find((a) => a.id === id);
   const engineById = (id?: string | null) => engines.find((e) => e.id === id);
@@ -265,91 +391,110 @@ export function AgentsView({
   ).length;
 
   const openNewDrawer = () => {
+    triggerRef.current = document.activeElement as HTMLElement | null;
     setDrawerError('');
     const defaultEngine =
       engines.find((e) => e.status === 'ready')?.id || engines[0]?.id || 'eng_codex';
     const defaultSpaces = spaces[0]?.id ? [spaces[0].id] : [];
     const defaultManager = topTierAgents[0]?.id || 'human';
-    setEditing({
-      isNew: true,
-      draft: {
-        name: '',
-        role: 'builder',
-        title: 'Engineer',
-        reports_to: defaultManager,
-        soul: 'Ask what done looks like. Propose the smallest useful plan and concrete checks.',
-        engine_id: defaultEngine,
-        space_ids: defaultSpaces,
-        skills: [],
-        budget_monthly_usd: '100',
-        can_lead: false,
-        can_delegate: false,
-        can_receive: true,
-      },
-    });
+    const draft: DraftAgent = {
+      name: '',
+      role: 'builder',
+      title: 'Engineer',
+      reports_to: defaultManager,
+      soul: 'Ask what done looks like. Propose the smallest useful plan and concrete checks.',
+      engine_id: defaultEngine,
+      space_ids: defaultSpaces,
+      skills: [],
+      budget_monthly_usd: '100',
+      can_lead: false,
+      can_delegate: 'inherit',
+      can_receive: true,
+    };
+    setEditing({ isNew: true, draft, initial: draft, etag: null });
   };
 
-  const openEditDrawer = (ag: Agent) => {
+  const openEditDrawer = async (ag: Agent) => {
+    triggerRef.current = document.activeElement as HTMLElement | null;
     setDrawerError('');
-    setEditing({
-      isNew: false,
-      draft: {
-        id: ag.id,
-        name: ag.name || '',
-        role: ag.role || 'builder',
-        title: ag.title || '',
-        reports_to: ag.reports_to || 'human',
-        soul: ag.soul || '',
-        engine_id: ag.engine_id || engines[0]?.id || 'eng_codex',
-        space_ids: [...(ag.space_ids || [])],
-        skills: [...(ag.skills || [])],
-        budget_monthly_usd:
-          ag.budget_monthly_usd != null ? String(ag.budget_monthly_usd) : '',
-        can_lead: Boolean(ag.can_lead),
-        can_delegate: Boolean(ag.can_delegate),
-        can_receive: ag.can_receive !== false,
-      },
-    });
+    const fallbackEngine = engines[0]?.id || 'eng_codex';
+    const optimistic = toDraft(ag, fallbackEngine);
+    setEditing({ isNew: false, draft: optimistic, initial: optimistic, etag: null });
+    if (!ag.id) return;
+    try {
+      const { data, etag } = await api.request<Agent>(`/agents/${ag.id}`);
+      const fresh = toDraft(data, fallbackEngine);
+      setEditing((cur) =>
+        cur && cur.draft.id === ag.id
+          ? { isNew: false, draft: fresh, initial: fresh, etag }
+          : cur
+      );
+    } catch (err) {
+      setDrawerError(errorText(err));
+    }
   };
 
   const handleSaveAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    const { draft, isNew } = editing;
+    const { draft, initial, etag, isNew } = editing;
     if (!draft.name.trim()) return;
     setSaving(true);
     setDrawerError('');
     try {
-      const budget = draft.budget_monthly_usd.trim()
+      const parsedBudget = draft.budget_monthly_usd.trim()
         ? Number.parseFloat(draft.budget_monthly_usd)
         : null;
-      const payload = {
-        name: draft.name.trim(),
-        role: draft.role.trim() || 'builder',
-        title: draft.title.trim(),
-        reports_to: draft.reports_to || 'human',
-        soul: draft.soul.trim(),
-        engine_id: draft.engine_id,
-        space_ids: draft.space_ids,
-        skills: draft.skills,
-        budget_monthly_usd: Number.isFinite(budget as number) ? budget : null,
-        can_lead: draft.can_lead,
-        can_delegate: draft.can_delegate,
-        can_receive: draft.can_receive,
-      };
+      const budgetVal =
+        parsedBudget !== null && Number.isFinite(parsedBudget) ? parsedBudget : null;
+
       if (isNew) {
+        const payload: Record<string, unknown> = {
+          name: draft.name.trim(),
+          role: draft.role.trim() || 'builder',
+          title: draft.title.trim(),
+          reports_to: draft.reports_to || 'human',
+          soul: draft.soul.trim(),
+          engine_id: draft.engine_id,
+          space_ids: draft.space_ids,
+          skills: draft.skills,
+          budget_monthly_usd: budgetVal,
+          can_lead: draft.can_lead,
+          can_receive: draft.can_receive,
+        };
+        if (draft.can_delegate !== 'inherit') {
+          payload.can_delegate = draft.can_delegate === 'true';
+        }
         await api.request<Agent>('/agents', 'POST', payload);
       } else if (draft.id) {
-        const { etag } = await api.request<Agent>(`/agents/${draft.id}`);
-        await api.request<Agent>(
-          `/agents/${draft.id}`,
-          'PATCH',
-          payload,
-          etag ? { 'if-match': etag } : undefined
-        );
+        const patch: Record<string, unknown> = {};
+        if (draft.name.trim() !== initial.name) patch.name = draft.name.trim();
+        if (draft.title.trim() !== initial.title) patch.title = draft.title.trim();
+        if (draft.reports_to !== initial.reports_to) patch.reports_to = draft.reports_to || 'human';
+        if (draft.soul.trim() !== initial.soul) patch.soul = draft.soul.trim();
+        if (draft.engine_id !== initial.engine_id) patch.engine_id = draft.engine_id;
+        if (!sameList(draft.space_ids, initial.space_ids)) patch.space_ids = draft.space_ids;
+        if (!sameList(draft.skills, initial.skills)) patch.skills = draft.skills;
+        if (draft.budget_monthly_usd !== initial.budget_monthly_usd) {
+          patch.budget_monthly_usd = budgetVal;
+        }
+        if (draft.can_lead !== initial.can_lead) patch.can_lead = draft.can_lead;
+        if (draft.can_receive !== initial.can_receive) patch.can_receive = draft.can_receive;
+        if (draft.can_delegate !== initial.can_delegate) {
+          patch.can_delegate =
+            draft.can_delegate === 'inherit' ? null : draft.can_delegate === 'true';
+        }
+        if (Object.keys(patch).length > 0) {
+          await api.request<Agent>(
+            `/agents/${draft.id}`,
+            'PATCH',
+            patch,
+            etag ? { 'if-match': etag } : undefined
+          );
+        }
       }
       await onReload();
-      setEditing(null);
+      closeDrawer();
     } catch (err) {
       setDrawerError(errorText(err));
     } finally {
@@ -364,7 +509,7 @@ export function AgentsView({
     try {
       await api.request(`/agents/${editing.draft.id}`, 'DELETE');
       await onReload();
-      setEditing(null);
+      closeDrawer();
     } catch (err) {
       setDrawerError(errorText(err));
     } finally {
@@ -375,18 +520,27 @@ export function AgentsView({
   const handleDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!summary.trim() || !toId || !goalId) return;
+    if (packetType === 'MEMORY_SYNC' && selectedNoteIds.length === 0) {
+      setDispatchError('Select at least one saved memory note to sync.');
+      return;
+    }
     setDispatching(true);
     setDispatchError('');
     try {
-      await api.request<Packet>('/packets', 'POST', {
+      const body: Record<string, unknown> = {
         type: packetType,
         to_agent_id: toId,
         goal_id: goalId,
         summary: summary.trim(),
         token_budget: 15000,
-      });
+      };
+      if (packetType === 'MEMORY_SYNC') {
+        body.input = { note_ids: selectedNoteIds, scope: syncScope };
+      }
+      const { data } = await api.request<Packet>('/packets', 'POST', body);
       setSummary('');
-      await onPacketsChanged();
+      setSelectedNoteIds([]);
+      await onPacketsChanged(data);
     } catch (err) {
       setDispatchError(errorText(err));
     } finally {
@@ -395,21 +549,26 @@ export function AgentsView({
   };
 
   const handleCompletePacket = async (packetId: string) => {
+    const answer = (answers[packetId] || '').trim();
+    if (!answer) {
+      setDispatchError('Enter an answer or approval guidance before completing.');
+      return;
+    }
     setCompletingId(packetId);
     setDispatchError('');
     try {
-      const answer = (answers[packetId] || '').trim();
-      await api.request<Packet>(
+      const { data } = await api.request<Packet>(
         `/packets/${packetId}/complete`,
         'POST',
-        answer ? { answer } : {}
+        { answer }
       );
       setAnswers((prev) => {
         const next = { ...prev };
         delete next[packetId];
         return next;
       });
-      await onPacketsChanged();
+      onClearFocusPacket?.();
+      await onPacketsChanged(data);
     } catch (err) {
       setDispatchError(errorText(err));
     } finally {
@@ -422,25 +581,21 @@ export function AgentsView({
     const st = getRuntimeStatus(agent);
     const eng = engineById(agent.engine_id);
     const reports = directReportsOf(id);
+    const capped = hasBudgetCap(agent.budget_monthly_usd);
     const cap = usdAmount(agent.budget_monthly_usd);
     const spent = usdAmount(agent.spend?.month?.cost);
-    const spendPct = cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
+    const spendPct = capped
+      ? cap === 0
+        ? 100
+        : Math.min(100, Math.round((spent / cap) * 100))
+      : 0;
     const isSelected = selectedNodeId === id;
     const isTop = depth === 0;
 
     return (
       <div key={id} className="flex w-full flex-col items-center">
         <div
-          onClick={() => setSelectedNodeId(isSelected ? 'all' : id)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setSelectedNodeId(isSelected ? 'all' : id);
-            }
-          }}
-          className={`w-full cursor-pointer transition-colors ${
+          className={`w-full transition-colors ${
             isTop ? 'max-w-md rounded-2xl p-4' : 'rounded-xl p-3.5'
           } border ${
             isSelected
@@ -450,68 +605,69 @@ export function AgentsView({
                 : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
           }`}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`font-display flex shrink-0 items-center justify-center font-semibold ${avatarTone(agent)} ${
-                  isTop ? 'h-10 w-10 rounded-xl text-sm' : 'h-8 w-8 rounded-lg text-xs'
-                }`}
-              >
-                {(agent.name || '?')[0]?.toUpperCase()}
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-display truncate text-sm font-semibold text-[var(--ink)]">
-                    {agent.name}
-                  </span>
-                  {isTop && agent.title ? (
-                    <span className="truncate text-xs text-[var(--ink-muted)]">
-                      {agent.title}
+          <button
+            type="button"
+            aria-pressed={isSelected}
+            onClick={() => setSelectedNodeId(isSelected ? 'all' : id)}
+            className="w-full text-left"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`font-display flex shrink-0 items-center justify-center font-semibold ${avatarTone(agent)} ${
+                    isTop ? 'h-10 w-10 rounded-xl text-sm' : 'h-8 w-8 rounded-lg text-xs'
+                  }`}
+                >
+                  {(agent.name || '?')[0]?.toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display truncate text-sm font-semibold text-[var(--ink)]">
+                      {agent.name}
                     </span>
-                  ) : null}
-                </div>
-                <div className="truncate text-xs text-[var(--ink-muted)]">
-                  {!isTop && agent.title ? `${agent.title} · ` : ''}
-                  {eng?.name || agent.engine_id || 'Engine'}
+                    {isTop && agent.title ? (
+                      <span className="truncate text-xs text-[var(--ink-muted)]">
+                        {agent.title}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="truncate text-xs text-[var(--ink-muted)]">
+                    {!isTop && agent.title ? `${agent.title} · ` : ''}
+                    {eng?.name || agent.engine_id || 'Engine'}
+                  </div>
                 </div>
               </div>
+              <span className={`flex shrink-0 items-center gap-1 text-xs font-medium ${st.tone}`}>
+                {st.spin ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                {st.label}
+              </span>
             </div>
-            <span className={`flex shrink-0 items-center gap-1 text-xs font-medium ${st.tone}`}>
-              {st.spin ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-              {st.label}
-            </span>
-          </div>
 
-          <div className="mt-3 flex items-center justify-between text-xs text-[var(--ink-secondary)]">
-            <span>Monthly cap</span>
-            <span className="font-mono tabular-nums">
-              {cap > 0 ? `$${spent.toFixed(0)} / $${cap}` : `$${spent.toFixed(2)} · No cap`}
-            </span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
-            <div
-              className="h-full rounded-full bg-[var(--accent)]"
-              style={{ width: `${spendPct}%` }}
-            />
-          </div>
+            <div className="mt-3 flex items-center justify-between text-xs text-[var(--ink-secondary)]">
+              <span>Monthly cap</span>
+              <span className="font-mono tabular-nums">
+                {capped ? `$${spent.toFixed(0)} / $${cap}` : `$${spent.toFixed(2)} · No cap`}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent)]"
+                style={{ width: `${spendPct}%` }}
+              />
+            </div>
+          </button>
 
           <div className="mt-2.5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMessageAgent(agent);
-              }}
+              onClick={() => onMessageAgent(agent)}
               className="text-xs font-medium text-[var(--accent)] hover:underline"
             >
               Message
             </button>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openEditDrawer(agent);
-              }}
+              onClick={() => void openEditDrawer(agent)}
               className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               Edit
@@ -626,6 +782,7 @@ export function AgentsView({
                 {/* Tier 0: Human Board */}
                 <button
                   type="button"
+                  aria-pressed={selectedNodeId === 'human'}
                   onClick={() =>
                     setSelectedNodeId(selectedNodeId === 'human' ? 'all' : 'human')
                   }
@@ -714,15 +871,21 @@ export function AgentsView({
                       const goal = goalById(pkt.goal_id);
                       const needsHuman =
                         pkt.to?.kind === 'human' && pkt.status === 'awaiting';
+                      const focused = focusPacketId === pktId;
                       return (
                         <div
                           key={pktId}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5 space-y-2"
+                          id={`packet-${pktId}`}
+                          className={`rounded-xl border p-3.5 space-y-2 ${
+                            focused
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)]'
+                          }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex items-center gap-1.5 font-mono">
-                              <span className="font-semibold text-[var(--ink)]">
-                                {pktId.slice(0, 12)}
+                              <span className="font-semibold text-[var(--ink)]" title={pktId}>
+                                {shortPacketId(pktId)}
                               </span>
                               <span aria-hidden="true">·</span>
                               <span
@@ -800,7 +963,7 @@ export function AgentsView({
                               />
                               <button
                                 type="button"
-                                disabled={completingId === pktId}
+                                disabled={completingId === pktId || !(answers[pktId] || '').trim()}
                                 onClick={() => void handleCompletePacket(pktId)}
                                 className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] whitespace-nowrap"
                               >
@@ -813,6 +976,15 @@ export function AgentsView({
                       );
                     })
                   )}
+                  {hasMorePackets && onLoadMorePackets ? (
+                    <button
+                      type="button"
+                      onClick={() => void onLoadMorePackets()}
+                      className="w-full rounded-lg border border-[var(--border-subtle)] py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+                    >
+                      Load older packets
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -838,11 +1010,15 @@ export function AgentsView({
                     onChange={(e) => setToId(e.target.value)}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   >
-                    {agents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        To: {a.name}
-                      </option>
-                    ))}
+                    {eligibleRecipients.length === 0 ? (
+                      <option value="">No eligible agents</option>
+                    ) : (
+                      eligibleRecipients.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          To: {a.name}
+                        </option>
+                      ))
+                    )}
                   </select>
 
                   <select
@@ -865,16 +1041,61 @@ export function AgentsView({
                   onChange={(e) => setGoalId(e.target.value)}
                   className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 >
-                  {goals.length === 0 ? (
-                    <option value="">No goals available</option>
+                  {eligibleGoals.length === 0 ? (
+                    <option value="">No active goals available</option>
                   ) : (
-                    goals.map((g) => (
+                    eligibleGoals.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.title} ({g.status})
                       </option>
                     ))
                   )}
                 </select>
+
+                {packetType === 'MEMORY_SYNC' ? (
+                  <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--ink-muted)]">Target scope</span>
+                      <select
+                        aria-label="Memory sync scope"
+                        value={syncScope}
+                        onChange={(e) => setSyncScope(e.target.value as 'agent' | 'space')}
+                        className="rounded border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--ink)]"
+                      >
+                        <option value="agent">Recipient agent</option>
+                        <option value="space">Goal space</option>
+                      </select>
+                    </div>
+                    {syncNotes.length === 0 ? (
+                      <p className="text-[var(--ink-muted)]">No saved notes in this space or user scope.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {syncNotes.map((n) => {
+                          const nid = n.id || '';
+                          const checked = selectedNoteIds.includes(nid);
+                          return (
+                            <button
+                              key={nid}
+                              type="button"
+                              onClick={() =>
+                                setSelectedNoteIds((prev) =>
+                                  checked ? prev.filter((id) => id !== nid) : [...prev, nid]
+                                )
+                              }
+                              className={`rounded-md border px-2 py-0.5 text-xs ${
+                                checked
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                              }`}
+                            >
+                              {n.title || nid}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
 
                 <div className="flex gap-2">
                   <input
@@ -886,7 +1107,13 @@ export function AgentsView({
                   />
                   <button
                     type="submit"
-                    disabled={dispatching || !summary.trim() || !toId || !goalId}
+                    disabled={
+                      dispatching ||
+                      !summary.trim() ||
+                      !toId ||
+                      !goalId ||
+                      (packetType === 'MEMORY_SYNC' && selectedNoteIds.length === 0)
+                    }
                     className="flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
                   >
                     <Send className="h-3.5 w-3.5" />
@@ -903,9 +1130,14 @@ export function AgentsView({
               const id = ag.id || '';
               const st = getRuntimeStatus(ag);
               const eng = engineById(ag.engine_id);
+              const capped = hasBudgetCap(ag.budget_monthly_usd);
               const cap = usdAmount(ag.budget_monthly_usd);
               const spent = usdAmount(ag.spend?.month?.cost);
-              const spendPct = cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
+              const spendPct = capped
+                ? cap === 0
+                  ? 100
+                  : Math.min(100, Math.round((spent / cap) * 100))
+                : 0;
               const stats = statsById[id];
 
               return (
@@ -949,7 +1181,7 @@ export function AgentsView({
                       <div className="flex items-center justify-between">
                         <span className="text-[var(--ink-muted)]">Monthly spend cap</span>
                         <span className="font-mono text-[var(--ink)] tabular-nums">
-                          {cap > 0 ? `$${spent.toFixed(2)} / $${cap}` : `$${spent.toFixed(2)} · No cap`}
+                          {capped ? `$${spent.toFixed(2)} / $${cap}` : `$${spent.toFixed(2)} · No cap`}
                         </span>
                       </div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
@@ -964,7 +1196,7 @@ export function AgentsView({
                       <div>
                         <div className="text-xs text-[var(--ink-muted)]">Issues 7d</div>
                         <div className="font-mono text-sm font-semibold text-[var(--ink)] tabular-nums">
-                          {stats ? stats.issues_7d : '—'}
+                          {stats?.issues != null ? stats.issues : '—'}
                         </div>
                       </div>
                       <div>
@@ -1013,7 +1245,7 @@ export function AgentsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => openEditDrawer(ag)}
+                      onClick={() => void openEditDrawer(ag)}
                       className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -1048,12 +1280,12 @@ export function AgentsView({
           aria-modal="true"
           aria-label={editing.isNew ? 'Hire agent' : `Edit ${editing.draft.name}`}
           className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-          onClick={() => setEditing(null)}
+          onClick={closeDrawer}
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleSaveAgent(e)}
-            className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+            className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
               <h2 className="font-display text-base font-semibold text-[var(--ink)]">
@@ -1061,7 +1293,7 @@ export function AgentsView({
               </h2>
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={closeDrawer}
                 aria-label="Close drawer"
                 className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
               >
@@ -1080,6 +1312,7 @@ export function AgentsView({
                 <label className="space-y-1">
                   <span className="text-xs font-medium text-[var(--ink-muted)]">Name</span>
                   <input
+                    ref={drawerNameRef}
                     type="text"
                     required
                     value={editing.draft.name}
@@ -1141,7 +1374,7 @@ export function AgentsView({
                   <input
                     type="number"
                     min={0}
-                    step={10}
+                    step="any"
                     placeholder="No limit"
                     value={editing.draft.budget_monthly_usd}
                     onChange={(e) =>
@@ -1155,7 +1388,7 @@ export function AgentsView({
                 </label>
               </div>
 
-              <div className="flex flex-wrap gap-4 text-xs text-[var(--ink-secondary)]">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--ink-secondary)]">
                 <label className="flex items-center gap-1.5">
                   <input
                     type="checkbox"
@@ -1172,19 +1405,6 @@ export function AgentsView({
                 <label className="flex items-center gap-1.5">
                   <input
                     type="checkbox"
-                    checked={editing.draft.can_delegate}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        draft: { ...editing.draft, can_delegate: e.target.checked },
-                      })
-                    }
-                  />
-                  Can delegate
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
                     checked={editing.draft.can_receive}
                     onChange={(e) =>
                       setEditing({
@@ -1194,6 +1414,24 @@ export function AgentsView({
                     }
                   />
                   Can receive A2A
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-[var(--ink-muted)]">Delegation</span>
+                  <select
+                    aria-label="Delegation permission"
+                    value={editing.draft.can_delegate}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        draft: { ...editing.draft, can_delegate: e.target.value as TriBool },
+                      })
+                    }
+                    className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--ink)]"
+                  >
+                    <option value="inherit">Default (lead)</option>
+                    <option value="true">Allowed</option>
+                    <option value="false">Blocked</option>
+                  </select>
                 </label>
               </div>
 
@@ -1336,7 +1574,7 @@ export function AgentsView({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditing(null)}
+                  onClick={closeDrawer}
                   className="rounded-lg px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
                 >
                   Cancel

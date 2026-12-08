@@ -58,7 +58,7 @@ pub(super) const GOAL: &[(&str, &[&str])] = &[
 pub(super) const ISSUE: &[(&str, &[&str])] = &[
     ("todo", &["in_progress", "in_review", "cancelled"]),
     ("in_progress", &["done", "blocked", "cancelled", "todo"]),
-    ("in_review", &["done", "blocked", "cancelled"]),
+    ("in_review", &["done", "blocked", "cancelled", "todo"]),
     ("blocked", &["todo", "cancelled"]),
 ];
 
@@ -235,6 +235,9 @@ pub(super) async fn update_goal(
     }
     store::save(&mut tx, &goal).await?;
     emit_changes(&mut tx, &before, &goal).await?;
+    if matches!(to, Some("done" | "discarded")) {
+        crate::a2a::settle_goal_packets(&mut tx, id).await?;
+    }
     tx.commit().await?;
     hub::notify(daemon);
     if let Some(end @ ("done" | "discarded")) = to {
@@ -255,7 +258,7 @@ pub(super) fn transition(goal: &Value, to: &str) -> Result<()> {
 }
 
 /// Rerun and note fixes only make sense while the goal still works or waits for review.
-pub(super) fn editable(goal: &Value) -> Result<()> {
+pub(crate) fn editable(goal: &Value) -> Result<()> {
     if !matches!(field(goal, "status"), "running" | "review") {
         return Err(Error::conflict("The goal is not running or in review"));
     }
@@ -381,19 +384,6 @@ pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Res
     Ok(issue)
 }
 
-pub(crate) async fn resume_goal(daemon: &Arc<Daemon>, goal_id: &str) -> Result<()> {
-    let running = update_goal(daemon, goal_id, None, |goal| {
-        if goal["status"] == "running" {
-            drive_state(goal, Some("working"), None);
-        }
-    })
-    .await?;
-    if running["status"] == "running" {
-        spawn(daemon.clone(), field(&running, "id").to_owned());
-    }
-    Ok(())
-}
-
 pub(super) async fn current(id: &str) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
@@ -487,7 +477,7 @@ pub async fn answer_text(
     Ok(Some(field(&begin(db, goal).await?, "id").to_owned()))
 }
 
-pub(super) fn last_editor(goal: &Value) -> Option<String> {
+pub(crate) fn last_editor(goal: &Value) -> Option<String> {
     goal["issues"]
         .as_array()?
         .iter()

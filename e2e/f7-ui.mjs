@@ -391,7 +391,12 @@ try {
     (p) => p.status === 'completed' && p.answer === 'Approved: use vault key #42',
     'human escalation completed from UI',
   );
-  step('human completed ESCALATE_APPROVAL from AgentsView UI');
+  await waitFor(
+    async () => (await request(`/goals/${escGoal.id}`)).data,
+    (g) => g.status === 'review',
+    'escalation goal resumed and reached review after UI answer',
+  );
+  step('human completed ESCALATE_APPROVAL from AgentsView UI and goal resumed to review');
 
   // Optional prototype comparison screenshots
   if (prototype) {

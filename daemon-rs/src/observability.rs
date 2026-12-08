@@ -254,13 +254,15 @@ async fn agent_stats(Params(id): Params<String>, req: Request) -> Result<Respons
     let ended = done + issues.iter().filter(|i| i["status"] == "blocked").count();
     let success = (ended > 0).then(|| done as f64 / ended as f64);
     let data = json!({
-        "agent_id": id,
-        "issues_7d": issues.len(),
+        "window_days": 7,
+        "issues": issues.len(),
         "success_rate": success,
         "ttft_p50_ms": percentile(runs.iter().filter_map(|r| r.ttft), 50),
         "ttft_p95_ms": p95(runs.iter().filter_map(|r| r.ttft)),
-        "elapsed_p95_ms": p95(runs.iter().filter_map(|r| r.elapsed)),
-        "approval_waits": runs.iter().filter(|r| r.wait.is_some_and(|w| w > 0)).count(),
+        "turn_p95_ms": p95(runs.iter().filter_map(|r| r.elapsed)),
+        "waited_on_you_p95_ms": p95(runs.iter().filter_map(|r| r.wait.filter(|n| *n > 0))),
+        "waited_ms": runs.iter().filter_map(|r| r.wait).sum::<i64>(),
+        "errors": runs.iter().filter(|r| r.failed).count(),
     });
     Ok(snapshot(data, store::head(&mut tx).await?, None))
 }
