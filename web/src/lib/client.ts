@@ -148,6 +148,18 @@ export async function pairNode(address: string, code: string): Promise<PairedNod
   });
 }
 
+export async function pairLocal(address: string): Promise<PairedNode> {
+  const origin = daemonUrl(address);
+  const token = await invoke<string>('read_local_token');
+  const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair/local', 'POST', {
+    token,
+    device_name: 'Legos Studio',
+    platform: 'macos',
+  });
+  const nodeInfo = await new Client(origin, data.token).request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
+  return normalizeNode({ id: nodeInfo?.id, name: nodeInfo?.name, kind: nodeInfo?.kind, origin, token: data.token, deviceId: data.device.id });
+}
+
 export async function loadPairing(): Promise<Pairing | null> {
   const store = await loadNodes();
   return store?.nodes.find((node) => node.id === store.activeId) || null;

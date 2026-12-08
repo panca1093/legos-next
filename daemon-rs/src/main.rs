@@ -193,6 +193,7 @@ async fn run() -> anyhow::Result<()> {
                 .await
         }
         "serve" => {
+            node::ensure_local_token(&config.data)?;
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
@@ -213,17 +214,7 @@ async fn run() -> anyhow::Result<()> {
             })
             .await;
             let allowed = AllowOrigin::predicate(|origin, _| {
-                matches!(
-                    origin.as_bytes(),
-                    b"tauri://localhost" | b"http://tauri.localhost" | b"https://tauri.localhost"
-                ) || origin
-                    .to_str()
-                    .ok()
-                    .and_then(|v| url::Url::parse(v).ok())
-                    .is_some_and(|url| {
-                        matches!(url.scheme(), "http" | "https")
-                            && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
-                    })
+                origin.to_str().is_ok_and(http::device::origin_allowed)
             });
             let cors = CorsLayer::new()
                 .allow_origin(allowed)

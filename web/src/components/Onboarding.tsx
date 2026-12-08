@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   Terminal as TerminalIcon,
 } from 'lucide-react';
-import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
+import { attachRepository, Client, daemonUrl, errorText, pairLocal, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
 import { TYPE_NAME, type GoalType } from '../lib/goals';
 import { GoalTypeIcon } from './GoalTypeIcon';
 import { NodeSwitcher } from './StatusBar';
@@ -31,12 +31,11 @@ type Props = {
   onFinish: (pairing: Pairing, agentId?: string) => void;
 };
 type Created<T> = T & { id: string };
-type Access = NonNullable<Schema['Agent']['access']>;
 type DoctorReport = Schema['DoctorReport'];
 type SourceKind = 'repo' | 'docs' | 'links' | 'files';
 
 const LOCAL = 'http://127.0.0.1:7420';
-const STEP_NAMES = ["What you'll hand off", 'Connect', 'Engines', 'First agent', 'First space'];
+const STEP_NAMES = ["What you'll hand off", 'Connect', 'Engines', 'First space'];
 const GOAL_TYPES: GoalType[] = ['code', 'doc', 'research', 'decision', 'ops', 'data'];
 const TYPE_BLURB: Record<GoalType, string> = {
   code: 'Changes that end in a pull request.',
@@ -51,11 +50,6 @@ const SOURCES: { id: SourceKind; label: string; hint: string; icon: ReactNode }[
   { id: 'docs', label: 'Docs', hint: 'Notion, Confluence, markdown', icon: <BookOpen className="h-4 w-4" /> },
   { id: 'links', label: 'Links', hint: 'Channels, dashboards', icon: <Link2 className="h-4 w-4" /> },
   { id: 'files', label: 'Files', hint: 'PDFs, CSVs, contracts', icon: <FileText className="h-4 w-4" /> },
-];
-const ACCESS: { id: Access; label: string }[] = [
-  { id: 'edits', label: 'Edits' },
-  { id: 'commands', label: 'Commands' },
-  { id: 'none', label: 'Nothing' },
 ];
 
 const field =
@@ -139,12 +133,9 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [enabledEngines, setEnabledEngines] = useState<Record<string, boolean>>({});
-  const [engineId, setEngineId] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [doctorLoading, setDoctorLoading] = useState(false);
-  const [agentName, setAgentName] = useState('Rhea');
-  const [access, setAccess] = useState<Access>('edits');
   const [spaceName, setSpaceName] = useState('My first space');
   const [sources, setSources] = useState<SourceKind[]>([]);
   const [repo, setRepo] = useState('');
@@ -153,7 +144,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [folderPath, setFolderPath] = useState('');
   const [attachedKinds, setAttachedKinds] = useState<SourceKind[]>([]);
   const [spaceId, setSpaceId] = useState('');
-  const [agentId, setAgentId] = useState('');
+  const [leadAgentId, setLeadAgentId] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -170,10 +161,6 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         next[id] = usableEngine ? (prev[id] ?? true) : false;
       }
       return next;
-    });
-    setEngineId((prev) => {
-      if (prev && items.some((e) => e.id === prev && e.installed && e.capabilities?.read_only_mode)) return prev;
-      return items.find((e) => e.installed && e.capabilities?.read_only_mode)?.id || '';
     });
   }, []);
 
@@ -281,9 +268,10 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
 
   const usable = engines.filter((engine) => engine.installed && engine.capabilities?.read_only_mode);
   const enabledUsable = usable.filter((engine) => enabledEngines[engine.id || ''] !== false);
-  const activeEngineId = enabledUsable.some((e) => e.id === engineId) ? engineId : (enabledUsable[0]?.id || '');
+  const activeEngineId = enabledUsable[0]?.id || '';
   const engineName = engines.find((engine) => engine.id === activeEngineId)?.name || '';
   const codeFull = code.every(Boolean);
+  const needsCode = where === 'remote' || !isTauri();
   const toggleItem = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const sourcesValid =
@@ -294,10 +282,9 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
 
   const canContinue =
     (step === 1 && types.length > 0) ||
-    (step === 2 && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && codeFull) ||
+    (step === 2 && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && (!needsCode || codeFull)) ||
     (step === 3 && enabledUsable.length > 0) ||
-    (step === 4 && Boolean(agentName.trim() && activeEngineId)) ||
-    (step === 5 && Boolean(spaceName.trim()) && sourcesValid);
+    (step === 4 && Boolean(spaceName.trim()) && sourcesValid);
 
   function typeCode(i: number, value: string) {
     const chars = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -315,7 +302,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         return;
       }
       if (step === 2) {
-        const credentials = await pairNode(where === 'local' ? LOCAL : address, code.join(''));
+        const credentials = needsCode ? await pairNode(where === 'local' ? LOCAL : address, code.join('')) : await pairLocal(LOCAL);
         setPairing(credentials);
         await savePairing(credentials);
         const list = await new Client(credentials.origin, credentials.token).request<Page<Schema['Engine']>>('/engines');
@@ -329,8 +316,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         const list = await api.request<Page<Schema['Engine']>>('/engines');
         applyEngines(list.data.items || []);
       }
-      if (step < 5) { setStep(step + 1); return; }
-      if (step === 5) {
+      if (step < 4) { setStep(step + 1); return; }
+      if (step === 4) {
         let space = spaceId;
         if (!space) {
           space = (await api.request<Created<Schema['Space']>>('/spaces', 'POST', { name: spaceName.trim() })).data.id;
@@ -355,18 +342,20 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           attached.add('files');
         }
         setAttachedKinds([...attached]);
-        let agent = agentId;
-        if (!agent) {
-          agent = (await api.request<Created<Schema['Agent']>>('/agents', 'POST',
-            { name: agentName.trim(), role: 'lead', title: 'Lead agent', engine_id: activeEngineId, space_ids: [space], can_lead: true, access })).data.id;
-          setAgentId(agent);
+        let lead = leadAgentId;
+        if (!lead) {
+          for (const engine of enabledUsable) {
+            const agent = (await api.request<Created<Schema['Agent']>>(`/engines/${engine.id}/agent`, 'POST', { space_id: space })).data.id;
+            lead ||= agent;
+          }
+          setLeadAgentId(lead);
         }
-        await api.request(`/engines/${activeEngineId}/test`, 'POST', { agent_id: agent, space_id: space });
+        await api.request(`/engines/${activeEngineId}/test`, 'POST', { agent_id: lead, space_id: space });
         void runDoctor(pairing);
-        setStep(6);
+        setStep(5);
         return;
       }
-      onFinish(pairing, agentId);
+      onFinish(pairing, leadAgentId);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -403,9 +392,9 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   } else if (step === 1) {
     body = (
       <>
-        <p className={kicker}>Step 1 of 5</p>
+        <p className={kicker}>Step 1 of 4</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>What will you hand off?</h1>
-        <p className={lead}>Pick any. We&apos;ll suggest agents and examples to match. You can change this later.</p>
+        <p className={lead}>Pick any. We&apos;ll suggest examples to match. You can change this later.</p>
         <div className="grid gap-2.5 sm:grid-cols-3">
           {GOAL_TYPES.map((t) => (
             <Choice key={t} on={types.includes(t)} onClick={() => setTypes((l) => toggleItem(l, t))}>
@@ -420,7 +409,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   } else if (step === 2) {
     body = (
       <>
-        <p className={kicker}>Step 2 of 5</p>
+        <p className={kicker}>Step 2 of 4</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Where should agents run?</h1>
         <p className={lead}>The daemon does the work and keeps your spaces. This app is a window onto it, so you can close the laptop and approve from your phone.</p>
         <Segment<'local' | 'remote'> label="Daemon location" value={where} onChange={setWhere} options={[{ id: 'local', label: 'This Mac' }, { id: 'remote', label: 'Remote server' }]} />
@@ -443,7 +432,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           ) : (
             <div><Label>Server address</Label><input className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
           )}
-          <div>
+          {needsCode && <div>
             <Label>Pairing code</Label>
             <div className="flex gap-1.5">
               {code.map((c, i) => (
@@ -454,14 +443,14 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
               ))}
             </div>
             <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
-          </div>
+          </div>}
         </div>
       </>
     );
   } else if (step === 3) {
     body = (
       <>
-        <p className={kicker}>Step 3 of 5</p>
+        <p className={kicker}>Step 3 of 4</p>
         <div className="flex items-start justify-between gap-3">
           <h1 ref={headingRef} tabIndex={-1} className={heading}>Engines we found</h1>
           {pairing && (
@@ -523,20 +512,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   } else if (step === 4) {
     body = (
       <>
-        <p className={kicker}>Step 4 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className={heading}>Your first agent</h1>
-        <p className={lead}>The lead agent talks to you, plans the work and asks before it acts.</p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div><Label>Name</Label><input className={field} value={agentName} maxLength={32} onChange={(e) => setAgentName(e.target.value)} aria-label="Agent name" /></div>
-          <div><Label>Engine</Label><Segment label="Engine" value={activeEngineId} onChange={setEngineId} options={enabledUsable.map((e) => ({ id: e.id || '', label: e.name || '' }))} /></div>
-          <div><Label>Ask me before</Label><Segment<Access> label="Ask me before" value={access} onChange={setAccess} options={ACCESS} /></div>
-        </div>
-      </>
-    );
-  } else if (step === 5) {
-    body = (
-      <>
-        <p className={kicker}>Step 5 of 5</p>
+        <p className={kicker}>Step 4 of 4</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Open a space</h1>
         <p className={lead}>A space is a working context: whatever agents may read for one area of work. A repo, docs, links and files, or nothing at all.</p>
         <div><Label>Space name</Label><input className={field} value={spaceName} maxLength={64} readOnly={!!spaceId} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
@@ -569,7 +545,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           {[
             [`Daemon ${where === 'local' ? 'on this Mac' : 'paired'}`, pairing?.origin.replace(/^https?:\/\//, '') || ''],
             [`${enabledUsable.length} ${enabledUsable.length === 1 ? 'engine' : 'engines'}`, enabledUsable.map((e) => e.name).join(' · ') || engineName],
-            [`${agentName} leads`, `${engineName} · asks before ${access === 'none' ? 'nothing' : access}`],
+            [`${engineName} leads`, 'first ready engine'],
             [`Space ${spaceName}`, attachedKinds.length ? attachedKinds.join(' · ') : 'empty, for planning'],
           ].map(([a, b]) => (
             <li key={a} className="flex items-center gap-2.5 px-3.5 py-2.5">
@@ -580,7 +556,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           ))}
         </ul>
         <PrerequisiteNotices report={doctor} />
-        <p className={lead}>You&apos;ll land in {agentName}&apos;s direct chat. Say hello.</p>
+        <p className={lead}>You&apos;ll land in a direct chat with {engineName}. Say hello.</p>
       </>
     );
   }
@@ -590,9 +566,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     'Continue',
     where === 'local' ? 'Use this Mac' : 'Pair',
     'Continue',
-    'Continue',
     error ? 'Retry engine test' : (sources.length ? 'Create space' : 'Create empty space'),
-    `Open ${agentName}`,
+    `Open ${engineName}`,
   ][step];
   const minBackStep = initial ? 3 : 1;
 
@@ -604,9 +579,9 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             <div className="font-display text-[length:var(--type-heading-size)] font-semibold">Legos Studio</div>
             <ol className="space-y-1">
               {STEP_NAMES.map((n, i) => {
-                const state = step === 6 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
+                const state = step === 5 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
                 const target = i + 1;
-                const clickable = state === 'done' && step < 6 && target >= minBackStep && !agentId && !(pairing && target < 3);
+                const clickable = state === 'done' && step < 5 && target >= minBackStep && !spaceId && !(pairing && target < 3);
                 return (
                   <li key={n}>
                     <button
@@ -630,16 +605,16 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             <p className="mt-auto text-[length:var(--type-label-size)] leading-[var(--type-body-sm-line)] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
           </aside>
           <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 6) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
+            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
               {body}
               {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
               {step > 0 && (
                 <div className="flex items-center gap-2 pt-2">
-                  {step < 6 && !(step === 3 && initial) && !(step === 3 && pairing) && !agentId && (
+                  {step < 5 && !(step === 3 && initial) && !(step === 3 && pairing) && !spaceId && (
                     <button type="button" className={ghost} onClick={() => setStep(step - 1)}><ArrowLeft className="h-4 w-4" /> Back</button>
                   )}
                   <span className="flex-1" />
-                  <button type="submit" className={primary} disabled={pending || (step < 6 && !canContinue)}>
+                  <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
                     {label} {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
                   </button>
                 </div>

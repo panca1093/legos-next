@@ -233,3 +233,107 @@ async fn f9_doctor_redacts_remote_credentials_and_refuses_option_injection() {
         inject_check["message"]
     );
 }
+
+#[tokio::test]
+async fn f9b_local_pairing_needs_the_token_and_a_local_origin() {
+    let env = server().await;
+    crate::node::ensure_local_token(&env.data).expect("local.token");
+    let token = fs::read_to_string(env.data.join("local.token")).expect("read local.token");
+    let pair = |token: String, origin: Option<&'static str>| {
+        let mut req = env
+            .client
+            .post(format!("{}/pair/local", env.base))
+            .json(&json!({"device_name":"This Mac","platform":"macos","token":token}));
+        if let Some(origin) = origin {
+            req = req.header("origin", origin);
+        }
+        async move { req.send().await.expect("pair/local") }
+    };
+    assert_eq!(pair("wrong".into(), None).await.status(), 400);
+    assert_eq!(
+        pair(token.clone(), Some("https://evil.example"))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        pair(token.clone(), Some("tauri://localhost"))
+            .await
+            .status(),
+        201
+    );
+    let ok = pair(token.trim().into(), None).await;
+    assert_eq!(ok.status(), 201);
+    assert!(ok.json::<serde_json::Value>().await.unwrap()["token"].is_string());
+}
+
+#[tokio::test]
+async fn f9b_revoke_needs_terminal_permission_or_self() {
+    let env = server().await;
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let other = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({"device_name":"Phone","platform":"ios","code":code["code"]})),
+            201,
+        )
+        .await;
+    let other_token = other["token"].as_str().unwrap();
+    let revoke = |id: String, token: String| {
+        let req = env
+            .client
+            .delete(format!("{}/devices/{id}", env.base))
+            .bearer_auth(token);
+        async move { req.send().await.expect("revoke").status() }
+    };
+    assert!(
+        other["device"]["permissions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let devices = env.call(Method::GET, "/devices", None, 200).await;
+    let someone_else = devices["items"][0]["id"].as_str().unwrap();
+    assert_ne!(someone_else, other["device"]["id"].as_str().unwrap());
+    assert_eq!(revoke(someone_else.into(), other_token.into()).await, 403);
+    assert_eq!(
+        revoke(
+            other["device"]["id"].as_str().unwrap().into(),
+            other_token.into()
+        )
+        .await,
+        204
+    );
+}
+
+#[tokio::test]
+async fn f9b_engine_agent_is_implicit_idempotent_and_leads_a_linked_space() {
+    let env = server().await;
+    let engines = env.call(Method::GET, "/engines", None, 200).await;
+    let engine = engines["items"][0]["id"].as_str().unwrap().to_owned();
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name":"Direct"})), 201)
+        .await;
+    let path = format!("/engines/{engine}/agent");
+    let first = env
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"space_id":space["id"]})),
+            200,
+        )
+        .await;
+    let again = env.call(Method::POST, &path, Some(json!({})), 200).await;
+    assert_eq!(first["id"], again["id"]);
+    assert_eq!(first["engine_id"], json!(engine));
+    let space = env
+        .call(
+            Method::GET,
+            &format!("/spaces/{}", space["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(space["lead_agent_id"], first["id"]);
+}

@@ -255,12 +255,20 @@ pub async fn init(config: &Config) -> Result<()> {
     let mut secret = [0_u8; 32];
     getrandom::fill(&mut secret).map_err(|_| anyhow::anyhow!("could not generate a secret"))?;
     secure_file(&config.data.join("secret.key"), &secret)?;
+    ensure_local_token(&config.data)?;
     secure_file(
         &config.data.join("config.toml"),
         toml::to_string(&config)?.as_bytes(),
     )?;
     println!("data dir: {}", config.data.display());
     Ok(())
+}
+
+pub fn ensure_local_token(data: &Path) -> Result<()> {
+    let mut raw = [0_u8; 32];
+    getrandom::fill(&mut raw).map_err(|_| anyhow::anyhow!("could not generate a token"))?;
+    let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+    secure_file(&data.join("local.token"), hex.as_bytes())
 }
 
 pub fn health_dir(config: &Config) -> Result<()> {

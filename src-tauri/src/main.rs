@@ -29,10 +29,21 @@ async fn clear_pairing() -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+async fn read_local_token() -> Result<String, String> {
+    let data = std::env::var_os("STUDIO_DATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".legos")))
+        .ok_or("HOME is not set")?;
+    std::fs::read_to_string(data.join("local.token"))
+        .map(|token| token.trim().to_owned())
+        .map_err(|error| format!("cannot read local.token: {error}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
-        .invoke_handler(tauri::generate_handler![load_pairing, save_pairing, clear_pairing])
+        .invoke_handler(tauri::generate_handler![load_pairing, save_pairing, clear_pairing, read_local_token])
         .run(tauri::generate_context!())
         .expect("could not start Legos Studio");
 }
