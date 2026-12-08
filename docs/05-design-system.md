@@ -124,10 +124,10 @@ The nav rail and the sidebar share the `surface` color and sit flush, so they re
 
 | Dimension | Token / value | Notes |
 |---|---|---|
-| Rail | `rail-width` | Tokens define the width; the build moves `NavRail` onto it (the prototype hard-codes `w-11`, 44 px) |
-| Sidebar | `sidebar-width` (default), resizable within a range | The build uses the token as the default (the prototype hard-codes 280, 220-420) |
-| Inspector | `inspector-width` (default), resizable within a range | Same (the prototype hard-codes 320, 260-480) |
-| Terminal dock | default 220, resizable 120–480 | Bottom dock in Sessions |
+| Rail | 44 px (`rail-width`) | Decided 2026-12-08: the widths the prototype renders are the truth |
+| Sidebar | 280 px default (`sidebar-width`), resizable 220-420 | `tokens.json` still says 56 / 244 / 288 for rail, sidebar and inspector; the design-system artifact must be updated to 44 / 280 / 320, and `web/src/index.css` overrides the tokens until then |
+| Inspector | 320 px default (`inspector-width`), resizable 260-480 | Same |
+| Terminal tab | full page, split panes | Toggled by ⌘J and the status bar; there is no bottom dock (spec §3.8) |
 | Split pane | default 50%, 25–75% | Second chat pane |
 | Workbench bar | 44 px (`h-11`); secondary pane header 36 px | |
 | Status bar | 28 px (`h-7`), mono 10.5 px | |
