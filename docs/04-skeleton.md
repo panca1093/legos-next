@@ -51,7 +51,7 @@ See [current spike evidence](../spikes/README.md) and the Rust spike in [`daemon
 |---|---|---|
 | **S1** | SQLite with sqlite-vec loaded through the pool | Go: `go run . migrate`, `SELECT vec_version()`. Rust: `sqlite3_auto_extension` registration in `vecmem.rs`, KNN through `db::query!` (done) |
 | **S2** | ACP handshake with every engine | `engine:test claude\|codex\|antigravity\|pi` prints capabilities |
-| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan F0) | Rail + empty session screenshot on macOS and Windows (Tauri) and on a phone (PWA) |
+| **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan F0) | Rail + empty session screenshot on macOS (Tauri) and on a phone (PWA) |
 | **S4** | `git worktree` lifecycle | Create, commit, diff, push the candidate branch to a bare remote, remove a worktree on a test repo; no leftovers |
 | **S5** | Factory MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
 | **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (plan [F4](08-plan.md#2-whats-next-in-order)) |
@@ -309,7 +309,7 @@ pub async fn open(&self, dev: &Device, input: OpenInput) -> Result<Arc<Terminal>
     // copies the pty → ring + subs; on EOF it waits, publishes terminal.exited on space:<id>
 }
 ```
-`portable-pty` is a candidate crate, not yet verified on Windows or against the pinned toolchain: confirm in row 10.2.
+`portable-pty` is a candidate crate, not yet verified against the pinned toolchain: confirm in row 10.2.
 
 Invariants:
 - PTY bytes never touch the `events` table or the hub; only `terminal.created/exited/closed` do. Terminal output is never stored.
@@ -423,7 +423,7 @@ New contract items (03 §9) are built in the Rust daemon only; the Go daemon is 
 | 10.4 | A2A packets and escalation along `reports_to` (§3.12) | `DELEGATE` from `issue_create`; escalation reaches the human; packets survive a restart |
 | 11 | `web/` in the Tauri shell: tree, tabs, chat + cards, panel, editor (read-only), terminal panes, status bar (plan [F0–F3](08-plan.md#2-whats-next-in-order)) | Flows 1–6 on macOS (Tauri) and on a phone (PWA) against fakeengine, then real engines |
 | 12 | Agents (org chart, A2A), Home dashboard, Board, goals chats, Settings (mcp, skills), light/dark (plan F6–F8) | Flows 7–8; contrast check on both themes; every Home number traces to an endpoint in [03 §8.1](03-api-spec.md#81-screen-to-endpoint-map) |
-| 13 | Windows + phone PWA, VPS deploy (terminals off by default there) | Flow 3 approved from a phone over Tailscale |
+| 13 | Phone PWA, VPS deploy (terminals off by default there) | Flow 3 approved from a phone over Tailscale |
 
 Rows 2–10 exist first in Go and are ported under plan [F0–F1](08-plan.md#2-whats-next-in-order) in this order: store, stream hub + tickets, ACP/MCP/chats, goals + PR. "Same tests as Go" means ported tests in the v1 vocabulary: `e2e/live_goal.py` is ported (expect `review`, then accept, then `done`) with a fakeengine mode and gates F1. They are the cutover gate.
 

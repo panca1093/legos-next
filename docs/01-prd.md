@@ -19,7 +19,7 @@ Coding agents (Claude Code, Codex, Gemini CLI, pi, Antigravity, …) are each st
 
 It is developer-first and chat-first. Conversation is the primary interface; panels show state (files, history, memory, goals) and never force a step-by-step flow.
 
-One headless daemon (Rust, single binary; the Go daemon in `daemon/` is the behavioural reference until cutover) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS, Windows) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
+One headless daemon (Rust, single binary; the Go daemon in `daemon/` is the behavioural reference until cutover) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
 
 **Stack (D8, D9).** Client: Tauri 2 + React + TypeScript (Vite, Tailwind v4), xterm.js terminal, CodeMirror 6 editor and diffs; `prototype/` is the visual spec and the seed of `web/`. Daemon: Rust on Laravel Rust (axum + sqlx), SQLite + sqlite-vec. Design tokens come from `prototype/design/tokens.json`.
 
@@ -225,7 +225,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 ### 6.11 Clients & connectivity
 | ID | Requirement | Pri |
 |---|---|---|
-| CL-1 | Desktop (macOS, Windows): full workspace in a Tauri 2 shell with the React + TypeScript UI | P0 |
+| CL-1 | Desktop (macOS): full workspace in a Tauri 2 shell with the React + TypeScript UI | P0 |
 | CL-2 | Mobile (Android, iOS): Sessions (read + reply, inline cards), Needs you (approvals, questions), Goals (status, start, accept), Home summary (spend and agent performance). The Agents page stays on desktop in P0 | P0 |
 | CL-3 | Pair any number of devices, each with its own one-time code / QR (from the daemon start, `factory pair`, or a paired device); revoke devices | P0 |
 | CL-4 | Multiple nodes per client, quick switch | P0 |

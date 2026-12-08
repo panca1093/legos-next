@@ -22,7 +22,7 @@
 | F7 — Agents: org chart and A2A | **Merged** (#20). Implemented on Rust (`daemon-rs/src/a2a.rs`, `0004_packets.sql`) and web (`web/src/components/AgentsView.tsx`). Covers `title` and `reports_to` tree with `422` cycle rejection, durable `packets` table and routing for all five types (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`), `a2a_send` and `issue_create` MCP tools, wake blocks with packets/sub-issues/parent chain, one-hop-at-a-time escalation along `reports_to` to the human, `GET /agents/{id}/stats`, and the Agents org-chart/roster view. Verified with fakeengine in `daemon-rs` tests (`f7_*`) and `e2e/f7-ui.mjs` with light/dark screenshots. |
 | F8 — Settings: MCP servers and skills | **Merged** (#16). Implemented on Rust and web. Covers MCP server CRUD with `stdio` confirmation, skills, routines, Skill Studio API parity, ported Go skill/studio/routine tests, and Settings tabs. |
 | F9 — Onboarding | Partly landed in F0: the first-run wizard and new-session form are ported from the prototype (`web/src/components/Onboarding.tsx`), and `factory init`/`doctor` exist. Not yet checked against F9's Verify (under 5 minutes to a streamed welcome, one line per broken prerequisite, `gh auth status` and remote checks) |
-| Not started | F10 Parity and cutover, F11 VPS, phone, Windows |
+| Not started | F10 Parity and cutover, F11 VPS and phone |
 | Next up | Finish F9 verification; then F10 once F9 lands |
 | Open measurement | 8.2: the memory saved by the embedder idle unload on a running daemon (macOS showed about half; Linux not measured). F4 measured macOS only; Linux RSS and a demonstration of the idle unload are still open (see F4 row) |
 
@@ -43,7 +43,7 @@ Work is planned **per feature**: each row is one user deliverable, built end to 
 | F8 | **Settings: MCP servers and skills** | MCP server CRUD with `stdio` confirmation; skills, routines, Skill Studio API parity; Settings tabs | F0 | An unconfirmed `stdio` server never starts; ported Go skill tests pass; tabs match the prototype |
 | F9 | **Onboarding** | First-run wizard as in `prototype/src/components/Onboarding.tsx`; `doctor` checks (`gh auth status`, remotes) | F0 | Fresh install to streamed welcome in under 5 minutes; each broken prerequisite shows one line |
 | F10 | **Parity and cutover** | Spec flows on the web client; delete `client/`; Rust daemon becomes the default; Go daemon removed one milestone later | F0–F9 | Spec flows pass on macOS; real-engine smoke (Claude + Codex) passes on Rust with the same token accounting as Go |
-| F11 | **VPS, phone, Windows** | `factory init --service`, daemon-served PWA, Windows build of the Tauri app | F10 | A phone approves a permission request over Tailscale from the PWA; Spec flow 3 passes on Windows |
+| F11 | **VPS and phone** | `factory init --service`, daemon-served PWA | F10 | A phone approves a permission request over Tailscale from the PWA; Spec flow 3 passes from the phone |
 
 Order: F0 first (one agent). After F0, F1, F4, F5, F8 and F9 can run in parallel; F2, F3, F6 and F7 start after F1. Each feature runs in its own git worktree; conflicts are resolved by rebasing on `main` before the PR merges.
 

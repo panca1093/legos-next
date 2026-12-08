@@ -33,7 +33,7 @@
 flowchart LR
   dev([Developer])
   subgraph Clients["Clients (Tauri + React)"]
-    desk[macOS / Windows<br/>workspace]
+    desk[macOS<br/>workspace]
     mob[Phone PWA from daemon<br/>needs-you + chat]
   end
   subgraph Node["Node (laptop or VPS)"]
@@ -496,7 +496,7 @@ web/                       Vite + React + TypeScript, Tailwind v4 (seeded from p
     settings/              SettingsView tabs: General, MCP, Skills
 src-tauri/                 thin Rust shell: window, keychain, deep links; may launch the daemon as a sidecar
 ```
-- One web build, two hosts: Tauri on macOS and Windows, and the daemon serving the same bundle to browsers and phones (PWA). All hosts use the same stream-ticket path for WebSockets.
+- One web build, two hosts: Tauri on macOS, and the daemon serving the same bundle to browsers and phones (PWA). All hosts use the same stream-ticket path for WebSockets.
 - `prototype/` (React 19, Vite, Tailwind v4, mock data) is the visual spec. Behaviour comes from [07-spec.md](07-spec.md).
 - Layout (desktop): Rail · Space tree (resizable) · Tabs · Inspector (resizable) · terminal dock · Status bar. Widths come from the design tokens ([05-design-system.md](05-design-system.md) §3.1). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
 - Rail: Home, Sessions & code, Board, Agents (org chart & A2A). Settings (General, MCP, Skills) opens from the account menu. There is no Metrics, Activity or Runs view.
