@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Columns2, Maximize2, Minimize2, PanelTop, Plus, Rows2, SquareTerminal, X } from 'lucide-react';
+import { Columns2, Maximize2, Minimize2, Plus, Rows2, SquareTerminal, X } from 'lucide-react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { ApiError, errorText, type Client, type Schema } from '../lib/client';
@@ -46,9 +46,9 @@ const whole = { x: 0, y: 0, w: 100, h: 100 };
 const newPane = (target: TerminalTarget): Leaf => ({ id: crypto.randomUUID(), target });
 const position = ({ x, y, w, h }: Bounds): CSSProperties => ({ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
 
-export function TerminalWorkspace({ api, targets, preferred, visible, dark, docked, onExpand }: {
+export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
   api: Client; targets: TerminalTarget[]; preferred?: TerminalTarget; visible: boolean;
-  dark: boolean; docked: boolean; onExpand: () => void;
+  dark: boolean;
 }) {
   const [initial] = useState(() => preferred ? newPane(preferred) : null);
   const [layout, setLayout] = useState<Layout | null>(initial);
@@ -89,12 +89,6 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark, dock
   }
 
   return <div aria-label="Terminal workspace" className="terminal-workspace">
-    {docked && <header className="terminal-dock-header">
-      <span>Terminal</span>
-      <button type="button" className="icon-button" aria-label="Open Terminal tab" title="Open Terminal tab" onClick={onExpand}>
-        <PanelTop size={14} aria-hidden />
-      </button>
-    </header>}
     <div className="terminal-grid" ref={frame}>
       {!layout && <div className="terminal-empty">
         {preferred || targets[0] ? <button className="secondary-button" type="button" onClick={() => start(preferred || targets[0])}>
@@ -174,6 +168,7 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
     let socket: WebSocket | undefined;
     let terminalId: string | undefined;
     let ready = false;
+    let exited = false;
     let delay = 300;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     let requested = false;
@@ -240,6 +235,7 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
             setStatus('');
             resize();
           } else if (frame.op === 'exit') {
+            exited = true;
             setStatus(frame.code == null ? 'Shell exited' : `Shell exited (${frame.code})`);
             setFinished(true);
           }
@@ -248,7 +244,7 @@ function Pane({ api, pane, targets, active, dark, focused, zoomed, split, onFocu
           if (!alive) return;
           ready = false;
           if (code === 1000 || code === 4003 || code === 4009 || code === 4010) {
-            if (code !== 1000) setStatus(reason || 'Terminal closed');
+            if (code !== 1000 || !exited) setStatus(reason || 'Terminal closed');
             setFinished(true);
             return;
           }

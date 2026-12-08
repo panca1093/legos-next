@@ -227,9 +227,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const terminalAllowed = terminalAccess?.devices.some((device) => device.id === node.deviceId
     && !device.revoked_at && device.permissions?.includes('terminal')) || false;
   const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
-  const [terminalStarted, setTerminalStarted] = useState(false);
-  const [dockOpen, setDockOpen] = useState(false);
-  const [dockHeight, setDockHeight] = useState(() => Number(localStorage.getItem('legos.terminal.dock')) || 0);
   const lastNonTerminal = useRef('');
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
@@ -244,13 +241,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
+  const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
   if (active && active !== terminalTab.key) lastNonTerminal.current = active;
 
   useEffect(() => {
     if (terminalAccess && !terminalAvailable) {
-      setTerminalStarted(false);
-      setDockOpen(false);
       setTabs((items) => items.filter(({ key }) => key !== terminalTab.key));
       setActive((key) => key === terminalTab.key ? lastNonTerminal.current : key);
     }
@@ -292,27 +288,32 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     return () => { alive = false; };
   }, [loadWorkspace, preferred]);
 
-  const toggleDock = useCallback(() => {
+  const toggleTerminal = useCallback(() => {
     if (!terminalAvailable) return;
-    setView('sessions');
-    setTerminalStarted(true);
-    if (fullTerminal) {
-      setActive(lastNonTerminal.current);
-      setDockOpen(true);
-    } else {
-      setDockOpen((open) => !open);
+    if (view === 'sessions' && fullTerminal) {
+      if (lastNonTerminal.current) {
+        setActive(lastNonTerminal.current);
+      } else {
+        setTabs((items) => items.filter(({ key }) => key !== terminalTab.key));
+        setActive('');
+      }
+      return;
     }
-  }, [terminalAvailable, fullTerminal]);
+    setView('sessions');
+    setSessionTarget(undefined);
+    setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
+    setActive(terminalTab.key);
+  }, [terminalAvailable, view, fullTerminal]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.metaKey && (!event.ctrlKey || (event.target instanceof Element && event.target.closest('.xterm')))) return;
       if (event.key.toLowerCase() === 'b') { event.preventDefault(); setLeft((value) => !value); }
       if (event.key.toLowerCase() === 'i') { event.preventDefault(); setRight((value) => !value); }
-      if (event.key.toLowerCase() === 'j' && terminalAvailable) { event.preventDefault(); toggleDock(); }
+      if (event.key.toLowerCase() === 'j' && terminalAvailable) { event.preventDefault(); toggleTerminal(); }
     };
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [terminalAvailable, toggleDock]);
+  }, [terminalAvailable, toggleTerminal]);
 
   const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
   const activeConversation = origin || tab;
@@ -489,7 +490,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
 
   function close(key: string) {
     const next = tabs.filter((item) => item.key !== key);
-    if (key === terminalTab.key && !dockOpen) setTerminalStarted(false);
     if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
     setTabs(next);
     if (key === active) setActive(next.at(-1)?.key || '');
@@ -615,14 +615,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const preferredTerminal = terminalTargets.find(({ id }) => id === worktree?.id)
     || terminalTargets.find(({ spaceId }) => Boolean(memoryTarget?.scope === 'space' && spaceId === memoryTarget.id))
     || terminalTargets[0];
-  const showDock = dockOpen && !fullTerminal;
-  const dockUnit = defaultWidth('--space-5');
-  const normalDockHeight = dockUnit * 11;
-
-  function expandTerminal() {
-    setDockOpen(false);
-    open(terminalTab);
-  }
 
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
   const explorerSpace = trees.find(({ space }) => space?.id === explorerEntry?.spaceId);
@@ -802,18 +794,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
               </div>}
               {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
-              {showDock && terminalAvailable && <ResizeHandle orientation="horizontal" label="Resize terminal dock"
-                value={dockHeight || normalDockHeight} min={dockUnit * 6} max={dockUnit * 24}
-                defaultValue={normalDockHeight} invert onChange={(value) => {
-                  setDockHeight(value);
-                  localStorage.setItem('legos.terminal.dock', String(value));
-                }} />}
-              {terminalStarted && terminalAvailable && <div className="terminal-layout" hidden={!fullTerminal && !showDock}
-                data-docked={showDock} style={showDock ? { height: dockHeight || normalDockHeight } : undefined}>
+              {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={preferredTerminal}
-                    visible={view === 'sessions' && (fullTerminal || showDock)} dark={dark}
-                    docked={showDock} onExpand={expandTerminal} />
+                    visible={view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}
             </div>
@@ -881,8 +865,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         onAddNode={onAddNode}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
-        terminalOpen={showDock && view === 'sessions'}
-        onToggleTerminal={terminalAvailable ? toggleDock : undefined}
+        terminalOpen={fullTerminal && view === 'sessions'}
+        onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}

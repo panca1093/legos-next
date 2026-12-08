@@ -297,14 +297,7 @@ async fn monitor(daemon: Arc<Daemon>, terminal: Terminal, session: Arc<Session>,
     } else {
         let groups = session.stopping.lock().unwrap().take();
         if let Some(groups) = groups {
-            let release = async {
-                groups.kill_remaining().await;
-                // macOS may defer reaping the session leader until the PTY master closes.
-                session.pty.disconnect();
-            };
-            tokio::join!(release, async {
-                let _ = child.wait().await;
-            });
+            groups.wait_or_kill(&mut child, &session.pty).await;
         }
     }
     daemon

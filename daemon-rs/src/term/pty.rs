@@ -152,12 +152,31 @@ impl ProcessGroups {
         shell_alive || foreground_alive
     }
 
-    pub async fn kill_remaining(mut self) {
-        if self.signal(0) {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            self.signal(libc::SIGKILL);
+    pub async fn wait_or_kill(mut self, child: &mut Child, pty: &Pty) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        if tokio::time::timeout_at(deadline, child.wait())
+            .await
+            .is_ok()
+        {
+            if self.0[1] == self.0[0] {
+                self.0[1] = 0;
+            }
+            self.0[0] = 0;
+            while self.signal(0) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if self.signal(0) {
+                self.signal(libc::SIGKILL);
+            }
+            self.0 = [0, 0];
+            pty.disconnect();
+            return;
         }
+        self.signal(libc::SIGKILL);
         self.0 = [0, 0];
+        // macOS may defer reaping the session leader until the PTY master closes.
+        pty.disconnect();
+        let _ = child.wait().await;
     }
 }
 

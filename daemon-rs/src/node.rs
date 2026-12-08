@@ -198,18 +198,36 @@ fn secure_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub async fn sync_terminal_config(daemon: std::sync::Arc<crate::Daemon>) {
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    use std::os::unix::fs::MetadataExt;
+    let path = daemon.config.data.join("config.toml");
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut seen = None;
     loop {
         tick.tick().await;
-        let mut settings = daemon.settings.lock().await;
-        let file = tokio::fs::read_to_string(settings.data.join("config.toml")).await;
-        let Ok(config) = file.as_deref().map(toml::from_str::<Config>) else {
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
             continue;
         };
-        let Ok(config) = config else { continue };
-        let enabled = config.terminal.enabled;
-        if enabled != settings.terminal.enabled {
-            let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+        let stamp = (meta.ino(), meta.modified().ok(), meta.len());
+        if seen == Some(stamp) {
+            continue;
+        }
+        let Ok(file) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let Ok(config) = toml::from_str::<Config>(&file) else {
+            continue;
+        };
+        seen = Some(stamp);
+        let mut settings = daemon.settings.lock().await;
+        if config.terminal.enabled != settings.terminal.enabled {
+            let enabled = tokio::fs::read_to_string(&path)
+                .await
+                .ok()
+                .and_then(|text| toml::from_str::<Config>(&text).ok())
+                .map_or(config.terminal.enabled, |latest| latest.terminal.enabled);
+            if enabled != settings.terminal.enabled {
+                let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+            }
         }
     }
 }

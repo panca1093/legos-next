@@ -137,7 +137,7 @@ precmd() {
   }
   const ownerPage = await studio(pair);
   const guestPage = await studio(guest);
-  const toggle = (page) => page.getByRole('button', { name: 'Toggle terminal dock' });
+  const toggle = (page) => page.getByRole('button', { name: 'Toggle terminal' });
   const account = (page) => page.getByRole('button', { name: 'Account menu' });
   const settings = async () => {
     await account(ownerPage).click();
@@ -152,7 +152,6 @@ precmd() {
   assert.equal(await guestPage.getByRole('region', { name: /Terminal in/ }).count(), 0);
   await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
   await ownerPage.keyboard.press('Meta+j');
-  const dock = ownerPage.locator('.terminal-layout[data-docked="true"]');
   const pane = (page, branch) => page.getByRole('region', { name: `Terminal in payments-api · ${branch}`, exact: true });
   const original = pane(ownerPage, 'main');
   const screen = (target) => target.locator('.xterm-rows');
@@ -162,13 +161,15 @@ precmd() {
     await page.keyboard.press('Enter');
     await screen(target).getByText(expected, { exact: false }).last().waitFor();
   }
+  const tab = ownerPage.getByRole('tab', { name: 'Terminal', exact: true });
   await original.waitFor();
-  await eventually(async () => (await api('/terminals')).items.length === 1, 'one dock terminal');
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  await eventually(async () => (await api('/terminals')).items.length === 1, 'one terminal');
   const originalId = (await api('/terminals')).items[0].id;
   await command(ownerPage, original, 'git status --short --branch', '## main');
-  assert.equal(await dock.isVisible(), true);
-  await ownerPage.getByRole('button', { name: 'Open Terminal tab', exact: true }).click();
-  const tab = ownerPage.getByRole('tab', { name: 'Terminal', exact: true });
+  await toggle(ownerPage).click();
+  assert.equal(await tab.getAttribute('aria-selected'), 'false');
+  await toggle(ownerPage).click();
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   assert.equal((await api('/terminals')).items[0].id, originalId);
   assert.equal(await screen(original).getByText('## main').count(), 1);
@@ -198,7 +199,7 @@ precmd() {
   assert.equal(await original.isVisible(), false);
   await candidate.getByRole('button', { name: 'Restore pane' }).click();
   await original.waitFor();
-  step('⌘J opens the dock, opening the full tab preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
+  step('⌘J opens the full Terminal tab, toggling preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
 
   const marker = `private-pty-${randomUUID()}`;
   await command(ownerPage, candidate, `printf '%s%s\\n' '${marker.slice(0, 15)}' '${marker.slice(15)}'`, marker);
@@ -263,19 +264,7 @@ precmd() {
       await reference.screenshot({ path: join(shots, `f2-prototype-terminal-${mode}.png`), animations: 'disabled' });
     }
   }
-  await toggle(ownerPage).click();
-  await dock.waitFor();
-  const dockResize = ownerPage.getByRole('separator', { name: 'Resize terminal dock' });
-  await dockResize.focus();
-  const height = await dockResize.getAttribute('aria-valuenow');
-  await ownerPage.keyboard.press('ArrowUp');
-  assert.notEqual(await dockResize.getAttribute('aria-valuenow'), height);
-  await dockResize.dblclick();
-  for (const mode of ['light', 'dark']) {
-    await theme(ownerPage, mode);
-    await ownerPage.screenshot({ path: join(shots, `f2-ui-dock-${mode}.png`), animations: 'disabled' });
-  }
-  step('full-page split terminal and dock captured at 1440 × 860 in light and dark');
+  step('full-page split terminal captured at 1440 × 860 in light and dark');
 
   await original.getByRole('button', { name: 'Split below' }).click();
   assert.equal(await ownerPage.getByRole('region', { name: /Terminal in/ }).count(), 3);

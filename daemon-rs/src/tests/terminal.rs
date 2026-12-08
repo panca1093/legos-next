@@ -490,3 +490,163 @@ async fn closing_pane_kills_login_shell_that_ignores_hangup() {
     .await
     .expect("SIGKILL ended the shell");
 }
+
+#[tokio::test]
+async fn terminal_enforces_limits_worktree_hold_and_remote_gate() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"PTY limits"})),
+            201,
+        )
+        .await;
+    let space_id = store::field(&space, "id");
+
+    // 422 outside_space for a non-local source (link)
+    let link = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"link","name":"Spec","url":"https://example.test"})),
+            201,
+        )
+        .await;
+    let (status, data, _) = env
+        .call_raw(
+            Method::POST,
+            "/terminals",
+            Some(json!({"source_id":link["id"],"cols":80,"rows":24})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 422);
+    assert_eq!(data["code"], "outside_space");
+
+    // 409 when removing a worktree held by a running terminal, released promptly after normal close
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().canonicalize().unwrap();
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"folder","name":"Held","path":cwd})),
+            201,
+        )
+        .await;
+    let worktree_id = store::id("wt");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "worktree",
+                space_id,
+                &json!({
+                    "id": worktree_id,
+                    "source_id": source["id"],
+                    "branch": "main",
+                    "path": cwd,
+                    "external": true,
+                    "state": "active",
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+    let held = env
+        .call(
+            Method::POST,
+            "/terminals",
+            Some(json!({"worktree_id":worktree_id,"cols":80,"rows":24})),
+            201,
+        )
+        .await;
+    let held_id = store::field(&held, "id");
+    let ticket = env.terminal_ticket(&env.token, held_id).await;
+    let mut held_socket = env
+        .attach_terminal(&format!("/terminals/{held_id}/stream"), &ticket)
+        .await;
+    held_socket
+        .send(Message::Binary(
+            b"printf '%s%s\\n' 'ready_' 'marker'\r".as_slice().into(),
+        ))
+        .await
+        .unwrap();
+    receive_output(&mut held_socket, "ready_marker").await;
+    let (status, _, _) = env
+        .call_raw(
+            Method::DELETE,
+            &format!("/worktrees/{worktree_id}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, 409);
+    env.call(Method::DELETE, &format!("/terminals/{held_id}"), None, 204)
+        .await;
+    closed(&mut held_socket, 1000).await;
+    // Normal SIGHUP exit should release the worktree well before the 5s SIGKILL grace period.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (status, _, _) = env
+                .call_raw(
+                    Method::DELETE,
+                    &format!("/worktrees/{worktree_id}"),
+                    None,
+                    &[],
+                )
+                .await;
+            if status == 204 {
+                break;
+            }
+            assert_eq!(status, 409);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("worktree released promptly after normal terminal close");
+
+    // 429 rate_limited above 16 running terminals
+    let input = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let mut ids = Vec::new();
+    for _ in 0..16 {
+        let term = env
+            .call(Method::POST, "/terminals", Some(input.clone()), 201)
+            .await;
+        ids.push(store::field(&term, "id").to_owned());
+    }
+    let (status, data, _) = env
+        .call_raw(Method::POST, "/terminals", Some(input), &[])
+        .await;
+    assert_eq!(status, 429);
+    assert_eq!(data["code"], "rate_limited");
+    for id in ids {
+        env.call(Method::DELETE, &format!("/terminals/{id}"), None, 204)
+            .await;
+    }
+
+    // Remote node refuses enabling terminals via PATCH /node/settings
+    let daemon = env.app.resolve::<Daemon>().await;
+    {
+        let mut settings = daemon.settings.lock().await;
+        settings.kind = Some("remote".into());
+        settings.terminal.enabled = false;
+    }
+    let (status, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            "/node/settings",
+            Some(json!({"terminal":{"enabled":true}})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 403);
+    {
+        let mut settings = daemon.settings.lock().await;
+        settings.kind = None;
+        settings.terminal.enabled = true;
+    }
+}

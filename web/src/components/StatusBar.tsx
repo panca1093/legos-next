@@ -497,7 +497,8 @@ export function StatusBar({
         </button>
       ) : null}
       {onToggleTerminal && <button type="button" className="status-button terminal-toggle"
-        aria-label="Toggle terminal dock" aria-pressed={terminalOpen} title="Toggle terminal dock (⌘J)"
+        aria-label="Toggle terminal" aria-pressed={terminalOpen}
+        title={terminalOpen ? 'Hide terminal (⌘J)' : 'Show terminal (⌘J)'}
         onClick={onToggleTerminal}><SquareTerminal size={12} aria-hidden /> Terminal <kbd>⌘J</kbd></button>}
     </footer>
   );
