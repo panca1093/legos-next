@@ -60,7 +60,7 @@ function ReviewNoteCard({ note, onBack }: { note: ReviewNote; onBack?: () => voi
       <div><strong>{note.author}</strong><span>Review note on line {note.line}</span></div>
       <p>{note.text}</p>
     </div>
-    {note.onFix && <Button variant="accent" size="sm" disabled={pending} onClick={() => void askForFix()}>
+    {note.onFix && <Button variant="accent" size="sm" className="review-fix-button" disabled={pending} onClick={() => void askForFix()}>
       {note.fixer ? `Ask ${note.fixer} to fix` : 'Ask for a fix'}
     </Button>}
   </div>;
