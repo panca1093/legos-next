@@ -140,14 +140,17 @@ async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Resul
         None => None,
     };
 
-    let result = commit_session(
-        space_id,
-        &session_id,
-        input,
-        source.as_ref(),
-        prepared.as_ref(),
-    )
-    .await;
+    let result = {
+        let _paths = daemon.terminal_paths.lock().await;
+        commit_session(
+            space_id,
+            &session_id,
+            input,
+            source.as_ref(),
+            prepared.as_ref(),
+        )
+        .await
+    };
     if result.is_err()
         && let (Some(source), Some(PreparedWorktree::Branch(tree))) = (&source, &prepared)
     {

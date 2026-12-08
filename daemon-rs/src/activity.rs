@@ -23,6 +23,10 @@ pub async fn record(
         }
         "permission" => topic == "needs",
         "memory" => topic == "node",
+        "terminal" => matches!(
+            action,
+            "terminal.created" | "terminal.closed" | "terminal.permission_changed"
+        ),
         _ => false,
     };
     if !canonical {
@@ -35,6 +39,9 @@ pub async fn record(
         .or_else(|| topic.strip_prefix("goal:"))
         .unwrap_or_default();
     let mut space = field(data, "space_id").to_owned();
+    if space.is_empty() && entity == "terminal" {
+        space = topic.strip_prefix("space:").unwrap_or_default().to_owned();
+    }
     if space.is_empty() && entity == "space" {
         space = id.to_owned();
     } else if space.is_empty() && entity == "budget" && data["scope"] == "space" {
@@ -66,7 +73,9 @@ pub async fn record(
         | "agent.updated"
         | "agent.deleted"
         | "workspace.settings_changed"
-        | "goal.accepted" => "you".to_owned(),
+        | "goal.accepted"
+        | "terminal.created"
+        | "terminal.permission_changed" => "you".to_owned(),
         "permission.resolved" if field(data, "by").starts_with("dev_") => "you".to_owned(),
         "packet.created" => match field(&data["from"], "kind") {
             "agent" => format!("agent:{}", field(&data["from"], "agent_id")),
@@ -109,6 +118,20 @@ async fn append_activity(
         .bind(store::id("act")).bind(space).bind(actor).bind(action).bind(entity).bind(id)
         .bind(store::now()).bind(data.to_string()).execute(db).await?;
     Ok(())
+}
+
+pub async fn terminal_denied(detail: &str) -> Result<()> {
+    let mut db = store::connection().await?;
+    append_activity(
+        &mut db,
+        "",
+        "you",
+        "terminal.open_denied",
+        "terminal",
+        "",
+        &json!({"detail":detail}),
+    )
+    .await
 }
 
 pub async fn list(req: Request) -> Result<Response> {

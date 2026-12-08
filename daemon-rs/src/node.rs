@@ -37,11 +37,26 @@ pub struct Args {
     pub command: String,
     pub config: Config,
     pub engines: Option<PathBuf>,
+    pub terminal_enabled: Option<bool>,
 }
 
 impl Args {
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let command = args.next().unwrap_or_else(|| "help".into());
+        let terminal_enabled = if command == "config" {
+            if args.next().as_deref() != Some("set")
+                || args.next().as_deref() != Some("terminal.enabled")
+            {
+                bail!("usage: factory config set terminal.enabled <true|false> [--data PATH]");
+            }
+            Some(
+                args.next()
+                    .context("terminal.enabled requires true or false")?
+                    .parse()?,
+            )
+        } else {
+            None
+        };
         let (mut data, mut engines, mut port, mut binding, mut name, mut kind) =
             (None, None, None, None, None, None);
         while let Some(arg) = args.next() {
@@ -109,6 +124,7 @@ impl Args {
             command,
             config,
             engines,
+            terminal_enabled,
         })
     }
 }
@@ -178,6 +194,32 @@ fn secure_file(path: &Path, bytes: &[u8]) -> Result<()> {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(err) => return Err(err.into()),
     }
+    Ok(())
+}
+
+pub async fn sync_terminal_config(daemon: std::sync::Arc<crate::Daemon>) {
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        tick.tick().await;
+        let mut settings = daemon.settings.lock().await;
+        let file = tokio::fs::read_to_string(settings.data.join("config.toml")).await;
+        let Ok(config) = file.as_deref().map(toml::from_str::<Config>) else {
+            continue;
+        };
+        let Ok(config) = config else { continue };
+        let enabled = config.terminal.enabled;
+        if enabled != settings.terminal.enabled {
+            let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+        }
+    }
+}
+
+pub fn save_config(config: &Config) -> crate::http::Result<()> {
+    let text = toml::to_string(config).map_err(|_| crate::http::Error::internal())?;
+    let mut temp = tempfile::NamedTempFile::new_in(&config.data)?;
+    std::io::Write::write_all(&mut temp, text.as_bytes())?;
+    temp.persist(config.data.join("config.toml"))
+        .map_err(|_| crate::http::Error::internal())?;
     Ok(())
 }
 

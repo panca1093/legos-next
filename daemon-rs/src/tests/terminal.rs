@@ -1,0 +1,492 @@
+use super::*;
+
+#[tokio::test]
+async fn terminal_open_requires_both_gates() {
+    let env = server().await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name":"PTY"})), 201)
+        .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sources", store::field(&space, "id")),
+            Some(json!({"name":"Shell", "kind":"folder", "path":env.data})),
+            201,
+        )
+        .await;
+    let input = json!({"source_id":source["id"], "cols":80, "rows":24});
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let pair = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({
+                "device_name":"No terminal", "platform":"cli", "code":code["code"],
+            })),
+            201,
+        )
+        .await;
+    assert_eq!(pair["device"]["permissions"], json!([]));
+    let response = env
+        .client
+        .post(format!("{}/terminals", env.base))
+        .bearer_auth(store::field(&pair, "token"))
+        .json(&input)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["detail"],
+        "terminal_forbidden"
+    );
+    env.call(
+        Method::PATCH,
+        "/node/settings",
+        Some(json!({"terminal":{"enabled":false}})),
+        200,
+    )
+    .await;
+    let (status, data, _) = env
+        .call_raw(Method::POST, "/terminals", Some(input.clone()), &[])
+        .await;
+    env.call(
+        Method::PATCH,
+        "/node/settings",
+        Some(json!({"terminal":{"enabled":true}})),
+        200,
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert_eq!(data["detail"], "terminal_disabled");
+    let terminal = env.call(Method::POST, "/terminals", Some(input), 201).await;
+    env.call(
+        Method::DELETE,
+        &format!("/terminals/{}", store::field(&terminal, "id")),
+        None,
+        204,
+    )
+    .await;
+}
+
+use futures_util::{SinkExt, StreamExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite};
+use tungstenite::Message;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn next_frame(socket: &mut Socket) -> Message {
+    tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+}
+
+async fn receive_output(socket: &mut Socket, expected: &str) {
+    let mut output = Vec::new();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match socket.next().await.unwrap().unwrap() {
+                Message::Binary(data) => output.extend(data),
+                other => panic!("expected terminal output, got {other:?}"),
+            }
+            if String::from_utf8_lossy(&output).contains(expected) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("expected terminal bytes before timeout");
+}
+
+async fn closed(socket: &mut Socket, expected: u16) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Message::Close(Some(frame)) = socket.next().await.unwrap().unwrap() {
+                assert_eq!(u16::from(frame.code), expected);
+                break;
+            }
+        }
+    })
+    .await
+    .expect("socket closed promptly");
+}
+
+impl Env {
+    async fn terminal_device(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Value,
+        expected: u16,
+    ) -> Value {
+        let response = self
+            .client
+            .request(method.clone(), format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{method} {path}");
+        response.json().await.unwrap_or_default()
+    }
+
+    async fn terminal_ticket(&self, token: &str, id: &str) -> String {
+        let data = self
+            .terminal_device(
+                token,
+                Method::POST,
+                "/stream-tickets",
+                json!({"target":"terminal","terminal_id":id}),
+                201,
+            )
+            .await;
+        store::field(&data, "ticket").to_owned()
+    }
+
+    fn socket_url(&self, path: &str, ticket: &str) -> String {
+        format!(
+            "{}{path}?ticket={ticket}",
+            self.base.replacen("http:", "ws:", 1)
+        )
+    }
+
+    async fn attach_terminal(&self, path: &str, ticket: &str) -> Socket {
+        let (mut socket, _) = connect_async(self.socket_url(path, ticket)).await.unwrap();
+        let ready: Value =
+            serde_json::from_str(next_frame(&mut socket).await.to_text().unwrap()).unwrap();
+        assert_eq!(ready["op"], "ready");
+        assert_eq!(ready["state"], "running");
+        socket
+    }
+
+    async fn refused_ticket(&self, path: &str, ticket: &str, status: u16) {
+        let error = connect_async(self.socket_url(path, ticket))
+            .await
+            .unwrap_err();
+        match error {
+            tungstenite::Error::Http(response) => assert_eq!(response.status(), status),
+            other => panic!("unexpected handshake error: {other}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn terminal_streams_resize_and_replay_without_persisting_bytes() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"PTY stream"})),
+            201,
+        )
+        .await;
+    let space_id = store::field(&space, "id");
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().canonicalize().unwrap();
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"folder","name":"Stream cwd","path":cwd})),
+            201,
+        )
+        .await;
+    let input = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let terminal = env.call(Method::POST, "/terminals", Some(input), 201).await;
+    assert_eq!(terminal["space_id"], space_id);
+    let id = store::field(&terminal, "id");
+    let detail = format!("/terminals/{id}");
+    let stream = format!("{detail}/stream");
+    let ticket = env.terminal_ticket(&env.token, id).await;
+    env.refused_ticket("/stream", &ticket, 401).await;
+    env.refused_ticket("/terminals/trm_other/stream", &ticket, 401)
+        .await;
+    let event_ticket = env
+        .call(
+            Method::POST,
+            "/stream-tickets",
+            Some(json!({"target":"stream"})),
+            201,
+        )
+        .await;
+    env.refused_ticket(&stream, store::field(&event_ticket, "ticket"), 401)
+        .await;
+    let mut socket = env.attach_terminal(&stream, &ticket).await;
+    env.refused_ticket(&stream, &ticket, 401).await;
+    let expired = env.terminal_ticket(&env.token, id).await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query("UPDATE stream_tickets SET expires_at = 0 WHERE hash = ?")
+                .bind(crate::http::device::hash(&expired))
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+    env.refused_ticket(&stream, &expired, 401).await;
+
+    env.call(
+        Method::POST,
+        &format!("{detail}/resize"),
+        Some(json!({"cols":91,"rows":29})),
+        204,
+    )
+    .await;
+    socket
+        .send(Message::Text(
+            r#"{"op":"resize","cols":83,"rows":27}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let fresh = store::id("pty");
+    let prefix = &fresh[..8];
+    let suffix = &fresh[8..];
+    socket
+        .send(Message::Binary(
+            format!("printf '\\n%s%s\\n' '{prefix}' '{suffix}'; pwd -P; stty size\r").into(),
+        ))
+        .await
+        .unwrap();
+    receive_output(
+        &mut socket,
+        &format!("{fresh}\r\n{}\r\n27 83\r\n", cwd.display()),
+    )
+    .await;
+    let detail_data = env.call(Method::GET, &detail, None, 200).await;
+    assert_eq!(detail_data["cols"], 83);
+    assert_eq!(detail_data["rows"], 27);
+    let new_ticket = env.terminal_ticket(&env.token, id).await;
+    let mut reattached = env.attach_terminal(&stream, &new_ticket).await;
+    receive_output(&mut reattached, &fresh).await;
+
+    socket
+        .send(Message::Binary(b"exit 7\r".as_slice().into()))
+        .await
+        .unwrap();
+    let exit = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                break serde_json::from_str::<Value>(&text).unwrap();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(exit, json!({"op":"exit","code":7}));
+    closed(&mut socket, 1000).await;
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("{detail}/resize"),
+            Some(json!({"cols":80,"rows":24})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 409);
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let events: Vec<(String, String)> = sqlx::query_as(
+                "SELECT type, data FROM events WHERE type LIKE 'terminal.%' ORDER BY seq",
+            )
+            .fetch_all(&mut *db)
+            .await
+            .unwrap();
+            assert!(
+                events
+                    .iter()
+                    .any(|(kind, data)| kind == "terminal.created" && data.contains(id))
+            );
+            assert!(events.iter().all(|(_, data)| !data.contains(&fresh)));
+            for name in ["legos-rs.db", "legos-rs.db-wal"] {
+                let contents =
+                    String::from_utf8_lossy(&fs::read(env.data.join(name)).unwrap()).into_owned();
+                for raw in [&fresh, &ticket, &new_ticket, &expired, &env.token] {
+                    assert!(
+                        !contents.contains(raw),
+                        "raw terminal marker or credential in {name}"
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn terminal_revocations_close_only_their_scope() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"PTY revoke"})),
+            201,
+        )
+        .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sources", store::field(&space, "id")),
+            Some(json!({"kind":"folder","name":"Shell","path":env.data})),
+            201,
+        )
+        .await;
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let pair = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({
+                "device_name":"Terminal revoke target", "platform":"cli", "code":code["code"],
+            })),
+            201,
+        )
+        .await;
+    let second = store::field(&pair, "token");
+    let gate = format!(
+        "/devices/{}/permissions",
+        store::field(&pair["device"], "id")
+    );
+    env.terminal_device(second, Method::PUT, &gate, json!({"terminal":true}), 403)
+        .await;
+    env.call(Method::PUT, &gate, Some(json!({"terminal":true})), 200)
+        .await;
+    let input = json!({"source_id":source["id"],"cols":80,"rows":24});
+    let first = env
+        .call(Method::POST, "/terminals", Some(input.clone()), 201)
+        .await;
+    let other = env
+        .terminal_device(second, Method::POST, "/terminals", input, 201)
+        .await;
+    let first_id = store::field(&first, "id");
+    let other_id = store::field(&other, "id");
+    let first_path = format!("/terminals/{first_id}/stream");
+    let other_path = format!("/terminals/{other_id}/stream");
+    let admin_first = env.terminal_ticket(&env.token, first_id).await;
+    let mut first_socket = env.attach_terminal(&first_path, &admin_first).await;
+    let admin_other = env.terminal_ticket(&env.token, other_id).await;
+    let mut other_socket = env.attach_terminal(&other_path, &admin_other).await;
+    let second_first = env.terminal_ticket(second, first_id).await;
+    let mut borrowed = env.attach_terminal(&first_path, &second_first).await;
+    let pending = env.terminal_ticket(second, first_id).await;
+    env.call(Method::PUT, &gate, Some(json!({"terminal":false})), 200)
+        .await;
+    closed(&mut other_socket, 4009).await;
+    closed(&mut borrowed, 4009).await;
+    env.refused_ticket(&first_path, &pending, 403).await;
+    env.call(Method::GET, &format!("/terminals/{other_id}"), None, 404)
+        .await;
+    assert_eq!(
+        env.call(Method::GET, &format!("/terminals/{first_id}"), None, 200)
+            .await["state"],
+        "running"
+    );
+    let pending = env.terminal_ticket(&env.token, first_id).await;
+    env.call(
+        Method::PATCH,
+        "/node/settings",
+        Some(json!({"terminal":{"enabled":false}})),
+        200,
+    )
+    .await;
+    let result = env
+        .terminal_device(
+            &env.token,
+            Method::POST,
+            "/stream-tickets",
+            json!({"target":"terminal","terminal_id":first_id}),
+            403,
+        )
+        .await;
+    closed(&mut first_socket, 4010).await;
+    env.refused_ticket(&first_path, &pending, 403).await;
+    env.call(
+        Method::PATCH,
+        "/node/settings",
+        Some(json!({"terminal":{"enabled":true}})),
+        200,
+    )
+    .await;
+    assert_eq!(result["detail"], "terminal_disabled");
+    env.call(Method::GET, &format!("/terminals/{first_id}"), None, 404)
+        .await;
+}
+
+#[tokio::test]
+async fn closing_pane_kills_login_shell_that_ignores_hangup() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"PTY close"})),
+            201,
+        )
+        .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/sources", store::field(&space, "id")),
+            Some(json!({"kind":"folder","name":"Shell","path":env.data})),
+            201,
+        )
+        .await;
+    let terminal = env
+        .call(
+            Method::POST,
+            "/terminals",
+            Some(json!({"source_id":source["id"],"cols":80,"rows":24})),
+            201,
+        )
+        .await;
+    let id = store::field(&terminal, "id");
+    let detail = format!("/terminals/{id}");
+    let ticket = env.terminal_ticket(&env.token, id).await;
+    let mut socket = env
+        .attach_terminal(&format!("{detail}/stream"), &ticket)
+        .await;
+    socket
+        .send(Message::Binary(
+            b"trap '' HUP; printf '\\npty_%s=%s\\n' 'shell_pid' \"$$\"\r"
+                .as_slice()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let pid: i32 = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut output = String::new();
+        loop {
+            if let Some(Ok(Message::Binary(bytes))) = socket.next().await {
+                output.push_str(&String::from_utf8_lossy(&bytes));
+                if let Some(pid) = output
+                    .lines()
+                    .find_map(|line| line.strip_prefix("pty_shell_pid=")?.trim().parse().ok())
+                {
+                    break pid;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let alive = || unsafe { libc::kill(pid, 0) == 0 };
+    assert!(alive());
+    env.call(Method::DELETE, &detail, None, 204).await;
+    closed(&mut socket, 1000).await;
+    assert!(alive(), "SIGHUP-ignoring shell should get its grace period");
+    tokio::time::timeout(Duration::from_secs(7), async {
+        while alive() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("SIGKILL ended the shell");
+}

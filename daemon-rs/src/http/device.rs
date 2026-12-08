@@ -11,6 +11,7 @@ use super::{Error, Result, body, json_response, required, snapshot};
 use crate::{
     Daemon, hub,
     store::{self, field},
+    term,
 };
 
 pub fn routes(route: &mut Router) {
@@ -135,32 +136,43 @@ async fn settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 }
 
 async fn update_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    let mut config = daemon.settings.lock().await;
     let (_, terminal) = auth(req.headers()).await?;
     let input = body(&req)?;
     let enabled = input["terminal"]["enabled"]
         .as_bool()
         .ok_or_else(|| Error::invalid("terminal.enabled must be a boolean"))?;
-    if enabled && !terminal {
+    if enabled && config.kind.as_deref() == Some("remote") {
         return Err(Error::new(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "Device lacks terminal permission",
+            "Enable remote terminals with the node CLI",
         ));
     }
-    let mut config = daemon.settings.lock().await;
+    if enabled {
+        term::gate(true, terminal)?;
+    }
     let mut next = config.clone();
     next.terminal.enabled = enabled;
-    let data = toml::to_string(&next).map_err(|_| Error::internal())?;
-    let temp = tempfile::NamedTempFile::new_in(&next.data)?;
-    std::fs::write(temp.path(), data)?;
-    temp.persist(next.data.join("config.toml"))
-        .map_err(|_| Error::internal())?;
-    *config = next;
+    crate::node::save_config(&next)?;
+    let data = apply_terminal_setting(&daemon, &mut config, enabled).await?;
+    Ok(json_response(StatusCode::OK, data))
+}
+
+pub async fn apply_terminal_setting(
+    daemon: &Daemon,
+    config: &mut crate::node::Config,
+    enabled: bool,
+) -> Result<Value> {
+    config.terminal.enabled = enabled;
+    if !enabled {
+        term::record_closed(daemon, daemon.terminals.revoke(None, 4010)).await?;
+    }
     let data = json!({"terminal":config.terminal});
     let mut db = store::connection().await?;
     hub::emit(&mut db, "node", "node.settings_changed", &data).await?;
-    hub::notify(&daemon);
-    Ok(json_response(StatusCode::OK, data))
+    hub::notify(daemon);
+    Ok(data)
 }
 
 async fn pairing_code(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
@@ -276,23 +288,33 @@ async fn revoke(
     daemon: Inject<Daemon>,
     req: Request,
 ) -> Result<Response> {
+    let _settings = daemon.settings.lock().await;
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let changed =
         sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
             .bind(store::now())
-            .bind(id)
+            .bind(&id)
             .execute(&mut *db)
             .await?
             .rows_affected();
     if changed == 0 {
         return Err(Error::not_found());
     }
+    let closed = daemon.terminals.revoke(Some(&id), 4003);
+    hub::emit(&mut db, "node", "device.revoked", &json!({"device_id":id})).await?;
+    drop(db);
     hub::notify(&daemon);
+    term::record_closed(&daemon, closed).await?;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
 }
 
-async fn update_device(Params(id): Params<String>, req: Request) -> Result<Response> {
+async fn update_device(
+    Params(id): Params<String>,
+    daemon: Inject<Daemon>,
+    req: Request,
+) -> Result<Response> {
+    let _settings = daemon.settings.lock().await;
     let (_, terminal) = auth(req.headers()).await?;
     if !terminal {
         return Err(Error::new(
@@ -308,25 +330,47 @@ async fn update_device(Params(id): Params<String>, req: Request) -> Result<Respo
     let (id,name,platform,terminal,last,revoked): DeviceRow =
         sqlx::query_as("UPDATE devices SET terminal = ? WHERE id = ? AND revoked_at IS NULL RETURNING id,name,platform,terminal,last_seen_at,revoked_at")
         .bind(enabled).bind(id).fetch_optional(&mut *db).await?.ok_or_else(Error::not_found)?;
+    let closed = if enabled {
+        Vec::new()
+    } else {
+        daemon.terminals.revoke(Some(&id), 4009)
+    };
+    hub::emit(
+        &mut db,
+        "node",
+        "terminal.permission_changed",
+        &json!({"device_id":id,"terminal":terminal}),
+    )
+    .await?;
+    drop(db);
+    hub::notify(&daemon);
+    term::record_closed(&daemon, closed).await?;
     Ok(json_response(
         StatusCode::OK,
         as_device(id, name, platform, terminal, last, revoked),
     ))
 }
 
-async fn ticket(req: Request) -> Result<Response> {
-    let (device, _) = auth(req.headers()).await?;
+async fn ticket(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let data = body(&req)?;
-    if field(&data, "target") == "terminal" {
-        return Err(Error::new(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "terminal_disabled",
-        ));
-    }
-    if field(&data, "target") != "stream" || !data["terminal_id"].is_null() {
-        return Err(Error::invalid("Expected target: stream"));
-    }
+    let settings = if field(&data, "target") == "terminal" {
+        Some(daemon.settings.lock().await)
+    } else {
+        None
+    };
+    let (device, allowed) = auth(req.headers()).await?;
+    let target = match settings.as_ref() {
+        Some(settings) => {
+            term::gate(settings.terminal.enabled, allowed)?;
+            let id = required(&data, "terminal_id", 128)?;
+            daemon.terminals.check(id)?;
+            format!("terminal:{id}")
+        }
+        None if field(&data, "target") == "stream" && data["terminal_id"].is_null() => {
+            "stream".to_owned()
+        }
+        None => return Err(Error::invalid("Expected target: stream or terminal")),
+    };
     let raw = token()?;
     let mut db = store::connection().await?;
     sqlx::query("DELETE FROM stream_tickets WHERE expires_at <= ?")
@@ -334,9 +378,10 @@ async fn ticket(req: Request) -> Result<Response> {
         .execute(&mut *db)
         .await?;
     let expiry = store::time(30);
-    sqlx::query("INSERT INTO stream_tickets VALUES (?, ?, 'stream', ?)")
+    sqlx::query("INSERT INTO stream_tickets VALUES (?, ?, ?, ?)")
         .bind(hash(&raw))
         .bind(device)
+        .bind(target)
         .bind(chrono::Utc::now().timestamp_millis() + 30_000)
         .execute(&mut *db)
         .await?;
@@ -346,7 +391,7 @@ async fn ticket(req: Request) -> Result<Response> {
     ))
 }
 
-pub async fn consume_ticket(raw: &str) -> Result<String> {
+pub async fn consume_ticket(raw: &str, target: &str) -> Result<(String, bool)> {
     let reject = || {
         Error::new(
             StatusCode::UNAUTHORIZED,
@@ -358,11 +403,13 @@ pub async fn consume_ticket(raw: &str) -> Result<String> {
         return Err(reject());
     }
     let mut db = store::connection().await?;
-    sqlx::query_scalar(
-        "DELETE FROM stream_tickets WHERE hash = ? AND target = 'stream' AND expires_at > ?
-        AND device_id IN (SELECT id FROM devices WHERE revoked_at IS NULL) RETURNING device_id",
+    sqlx::query_as(
+        "DELETE FROM stream_tickets WHERE hash = ? AND target = ? AND expires_at > ?
+        AND device_id IN (SELECT id FROM devices WHERE revoked_at IS NULL)
+        RETURNING device_id, (SELECT terminal FROM devices WHERE id = device_id)",
     )
     .bind(hash(raw))
+    .bind(target)
     .bind(chrono::Utc::now().timestamp_millis())
     .fetch_optional(&mut *db)
     .await?

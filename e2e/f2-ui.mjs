@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// Usage: node e2e/f2-ui.mjs [--factory daemon-rs/target/debug/factory] [--fakeengine daemon-rs/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(i * 2 + 2, i * 2 + 4)));
+const factory = resolve(args.get('--factory') || 'daemon-rs/target/debug/factory');
+const fakeengine = resolve(args.get('--fakeengine') || 'daemon-rs/target/fakeengine');
+const shots = resolve(args.get('--shots') || 'e2e/screenshots');
+const prototype = args.get('--prototype');
+const freePort = () => new Promise((resolve) => {
+  const listener = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = listener.address();
+    listener.close(() => resolve(port));
+  });
+});
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+async function eventually(check, description) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await sleep(100);
+  }
+  assert.fail(description);
+}
+const step = (message) => console.log(`PASS ${message}`);
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'legos-f2-ui-')));
+const repo = join(dir, 'payments-api');
+const homedir = join(dir, 'home');
+const dataDir = join(homedir, '.legos');
+const env = { ...process.env, HOME: homedir, ZDOTDIR: homedir, SHELL: '/bin/zsh', PATH: `${dir}/bin:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'engine.json') };
+const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args],
+  { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+const processes = [];
+const tickets = new Set();
+const logs = [];
+const viewport = { width: 1440, height: 860 };
+let browser;
+try {
+  for (const path of [repo, homedir, join(dir, 'bin'), shots]) mkdirSync(path, { recursive: true });
+  symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+  writeFileSync(env.LEGOS_FAKE_SCRIPT, '{}');
+  writeFileSync(join(repo, 'README.md'), '# Payments API\n');
+  writeFileSync(join(homedir, '.zshrc'), `unset HISTFILE
+autoload -Uz vcs_info
+zstyle ':vcs_info:git:*' formats '%b'
+precmd() {
+  vcs_info
+  PROMPT="%K{white}%F{black} shell %f%k%K{blue}%F{white} payments-api %f%k%K{green}%F{black} ${'${vcs_info_msg_0_}'} %f%k"$'\\n%# '
+}
+`);
+  git('init', '-b', 'main');
+  git('add', '.');
+  git('commit', '-m', 'Add health handler and tests');
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const code = execFileSync(factory, ['init', '--port', String(port)], { env, encoding: 'utf8' })
+    .match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+  const daemon = spawn(factory, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  processes.push(daemon);
+  daemon.stdout.on('data', (data) => logs.push(data.toString()));
+  daemon.stderr.on('data', (data) => logs.push(data.toString()));
+  const healthy = (url) => fetch(url).then((res) => res.ok, () => false);
+  await eventually(() => healthy(`${origin}/api/v1/health`), 'daemon startup');
+  let token = '';
+  const api = async (path, method = 'GET', body, status = 200, credential = token) => {
+    const response = await fetch(`${origin}/api/v1${path}`, { method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(credential && { authorization: `Bearer ${credential}` }) },
+    });
+    const data = await response.json().catch(() => null);
+    assert.equal(response.status, status, `${method} ${path} ${JSON.stringify(data)}`);
+    return data;
+  };
+  const pair = await api('/pair', 'POST', { code, device_name: 'F2 owner', platform: 'macos' }, 201);
+  token = pair.token;
+  const invite = await api('/pairing-codes', 'POST', undefined, 201);
+  const guest = await api('/pair', 'POST', { code: invite.code, device_name: 'F2 guest', platform: 'macos' }, 201, '');
+  assert.deepEqual(pair.device.permissions, ['terminal']);
+  assert.deepEqual(guest.device.permissions, []);
+  const space = (await api('/spaces', 'POST', { name: 'Payments' }, 201)).id;
+  const lead = (await api('/agents', 'POST', {
+    name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space],
+  }, 201)).id;
+  await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space });
+  const source = await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'payments-api', path: repo }, 201);
+  const first = await api(`/spaces/${space}/sessions`, 'POST', {
+    mode: 'checkout', source_id: source.id, branch: 'main', title: 'Add health-check endpoint', lead_agent_id: lead,
+  }, 201);
+  const second = await api(`/spaces/${space}/sessions`, 'POST', {
+    mode: 'branch', source_id: source.id, branch: 'session/healthz', title: 'Implement health checks', lead_agent_id: lead,
+  }, 201);
+  const input = { worktree_id: first.worktree_id, cols: 80, rows: 24 };
+  assert.equal((await api('/terminals', 'POST', input, 403, guest.token)).detail, 'terminal_forbidden');
+  await api('/node/settings', 'PATCH', { terminal: { enabled: false } });
+  assert.equal((await api('/terminals', 'POST', input, 403)).detail, 'terminal_disabled');
+  execFileSync(factory, ['config', 'set', 'terminal.enabled', 'true'], { env });
+  await eventually(async () => (await api('/node/settings')).terminal.enabled, 'node CLI enabled terminals');
+  step('POST /terminals returned 403 terminal_forbidden without the device gate and 403 terminal_disabled without the node gate');
+
+  const webPort = await freePort();
+  const webUrl = `http://127.0.0.1:${webPort}`;
+  processes.push(spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort'],
+    { cwd: join(root, 'web'), stdio: 'inherit' }));
+  await eventually(() => healthy(webUrl), 'web startup');
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const errors = [];
+  const socketPaths = [];
+  async function studio(device) {
+    const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+    await context.addInitScript((pairing) => sessionStorage.setItem('legos.pairing', pairing),
+      JSON.stringify({ origin, token: device.token, deviceId: device.device.id }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('websocket', (socket) => {
+      const url = new URL(socket.url());
+      const ticket = url.searchParams.get('ticket');
+      if (!ticket) return;
+      assert.deepEqual([...url.searchParams.keys()], ['ticket']);
+      assert(!url.href.includes(token) && !url.href.includes(guest.token));
+      tickets.add(ticket);
+      socketPaths.push(url.pathname);
+    });
+    await page.goto(webUrl);
+    await page.getByRole('contentinfo', { name: 'Status bar' }).waitFor();
+    return page;
+  }
+  const ownerPage = await studio(pair);
+  const guestPage = await studio(guest);
+  const toggle = (page) => page.getByRole('button', { name: 'Toggle terminal dock' });
+  const account = (page) => page.getByRole('button', { name: 'Account menu' });
+  const settings = async () => {
+    await account(ownerPage).click();
+    await ownerPage.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+    await ownerPage.getByRole('region', { name: 'Terminal permissions' }).waitFor();
+  };
+  await toggle(ownerPage).waitFor();
+  assert.equal(await toggle(guestPage).count(), 0);
+  const openGuest = guestPage.getByRole('button', { name: 'Rhea', exact: false }).first();
+  await openGuest.waitFor();
+  await guestPage.keyboard.press('Meta+j');
+  assert.equal(await guestPage.getByRole('region', { name: /Terminal in/ }).count(), 0);
+  await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
+  await ownerPage.keyboard.press('Meta+j');
+  const dock = ownerPage.locator('.terminal-layout[data-docked="true"]');
+  const pane = (page, branch) => page.getByRole('region', { name: `Terminal in payments-api · ${branch}`, exact: true });
+  const original = pane(ownerPage, 'main');
+  const screen = (target) => target.locator('.xterm-rows');
+  async function command(page, target, text, expected) {
+    await target.locator('.xterm-helper-textarea').focus();
+    await page.keyboard.insertText(text);
+    await page.keyboard.press('Enter');
+    await screen(target).getByText(expected, { exact: false }).last().waitFor();
+  }
+  await original.waitFor();
+  await eventually(async () => (await api('/terminals')).items.length === 1, 'one dock terminal');
+  const originalId = (await api('/terminals')).items[0].id;
+  await command(ownerPage, original, 'git status --short --branch', '## main');
+  assert.equal(await dock.isVisible(), true);
+  await ownerPage.getByRole('button', { name: 'Open Terminal tab', exact: true }).click();
+  const tab = ownerPage.getByRole('tab', { name: 'Terminal', exact: true });
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal((await api('/terminals')).items[0].id, originalId);
+  assert.equal(await screen(original).getByText('## main').count(), 1);
+  await original.getByRole('button', { name: 'Split right' }).click();
+  const split = ownerPage.getByRole('region', { name: /Terminal in payments-api/ });
+  await split.nth(1).getByRole('combobox', { name: 'Worktree' }).selectOption(second.worktree_id);
+  const candidate = pane(ownerPage, 'session/healthz');
+  await candidate.waitFor();
+  await eventually(async () => (await api('/terminals')).items.length === 2, 'two live terminal sessions');
+  let terms = (await api('/terminals')).items;
+  assert.deepEqual(terms.map((terminal) => terminal.worktree_id).sort(), [first.worktree_id, second.worktree_id].sort());
+  const term = terms.find(({ worktree_id }) => worktree_id === second.worktree_id);
+  assert.equal(term.space_id, space);
+  await command(ownerPage, candidate, 'git status --short --branch', '## session/healthz');
+  await command(ownerPage, original, 'git log -1 --oneline', 'Add health handler and tests');
+  const delimiter = ownerPage.getByRole('separator', { name: 'Resize terminal panes' });
+  await delimiter.focus();
+  await ownerPage.keyboard.press('ArrowLeft');
+  const area = await delimiter.boundingBox();
+  await ownerPage.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await ownerPage.mouse.down();
+  await ownerPage.mouse.move(area.x + 55, area.y + area.height / 2, { steps: 5 });
+  await ownerPage.mouse.up();
+  await eventually(async () => (await api(`/terminals/${term.id}`)).cols !== term.cols, 'PTY accepted browser resize');
+  await delimiter.dblclick();
+  await candidate.getByRole('button', { name: 'Maximize pane' }).click();
+  assert.equal(await original.isVisible(), false);
+  await candidate.getByRole('button', { name: 'Restore pane' }).click();
+  await original.waitFor();
+  step('⌘J opens the dock, opening the full tab preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
+
+  const marker = `private-pty-${randomUUID()}`;
+  await command(ownerPage, candidate, `printf '%s%s\\n' '${marker.slice(0, 15)}' '${marker.slice(15)}'`, marker);
+  const database = join(dataDir, 'legos-rs.db');
+  const dbOutput = execFileSync('sqlite3', ['-readonly', database,
+    "SELECT type, data FROM events WHERE type GLOB 'terminal.*' ORDER BY seq;"], { encoding: 'utf8' });
+  assert.match(dbOutput, /terminal.created/);
+  assert(!dbOutput.includes(marker));
+  const files = [database, `${database}-wal`].map((path) => readFileSync(path));
+  for (const needle of [marker, token, guest.token, ...tickets]) {
+    assert(!files.some((file) => file.includes(needle)), 'raw credential or PTY bytes persisted');
+  }
+  assert.match(logs.join(''), /GET \/api\/v1\/stream 101/);
+  assert.match(logs.join(''), /GET \/api\/v1\/terminals\/trm_[a-zA-Z0-9]+\/stream 101/);
+  for (const needle of [marker, token, guest.token, ...tickets]) assert(!logs.join('').includes(needle), 'secret in daemon logs');
+  assert(!logs.join('').includes('?ticket='));
+  assert(socketPaths.some((path) => path.includes(term.id)));
+  step('unique PTY output absent from SQLite and event log; access logs show both 101 routes without queries, raw tickets or bearer tokens');
+
+  await command(ownerPage, candidate, 'clear; git status --short --branch', '## session/healthz');
+  let reference;
+  if (prototype) {
+    const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+    await context.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
+    reference = await context.newPage();
+    await reference.goto(prototype);
+    await reference.getByRole('button', { name: 'Sessions & code' }).click();
+    await reference.keyboard.press('Meta+j');
+    const referencePane = reference.locator('.term-pane');
+    await referencePane.first().getByRole('button', { name: 'Split right' }).click();
+    const select = referencePane.nth(1).getByRole('combobox', { name: 'Worktree' });
+    const next = await select.locator('option').allTextContents();
+    if (next.length > 1) await select.selectOption({ index: 1 });
+    const [app, proto] = await Promise.all([
+      ownerPage.locator('.terminal-pane').evaluateAll((panes) => panes.map((p) => [p.clientWidth, p.querySelector('header').clientHeight])),
+      referencePane.evaluateAll((panes) => panes.map((p) => [p.clientWidth, p.querySelector('header').clientHeight])),
+    ]);
+    const ratio = (set) => set[0][0] / (set[0][0] + set[1][0]);
+    assert(Math.abs(ratio(app) - ratio(proto)) < 0.03, JSON.stringify({ app, proto }));
+    assert(app.every(([, height], i) => height === proto[i][1]), JSON.stringify({ app, proto }));
+    step(`prototype and web have matching ${app[0][1]} px pane headers and balanced split columns (${ratio(app).toFixed(2)} / ${ratio(proto).toFixed(2)})`);
+  }
+
+  async function theme(page, mode) {
+    if (await page.evaluate(() => document.documentElement.classList.contains('dark')) !== (mode === 'dark')) {
+      await account(page).click();
+      await page.getByRole('button', { name: mode === 'dark' ? 'Dark theme' : 'Light theme', exact: true }).click();
+      await page.waitForFunction((mode) => document.documentElement.classList.contains('dark') === (mode === 'dark'), mode);
+    }
+    await page.evaluate(() => document.fonts.ready);
+  }
+  for (const mode of ['light', 'dark']) {
+    await theme(ownerPage, mode);
+    await ownerPage.waitForFunction(() => {
+      const grid = document.querySelector('.xterm-scrollable-element');
+      const pane = document.querySelector('.terminal-pane');
+      return grid && pane && getComputedStyle(grid).backgroundColor === getComputedStyle(pane).backgroundColor;
+    });
+    await ownerPage.screenshot({ path: join(shots, `f2-ui-terminal-${mode}.png`), animations: 'disabled' });
+    if (reference) {
+      await theme(reference, mode);
+      await reference.screenshot({ path: join(shots, `f2-prototype-terminal-${mode}.png`), animations: 'disabled' });
+    }
+  }
+  await toggle(ownerPage).click();
+  await dock.waitFor();
+  const dockResize = ownerPage.getByRole('separator', { name: 'Resize terminal dock' });
+  await dockResize.focus();
+  const height = await dockResize.getAttribute('aria-valuenow');
+  await ownerPage.keyboard.press('ArrowUp');
+  assert.notEqual(await dockResize.getAttribute('aria-valuenow'), height);
+  await dockResize.dblclick();
+  for (const mode of ['light', 'dark']) {
+    await theme(ownerPage, mode);
+    await ownerPage.screenshot({ path: join(shots, `f2-ui-dock-${mode}.png`), animations: 'disabled' });
+  }
+  step('full-page split terminal and dock captured at 1440 × 860 in light and dark');
+
+  await original.getByRole('button', { name: 'Split below' }).click();
+  assert.equal(await ownerPage.getByRole('region', { name: /Terminal in/ }).count(), 3);
+  const close = candidate.getByRole('button', { name: 'Close pane' });
+  await close.click();
+  await candidate.waitFor({ state: 'hidden' });
+  await eventually(async () => !(await api('/terminals')).items.some(({ id }) => id === term.id), 'closing a pane ends its terminal');
+  await settings();
+  const guestGrant = ownerPage.getByRole('checkbox', { name: 'Terminal permission for F2 guest' });
+  await guestGrant.click();
+  await toggle(guestPage).waitFor();
+  await toggle(guestPage).click();
+  await eventually(async () => (await api('/terminals', 'GET', undefined, 200, guest.token)).items.length === 3, 'guest opened real terminal');
+  await guestGrant.click();
+  await toggle(guestPage).waitFor({ state: 'hidden' });
+  await eventually(async () => (await api('/terminals')).items.length === 2, 'revoking device closes only the guest terminal');
+  await ownerPage.getByRole('checkbox', { name: 'Enable terminals on this node' }).click();
+  await toggle(ownerPage).waitFor({ state: 'hidden' });
+  await api('/node/settings', 'PATCH', { terminal: { enabled: true } });
+  await toggle(ownerPage).waitFor();
+  assert.deepEqual((await api('/terminals')).items, []);
+  assert.deepEqual(errors, []);
+  step('closing a pane ends its shell; Settings revokes the guest and hides its toggle, then disabling the node closes all remaining terminals');
+} finally {
+  await browser?.close();
+  await Promise.all(processes.map(async (process) => {
+    if (process.exitCode !== null || process.signalCode !== null) return;
+    process.kill();
+    await Promise.race([once(process, 'exit'), sleep(1_000)]).catch(() => undefined);
+  }));
+  rmSync(dir, { recursive: true, force: true });
+}

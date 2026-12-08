@@ -8,24 +8,110 @@ use cap_primitives::{
     ambient_authority,
     fs::{self, FollowSymlinks, OpenOptions},
 };
-use laravel::db::sqlx::Connection;
+use laravel::db::sqlx::{self, Connection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Error, Result, device::auth, query, snapshot};
+use super::{Error, Result, device::auth, json_response, query, snapshot, workspace};
 use crate::{
-    exec,
+    Daemon, exec, hub,
     store::{self, field},
 };
 
 const PREVIEW_LIMIT: usize = 1024 * 1024;
 
 pub fn routes(route: &mut Router) {
+    route.delete("/worktrees/{id}", remove);
     route.get("/worktrees/{id}/files", list_files);
     route.get("/worktrees/{id}/file", read_file);
     route.get("/worktrees/{id}/diff", diff);
+}
+
+async fn remove(
+    Params(id): Params<String>,
+    daemon: Inject<Daemon>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let _paths = daemon.terminal_paths.lock().await;
+    let mut db = store::connection().await?;
+    let (tree, _) = store::get(&mut db, "worktree", &id).await?;
+    if in_use(daemon.terminals.holds_worktree(&id), &mut db, &id).await? {
+        return Err(Error::conflict("This worktree is in use"));
+    }
+    let (source, _) = store::get(&mut db, "source", field(&tree, "source_id")).await?;
+    drop(db);
+    remove_checkout(&daemon, &tree, &source, false).await?;
+    Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
+}
+
+async fn in_use(terminal: bool, db: &mut sqlx::SqliteConnection, id: &str) -> Result<bool> {
+    if terminal {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM entities WHERE
+            (kind = 'session' AND json_extract(data, '$.worktree_id') = ?)
+            OR (kind = 'goal' AND json_extract(data, '$.candidate.worktree_id') = ?
+                AND json_extract(data, '$.status') NOT IN ('done', 'discarded')))",
+    )
+    .bind(id)
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+pub async fn cleanup_delivered(daemon: &Daemon, id: &str, force: bool) -> Result<()> {
+    let _paths = daemon.terminal_paths.lock().await;
+    let mut db = store::connection().await?;
+    let Ok((tree, _)) = store::get(&mut db, "worktree", id).await else {
+        return Ok(());
+    };
+    let Some(goal_id) = tree["goal_id"].as_str() else {
+        return Ok(());
+    };
+    let (goal, _) = store::get(&mut db, "goal", goal_id).await?;
+    if goal["outcome"] != "pr_opened"
+        || goal["candidate"]["worktree_id"] != id
+        || in_use(daemon.terminals.holds_worktree(id), &mut db, id).await?
+    {
+        return Ok(());
+    }
+    let (source, _) = store::get(&mut db, "source", field(&tree, "source_id")).await?;
+    drop(db);
+    remove_checkout(daemon, &tree, &source, force).await
+}
+
+async fn remove_checkout(daemon: &Daemon, tree: &Value, source: &Value, force: bool) -> Result<()> {
+    let id = field(tree, "id");
+    if tree["external"] != true {
+        let mut args = vec!["worktree", "remove"];
+        if force {
+            args.push("--force");
+        }
+        args.extend(["--", field(tree, "path")]);
+        workspace::git(Path::new(field(source, "path")), &args).await?;
+    }
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM entities WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    hub::emit(
+        &mut tx,
+        &format!("space:{}", field(source, "space_id")),
+        "worktree.updated",
+        &json!({
+            "worktree_id":id, "state":"removed",
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
 }
 
 async fn worktree(

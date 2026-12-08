@@ -20,6 +20,7 @@ mod permission;
 mod routines;
 mod skills;
 mod store;
+mod term;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -48,6 +49,8 @@ struct Daemon {
     settings: tokio::sync::Mutex<node::Config>,
     embedder: std::sync::Arc<embed::Embedder>,
     usage: usage::UsageService,
+    terminals: term::Terminals,
+    terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
     config_rev: AtomicU64,
 }
@@ -89,6 +92,7 @@ fn api(route: &mut Router) {
     route.get("/questions", mcp::questions);
     a2a::routes(route);
     usage::routes(route);
+    term::routes(route);
 }
 
 #[tokio::main]
@@ -105,13 +109,28 @@ async fn main() -> ExitCode {
 async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(std::env::args().skip(1))?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
-        println!("factory <init|pair|doctor|serve> [--data PATH] [--port PORT] [--engines PATH]");
+        println!(
+            "factory <init|pair|doctor|serve|config> [--data PATH] [--port PORT] [--engines PATH]"
+        );
         return Ok(());
     }
-    if !matches!(args.command.as_str(), "init" | "pair" | "doctor" | "serve") {
+    if !matches!(
+        args.command.as_str(),
+        "init" | "pair" | "doctor" | "serve" | "config"
+    ) {
         anyhow::bail!("unknown command {}", args.command);
     }
-    let config = args.config;
+    let mut config = args.config;
+    if let Some(enabled) = args.terminal_enabled {
+        node::health_dir(&config)?;
+        if !config.data.join("config.toml").is_file() {
+            anyhow::bail!("config.toml missing; run factory init");
+        }
+        config.terminal.enabled = enabled;
+        node::save_config(&config)?;
+        println!("terminal.enabled = {enabled}");
+        return Ok(());
+    }
     if args.command == "init" {
         node::init(&config).await?;
     }
@@ -142,6 +161,8 @@ async fn run() -> anyhow::Result<()> {
                 settings: tokio::sync::Mutex::new(app_config),
                 embedder: embedder.clone(),
                 usage: Default::default(),
+                terminals: Default::default(),
+                terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
                 config_rev: AtomicU64::new(0),
             });
@@ -185,8 +206,12 @@ async fn run() -> anyhow::Result<()> {
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || usage::spawn_poller(daemon.clone().into()))
                 .await;
-            app.scope(async || routines::spawn_ticker(daemon.into()))
-                .await;
+            let daemon: std::sync::Arc<Daemon> = daemon.into();
+            app.scope(async || {
+                routines::spawn_ticker(daemon.clone());
+                laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
+            })
+            .await;
             let allowed = AllowOrigin::predicate(|origin, _| {
                 matches!(
                     origin.as_bytes(),
@@ -216,9 +241,28 @@ async fn run() -> anyhow::Result<()> {
                     HeaderName::from_static("idempotency-key"),
                 ])
                 .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")]);
-            axum::serve(listener, app.into_router().layer(cors)).await?;
+            axum::serve(
+                listener,
+                app.into_router()
+                    .layer(cors)
+                    .layer(axum::middleware::from_fn(hub::redact_stream_query)),
+            )
+            .with_graceful_shutdown(shutdown(daemon))
+            .await?;
             Ok(())
         }
         _ => unreachable!(),
     }
+}
+
+async fn shutdown(daemon: std::sync::Arc<Daemon>) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+    tokio::select! {
+        _ = terminate.recv() => (),
+        _ = tokio::signal::ctrl_c() => (),
+    }
+    let _settings = daemon.settings.lock().await;
+    daemon.shutting_down.store(true, Ordering::Release);
+    daemon.terminals.revoke(None, 1000);
 }

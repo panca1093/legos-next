@@ -38,12 +38,12 @@ export class ApiError extends Error {
 export class Client {
   constructor(readonly origin: string, private readonly token?: string) {}
 
-  async request<T>(path: string, method = 'GET', body?: unknown, headers?: HeadersInit): Promise<Snapshot<T>> {
+  async request<T>(path: string, method = 'GET', body?: unknown, headers?: HeadersInit, keepalive?: boolean): Promise<Snapshot<T>> {
     const options = new Headers(headers);
     if (this.token) options.set('authorization', `Bearer ${this.token}`);
     if (body !== undefined) options.set('content-type', 'application/json');
     const response = await fetch(`${this.origin}/api/v1${path}`, {
-      method, headers: options, redirect: 'error',
+      method, headers: options, redirect: 'error', keepalive,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) {

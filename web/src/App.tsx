@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -17,6 +17,7 @@ import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { StatusBar } from './components/StatusBar';
+import type { TerminalTarget } from './components/TerminalWorkspace';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
 import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import {
@@ -33,11 +34,13 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
+const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
+const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 'Terminal' } as const;
 const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
@@ -89,7 +92,7 @@ export default function App() {
     return () => { alive = false; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('legos.theme', dark ? 'dark' : 'light');
   }, [dark]);
@@ -201,6 +204,33 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
+  const terminalRequest = useRef(0);
+  const refreshTerminal = useCallback(async () => {
+    const request = ++terminalRequest.current;
+    try {
+      const [settings, devices] = await Promise.all([
+        api.request<Schema['NodeSettings']>('/node/settings'),
+        api.request<Page<Schema['Device']>>('/devices'),
+      ]);
+      if (request === terminalRequest.current) setTerminalAccess({
+        enabled: settings.data.terminal.enabled, devices: devices.data.items || [],
+      });
+      return Math.min(settings.seq, devices.seq);
+    } catch (error) {
+      if (request === terminalRequest.current && error instanceof ApiError && error.status === 401) {
+        setTerminalAccess({ enabled: false, devices: [] });
+      }
+      return 0;
+    }
+  }, [api]);
+  const terminalAllowed = terminalAccess?.devices.some((device) => device.id === node.deviceId
+    && !device.revoked_at && device.permissions?.includes('terminal')) || false;
+  const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
+  const [terminalStarted, setTerminalStarted] = useState(false);
+  const [dockOpen, setDockOpen] = useState(false);
+  const [dockHeight, setDockHeight] = useState(() => Number(localStorage.getItem('legos.terminal.dock')) || 0);
+  const lastNonTerminal = useRef('');
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
@@ -214,6 +244,17 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
+  const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
+  if (active && active !== terminalTab.key) lastNonTerminal.current = active;
+
+  useEffect(() => {
+    if (terminalAccess && !terminalAvailable) {
+      setTerminalStarted(false);
+      setDockOpen(false);
+      setTabs((items) => items.filter(({ key }) => key !== terminalTab.key));
+      setActive((key) => key === terminalTab.key ? lastNonTerminal.current : key);
+    }
+  }, [terminalAccess, terminalAvailable]);
   const goalsRef = useRef(goals);
   goalsRef.current = goals;
   const tabRef = useRef<Tab | undefined>(tab);
@@ -251,19 +292,31 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     return () => { alive = false; };
   }, [loadWorkspace, preferred]);
 
+  const toggleDock = useCallback(() => {
+    if (!terminalAvailable) return;
+    setView('sessions');
+    setTerminalStarted(true);
+    if (fullTerminal) {
+      setActive(lastNonTerminal.current);
+      setDockOpen(true);
+    } else {
+      setDockOpen((open) => !open);
+    }
+  }, [terminalAvailable, fullTerminal]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!event.metaKey && !event.ctrlKey) return;
+      if (!event.metaKey && (!event.ctrlKey || (event.target instanceof Element && event.target.closest('.xterm')))) return;
       if (event.key.toLowerCase() === 'b') { event.preventDefault(); setLeft((value) => !value); }
       if (event.key.toLowerCase() === 'i') { event.preventDefault(); setRight((value) => !value); }
+      if (event.key.toLowerCase() === 'j' && terminalAvailable) { event.preventDefault(); toggleDock(); }
     };
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, []);
+    window.addEventListener('keydown', shortcut, true);
+    return () => window.removeEventListener('keydown', shortcut, true);
+  }, [terminalAvailable, toggleDock]);
 
   const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
   const activeConversation = origin || tab;
-  const conversation = activeConversation && !isCodeTab(activeConversation) ? activeConversation : undefined;
+  const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
   useEffect(() => {
@@ -309,7 +362,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       });
     }
     const reload = async () => {
-      const [needs, current, workspace, board, usageSnapshot, budgetSeq, packetSnapshot] = await Promise.all([
+      const [needs, current, workspace, board, usageSnapshot, budgetSeq, packetSnapshot, terminalSeq] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
@@ -317,6 +370,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
         loadQuestions(),
         api.request<Page<Schema['Packet']>>('/packets?limit=200').catch(() => undefined),
+        refreshTerminal(),
       ]);
       if (!alive) return 0;
       setGoals(board.data.items || []);
@@ -334,9 +388,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
       setHomeTick((value) => value + 1);
-      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq);
+      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq, terminalSeq);
     };
     function event(frame: StreamEvent) {
+      if (frame.topic === 'node' && ['node.settings_changed', 'terminal.permission_changed', 'device.revoked'].includes(frame.type)) {
+        void refreshTerminal();
+      }
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
         const next = frame.data as Schema['Usage'];
         setUsage((items) => items.some((item) => item.engine_id === next.engine_id)
@@ -408,7 +465,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       void stream.connect();
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
-  }, [api, channel, path, loadWorkspace, streamTopics]);
+  }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal]);
 
   function open(next: Tab | null) {
     if (!next) return;
@@ -432,6 +489,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
 
   function close(key: string) {
     const next = tabs.filter((item) => item.key !== key);
+    if (key === terminalTab.key && !dockOpen) setTerminalStarted(false);
+    if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
     setTabs(next);
     if (key === active) setActive(next.at(-1)?.key || '');
   }
@@ -542,6 +601,29 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const worktree = isCodeTab(tab)
     ? worktrees.find(({ worktree }) => worktree.id === tab.id)?.worktree || tab.worktree
     : activeCheckout || choices.find(({ id }) => id === explorerChoice[conversation?.id || '']) || choices[0];
+  const terminalTargets: TerminalTarget[] = [
+    ...worktrees.map(({ worktree, spaceId }): TerminalTarget => ({
+      id: worktree.id, label: [worktree.repo, worktree.branch].filter(Boolean).join(' · '), kind: 'worktree_id', spaceId,
+    })),
+    ...trees.flatMap(({ space, repos, other_sources }) => [
+      ...(repos || []).flatMap(({ source }) => source ? [source] : []),
+      ...(other_sources || []).filter(({ kind }) => kind === 'folder'),
+    ].flatMap((source): TerminalTarget[] => source.id && source.path ? [{
+      id: source.id, label: source.name || source.path, kind: 'source_id', spaceId: space?.id,
+    }] : [])),
+  ];
+  const preferredTerminal = terminalTargets.find(({ id }) => id === worktree?.id)
+    || terminalTargets.find(({ spaceId }) => Boolean(memoryTarget?.scope === 'space' && spaceId === memoryTarget.id))
+    || terminalTargets[0];
+  const showDock = dockOpen && !fullTerminal;
+  const dockUnit = defaultWidth('--space-5');
+  const normalDockHeight = dockUnit * 11;
+
+  function expandTerminal() {
+    setDockOpen(false);
+    open(terminalTab);
+  }
+
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
   const explorerSpace = trees.find(({ space }) => space?.id === explorerEntry?.spaceId);
   const otherSources = explorerSpace ? [
@@ -677,9 +759,13 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             agents={agents}
             onAgentsChanged={async () => { await loadWorkspace(); }}
             revision={settingsRevision}
+            terminalSettings={terminalAccess && {
+              ...terminalAccess, remote: node.kind === 'remote', canGrant: terminalAllowed, currentDeviceId: node.deviceId,
+            }}
+            onTerminalChanged={refreshTerminal}
           />
-        ) : (
-        <div className="workbench-main">
+        ) : null}
+        <div className="workbench-main" hidden={view !== 'sessions'}>
           <WorkbenchBar agents={agents} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
@@ -716,6 +802,20 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
               </div>}
               {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
+              {showDock && terminalAvailable && <ResizeHandle orientation="horizontal" label="Resize terminal dock"
+                value={dockHeight || normalDockHeight} min={dockUnit * 6} max={dockUnit * 24}
+                defaultValue={normalDockHeight} invert onChange={(value) => {
+                  setDockHeight(value);
+                  localStorage.setItem('legos.terminal.dock', String(value));
+                }} />}
+              {terminalStarted && terminalAvailable && <div className="terminal-layout" hidden={!fullTerminal && !showDock}
+                data-docked={showDock} style={showDock ? { height: dockHeight || normalDockHeight } : undefined}>
+                <Suspense fallback={<p role="status">Opening terminal…</p>}>
+                  <TerminalWorkspace api={api} targets={terminalTargets} preferred={preferredTerminal}
+                    visible={view === 'sessions' && (fullTerminal || showDock)} dark={dark}
+                    docked={showDock} onExpand={expandTerminal} />
+                </Suspense>
+              </div>}
             </div>
             {right && <>
               <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={420}
@@ -769,7 +869,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             </>}
           </div>
         </div>
-        )}
       </div>
       <StatusBar
         usage={usage}
@@ -782,6 +881,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         onAddNode={onAddNode}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
+        terminalOpen={showDock && view === 'sessions'}
+        onToggleTerminal={terminalAvailable ? toggleDock : undefined}
       />
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
