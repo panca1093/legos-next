@@ -189,6 +189,12 @@ try {
   await page.getByText('Step 3 of 5').waitFor();
   await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
   await page.getByText('Detected').first().waitFor();
+  const codexSwitch = page.getByRole('switch', { name: 'Use Codex' });
+  assert.equal(await codexSwitch.getAttribute('aria-checked'), 'true');
+  await codexSwitch.click();
+  assert.equal(await page.getByRole('button', { name: /^Continue/ }).isDisabled(), true, 'disabling all engines disables Continue');
+  await codexSwitch.click();
+  assert.equal(await codexSwitch.getAttribute('aria-checked'), 'true');
   assert.equal(await page.locator('[data-doctor-check]').count(), 0, 'clean node has no doctor failures');
   await shotBoth(page, 'f9-onboarding-3-engines');
   await page.getByRole('button', { name: /^Continue/ }).click();

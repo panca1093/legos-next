@@ -2,7 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Copy, Folder, Loader2, RefreshCw, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  Copy,
+  FileText,
+  Folder,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Terminal as TerminalIcon,
+} from 'lucide-react';
 import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
 import { TYPE_NAME, type GoalType } from '../lib/goals';
 import { GoalTypeIcon } from './GoalTypeIcon';
@@ -18,6 +33,7 @@ type Props = {
 type Created<T> = T & { id: string };
 type Access = NonNullable<Schema['Agent']['access']>;
 type DoctorReport = Schema['DoctorReport'];
+type SourceKind = 'repo' | 'docs' | 'links' | 'files';
 
 const LOCAL = 'http://127.0.0.1:7420';
 const STEP_NAMES = ["What you'll hand off", 'Connect', 'Engines', 'First agent', 'First space'];
@@ -30,6 +46,12 @@ const TYPE_BLURB: Record<GoalType, string> = {
   ops: 'Tickets, messages, rotations, cleanups.',
   data: 'Read-only queries, tables, charts.',
 };
+const SOURCES: { id: SourceKind; label: string; hint: string; icon: ReactNode }[] = [
+  { id: 'repo', label: 'A repo', hint: 'Code goals get a worktree each', icon: <Folder className="h-4 w-4" /> },
+  { id: 'docs', label: 'Docs', hint: 'Notion, Confluence, markdown', icon: <BookOpen className="h-4 w-4" /> },
+  { id: 'links', label: 'Links', hint: 'Channels, dashboards', icon: <Link2 className="h-4 w-4" /> },
+  { id: 'files', label: 'Files', hint: 'PDFs, CSVs, contracts', icon: <FileText className="h-4 w-4" /> },
+];
 const ACCESS: { id: Access; label: string }[] = [
   { id: 'edits', label: 'Edits' },
   { id: 'commands', label: 'Commands' },
@@ -100,6 +122,11 @@ function PrerequisiteNotices({ report, onRecheck, checking }: { report: DoctorRe
   );
 }
 
+function labelFromPath(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.split('/').filter(Boolean).at(-1) || trimmed;
+}
+
 export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }: Props) {
   const [pairing, setPairing] = useState<Pairing | null>(initial);
   const [step, setStep] = useState(initial ? 3 : 0);
@@ -111,6 +138,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [address, setAddress] = useState(initial?.origin || 'http://127.0.0.1:7420');
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
+  const [enabledEngines, setEnabledEngines] = useState<Record<string, boolean>>({});
   const [engineId, setEngineId] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
@@ -118,14 +146,35 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [agentName, setAgentName] = useState('Rhea');
   const [access, setAccess] = useState<Access>('edits');
   const [spaceName, setSpaceName] = useState('My first space');
-  const [withRepo, setWithRepo] = useState(false);
+  const [sources, setSources] = useState<SourceKind[]>([]);
   const [repo, setRepo] = useState('');
+  const [docPath, setDocPath] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [folderPath, setFolderPath] = useState('');
+  const [attachedKinds, setAttachedKinds] = useState<SourceKind[]>([]);
   const [spaceId, setSpaceId] = useState('');
   const [agentId, setAgentId] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
   const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const applyEngines = useCallback((items: Schema['Engine'][]) => {
+    setEngines(items);
+    setEnabledEngines((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const e of items) {
+        const id = e.id || '';
+        const usableEngine = Boolean(e.installed && e.capabilities?.read_only_mode);
+        next[id] = usableEngine ? (prev[id] ?? true) : false;
+      }
+      return next;
+    });
+    setEngineId((prev) => {
+      if (prev && items.some((e) => e.id === prev && e.installed && e.capabilities?.read_only_mode)) return prev;
+      return items.find((e) => e.installed && e.capabilities?.read_only_mode)?.id || '';
+    });
+  }, []);
 
   const runDoctor = useCallback(async (creds: Pairing, repoPath?: string) => {
     setDoctorLoading(true);
@@ -148,18 +197,14 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         api.request<Page<Schema['Engine']>>('/engines'),
         api.request<DoctorReport>('/node/doctor').catch(() => null),
       ]);
-      const items = list.data.items || [];
-      setEngines(items);
-      setEngineId((prev) => (items.some((e) => e.id === prev && e.installed && e.capabilities?.read_only_mode)
-        ? prev
-        : items.find((e) => e.installed && e.capabilities?.read_only_mode)?.id || ''));
+      applyEngines(list.data.items || []);
       if (doc) setDoctor(doc.data);
     } catch (reason) {
       setError(errorText(reason));
     } finally {
       setDoctorLoading(false);
     }
-  }, []);
+  }, [applyEngines]);
 
   function copyHint(id: string, command: string) {
     void navigator.clipboard?.writeText(command).catch(() => undefined);
@@ -188,17 +233,14 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     let alive = true;
     if (!engines.length) {
       new Client(pairing.origin, pairing.token).request<Page<Schema['Engine']>>('/engines')
-        .then((list) => {
-          if (!alive) return;
-          const items = list.data.items || [];
-          setEngines(items);
-          setEngineId(items.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
-        })
+        .then((list) => { if (alive) applyEngines(list.data.items || []); })
         .catch((reason) => { if (alive) setError(errorText(reason)); });
     }
     void runDoctor(pairing);
     return () => { alive = false; };
-  }, [step, pairing, engines.length, runDoctor]);
+  }, [step, pairing, engines.length, applyEngines, runDoctor]);
+
+  const withRepo = sources.includes('repo');
 
   useEffect(() => {
     if (step !== 5 || !pairing) return;
@@ -232,16 +274,24 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   }, [initial]);
 
   const usable = engines.filter((engine) => engine.installed && engine.capabilities?.read_only_mode);
-  const engineName = engines.find((engine) => engine.id === engineId)?.name || '';
+  const enabledUsable = usable.filter((engine) => enabledEngines[engine.id || ''] !== false);
+  const activeEngineId = enabledUsable.some((e) => e.id === engineId) ? engineId : (enabledUsable[0]?.id || '');
+  const engineName = engines.find((engine) => engine.id === activeEngineId)?.name || '';
   const codeFull = code.every(Boolean);
-  const toggleType = (t: GoalType) => setTypes((list) => (list.includes(t) ? list.filter((x) => x !== t) : [...list, t]));
+  const toggleItem = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  const sourcesValid =
+    (!sources.includes('repo') || Boolean(repo.trim())) &&
+    (!sources.includes('docs') || Boolean(docPath.trim())) &&
+    (!sources.includes('links') || Boolean(linkUrl.trim())) &&
+    (!sources.includes('files') || Boolean(folderPath.trim()));
 
   const canContinue =
     (step === 1 && types.length > 0) ||
     (step === 2 && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && codeFull) ||
-    (step === 3 && usable.length > 0) ||
-    (step === 4 && Boolean(agentName.trim() && engineId)) ||
-    (step === 5 && Boolean(spaceName.trim()) && (!withRepo || Boolean(repo.trim())));
+    (step === 3 && enabledUsable.length > 0) ||
+    (step === 4 && Boolean(agentName.trim() && activeEngineId)) ||
+    (step === 5 && Boolean(spaceName.trim()) && sourcesValid);
 
   function typeCode(i: number, value: string) {
     const chars = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -263,8 +313,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         setPairing(credentials);
         await savePairing(credentials);
         const list = await new Client(credentials.origin, credentials.token).request<Page<Schema['Engine']>>('/engines');
-        setEngines(list.data.items || []);
-        setEngineId(list.data.items?.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
+        applyEngines(list.data.items || []);
         setStep(3);
         return;
       }
@@ -272,8 +321,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       const api = new Client(pairing.origin, pairing.token);
       if (step === 3 && !engines.length) {
         const list = await api.request<Page<Schema['Engine']>>('/engines');
-        setEngines(list.data.items || []);
-        setEngineId(list.data.items?.find((engine) => engine.installed && engine.capabilities?.read_only_mode)?.id || '');
+        applyEngines(list.data.items || []);
       }
       if (step < 5) { setStep(step + 1); return; }
       if (step === 5) {
@@ -282,17 +330,32 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           space = (await api.request<Created<Schema['Space']>>('/spaces', 'POST', { name: spaceName.trim() })).data.id;
           setSpaceId(space);
         }
-        if (withRepo && repo.trim()) {
+        const attached = new Set(attachedKinds);
+        if (sources.includes('repo') && repo.trim() && !attached.has('repo')) {
           await attachRepository(api, space, repo);
-          setWithRepo(false);
+          attached.add('repo');
         }
+        if (sources.includes('docs') && docPath.trim() && !attached.has('docs')) {
+          await api.request(`/spaces/${space}/sources`, 'POST', { kind: 'doc', path: docPath.trim(), name: labelFromPath(docPath) });
+          attached.add('docs');
+        }
+        if (sources.includes('links') && linkUrl.trim() && !attached.has('links')) {
+          const url = linkUrl.trim();
+          await api.request(`/spaces/${space}/sources`, 'POST', { kind: 'link', url, name: url.replace(/^https?:\/\//, '') });
+          attached.add('links');
+        }
+        if (sources.includes('files') && folderPath.trim() && !attached.has('files')) {
+          await api.request(`/spaces/${space}/sources`, 'POST', { kind: 'folder', path: folderPath.trim(), name: labelFromPath(folderPath) });
+          attached.add('files');
+        }
+        setAttachedKinds([...attached]);
         let agent = agentId;
         if (!agent) {
           agent = (await api.request<Created<Schema['Agent']>>('/agents', 'POST',
-            { name: agentName.trim(), role: 'lead', title: 'Lead agent', engine_id: engineId, space_ids: [space], can_lead: true, access })).data.id;
+            { name: agentName.trim(), role: 'lead', title: 'Lead agent', engine_id: activeEngineId, space_ids: [space], can_lead: true, access })).data.id;
           setAgentId(agent);
         }
-        await api.request(`/engines/${engineId}/test`, 'POST', { agent_id: agent, space_id: space });
+        await api.request(`/engines/${activeEngineId}/test`, 'POST', { agent_id: agent, space_id: space });
         void runDoctor(pairing);
         setStep(6);
         return;
@@ -339,7 +402,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <p className={lead}>Pick any. We&apos;ll suggest agents and examples to match. You can change this later.</p>
         <div className="grid gap-2.5 sm:grid-cols-3">
           {GOAL_TYPES.map((t) => (
-            <Choice key={t} on={types.includes(t)} onClick={() => toggleType(t)}>
+            <Choice key={t} on={types.includes(t)} onClick={() => setTypes((l) => toggleItem(l, t))}>
               <span className="text-[var(--ink-muted)]"><GoalTypeIcon type={t} size={16} /></span>
               <div className="mt-2 text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{TYPE_NAME[t]}</div>
               <div className="text-[length:var(--type-label-size)] leading-[var(--type-label-line)] text-[var(--ink-muted)]">{TYPE_BLURB[t]}</div>
@@ -355,35 +418,37 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Where should agents run?</h1>
         <p className={lead}>The daemon does the work and keeps your spaces. This app is a window onto it, so you can close the laptop and approve from your phone.</p>
         <Segment<'local' | 'remote'> label="Daemon location" value={where} onChange={setWhere} options={[{ id: 'local', label: 'This Mac' }, { id: 'remote', label: 'Remote server' }]} />
-        {where === 'local' ? (
-          <div className="flex items-center gap-3 rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
-            <Server className="h-5 w-5 text-[var(--ink-muted)]" />
-            <div className="min-w-0 flex-1">
-              <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">legos daemon</div>
-              <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">
-                {probe === 'checking' ? 'Looking on 127.0.0.1:7420…'
-                  : probe === 'found' ? `127.0.0.1:7420${daemonVersion ? ` · v${daemonVersion}` : ''}`
-                    : 'Not running. Run factory serve.'}
+        <div className="space-y-4">
+          {where === 'local' ? (
+            <div className="flex items-center gap-3 rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
+              <Server className="h-5 w-5 text-[var(--ink-muted)]" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">legos daemon</div>
+                <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">
+                  {probe === 'checking' ? 'Looking on 127.0.0.1:7420…'
+                    : probe === 'found' ? `127.0.0.1:7420${daemonVersion ? ` · v${daemonVersion}` : ''}`
+                      : 'Not running. Run factory serve.'}
+                </div>
               </div>
+              {probe === 'found' ? <span className="flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
+                : probe === 'checking' ? <span className="flex items-center gap-1 text-[length:var(--type-label-size)] text-[var(--accent)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking</span>
+                  : <button type="button" onClick={() => setProbeTick((n) => n + 1)} className="inline-flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:underline">Not found · Retry</button>}
             </div>
-            {probe === 'found' ? <span className="flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
-              : probe === 'checking' ? <span className="flex items-center gap-1 text-[length:var(--type-label-size)] text-[var(--accent)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking</span>
-                : <button type="button" onClick={() => setProbeTick((n) => n + 1)} className="inline-flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:underline">Not found · Retry</button>}
+          ) : (
+            <div><Label>Server address</Label><input className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
+          )}
+          <div>
+            <Label>Pairing code</Label>
+            <div className="flex gap-1.5">
+              {code.map((c, i) => (
+                <input key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
+                  aria-label={`Code character ${i + 1}`} onChange={(e) => typeCode(i, e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
+                  className="h-11 w-10 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+              ))}
+            </div>
+            <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">factory init</span> on the daemon. Codes expire after 10 minutes.</p>
           </div>
-        ) : (
-          <div><Label>Server address</Label><input className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
-        )}
-        <div>
-          <Label>Pairing code</Label>
-          <div className="flex gap-1.5">
-            {code.map((c, i) => (
-              <input key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
-                aria-label={`Code character ${i + 1}`} onChange={(e) => typeCode(i, e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
-                className="h-11 w-10 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
-            ))}
-          </div>
-          <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">factory init</span> on the daemon. Codes expire after 10 minutes.</p>
         </div>
       </>
     );
@@ -404,6 +469,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <div className="space-y-2">
           {engines.map((e) => {
             const id = e.id || e.key || '';
+            const selectable = Boolean(e.installed && e.capabilities?.read_only_mode);
+            const on = selectable && enabledEngines[id] !== false;
             const hint = !e.installed ? e.install_hint : undefined;
             return (
               <div key={id} className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
@@ -416,6 +483,17 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                   <span className={`shrink-0 text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
                     {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
                   </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    disabled={!selectable}
+                    aria-checked={on}
+                    aria-label={`Use ${e.name}`}
+                    onClick={() => setEnabledEngines((s) => ({ ...s, [id]: !on }))}
+                    className={`relative h-5 w-9 shrink-0 rounded-[var(--ds-radius-radius-pill)] transition-colors ${on ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'}`}
+                  >
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-[var(--surface)] transition-[left] ${on ? 'left-[18px]' : 'left-0.5'}`} />
+                  </button>
                 </div>
                 {hint && (
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-[var(--ds-radius-radius-md)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
@@ -444,7 +522,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <p className={lead}>The lead agent talks to you, plans the work and asks before it acts.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <div><Label>Name</Label><input className={field} value={agentName} maxLength={32} onChange={(e) => setAgentName(e.target.value)} aria-label="Agent name" /></div>
-          <div><Label>Engine</Label><Segment label="Engine" value={engineId} onChange={setEngineId} options={usable.map((e) => ({ id: e.id || '', label: e.name || '' }))} /></div>
+          <div><Label>Engine</Label><Segment label="Engine" value={activeEngineId} onChange={setEngineId} options={enabledUsable.map((e) => ({ id: e.id || '', label: e.name || '' }))} /></div>
           <div><Label>Ask me before</Label><Segment<Access> label="Ask me before" value={access} onChange={setAccess} options={ACCESS} /></div>
         </div>
       </>
@@ -454,19 +532,24 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       <>
         <p className={kicker}>Step 5 of 5</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Open a space</h1>
-        <p className={lead}>A space is a working context: whatever agents may read for one area of work. A repo, or nothing at all.</p>
+        <p className={lead}>A space is a working context: whatever agents may read for one area of work. A repo, docs, links and files, or nothing at all.</p>
         <div><Label>Space name</Label><input className={field} value={spaceName} maxLength={64} readOnly={!!spaceId} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
         <div>
           <Label>Sources (optional)</Label>
           <div className="grid gap-2.5 sm:grid-cols-4">
-            <Choice on={withRepo} onClick={() => setWithRepo(!withRepo)}>
-              <span className="text-[var(--ink-muted)]"><Folder className="h-4 w-4" /></span>
-              <div className="mt-1.5 text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">A repo</div>
-              <div className="text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink-muted)]">Code goals get a worktree each</div>
-            </Choice>
+            {SOURCES.map((s) => (
+              <Choice key={s.id} on={sources.includes(s.id)} onClick={() => setSources((l) => toggleItem(l, s.id))}>
+                <span className="text-[var(--ink-muted)]">{s.icon}</span>
+                <div className="mt-1.5 text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{s.label}</div>
+                <div className="text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink-muted)]">{s.hint}</div>
+              </Choice>
+            ))}
           </div>
         </div>
-        {withRepo && <div><Label>Repository path</Label><input className={`${field} font-mono`} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/projects/my-repo" aria-label="Repository path" /></div>}
+        {sources.includes('repo') && <div><Label>Repository path</Label><input className={`${field} font-mono`} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/projects/my-repo" aria-label="Repository path" /></div>}
+        {sources.includes('docs') && <div><Label>Document path</Label><input className={`${field} font-mono`} value={docPath} onChange={(e) => setDocPath(e.target.value)} placeholder="~/docs/runbook.md" aria-label="Document path" /></div>}
+        {sources.includes('links') && <div><Label>Link URL</Label><input className={`${field} font-mono`} value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://grafana.internal/d/..." aria-label="Link URL" /></div>}
+        {sources.includes('files') && <div><Label>Folder path</Label><input className={`${field} font-mono`} value={folderPath} onChange={(e) => setFolderPath(e.target.value)} placeholder="~/projects/assets" aria-label="Folder path" /></div>}
         <PrerequisiteNotices report={doctor} checking={doctorLoading} onRecheck={pairing ? () => void runDoctor(pairing, withRepo ? repo : undefined) : undefined} />
         <p className="flex items-start gap-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
       </>
@@ -478,10 +561,10 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Your studio is set up.</h1>
         <ul className="divide-y divide-[var(--border-subtle)] rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] text-[length:var(--type-body-sm-size)]">
           {[
-            ['Daemon paired', pairing?.origin.replace(/^https?:\/\//, '') || ''],
-            ['Engine tested', engineName],
-            [`${agentName} leads`, `asks before ${access === 'none' ? 'nothing' : access}`],
-            [`Space ${spaceName}`, withRepo || repo ? 'repo attached' : 'empty, for planning'],
+            [`Daemon ${where === 'local' ? 'on this Mac' : 'paired'}`, pairing?.origin.replace(/^https?:\/\//, '') || ''],
+            [`${enabledUsable.length} ${enabledUsable.length === 1 ? 'engine' : 'engines'}`, enabledUsable.map((e) => e.name).join(' · ') || engineName],
+            [`${agentName} leads`, `${engineName} · asks before ${access === 'none' ? 'nothing' : access}`],
+            [`Space ${spaceName}`, attachedKinds.length ? attachedKinds.join(' · ') : 'empty, for planning'],
           ].map(([a, b]) => (
             <li key={a} className="flex items-center gap-2.5 px-3.5 py-2.5">
               <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" />
@@ -496,7 +579,15 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     );
   }
 
-  const label = ['', 'Continue', 'Pair', 'Continue', 'Continue', error ? 'Retry engine test' : 'Create space', `Open ${agentName}`][step];
+  const label = [
+    '',
+    'Continue',
+    where === 'local' ? 'Use this Mac' : 'Pair',
+    'Continue',
+    'Continue',
+    error ? 'Retry engine test' : (sources.length ? 'Create space' : 'Create empty space'),
+    `Open ${agentName}`,
+  ][step];
   const minBackStep = initial ? 3 : 1;
 
   return (
