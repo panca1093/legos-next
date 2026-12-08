@@ -1582,6 +1582,7 @@ components:
         name: {type: string}
         driver: {type: string, const: acp}
         command: {type: string, description: Executable configured on the daemon host}
+        install_hint: {type: string, description: Suggested command to install this engine when missing}
         args: {type: array, items: {type: string}}
         custom: {type: boolean, description: Loaded from daemon host configuration}
         max_processes: {type: integer}

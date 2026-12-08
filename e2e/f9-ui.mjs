@@ -107,8 +107,10 @@ try {
   await noGhNotice.waitFor();
   assert.equal((await noEngineNotice.innerText()).includes('\n'), false, 'no-engine notice must be one line');
   assert.equal((await noGhNotice.innerText()).includes('\n'), false, 'gh-auth notice must be one line');
+  await pageA.getByText('npm i -g @zed-industries/claude-agent-acp').waitFor();
+  await pageA.getByRole('button', { name: 'Copy install command for Claude Code' }).waitFor();
   assert.equal(await pageA.getByRole('button', { name: /^Continue/ }).isDisabled(), true, 'cannot continue without an installed engine');
-  pass('wizard displays one line each for missing engine and missing gh auth');
+  pass('wizard displays one line each for missing engine and missing gh auth, plus copyable install commands');
   await ctxA.close();
   daemonA.kill();
 

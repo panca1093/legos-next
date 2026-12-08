@@ -50,7 +50,7 @@ async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<
     Ok(
         json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
         "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
-        "status_note":probe["detail"],"driver":"acp","max_processes":2,"custom":engine.custom,
+        "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
         "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}}),
     )
 }

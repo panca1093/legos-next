@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Folder, Loader2, RefreshCw, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Copy, Folder, Loader2, RefreshCw, Server, ShieldCheck, Terminal as TerminalIcon } from 'lucide-react';
 import { attachRepository, Client, daemonUrl, errorText, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
 import { TYPE_NAME, type GoalType } from '../lib/goals';
 import { GoalTypeIcon } from './GoalTypeIcon';
@@ -112,6 +112,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [engineId, setEngineId] = useState('');
+  const [copiedId, setCopiedId] = useState('');
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [doctorLoading, setDoctorLoading] = useState(false);
   const [agentName, setAgentName] = useState('Rhea');
@@ -138,6 +139,33 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       setDoctorLoading(false);
     }
   }, []);
+
+  const refreshEngines = useCallback(async (creds: Pairing) => {
+    setDoctorLoading(true);
+    try {
+      const api = new Client(creds.origin, creds.token);
+      const [list, doc] = await Promise.all([
+        api.request<Page<Schema['Engine']>>('/engines'),
+        api.request<DoctorReport>('/node/doctor').catch(() => null),
+      ]);
+      const items = list.data.items || [];
+      setEngines(items);
+      setEngineId((prev) => (items.some((e) => e.id === prev && e.installed && e.capabilities?.read_only_mode)
+        ? prev
+        : items.find((e) => e.installed && e.capabilities?.read_only_mode)?.id || ''));
+      if (doc) setDoctor(doc.data);
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setDoctorLoading(false);
+    }
+  }, []);
+
+  function copyHint(id: string, command: string) {
+    void navigator.clipboard?.writeText(command).catch(() => undefined);
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((curr) => (curr === id ? '' : curr)), 1800);
+  }
 
   useEffect(() => headingRef.current?.focus(), [step]);
 
@@ -363,25 +391,48 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     body = (
       <>
         <p className={kicker}>Step 3 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className={heading}>Engines we found</h1>
+        <div className="flex items-start justify-between gap-3">
+          <h1 ref={headingRef} tabIndex={-1} className={heading}>Engines we found</h1>
+          {pairing && (
+            <button type="button" onClick={() => void refreshEngines(pairing)} disabled={doctorLoading}
+              className="mt-1 inline-flex items-center gap-1.5 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[length:var(--type-label-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+              <RefreshCw className={`h-3.5 w-3.5 ${doctorLoading ? 'animate-spin' : ''}`} /> Re-check
+            </button>
+          )}
+        </div>
         <p className={lead}>Engines are the CLIs agents think with, spoken to over ACP. They use your own sign-ins. Any agent can swap engine later.</p>
         <div className="space-y-2">
-          {engines.map((e) => (
-            <div key={e.id} className="flex items-center gap-3 rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
-              <TerminalIcon className="h-4 w-4 text-[var(--ink-muted)]" />
-              <div className="min-w-0 flex-1">
-                <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{e.name}</div>
-                <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{e.command}{e.status_note ? ` · ${e.status_note}` : ''}</div>
+          {engines.map((e) => {
+            const id = e.id || e.key || '';
+            const hint = !e.installed ? e.install_hint : undefined;
+            return (
+              <div key={id} className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
+                <div className="flex items-center gap-3">
+                  <TerminalIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{e.name}</div>
+                    <div className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{e.command}{e.status_note ? ` · ${e.status_note}` : ''}</div>
+                  </div>
+                  <span className={`shrink-0 text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
+                    {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
+                  </span>
+                </div>
+                {hint && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-[var(--ds-radius-radius-md)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+                    <code className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-secondary)]">{hint}</code>
+                    <button type="button" onClick={() => copyHint(id, hint)} aria-label={`Copy install command for ${e.name}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--ds-radius-radius-sm)] px-2 py-0.5 text-[length:var(--type-label-size)] font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)]">
+                      {copiedId === id ? <><Check className="h-3 w-3" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+                    </button>
+                  </div>
+                )}
               </div>
-              <span className={`text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
-                {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
-        <PrerequisiteNotices report={doctor} checking={doctorLoading} onRecheck={pairing ? () => void runDoctor(pairing) : undefined} />
+        <PrerequisiteNotices report={doctor} checking={doctorLoading} onRecheck={pairing ? () => void refreshEngines(pairing) : undefined} />
         {!usable.length && !doctor?.checks.some((c) => c.id === 'engines' && c.status === 'fail') && (
-          <p className="text-[length:var(--type-label-size)] text-[var(--warn)]">Install Claude or Codex ACP on the daemon, then reload.</p>
+          <p className="text-[length:var(--type-label-size)] text-[var(--warn)]">Install an ACP engine on the daemon, then click Re-check.</p>
         )}
       </>
     );

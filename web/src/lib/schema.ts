@@ -1911,6 +1911,8 @@ export interface components {
             driver?: "acp";
             /** @description Executable configured on the daemon host */
             command?: string;
+            /** @description Suggested command to install this engine when missing */
+            install_hint?: string;
             args?: string[];
             /** @description Loaded from daemon host configuration */
             custom?: boolean;
