@@ -1,11 +1,11 @@
 import { Blocks, Columns3, LayoutGrid, MessageSquareCode, Network } from 'lucide-react';
 
-export type View = 'home' | 'sessions' | 'board' | 'settings';
+export type View = 'home' | 'sessions' | 'board' | 'agents' | 'settings';
 const items = [
   { label: 'Home dashboard', icon: LayoutGrid, view: 'home' },
   { label: 'Sessions & code', icon: MessageSquareCode, view: 'sessions' },
   { label: 'Board · all goals', icon: Columns3, view: 'board' },
-  { label: 'Org chart & A2A', icon: Network, view: undefined },
+  { label: 'Org chart & A2A', icon: Network, view: 'agents' },
 ] as const;
 
 export function NavRail({ view, needsCount, accountOpen, onChangeView, onToggleAccount }: {

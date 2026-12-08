@@ -513,7 +513,7 @@ async fn run_turn(
         "chat_id":chat.id(),"chat_kind":chat.kind.name(),
         "goal_id":chat.data["goal_id"],"issue_id":issue,
         "session_id":if chat.kind == Kind::Session {Some(chat.id())} else {chat.data["session_id"].as_str()},
-        "state":"running","wake_reason":wake_reason,
+        "state":"running","wake_reason":wake_reason,"wake":chat.data.get("wake").cloned().unwrap_or(Value::Null),
         "cost":null,"usage":null,"skills":[],"stop_reason":null,"ttft_ms":null,"permission_wait_ms":null,
         "elapsed_ms":null,"stderr_tail":null,"created_at":store::now(),
     });

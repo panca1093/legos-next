@@ -23,6 +23,7 @@ mod deliver;
 mod drive;
 mod plan;
 
+pub(crate) use drive::limit_reached;
 pub use plan::{propose, report};
 use {deliver::busy, drive::*, plan::*};
 
@@ -89,7 +90,7 @@ pub(super) fn merge(target: &mut Value, extra: Value) {
     }
 }
 
-pub(super) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<Vec<Value>> {
+pub(crate) async fn issues_of(db: &mut SqliteConnection, goal: &str) -> Result<Vec<Value>> {
     let mut issues = store::list(db, "issue", Some(goal)).await?;
     issues.sort_by_key(|issue| issue["n"].as_i64().unwrap_or_default());
     Ok(issues)
@@ -159,7 +160,7 @@ pub(super) fn status_payload(before: &Value, after: &Value) -> Value {
 }
 
 /// Emits the contracted goal events for what changed between two versions of a goal.
-pub(super) async fn emit_changes(
+pub(crate) async fn emit_changes(
     db: &mut SqliteConnection,
     before: &Value,
     after: &Value,
@@ -199,13 +200,13 @@ pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result
     }
 }
 
-pub(super) async fn say(db: &mut SqliteConnection, goal: &Value, parts: Value) -> Result<()> {
+pub(crate) async fn say(db: &mut SqliteConnection, goal: &Value, parts: Value) -> Result<()> {
     let chat = goal_chat(db, goal).await?;
     chat::write_message(db, &chat, json!({"kind":"system"}), parts, "completed").await?;
     Ok(())
 }
 
-pub(super) fn words(text: &str) -> Value {
+pub(crate) fn words(text: &str) -> Value {
     json!([{"type":"text","text":text}])
 }
 
@@ -261,7 +262,7 @@ pub(super) fn editable(goal: &Value) -> Result<()> {
     busy(goal)
 }
 
-pub(super) fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
+pub(crate) fn drive_state(goal: &mut Value, phase: Option<&str>, reason: Option<&str>) {
     goal["phase"] = json!(phase);
     goal["reason"] = json!(reason);
 }
@@ -280,7 +281,7 @@ pub(super) async fn set_issue(
     Ok(issue)
 }
 
-async fn set_issue_in(
+pub(crate) async fn set_issue_in(
     db: &mut SqliteConnection,
     id: &str,
     to: &str,
@@ -338,27 +339,59 @@ async fn set_check_in(
     Ok(())
 }
 
-pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Result<Value> {
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let next = issues_of(&mut tx, field(goal, "id"))
+pub(crate) async fn add_issue_in(
+    tx: &mut SqliteConnection,
+    goal: &Value,
+    spec: Value,
+) -> Result<Value> {
+    let next = issues_of(tx, field(goal, "id"))
         .await?
         .iter()
         .map(|issue| issue["n"].as_i64().unwrap_or_default())
         .max()
         .map_or(0, |n| n + 1);
-    let mut issue = spec;
-    merge(
-        &mut issue,
-        json!({"id":store::id("iss"),"goal_id":goal["id"],"space_id":goal["space_id"],"n":next,"parent_id":null,
-            "escalates":null,"worktree_id":null,"status":"todo","run_id":null,"reason":null,"attempt":0,
-            "report":null,"review_notes":[],"blocked_by":[]}),
-    );
-    store::add(&mut tx, "issue", field(goal, "id"), &issue).await?;
-    emit_issue(&mut tx, &issue, "issue.created", &public(issue.clone())).await?;
+    let mut issue = json!({
+        "id": store::id("iss"),
+        "goal_id": goal["id"],
+        "space_id": goal["space_id"],
+        "n": next,
+        "parent_id": null,
+        "escalates": null,
+        "worktree_id": null,
+        "status": "todo",
+        "run_id": null,
+        "reason": null,
+        "attempt": 0,
+        "report": null,
+        "review_notes": [],
+        "blocked_by": [],
+    });
+    merge(&mut issue, spec);
+    store::add(tx, "issue", field(goal, "id"), &issue).await?;
+    emit_issue(tx, &issue, "issue.created", &public(issue.clone())).await?;
+    Ok(issue)
+}
+
+pub(super) async fn add_issue(daemon: &Daemon, goal: &Value, spec: Value) -> Result<Value> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let issue = add_issue_in(&mut tx, goal, spec).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(issue)
+}
+
+pub(crate) async fn resume_goal(daemon: &Arc<Daemon>, goal_id: &str) -> Result<()> {
+    let running = update_goal(daemon, goal_id, None, |goal| {
+        if goal["status"] == "running" {
+            drive_state(goal, Some("working"), None);
+        }
+    })
+    .await?;
+    if running["status"] == "running" {
+        spawn(daemon.clone(), field(&running, "id").to_owned());
+    }
+    Ok(())
 }
 
 pub(super) async fn current(id: &str) -> Result<Value> {

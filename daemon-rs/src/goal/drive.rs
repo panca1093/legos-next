@@ -12,7 +12,7 @@ pub(super) fn tokens(usage: &Value) -> i64 {
     }
 }
 
-pub(super) fn limit_reached(goal: &Value) -> Option<String> {
+pub(crate) fn limit_reached(goal: &Value) -> Option<String> {
     let used = goal["used"]["tokens"].as_i64().unwrap_or(0);
     let tokens = goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX);
     let minutes = goal["used"]["minutes"].as_f64().unwrap_or(0.0);
@@ -124,10 +124,38 @@ async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instan
             }
             continue;
         }
+        let mut escalated = false;
+        for issue in issues.iter().filter(|issue| issue["status"] == "blocked") {
+            if crate::a2a::maybe_escalate_blocked(daemon, &goal, issue, &issues).await? {
+                escalated = true;
+            }
+        }
+        if escalated {
+            continue;
+        }
+        let has_active_escalation = |issue: &Value| {
+            issue["escalation"].as_str().is_some_and(|esc_id| {
+                issues.iter().any(|other| {
+                    field(other, "id") == esc_id
+                        && matches!(field(other, "status"), "todo" | "in_progress" | "in_review")
+                })
+            })
+        };
         if let Some(issue) = issues
             .iter()
-            .find(|issue| matches!(field(issue, "status"), "blocked" | "cancelled"))
+            .find(|issue| issue["status"] == "cancelled" && issue["parent_id"].is_string())
         {
+            return block(
+                daemon,
+                id,
+                &format!("Sub-issue \"{}\" was cancelled", field(issue, "title")),
+            )
+            .await;
+        }
+        if let Some(issue) = issues.iter().find(|issue| {
+            (issue["status"] == "blocked" && !has_active_escalation(issue))
+                || (issue["status"] == "cancelled" && issue["escalates"].is_null())
+        }) {
             let reason = match field(issue, "reason") {
                 "" => format!(
                     "Issue {} is {}",
@@ -289,15 +317,28 @@ pub(super) async fn no_mcp(engine_id: &str) -> Result<bool> {
 pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value) -> Result<bool> {
     let id = field(issue, "id").to_owned();
     let kind = field(issue, "kind");
-    let (agent, checks) = {
+    let (agent, checks, all_issues, packets, comments) = {
         let mut db = store::connection().await?;
         (
             store::get(&mut db, "agent", field(issue, "agent_id"))
                 .await?
                 .0,
             store::list(&mut db, "check", Some(field(goal, "id"))).await?,
+            issues_of(&mut db, field(goal, "id")).await?,
+            crate::a2a::packets_for_agent(&mut db, field(goal, "id"), field(issue, "agent_id"))
+                .await?,
+            store::list(&mut db, "comment", Some(&id)).await?,
         )
     };
+    if let Some(limit) = issue["token_budget"].as_i64()
+        && issue["used_tokens"].as_i64().unwrap_or(0) >= limit
+    {
+        set_issue(daemon, &id, "blocked", |item| {
+            item["reason"] = json!(format!("Packet token budget reached ({limit} tokens)"));
+        })
+        .await?;
+        return Ok(true);
+    }
     let cwd = match (kind, goal["candidate"].is_object()) {
         ("read", _) | (_, false) => match field(issue, "source_id") {
             "" => {
@@ -322,16 +363,97 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         "in_progress"
     };
     let worktree = goal["candidate"]["worktree_id"].clone();
+    let wake_reason = match field(issue, "wake_reason") {
+        "" => "assigned",
+        other => other,
+    };
+    let mut parent_chain = vec![json!({"type": "goal", "id": goal["id"], "title": goal["title"]})];
+    if let Some(parent_id) = issue["parent_id"].as_str()
+        && let Some(parent) = all_issues
+            .iter()
+            .find(|item| field(item, "id") == parent_id)
+    {
+        parent_chain.push(json!({"type": "issue", "id": parent["id"], "title": parent["title"]}));
+    }
+    parent_chain.push(json!({"type": "issue", "id": issue["id"], "title": issue["title"]}));
+    let sub_issues: Vec<Value> = all_issues
+        .iter()
+        .filter(|item| item["parent_id"] == issue["id"])
+        .map(|item| {
+            json!({
+                "id": item["id"],
+                "title": item["title"],
+                "agent_id": item["agent_id"],
+                "status": item["status"],
+                "summary": item["report"]["summary"],
+            })
+        })
+        .collect();
+    let wake = json!({
+        "reason": wake_reason,
+        "parent_chain": parent_chain,
+        "sub_issues": sub_issues,
+        "packets": packets,
+    });
     let chat = Chat {
         kind: Kind::Issue,
         data: json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"session_id":goal["session_id"],
-            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run,"wake_reason":issue["wake_reason"]}),
+            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run,"wake_reason":wake_reason,"wake":wake}),
     };
     let mut prompt = format!(
-        "Issue: {}\n{}\n\nDone when:\n",
+        "Issue: {}\n{}\n\nWake:\n- reason: {wake_reason}\n- goal: {} ({})\n",
         field(issue, "title"),
-        field(issue, "brief")
+        field(issue, "brief"),
+        field(goal, "title"),
+        field(goal, "id"),
     );
+    if parent_chain.len() > 2 {
+        prompt.push_str(&format!(
+            "- parent_issue: {} ({})\n",
+            field(&parent_chain[1], "title"),
+            field(&parent_chain[1], "id"),
+        ));
+    }
+    if !sub_issues.is_empty() {
+        prompt.push_str("Sub-issues:\n");
+        for sub in &sub_issues {
+            prompt.push_str(&format!(
+                "- {} [{}]: {}\n",
+                field(sub, "title"),
+                field(sub, "status"),
+                field(sub, "summary"),
+            ));
+        }
+    }
+    if !packets.is_empty() {
+        prompt.push_str("Packets addressed to you:\n");
+        for pkt in &packets {
+            let from = if pkt["from"]["kind"] == "human" {
+                "human".to_owned()
+            } else {
+                field(&pkt["from"], "agent_id").to_owned()
+            };
+            prompt.push_str(&format!(
+                "- {} {} from {} [{}]: {}\n",
+                field(pkt, "id"),
+                field(pkt, "type"),
+                from,
+                field(pkt, "status"),
+                field(pkt, "summary"),
+            ));
+        }
+    }
+    if !comments.is_empty() {
+        prompt.push_str("Comments:\n");
+        for comment in comments.iter().rev().take(6).rev() {
+            prompt.push_str(&format!(
+                "- {}: {}\n",
+                field(comment, "author"),
+                field(comment, "body"),
+            ));
+        }
+    }
+    prompt.push_str("\nDone when:\n");
     for check in &checks {
         prompt.push_str(&format!("- {}: {}\n", field(check, "kind"), check["spec"]));
     }
@@ -352,7 +474,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         let engine = daemon.engine(field(&agent, "engine_id"))?;
         match daemon.turns.admit(&mut tx, &chat, &agent, engine).await {
             Ok(reservation) => {
-                set_issue_in(&mut tx, &id, active, |issue| {
+                let started_issue = set_issue_in(&mut tx, &id, active, |issue| {
                     issue["run_id"] = json!(run);
                     issue["attempt"] = json!(issue["attempt"].as_i64().unwrap_or(0) + 1);
                     issue["reason"] = Value::Null;
@@ -363,6 +485,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
                     }
                 })
                 .await?;
+                crate::a2a::on_issue_started(&mut tx, &started_issue).await?;
                 budget::unqueue(&mut tx, &id).await?;
                 tx.commit().await?;
                 hub::notify(daemon);
@@ -402,31 +525,66 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         let (mut stored, _) = store::get(&mut tx, "goal", field(goal, "id")).await?;
         stored["used"]["tokens"] = json!(stored["used"]["tokens"].as_i64().unwrap_or(0) + used);
         store::save(&mut tx, &stored).await?;
+        let (mut stored_issue, _) = store::get(&mut tx, "issue", &id).await?;
+        stored_issue["used_tokens"] =
+            json!(stored_issue["used_tokens"].as_i64().unwrap_or(0) + used);
+        store::save(&mut tx, &stored_issue).await?;
         tx.commit().await?;
     }
-    let latest = {
+    let (latest, latest_all) = {
         let mut db = store::connection().await?;
-        store::get(&mut db, "issue", &id).await?.0
+        (
+            store::get(&mut db, "issue", &id).await?.0,
+            issues_of(&mut db, field(goal, "id")).await?,
+        )
     };
     if latest["status"] == "cancelled" || state == "cancelled" {
         let _ = set_issue(daemon, &id, "cancelled", |_| {}).await;
         return Ok(true);
     }
     let report = &latest["report"];
+    let waiting_subs = {
+        let needs = strings(&latest["blocked_by"]);
+        latest_all.iter().any(|other| {
+            other["parent_id"] == latest["id"]
+                && needs.iter().any(|k| k == field(other, "key"))
+                && other["status"] != "done"
+        })
+    };
+    if state == "completed" && report.is_null() && waiting_subs {
+        set_issue(daemon, &id, "todo", |issue| {
+            issue["wake_reason"] = json!("unblocked");
+            issue["reason"] = Value::Null;
+        })
+        .await?;
+        return Ok(true);
+    }
     let (to, reason) = if state != "completed" {
         ("blocked", Some(field(&outcome, "error").to_owned()))
     } else if report["status"] == "done" {
         ("done", None)
     } else if report["status"] == "blocked" {
         ("blocked", Some(field(report, "reason").to_owned()))
+    } else if let Some(question) = latest["escalation_requested"].as_str() {
+        ("blocked", Some(question.to_owned()))
     } else if no_mcp(field(&agent, "engine_id")).await? {
         ("done", None)
     } else {
         ("blocked", Some("no issue_report".to_owned()))
     };
-    set_issue(daemon, &id, to, |issue| issue["reason"] = json!(reason)).await?;
+    let ended = {
+        let mut db = store::connection().await?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        let ended = set_issue_in(&mut tx, &id, to, |issue| issue["reason"] = json!(reason)).await?;
+        if to == "done" {
+            crate::a2a::on_issue_done(&mut tx, &ended).await?;
+        }
+        tx.commit().await?;
+        hub::notify(daemon);
+        ended
+    };
     if to == "done" && kind == "edit" {
-        commit_candidate(daemon, goal, field(issue, "title")).await?;
+        commit_candidate(daemon, goal, field(&ended, "title")).await?;
     }
     Ok(true)
 }

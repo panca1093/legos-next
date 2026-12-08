@@ -2428,6 +2428,22 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
         };
+        PacketQuestion: {
+            id: string;
+            /** @constant */
+            kind: "packet";
+            packet_id: string;
+            packet_type: components["schemas"]["PacketType"];
+            goal_id: string;
+            space_id: string;
+            from: components["schemas"]["PacketParty"];
+            question: string;
+            summary: string;
+            /** @enum {string} */
+            state: "pending" | "resolved";
+            /** Format: date-time */
+            created_at: string;
+        };
         PermissionRule: {
             id?: string;
             agent_id?: string;
@@ -2701,6 +2717,9 @@ export interface components {
             summary?: string;
             token_budget?: number | null;
             status?: components["schemas"]["PacketStatus"];
+            issue_id?: string | null;
+            escalates_issue_id?: string | null;
+            answer?: string | null;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
@@ -5129,7 +5148,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items?: (components["schemas"]["Question"] | components["schemas"]["BudgetQuestion"])[];
+                        items?: (components["schemas"]["Question"] | components["schemas"]["BudgetQuestion"] | components["schemas"]["PacketQuestion"])[];
                     };
                 };
             };
@@ -6359,6 +6378,7 @@ export interface operations {
                     goal_id: string;
                     summary: string;
                     token_budget?: number;
+                    input?: Record<string, never>;
                 };
             };
         };
@@ -6372,6 +6392,9 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };
@@ -6395,6 +6418,7 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            404: components["responses"]["Problem"];
         };
     };
     completePacket: {
@@ -6423,6 +6447,8 @@ export interface operations {
                     "application/json": components["schemas"]["Packet"];
                 };
             };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getWorkspaceSettings: {

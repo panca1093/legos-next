@@ -259,9 +259,14 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
 
 pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
     let status = field(args, "status");
-    if !matches!(status, "done" | "blocked") || field(args, "summary").is_empty() {
+    let summary = field(args, "summary");
+    let reason = field(args, "reason");
+    if !matches!(status, "done" | "blocked")
+        || (status == "done" && summary.is_empty())
+        || (status == "blocked" && summary.is_empty() && reason.is_empty())
+    {
         return Err(Error::invalid(
-            "status done|blocked and a summary are required",
+            "status done|blocked and a summary (or reason when blocked) are required",
         ));
     }
     let mut db = store::connection().await?;
@@ -271,9 +276,14 @@ pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Valu
         return Err(Error::conflict("The issue is not running"));
     }
     let mut notes = vec![];
+    let mut note_ids = vec![];
     for note in args["notes"].as_array().into_iter().flatten().take(50) {
-        notes.push(json!({"id":store::id("note"),"file":field(note,"file"),"line":note["line"].as_i64().unwrap_or(0),
-            "text":field(note,"text"),"state":"open"}));
+        let nid = store::id("note");
+        note_ids.push(nid.clone());
+        notes.push(
+            json!({"id":nid,"file":field(note,"file"),"line":note["line"].as_i64().unwrap_or(0),
+            "text":field(note,"text"),"state":"open"}),
+        );
     }
     issue["report"] = json!({"status":status,"summary":field(args,"summary"),"reason":field(args,"reason"),
         "verdict":field(args,"verdict")});
@@ -281,7 +291,7 @@ pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Valu
     store::save(&mut tx, &issue).await?;
     tx.commit().await?;
     hub::notify(daemon);
-    Ok(json!({"recorded":true}))
+    Ok(json!({"recorded":true,"note_ids":note_ids}))
 }
 
 #[cfg(test)]

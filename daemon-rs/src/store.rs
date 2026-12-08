@@ -45,6 +45,7 @@ pub async fn migrate(config: &Config) -> Result<()> {
             3,
             include_str!("../database/migrations/0003_observability.sql"),
         ),
+        (4, include_str!("../database/migrations/0004_packets.sql")),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",

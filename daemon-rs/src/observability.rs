@@ -29,6 +29,7 @@ macro_rules! run_cost {
 pub fn routes(route: &mut Router) {
     route.get("/runs", runs);
     route.get("/runs/{id}", run);
+    route.get("/agents/{id}/stats", agent_stats);
     route.get("/metrics/summary", summary);
     route.get("/metrics/agents", agents);
     route.get("/metrics/throughput", throughput);
@@ -225,12 +226,43 @@ async fn samples(
         .collect())
 }
 
-fn p95(values: impl Iterator<Item = i64>) -> Option<i64> {
+fn percentile(values: impl Iterator<Item = i64>, pct: usize) -> Option<i64> {
     let mut values = values.collect::<Vec<_>>();
     values.sort_unstable();
     values
-        .get((values.len() * 95).div_ceil(100).saturating_sub(1))
+        .get((values.len() * pct).div_ceil(100).saturating_sub(1))
         .copied()
+}
+
+fn p95(values: impl Iterator<Item = i64>) -> Option<i64> {
+    percentile(values, 95)
+}
+
+async fn agent_stats(Params(id): Params<String>, req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let start = stamp(Utc::now() - Duration::days(7));
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    store::get(&mut tx, "agent", &id).await?;
+    let runs = samples(&mut tx, &start, None, Some(&id)).await?;
+    let issues = store::list(&mut tx, "issue", None)
+        .await?
+        .into_iter()
+        .filter(|i| i["agent_id"] == id && field(i, "updated_at") >= start.as_str())
+        .collect::<Vec<_>>();
+    let done = issues.iter().filter(|i| i["status"] == "done").count();
+    let ended = done + issues.iter().filter(|i| i["status"] == "blocked").count();
+    let success = (ended > 0).then(|| done as f64 / ended as f64);
+    let data = json!({
+        "agent_id": id,
+        "issues_7d": issues.len(),
+        "success_rate": success,
+        "ttft_p50_ms": percentile(runs.iter().filter_map(|r| r.ttft), 50),
+        "ttft_p95_ms": p95(runs.iter().filter_map(|r| r.ttft)),
+        "elapsed_p95_ms": p95(runs.iter().filter_map(|r| r.elapsed)),
+        "approval_waits": runs.iter().filter(|r| r.wait.is_some_and(|w| w > 0)).count(),
+    });
+    Ok(snapshot(data, store::head(&mut tx).await?, None))
 }
 
 async fn summary(req: Request) -> Result<Response> {

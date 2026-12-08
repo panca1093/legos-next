@@ -18,7 +18,7 @@ pub async fn record(
     let (entity, _) = action.split_once('.').unwrap_or_default();
     let canonical = match entity {
         "goal" | "issue" | "check" => topic.starts_with("goal:"),
-        "space" | "agent" | "budget" | "workspace" | "node" => {
+        "space" | "agent" | "budget" | "workspace" | "node" | "packet" => {
             topic == "node" && action != "agent.status"
         }
         "permission" => topic == "needs",
@@ -68,6 +68,15 @@ pub async fn record(
         | "workspace.settings_changed"
         | "goal.accepted" => "you".to_owned(),
         "permission.resolved" if field(data, "by").starts_with("dev_") => "you".to_owned(),
+        "packet.created" => match field(&data["from"], "kind") {
+            "agent" => format!("agent:{}", field(&data["from"], "agent_id")),
+            "human" => "you".to_owned(),
+            _ => "daemon".to_owned(),
+        },
+        "packet.updated" => match field(data, "completed_by") {
+            "" => "daemon".to_owned(),
+            by => by.to_owned(),
+        },
         _ => "daemon".to_owned(),
     };
     append_activity(db, &space, &actor, action, entity, id, data).await?;

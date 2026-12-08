@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { AgentsView } from './components/AgentsView';
 import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
@@ -185,6 +186,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [packets, setPackets] = useState<Schema['Packet'][]>([]);
   const [view, setView] = useState<View>('sessions');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -301,13 +303,14 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       });
     }
     const reload = async () => {
-      const [needs, current, workspace, board, usageSnapshot, budgetSeq] = await Promise.all([
+      const [needs, current, workspace, board, usageSnapshot, budgetSeq, packetSnapshot] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
         api.request<Page<Goal>>('/goals'),
         api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
         loadBudgets(),
+        api.request<Page<Schema['Packet']>>('/packets?limit=200').catch(() => undefined),
       ]);
       if (!alive) return 0;
       setGoals(board.data.items || []);
@@ -315,12 +318,13 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       setMessages(current?.data.items || []);
       setBusy(current?.data.items?.some((message) => message.state === 'streaming') || false);
       if (usageSnapshot) setUsage(usageSnapshot.data.items || []);
+      if (packetSnapshot) setPackets(packetSnapshot.data.items || []);
       permissionFloor = needs.seq;
       messageFloor = current?.seq ?? needs.seq;
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
       setHomeTick((value) => value + 1);
-      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq);
+      return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq);
     };
     function event(frame: StreamEvent) {
       if (frame.topic === 'node' && frame.seq > usageFloor && frame.type === 'usage.updated') {
@@ -335,6 +339,15 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       }
       if (frame.topic === 'node' && /^(metrics\.tick|workspace\.settings_changed|budget\.|space\.|agent\.|packet\.|mcp_server\.|skill\.)/.test(frame.type)) {
         setHomeTick((value) => value + 1);
+      }
+      if (frame.topic === 'node' && (frame.type === 'packet.created' || frame.type === 'packet.updated')) {
+        const next = frame.data as Schema['Packet'];
+        if (next.id) {
+          setPackets((items) => {
+            const exists = items.some((item) => item.id === next.id);
+            return exists ? items.map((item) => item.id === next.id ? next : item) : [next, ...items];
+          });
+        }
       }
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {
         if (frame.type === 'permission.requested') {
@@ -460,7 +473,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
 
   const needs = permissions.filter((item) => item.state === 'pending');
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs');
-  const needsTotal = needs.length + goalNeeds.length + budgetCards.length;
+  const packetNeeds = packets.filter((pkt) => pkt.to?.kind === 'human' && pkt.status === 'awaiting');
+  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetNeeds.length;
   const openNeeds = () => { setView('sessions'); setRight(true); setInspectorTab('now'); };
   const openHistory = (target: HistoryTarget) => {
     setHistoryTarget(target); setView('sessions'); setRight(true); setInspectorTab('history');
@@ -595,6 +609,26 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
         : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
+        : view === 'agents' ? (
+          <AgentsView
+            api={api}
+            agents={agents}
+            engines={engines}
+            spaces={trees.flatMap(({ space }) => space ? [space] : [])}
+            goals={goals}
+            packets={packets}
+            onMessageAgent={(agent) => {
+              const direct = agentTab(agent);
+              setView('sessions');
+              open(direct);
+            }}
+            onReload={async () => { await loadWorkspace(); }}
+            onPacketsChanged={async () => {
+              const { data } = await api.request<Page<Schema['Packet']>>('/packets?limit=200');
+              setPackets(data.items || []);
+            }}
+          />
+        )
         : view === 'settings' ? (
           <SettingsView
             api={api}
@@ -668,6 +702,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
                       <CircleAlert size={14} aria-hidden />
                       <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+                    </button>)}
+                    {packetNeeds.map((pkt) => <button type="button" className="inspector-approval" key={pkt.id} onClick={() => setView('agents')}>
+                      <CircleAlert size={14} aria-hidden />
+                      <span><strong>{pkt.type}</strong><small>{pkt.summary}</small></span>
                     </button>)}
                     {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
                       <Icon name="alert" size={14} />

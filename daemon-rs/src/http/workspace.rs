@@ -233,19 +233,57 @@ async fn agent(
     ))
 }
 
-async fn validate_agent(db: &mut SqliteConnection, daemon: &Daemon, data: &Value) -> Result<()> {
+async fn validate_agent(
+    db: &mut SqliteConnection,
+    daemon: &Daemon,
+    data: &mut Value,
+) -> Result<()> {
     required(data, "name", 32)?;
     budget::validate_usd(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
+    if let Some(title) = data.get("title") {
+        if !title.is_null() {
+            let text = title
+                .as_str()
+                .ok_or_else(|| Error::invalid("title must be a string"))?;
+            if text.chars().count() > 80 {
+                return Err(Error::invalid("title must contain at most 80 characters"));
+            }
+        } else {
+            data["title"] = json!("");
+        }
+    }
     if !matches!(field(data, "access"), "edits" | "commands" | "none") {
         return Err(Error::invalid("Unknown agent access"));
     }
     daemon.engine(required(data, "engine_id", 60)?)?;
-    let mut manager = field(data, "reports_to").to_owned();
+    if data["reports_to"].is_null() {
+        data["reports_to"] = json!("human");
+    }
+    let Some(initial_manager) = data["reports_to"].as_str().map(str::trim) else {
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "reports_to must be \"human\" or an agent ID",
+        ));
+    };
+    if initial_manager.is_empty() {
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "reports_to must be \"human\" or an agent ID",
+        ));
+    }
+    let mut manager = initial_manager.to_owned();
+    data["reports_to"] = json!(manager);
     let mut seen = std::collections::HashSet::from([field(data, "id").to_owned()]);
     while manager != "human" {
         if !seen.insert(manager.clone()) {
-            return Err(Error::invalid("reports_to would create a cycle"));
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_failed",
+                "reports_to would create a cycle",
+            ));
         }
         let (parent, _) = store::get(db, "agent", &manager).await.map_err(|_| {
             Error::new(
@@ -254,7 +292,10 @@ async fn validate_agent(db: &mut SqliteConnection, daemon: &Daemon, data: &Value
                 "reports_to must reference an existing agent or human",
             )
         })?;
-        manager = field(&parent, "reports_to").to_owned();
+        manager = match field(&parent, "reports_to") {
+            "" => "human".to_owned(),
+            next => next.to_owned(),
+        };
     }
     if let Some(ids) = data["space_ids"].as_array() {
         for id in ids {
@@ -308,7 +349,7 @@ async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     pick(&mut data, &input, AGENT_FIELDS);
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    validate_agent(&mut tx, &daemon, &data).await?;
+    validate_agent(&mut tx, &daemon, &mut data).await?;
     store::add(&mut tx, "agent", "", &data).await?;
     link_agent(&mut tx, &data, None).await?;
     hub::emit(&mut tx, "node", "agent.created", &data).await?;
@@ -376,7 +417,7 @@ async fn update_agent(
     if after["engine_id"] != before["engine_id"] && daemon.turns.status(&id) != "idle" {
         return Err(Error::conflict("Agent is busy"));
     }
-    validate_agent(&mut tx, &daemon, &after).await?;
+    validate_agent(&mut tx, &daemon, &mut after).await?;
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
     hub::emit(&mut tx, "node", "agent.updated", &after).await?;
@@ -416,6 +457,7 @@ async fn delete_agent(
         if child["reports_to"] == id {
             child["reports_to"] = agent["reports_to"].clone();
             store::save(&mut tx, &child).await?;
+            hub::emit(&mut tx, "node", "agent.updated", &child).await?;
         }
     }
     let mut removed = agent.clone();

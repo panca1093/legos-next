@@ -892,7 +892,7 @@ paths:
       operationId: listPendingQuestions
       parameters: [{name: session_id, in: query, schema: {type: string}}]
       responses:
-        "200": {description: Pending questions, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {oneOf: [{$ref: "#/components/schemas/Question"}, {$ref: "#/components/schemas/BudgetQuestion"}]}}}}}}}
+        "200": {description: Pending questions, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {oneOf: [{$ref: "#/components/schemas/Question"}, {$ref: "#/components/schemas/BudgetQuestion"}, {$ref: "#/components/schemas/PacketQuestion"}]}}}}}}}
   /permission-rules:
     get:
       tags: [permissions]
@@ -1360,9 +1360,12 @@ paths:
     post:
       tags: [packets]
       operationId: dispatchPacket
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [type, to_agent_id, goal_id, summary], properties: {type: {$ref: "#/components/schemas/PacketType"}, to_agent_id: {type: string}, goal_id: {type: string}, summary: {type: string}, token_budget: {type: integer}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [type, to_agent_id, goal_id, summary], properties: {type: {$ref: "#/components/schemas/PacketType"}, to_agent_id: {type: string}, goal_id: {type: string}, summary: {type: string}, token_budget: {type: integer}, input: {type: object}}}}}}
       responses:
         "201": {description: Dispatched, content: {application/json: {schema: {$ref: "#/components/schemas/Packet"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
   /packets/{packet_id}:
     parameters: [{name: packet_id, in: path, required: true, schema: {type: string}}]
@@ -1371,6 +1374,7 @@ paths:
       operationId: getPacket
       responses:
         "200": {description: A2A packet, content: {application/json: {schema: {$ref: "#/components/schemas/Packet"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /packets/{packet_id}/complete:
     parameters: [{name: packet_id, in: path, required: true, schema: {type: string}}]
     post:
@@ -1379,6 +1383,8 @@ paths:
       requestBody: {content: {application/json: {schema: {type: object, properties: {answer: {type: string}}}}}}
       responses:
         "200": {description: Completed, content: {application/json: {schema: {$ref: "#/components/schemas/Packet"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /workspace/settings:
     get:
       tags: [system]
@@ -1989,6 +1995,21 @@ components:
         question: {type: string}
         state: {type: string, enum: [pending, closed]}
         created_at: {type: string, format: date-time}
+    PacketQuestion:
+      type: object
+      required: [id, kind, packet_id, packet_type, goal_id, space_id, from, question, summary, state, created_at]
+      properties:
+        id: {type: string}
+        kind: {type: string, const: packet}
+        packet_id: {type: string}
+        packet_type: {$ref: "#/components/schemas/PacketType"}
+        goal_id: {type: string}
+        space_id: {type: string}
+        from: {$ref: "#/components/schemas/PacketParty"}
+        question: {type: string}
+        summary: {type: string}
+        state: {type: string, enum: [pending, resolved]}
+        created_at: {type: string, format: date-time}
     PermissionRule:
       type: object
       properties:
@@ -2214,6 +2235,9 @@ components:
         summary: {type: string}
         token_budget: {type: [integer, "null"]}
         status: {$ref: "#/components/schemas/PacketStatus"}
+        issue_id: {type: [string, "null"]}
+        escalates_issue_id: {type: [string, "null"]}
+        answer: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     Spend:
