@@ -97,11 +97,11 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 ### 6.2 Agents & engines
 | ID | Requirement | Pri |
 |---|---|---|
-| AG-1 | Create/edit/delete agents: name, role, soul, skills, memory toggle, access level, engine | P0 |
+| AG-1 | Optional. Create/edit/delete agents: name, role, soul, skills, memory toggle, access level, engine | P0 |
 | AG-2 | Engine registry presets: Claude (`claude-agent-acp`), Codex (`codex-acp`), Antigravity (`agy acp`), pi (`pi-acp`, limited: no MCP, so no lead/review/memory). Gemini can be added once its profile has an API key | P0 |
 | AG-3 | "Test engine": spawn, `initialize`, show capabilities and timings | P0 |
 | AG-4 | Switch an agent's engine; memory and skills are kept | P0 |
-| AG-5 | Antigravity via `agy acp`, with a headless permission round trip in M1 and separate Factory MCP verification in S5 | P0 |
+| AG-5 | Antigravity via `agy acp`, with a headless permission round trip in M1 and separate Studio MCP verification in S5 | P0 |
 | AG-6 | Agents page: status, current work, 7-day stats, skills, engine | P0 |
 | AG-7 | Create an agent from chat (`/agent new …`) with an inline form | P0 |
 | AG-8 | Agent chat: a standing 1:1 with each agent; `/soul`, `/skills`, `/memory`, `/engine`; read-only, no worktree; can propose a goal into a chosen space's session chat (linked back) | P0 |
@@ -164,7 +164,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 ### 6.6 Memory
 | ID | Requirement | Pri |
 |---|---|---|
-| ME-1 | Agents save notes through a factory tool; you can also add notes | P0 |
+| ME-1 | Agents save notes through a Studio tool; you can also add notes | P0 |
 | ME-2 | Scopes: space, user (all spaces), agent skill | P0 |
 | ME-3 | Relevant notes are injected into agent prompts (pinned + top-k by similarity, sqlite-vec) | P0 |
 | ME-4 | Memory panel: list, expand (path, saved by, uses), edit, delete | P0 |
@@ -181,7 +181,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | WS-5 | Edit files in the editor | P1 |
 | WS-6 | Resizable and splittable panes; sidebar (⌘B) and inspector (⌘I) toggle | P0 |
 | WS-7 | Right inspector tabs: Now, Explorer, Goal, Memory, History (session history lives here) | P0 |
-| WS-8 | Terminal: a full-page tab of split panes plus a ⌘J dock, each the user's login shell in a PTY on the daemon node (xterm.js); gated by PM-7 | P0 |
+| WS-8 | Terminal: a full-page tab of split panes toggled by ⌘J, each the user's login shell in a PTY on the daemon node (xterm.js); gated by PM-7 | P0 |
 | WS-9 | Command palette (⌘K): navigate views, open sessions and files, new session, add space, settings, theme | P0 |
 | WS-10 | Settings tabs General (approval default, memory, worktree cleanup, daemon host, monthly budgets), MCP, Skills, opened from the account menu | P0 |
 | WS-11 | Left rail views: Home, Sessions & code, Board (all goals across spaces; columns planned, working, needs you, done), Agents (org chart & A2A); Settings from the account menu | P0 |
@@ -206,12 +206,12 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 ### 6.9 Onboarding
 | ID | Requirement | Pri |
 |---|---|---|
-| ON-1 | `factory init`: data dir (default `~/.legos`), migrations, `config.toml` (port 7420, loopback), `secret.key` (0600) for stored engine API keys, engines detected on `PATH` with versions | P0 |
-| ON-2 | `factory doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port, `gh auth status` and remote reachability for repos with a remote) | P0 |
+| ON-1 | `studio init`: data dir (default `~/.legos`), migrations, `config.toml` (port 7420, loopback), `secret.key` (0600) for stored engine API keys, engines detected on `PATH` with versions | P0 |
+| ON-2 | `studio doctor`: one line per broken prerequisite (permissions, migrations, sqlite-vec, engine `initialize`, port, `gh auth status` and remote reachability for repos with a remote) | P0 |
 | ON-3 | A non-loopback bind refuses to start without TLS or a private-network address | P0 |
 | ON-4 | First-run wizard as in `prototype/src/components/Onboarding.tsx`: welcome → what you will hand off → where agents run (this Mac, detected, or a remote daemon paired by code) → engines found → first agent (name, engine, approval policy, monthly budget) → space (name, sources) → done. Replayable from the account menu | P0 |
 | ON-5 | No organization step | P0 |
-| ON-6 | `factory init --service` installs a launchd/systemd unit | P1 |
+| ON-6 | `studio init --service` installs a launchd/systemd unit | P1 |
 
 ### 6.10 Skills
 | ID | Requirement | Pri |
@@ -227,7 +227,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 |---|---|---|
 | CL-1 | Desktop (macOS): full workspace in a Tauri 2 shell with the React + TypeScript UI | P0 |
 | CL-2 | Mobile (Android, iOS): Sessions (read + reply, inline cards), Needs you (approvals, questions), Goals (status, start, accept), Home summary (spend and agent performance). The Agents page stays on desktop in P0 | P0 |
-| CL-3 | Pair any number of devices, each with its own one-time code / QR (from the daemon start, `factory pair`, or a paired device); revoke devices | P0 |
+| CL-3 | Every daemon is a node; the desktop and phone apps hold a list of nodes with one token per node. Pair any number of devices to a node with a one-time code / QR (`studio pair`, the daemon start, or approval from a paired device); a client on the node's own machine needs no code; revoke devices. A2A never crosses nodes | P0 |
 | CL-4 | Multiple nodes per client, quick switch | P0 |
 | CL-5 | Live updates over one WebSocket with resume. The client gets a single-use stream ticket (`POST /stream-tickets` with the device bearer token → `{ticket, expires_at}`, 30 s, bound to the device and to the event stream or one terminal id) and passes `?ticket=` on upgrade; tickets are stored hashed and never logged; web, PWA and Tauri share this path; no bearer token in URLs | P0 |
 | CL-6 | Remote access: TLS, or a private network (Tailscale/WireGuard/SSH tunnel) | P0 |
@@ -236,7 +236,7 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 
 ## 7. Key user flows (prototype)
 
-1. **First run.** `factory init` → pair the desktop app (or use this Mac) → engines found → name the first agent (Rhea, Claude) → create a space ("Payments platform") with payments-api → Rhea's agent chat opens with a welcome. Later attach a second repo and a runbook and add Kai (builder/Codex) and Iris (reviewer/Antigravity).
+1. **First run.** `studio init` → connect the desktop app (this Mac needs no code) → engines found → create a space ("Payments platform") with payments-api → a direct chat with Claude opens with a welcome. Later attach a second repo and a runbook, optionally create custom agents such as Kai (builder/Codex) and Iris (reviewer/Antigravity), and hand an implementation to another engine when it fits.
 2. **Ask → goal.** "Add a /healthz endpoint to payments-api, with tests." Rhea answers with a goal card: checks (`go test ./...` passes, `GET /healthz` returns 200, Iris approves) and issues (Kai implements in payments-api, Iris reviews). You say "go".
 3. **Approve inline.** Kai edits three files in the goal's candidate worktree (`goal/healthz`) and asks to run `go test ./...`. The card shows on desktop and phone; you allow it once from the phone.
 4. **Review loop.** Checks pass on the candidate commit, then Iris reviews that exact commit and approves with a note. "@Kai fix it" turns the note into a fix issue for Kai in the same worktree; the new commit resets every check, and Iris re-reviews it. All checks pass and the goal moves to `review`; a `goal_result` card shows the diff and waits for your accept.
@@ -271,8 +271,8 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | # | Risk / question | Mitigation |
 |---|---|---|
 | R1 | Rust daemon on Laravel Rust (D9): sqlite-vec and background-task rules | Pin `sqlite-vec =0.1.9`; background work uses `laravel::task::spawn` (raw `tokio::spawn` is banned by a clippy lint); raw WebSocket via axum `ws`; long-lived child stdio via raw `tokio::process`. Evidence: `daemon-rs/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md` |
-| R2 | Lead-agent plans may be vague or unsafe | Plans are structured (JSON via a factory tool), validated by the daemon (known agents, repos in the space, acyclic), and always shown before starting |
-| R3 | Agents need factory tools (save memory, propose goal, report) | Daemon serves an MCP endpoint passed in `session/new.mcpServers`; verify each engine's MCP-over-HTTP support (spike S5) |
+| R2 | Lead-agent plans may be vague or unsafe | Plans are structured (JSON via a Studio tool), validated by the daemon (known agents, repos in the space, acyclic), and always shown before starting |
+| R3 | Agents need Studio tools (save memory, propose goal, report) | Daemon serves an MCP endpoint passed in `session/new.mcpServers`; verify each engine's MCP-over-HTTP support (spike S5) |
 | R4 | Multi-agent context: each engine has its own ACP session | Daemon composes each prompt from the session transcript summary, the issue brief and its comments, and memory notes; agents never read each other's raw sessions |
 | R5 | Antigravity requires process isolation for session-provided HTTP MCP servers | Launch `agy acp --process-per-session` and preserve the harness's permission decision |
 | R9 | Engines are not OS-sandboxed in P0 | Trusted repos and owner-only nodes in P0; checks in disposable checkouts; OS sandbox in P1 before any shared use |
@@ -292,5 +292,5 @@ Priority: **P0** prototype · **P1** next · **P2** later. Features the prototyp
 | M0 (wk 1) | Spikes S1–S6 | Each spike's "done when" in [04-skeleton.md](04-skeleton.md) §2 |
 | M1 (wk 2–3) | Headless daemon: spaces, sources, worktrees, agents, session routing, permissions, frames/spans. Initial engines are Claude, Codex and Antigravity. M1 follow-ups before M2: multi-device pairing, batched frame writer, long-lived engine sessions, no slow I/O under the global lock ([04-skeleton.md](04-skeleton.md#m1-follow-ups-before-m2)). | For each engine, open a workspace session, send a prompt, stream the response, and answer a permission request via curl + websocat. See the [M1 verification checklist](04-skeleton.md#m1-headless-verification). |
 | M2 (wk 3–5) | Goals: proposal tool, jobs executor, checks runner, review loop, branch push and PR; memory with retrieval | Flows 2–5 headless |
-| M2.5–M6 | Issues, wakes, onboarding, autonomy, skills, Skill Studio API: built in the Go daemon | Done; see [08-plan.md §1](08-plan.md#1-where-we-are-2026-12-07) |
+| M2.5–M6 | Issues, wakes, onboarding, autonomy, skills, Skill Studio API: built in the Go daemon | Done; see [08-plan.md §1](08-plan.md#1-where-we-are-2026-12-08) |
 | F0–F11 | Per-feature deliverables on the Rust daemon and the Tauri + React client: chat, goals → PR, terminal, code view, memory, usage, budgets and Home, Agents and A2A, settings, onboarding, cutover, platforms | Per-row gates in [08-plan.md §2](08-plan.md#2-whats-next-in-order) |

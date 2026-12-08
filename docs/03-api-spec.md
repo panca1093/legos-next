@@ -1,7 +1,7 @@
 # API Specification — Legos daemon v1
 
 > Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the Go daemon in `daemon/` is the behavioural reference until cutover, and [§9](#9-contract-changes-vs-the-go-daemon) lists what differs.
-> REST contract: [`../api/openapi.yaml`](../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the factory MCP tools and the ACP mapping.
+> REST contract: [`../api/openapi.yaml`](../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the Studio MCP tools and the ACP mapping.
 
 ## 1. Conventions
 
@@ -30,10 +30,11 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `invalid_ticket
 |---|---|---|
 | GET | `/health` | Liveness, no auth |
 | GET | `/node` | Node info, engines ready, counts, `kind: local\|remote`. `id` and `name` identify the daemon; the client keys its stream cursor and token by `id`. The status bar's Local / VPS switch is a client-side list of node URLs (each with its own token and cursor), so the daemon needs no switch endpoint |
-| GET / PATCH | `/node/settings` | `{terminal:{enabled}}`. `terminal.enabled` defaults to `true` on a local node and `false` on a remote (VPS) node. The value lives only in the node's `config.toml` (`[terminal] enabled`). On a local node `PATCH` may turn it on (needs a device with the `terminal` permission) or off; on a remote node `PATCH` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`). Turning it off closes every open terminal (§2.10) |
+| GET / PATCH | `/node/settings` | `{terminal:{enabled}}`. `terminal.enabled` defaults to `true` on a local node and `false` on a remote (VPS) node. The value lives only in the node's `config.toml` (`[terminal] enabled`). On a local node `PATCH` may turn it on (needs a device with the `terminal` permission) or off; on a remote node `PATCH` may only turn it off, and enabling needs the node CLI (`studio config set terminal.enabled true`). Turning it off closes every open terminal (§2.10) |
 | POST | `/pair` | One-time pairing code → device token (shown once). Each code pairs one device. The first device paired to a node gets the `terminal` permission |
+| POST | `/pair/local` | `{token}` where `token` is the content of `<data>/local.token` (mode 0600) → device token, no code. Refused unless the request comes from loopback with an allowed `Host` and `Origin` (spec D23). The first device paired to a node still gets `terminal` |
 | POST | `/pairing-codes` | From a paired device: new one-time code (10 min) + QR payload, to pair another device |
-| GET / DELETE | `/devices`, `/devices/{device_id}` | List (each item has `permissions: ["terminal"]` or `[]`) / revoke |
+| GET / DELETE | `/devices`, `/devices/{device_id}` | List (each item has `permissions: ["terminal"]` or `[]`) / revoke. A device may revoke itself; revoking another device needs the caller to hold `terminal` (`403 forbidden` otherwise); the node CLI may revoke any device |
 | PUT | `/devices/{device_id}/permissions` | `{terminal: boolean}`. Allowed only from a device that already holds `terminal` (so a new device gets it from Settings on an authorised one). Revoking closes that device's open terminals |
 | POST | `/stream-tickets` | Device bearer token → `201 {ticket, expires_at}`. Body `{target: "stream"}` or `{target: "terminal", terminal_id}`. The ticket is valid 30 s, single-use, bound to the device and to that target, stored hashed and never logged at any level; access logs redact the query string on `/stream` and `/terminals/*/stream`. A `terminal` target needs the terminal gates (§2.10) or `403` |
 
@@ -46,7 +47,7 @@ Error codes: `validation_failed` 400 · `unauthenticated` 401 · `invalid_ticket
 
 `200` body: `{ok, protocol_version, agent_capabilities, mcp_http, available_commands, skills:[{slug, hash, delivered, listed}], timings_ms:{spawn, initialize}, welcome_started}`. With `agent_id`, the probe passes the agent's delivered skill directories in `session/new.additionalDirectories` and waits up to 3 s for `available_commands_update`; `listed` is true when a command name equals the skill's slug or name. `welcome_started` is `true` only when `agent_id` was given, that agent uses this engine, the engine has a read-only mode, the agent's chat has no messages yet and no turn is running; the daemon then starts the agent's first chat turn (a short greeting that mentions `space_id`'s name and sources when given). A failed probe returns `502` `engine_error` (`application/problem+json`) with `retryable: true` and the failure in `detail`; the failure is stored too, so the engine's agents are not `ready`. An unknown `agent_id` is `404`.
 
-Manage custom engines on the daemon host with `factory serve -engines /path/to/engines.json`. Entries support `{key, name, command, args?}`. The command is an absolute executable path. Built-in keys are reserved. Device tokens can list, select, and probe configured engines. Custom engines are available for normal sessions and edit issues. Read-only agent chat and review require a supported preset.
+Manage custom engines on the daemon host with `studio serve -engines /path/to/engines.json`. Entries support `{key, name, command, args?}`. The command is an absolute executable path. Built-in keys are reserved. Device tokens can list, select, and probe configured engines. Custom engines are available for normal sessions and edit issues. Read-only agent chat and review require a supported preset.
 
 ### 2.3 Agents and skills
 Skills: `Agent.skills` entries are library references, `slug` (latest version) or `slug@hash` (pinned). Each turn passes the directories of the delivered versions in `session/new.additionalDirectories` and the run row records `skills:[{slug, hash}]`. A `text` skill is delivered at once; an `exec` skill (has `scripts/`, an executable file or any non-markdown file) only after `POST /agents/{agent_id}/skills/{slug}/confirm` for the current hash. A running engine session keeps the skills it started with.
@@ -70,7 +71,7 @@ Skill object: `{slug, hash, name, description, category, version, trigger, requi
 
 | Method | Path | Description |
 |---|---|---|
-| GET / POST | `/agents` | List / create (name, role, `title`, `reports_to`, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, `budget_monthly_usd`) |
+| GET / POST | `/agents` | List / create. `access` never removes the approval prompt: even `access: none` still asks before a command runs (name, role, `title`, `reports_to`, soul, skills, memory_on, access, engine_id, space_ids, can_lead, can_delegate, can_receive, `budget_monthly_usd`) |
 | GET / PATCH / DELETE | `/agents/{agent_id}` | Detail / update (engine swap keeps memory) / delete |
 | GET | `/agents/{agent_id}/chat` | The agent's standing 1:1 chat `{id: ach_…, agent_id, created_at}`; created on first call, one per agent |
 | GET | `/agents/{agent_id}/chat/messages` | History with `after_seq`, `limit`, and `latest=true` (see §2.5) → `{items, next_cursor: null}` |
@@ -247,7 +248,7 @@ Home tiles map as follows: Goals Done = `goals_done`; Active Agents = count of a
 
 ### 2.10 Terminals
 
-A terminal is a PTY running the user's login shell (`$SHELL -l`) on the node, shown as a full-page tab of split panes plus the ⌘J dock. **Transport:** lifecycle goes over REST and the shared stream; the PTY bytes go over **one dedicated WebSocket per terminal**, `GET /api/v1/terminals/{terminal_id}/stream?ticket=…`. Raw output is kept out of the shared `/stream` because it would flow through the replayable `events` table (7-day window), the 16 KiB frame cap and the 1,024-event slow-consumer rule, none of which fit a byte stream. **Terminal output is never stored in the event log** (or anywhere else beyond the in-memory ring). Terminals are not persisted: a daemon restart ends them.
+A terminal is a PTY running the user's login shell (`$SHELL -l`) on the node, shown as a full-page tab of split panes toggled by ⌘J and the status bar (no separate dock). **Transport:** lifecycle goes over REST and the shared stream; the PTY bytes go over **one dedicated WebSocket per terminal**, `GET /api/v1/terminals/{terminal_id}/stream?ticket=…`. Raw output is kept out of the shared `/stream` because it would flow through the replayable `events` table (7-day window), the 16 KiB frame cap and the 1,024-event slow-consumer rule, none of which fit a byte stream. **Terminal output is never stored in the event log** (or anywhere else beyond the in-memory ring). Terminals are not persisted: a daemon restart ends them.
 
 **Two gates, both required** for every `/terminals` call and every terminal ticket or attach:
 
@@ -287,14 +288,14 @@ For the status bar's "Used 54% · 11% · 0%" and its popover. This is the vendor
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/usage` | `{items:[{engine_id, plan, state, percent, resets_at, windows:[{window, percent, resets_at}], fetched_at}]}`, one item per engine that is ready. `window` is `5h` or `weekly`. `percent` (0–100) and `resets_at` repeat the most-used window, which is the figure on the status bar. `state` is `ok`, `stale` (last good value shown, refresh failed) or `unavailable` (the engine does not expose it: `percent`, `resets_at`, `windows` are `null` or empty and the client shows "not reported"; the value is never estimated). `plan` is the engine's own label or `null` |
+| GET | `/usage` | `{items:[{engine_id, plan, state, percent, resets_at, windows:[{window, percent, resets_at}], fetched_at}]}`, one item per installed engine whose probe has not failed (the same set `GET /engines` reports as `ready`). `window` is `5h` or `weekly`. `percent` (0–100) and `resets_at` repeat the most-used window, which is the figure on the status bar. `state` is `ok`, `stale` (last good value shown, refresh failed) or `unavailable` (the engine does not expose it: `percent`, `resets_at`, `windows` are `null` or empty and the client shows "not reported"; the value is never estimated). `plan` is the engine's own label or `null` |
 | POST | `/usage/refresh` | Re-read now (the popover's refresh icon) → same body. `429 rate_limited` when called more than once every 30 s. Otherwise the daemon refreshes at most every 60 s while a client is subscribed to `node` |
 
 Event `usage.updated` on `node`: one usage item. The status bar's time left is computed on the client from `resets_at`.
 
 ### 2.12 MCP servers
 
-Settings > MCP lists user-configured external MCP servers that the daemon passes to engines in `session/new.mcpServers` next to the factory server (§5, §6). Only engines with `mcp_http` true receive them.
+Settings > MCP lists user-configured external MCP servers that the daemon passes to engines in `session/new.mcpServers` next to the Studio server (§5, §6). Only engines with `mcp_http` true receive them.
 
 | Method | Path | Description |
 |---|---|---|
@@ -305,7 +306,7 @@ Settings > MCP lists user-configured external MCP servers that the daemon passes
 
 **Stdio confirmation.** A `stdio` server runs its command on the node, so it needs the same confirmation as an `exec` skill: it is created with `confirmed: false`, is never started, tested or passed to an engine, and shows `status: unconfirmed` until `POST …/confirm` (the client shows the full command line first). Editing `endpoint` or the `stdio` transport resets `confirmed` to `false`. `sse` servers need no confirmation. Adding or confirming needs a paired device; agents cannot do either.
 
-**McpServer:** `{id: mcs_…, name, transport, endpoint, description, enabled, confirmed, status: connected|paused|error|unconfirmed, latency_ms, tools:[string], created_at}`. `status` is `paused` while `enabled` is false. Activity `mcp_server.created`/`updated`/`deleted`.
+**McpServer:** `{id: mcs_…, name, transport, endpoint, description, enabled, confirmed, status: connected|paused|error|unconfirmed, latency_ms, tools:[string], created_at}`. `status` is `paused` while `enabled` is false, except that `unconfirmed` takes precedence over `paused` so an unconfirmed server is never shown as merely paused. Activity `mcp_server.created`/`updated`/`deleted`.
 
 Settings > Skills uses the skill library (§2.3).
 
@@ -327,7 +328,7 @@ Agents coordinate through typed **A2A packets**, routed and stored by the daemon
 |---|---|---|
 | GET | `/packets` | Filters `space_id`, `goal_id`, `agent_id` (from or to), `type`, `status`, `limit`, `cursor` → `{items, next_cursor}` |
 | GET | `/packets/{packet_id}` | One packet |
-| POST | `/packets` | A human dispatch (Agents view "Dispatch handoff"): `{type, to_agent_id, goal_id, summary, token_budget?}`; `from` is the human. `201`; `422 outside_space` when the agent is not allowed in the goal's space |
+| POST | `/packets` | A human dispatch (Agents view "Dispatch handoff"): `{type, to_agent_id, goal_id, summary, token_budget?}`; `from` is the human. `type` is `DELEGATE` or `MEMORY_SYNC`; `REVIEW_REQUEST` and `CHANGE_REQUEST` are agent-only and return `422`. `201`; `422 outside_space` when the agent is not allowed in the goal's space |
 | POST | `/packets/{packet_id}/complete` | Complete a packet addressed to the human; for `ESCALATE_APPROVAL` the body carries the decision `{answer}` and resolves the escalated issue like `retry` with an answer |
 
 Agents send packets with the MCP tool `a2a_send` (§5). The daemon validates sender and recipient (both allowed in the goal's space, recipient `can_receive`), stores the packet in the same transaction as its event, and wakes the recipient (wake reason `packet`). A packet addressed to the human is a Needs-you item (`GET /questions`). Events `packet.created` / `packet.updated` on `goal:<id>`, `space:<id>` and `node`.
@@ -439,7 +440,7 @@ Topics: `node` · `needs` (all pending permissions, questions, budget stops and 
 | `mcp_server.updated` | `node` | McpServer (after add, edit, toggle, confirm, test or delete with `{server_id, deleted: true}`) |
 | `node.settings_changed` | `node` | `{terminal:{enabled}}` |
 
-## 5. Factory MCP tools (agent → daemon)
+## 5. Studio MCP tools (agent → daemon)
 
 Served at `http://127.0.0.1:7420/mcp` and passed to each ACP `session/new` as an MCP server with a per-session bearer token. Tool inputs (JSON Schema, abridged):
 
@@ -448,7 +449,7 @@ goal_propose: {"title":"string","type":"code|doc|research|decision|ops|data?","c
                "issues":[{"key":"implement","agent":"Kai","kind":"edit|review|read","source":"payments-api","title":"…","brief":"…","blocked_by":[]}],
                "limits":{"minutes":30,"tokens":80000}}
 issue_comment: {"issue_id":"…","body":"…"}
-issue_report:   {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
+issue_report:   (returns {"recorded":true,"note_ids":["note_…"]}, one id per recorded review note, so a reviewer can send CHANGE_REQUEST {note_id})  {"status":"done|blocked","summary":"string","reason":"why blocked?","verdict":"approve|changes?","notes":[{"file":"…","line":9,"text":"…"}]}
 issue_create: {"title":"string","brief":"string?","assignee":"agent name or id","kind":"read|edit?"}   // returns {issue_id}; kind defaults to read
 a2a_send:     {"type":"DELEGATE|REVIEW_REQUEST|CHANGE_REQUEST|ESCALATE_APPROVAL|MEMORY_SYNC","to":"agent name or id or human","goal_id":"string","summary":"string","token_budget":"number?","input":{}}   // returns {packet_id, status}; input per type below
 agent_goal_propose: goal_propose's input plus {"space_id":"string","session_id":"string"}   // agent chat only
@@ -478,14 +479,14 @@ ask_user:     {"question":"string","options":["string"]}
 
 Validation errors return MCP tool errors with the same `code`s as REST (`plan_invalid`, `outside_space`). `plan_invalid` covers: unknown agent, agent not allowed in the space, a lead/review/memory role on an engine without MCP, editing issues in more than one repo, cycles in `blocked_by`, and a review issue that does not need every editing issue.
 
-**Engines without MCP over HTTP** (pi-acp 0.0.35) get no factory tools. There is no prose fallback in P0. Such agents can chat and run `edit`/`read` issues; `end_turn` counts as `issue_report(done)`. They cannot lead, review, send packets or use memory tools (`engine_unsupported`).
+**Engines without MCP over HTTP** (pi-acp 0.0.35) get no Studio tools. There is no prose fallback in P0. Such agents can chat and run `edit`/`read` issues; `end_turn` counts as `issue_report(done)`. They cannot lead, review, send packets or use memory tools (`engine_unsupported`).
 
 ## 6. ACP mapping (daemon as ACP client)
 
 | Daemon action | ACP message (→ engine) | Notes |
 |---|---|---|
 | Engine start | `initialize {protocolVersion:1, clientCapabilities:{fs:{readTextFile,writeTextFile}, terminal:false}}` | Reject other protocol versions |
-| Agent joins a session or starts an issue | `session/new {cwd, mcpServers:[factory, …confirmed user servers]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
+| Agent joins a session or starts an issue | `session/new {cwd, mcpServers:[studio, …confirmed user servers]}` | `cwd` = candidate or session worktree, a read-only checkout at `candidate_sha` (review), or a scratch folder (no repo). `mcpServers` is empty for engines without MCP over HTTP. The ACP session stays open across turns (10 min idle) |
 | Daemon restart with open sessions | `session/load {sessionId}` if `loadSession`, else `session/new` + composed context | |
 | Turn | `session/prompt {prompt:[{type:"text", text: composed}]}` | Composition in [02-architecture.md §5.2](02-architecture.md). Refused with `budget_exhausted` when the scope is at its limit (§2.14) |
 | Stop / cancel | `session/cancel` | Pending permissions get `{outcome:"cancelled"}` |
@@ -549,7 +550,7 @@ Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI
 | Status bar: subscription usage per engine | Percent, plan, 5h and weekly windows, reset time, refresh; "not reported" | `GET /usage`, `POST /usage/refresh`; `usage.updated` | new |
 | Status bar: Local / VPS switch | Pick the node the app talks to | None: client list of node URLs; `GET /node` `id`, `name`, `kind` | built |
 | Status bar: needs you, terminal toggle | Count; open the terminal tab | `GET /permissions`, `GET /questions`; terminal in §2.10. The terminal toggle is hidden when `terminal.enabled` is false or the device lacks `terminal` | needs built; terminal new |
-| Terminal tab and ⌘J dock | PTY on a worktree, split panes, resize, close | `POST /stream-tickets`, `POST/GET/PATCH/DELETE /terminals`, `POST /terminals/{id}/resize`, WebSocket `/terminals/{id}/stream?ticket=`; `terminal.*` on `space:<id>`. Split layout is client state | new |
+| Terminal tab (⌘J) | PTY on a worktree, split panes, resize, close | `POST /stream-tickets`, `POST/GET/PATCH/DELETE /terminals`, `POST /terminals/{id}/resize`, WebSocket `/terminals/{id}/stream?ticket=`; `terminal.*` on `space:<id>`. Split layout is client state | new |
 | Settings > MCP | Add, confirm (stdio), test, pause, remove | `GET/POST /mcp-servers`, `PATCH/DELETE /mcp-servers/{id}`, `POST …/confirm`, `POST …/test`; `mcp_server.updated` | new |
 | Settings > Skills | Library, category, version, trigger, requires approval, enabled, assigned agents | `GET /skills`, `PATCH /skills/{slug}`, `GET /agents/{id}/skills`, `POST /agents/{id}/skills/{slug}/confirm`; agent `skills` (§2.3) | changed |
 | Light/dark | Theme class and tokens | Client-only ([05-design-system.md](05-design-system.md)) | no backend |

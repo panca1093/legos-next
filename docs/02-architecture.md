@@ -10,14 +10,14 @@
 | Storage | **SQLite + sqlite-vec through sqlx, WAL**; `sqlite-vec` pinned `=0.1.9` | Zero-ops; vectors in the same file | Single writer, so a batched writer for hot tables |
 | Client (D8) | **Tauri 2 shell + React + TypeScript** (Vite, Tailwind v4); xterm.js terminal, CodeMirror 6 editor and diffs. `prototype/` is the visual spec and the seed of `web/`. Phones use the daemon-served PWA (same bundle) until Tauri mobile is proven | Terminal, editor and diff views are mature on the web; one bundle for desktop and browsers | Two languages in the repo (Rust shell + TS). Kotlin Multiplatform / Compose is retired; `client/` is deleted once the web client reaches parity |
 | Engine protocol | **ACP v1** (JSON-RPC 2.0, NDJSON over stdio) | One client for Claude, Codex, Antigravity, pi | Claude, Codex and Pi use adapters |
-| Agent ↔ factory tools | **MCP server inside the daemon**, passed to each ACP session in `session/new.mcpServers` | Agents propose goals, save/search memory and report results with structured calls | Each engine's MCP-over-HTTP support must be verified |
-| Agent identity | **Agent = persona + engine + `title` + `reportsTo`**; persona, skills and memory live in the daemon | Engine swaps keep everything the user shaped; `reportsTo` forms the org chart | The daemon composes every prompt |
+| Agent ↔ Studio tools | **MCP server inside the daemon**, passed to each ACP session in `session/new.mcpServers` | Agents propose goals, save/search memory and report results with structured calls | Each engine's MCP-over-HTTP support must be verified |
+| Agent identity | **Optional.** Direct chats target an engine and a model; a custom agent = persona + engine + `title` + `reportsTo`**; persona, skills and memory live in the daemon | Engine swaps keep everything the user shaped; `reportsTo` forms the org chart | The daemon composes every prompt |
 | Isolation | **One worktree per goal and repo (the candidate)**, leased to one editing issue at a time; checks and reviews pin an exact candidate commit | What is checked is exactly what is pushed; fixes build on the same branch | Editing issues in one repo run one after another |
 | Orchestration | **Lead agent proposes a plan; daemon validates and executes** a small DAG of issues | Chat-first UX with deterministic execution | Plan quality depends on the lead agent (shown before start) |
 | Execution | **Agent turn = one ACP `session/prompt`**, started by a **wake** from a per-agent queue that merges wakes per issue and checks limits before admitting a turn; one long-lived ACP session per (agent, issue) | Keeps context and permission requests while giving event-driven autonomy | Queue state must survive restarts |
 | Coordination | **A2A packets + org chart**: typed packets (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`) routed and stored by the daemon; escalation walks `reportsTo` one hop at a time, a new packet per hop, up to the human. Issues and comments remain the goal's work items | Durable, auditable, engine-agnostic | No direct process-to-process agent chat |
 | Skills | **Versioned `SKILL.md` folders** in the daemon, handed to engines through ACP `additionalDirectories` | Engines already discover skills; no per-engine code | Per-engine discovery must be verified |
-| Onboarding | **`factory init` + `factory doctor`** on the node; a 4-step wizard in the app (as `prototype/src/components/Onboarding.tsx`); no organization | One command to a working node | — |
+| Onboarding | **`studio init` + `studio doctor`** on the node; a 4-step wizard in the app (what you hand off, connect, engines, first space; [07-spec.md](07-spec.md) §3.1); no organization and no agent step | One command to a working node | — |
 | Done | **Checks pass, you accept, then the PR is opened.** Checks are verified by the daemon against a pinned candidate commit (command / http / review); after your accept the daemon pushes the candidate branch and opens a PR with the node's git/GitHub credentials. **Legos never merges** | "Done" is not the agent's opinion; review and merge happen on GitHub | Checks run in a disposable checkout, not an OS sandbox (§5.4). A repo with no remote ends with the branch ready and its diff |
 | Observability | **Home only**: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity. Session history is the inspector History tab. No Metrics, Activity or Runs views | One calm surface | The daemon still records runs, spans and activity rows to feed Home and History |
 | Terminal | **PTY service**: the user's login shell per pane, one WebSocket per pane (not the shared event stream). Two gates, both required: node setting `terminal.enabled` (stored only in the node's `config.toml`; default on for a local node, off for VPS) and a per-device `terminal` permission. Output is never stored in the event log | Terminal runs next to repos and worktrees | A shell is arbitrary code execution; no sandbox (§5.4, §10) |
@@ -25,6 +25,10 @@
 | Budgets | **Monthly, in USD**: workspace limit, per-space and per-agent budgets. Hard stop at 100% (no new agent turns for that scope, one Needs-you card). Engines that report no cost count tokens against the workspace token budget | Predictable spend | Cost depends on engine-reported usage |
 | Subscription usage | **Usage service** per engine (plan, 5h and weekly windows, percent, reset) | Status bar shows plan headroom before agents hit a limit | "Not reported" when an engine does not expose it; never estimated |
 | MCP servers | Managed in Settings (transport stdio/sse, tools, status, enabled). Adding a `stdio` server runs a command on the node, so it needs the same confirmation as an exec skill | Agents reach external tools | Trust sits with the node owner |
+| Nodes and clients | Every daemon is a **node** (server); the desktop and phone apps are **clients** holding a node list with one token per node. Pairing is client to node; A2A and all coordination stay inside one node; no federation. The phone connects directly to each node | Many VPSs and a Mac from one client; no node-to-node trust | A phone needs a reachable node address (Tailscale) |
+| Local pairing | No code for a client on the node's machine: `<data>/local.token` (0600) read by the Tauri app, plus `Host` and `Origin` checks | "No code" still proves the local user; the first device gets a shell | A browser tab on the same machine falls back to a code |
+| MCP and skills gateway | Settings list is the source; each harness gets a `studio mcp-proxy <server>` stdio entry with no secret; credentials stay in Studio; per-harness toggle enforced at the proxy | One connection works in every harness, secrets out of dotfiles | Needs the daemon running; each harness's config format must be verified one by one |
+| Handoff between engines | A `handoff` tool in the Studio MCP server plus a UI action create a delegated issue on another engine and model | Choose the best engine per job | Cannot intercept a harness's own subagents |
 | Telemetry | **OTel-shaped spans in SQLite**, optional OTLP export | Offline, standard shape | Own small query layer |
 
 ## 2. System context
@@ -37,7 +41,7 @@ flowchart LR
     mob[Phone PWA from daemon<br/>needs-you + chat]
   end
   subgraph Node["Node (laptop or VPS)"]
-    d[factory daemon<br/>Rust]
+    d[studio daemon<br/>Rust]
     repos[(git repos +<br/>worktrees)]
     db[(SQLite + sqlite-vec)]
   end
@@ -49,7 +53,7 @@ flowchart LR
   dev --> Clients
   Clients -- "HTTPS + WSS · device token, stream tickets" --> d
   d -- "spawn + stdio JSON-RPC (ACP)" --> engines
-  engines -- "MCP over HTTP (factory tools)" --> d
+  engines -- "MCP over HTTP (Studio tools)" --> d
   engines --> llm
   d --> repos
   d --> db
@@ -63,7 +67,7 @@ Engines run next to the daemon. ACP never crosses the network; remote access is 
 
 ```mermaid
 flowchart TB
-  subgraph Daemon["factory daemon (single binary)"]
+  subgraph Daemon["studio daemon (single binary)"]
     api[HTTP API]
     ws[Stream hub<br/>WebSocket + seq replay]
     router[Session router<br/>lead / @mention / cards]
@@ -73,7 +77,7 @@ flowchart TB
     wt[Worktree manager<br/>create · diff · push + open PR · prune]
     sup[Engine supervisor<br/>processes · ACP sessions]
     acp[ACP client]
-    mcp[Factory MCP server<br/>goal_propose · memory_* · issue_*]
+    mcp[Studio MCP server<br/>goal_propose · memory_* · issue_*]
     perm[Permission broker]
     a2a[A2A router<br/>packets · org chart · escalation]
     mem[Memory service<br/>notes · embeddings · retrieval]
@@ -109,10 +113,10 @@ flowchart TB
 | **A2A router / packet store** | Routing and persisting typed A2A packets (`DELEGATE`, `REVIEW_REQUEST`, `CHANGE_REQUEST`, `ESCALATE_APPROVAL`, `MEMORY_SYNC`; from, to, goal ref, summary, token budget, status `delivered \| awaiting \| completed`), escalation up `reportsTo` one hop at a time (a new `ESCALATE_APPROVAL` packet per hop, none skipped, a Needs-you card when the next hop is `human`), waking the recipient with reason `packet` | Let agent processes talk to each other directly; drop or rewrite packets |
 | **Engine supervisor** | Spawning/killing engine processes, mapping ACP sessions to (agent, chat) and (agent, issue) | Know about goals |
 | **ACP client** | NDJSON framing, request correlation, inbound `fs/*` and `session/request_permission`, frame timestamps | Policy decisions |
-| **Factory MCP server** | Tools agents call: `goal_propose`, `issue_report`, `issue_comment`, `issue_create` (P1), `memory_search`, `memory_save`, `ask_user` | Accept calls without a valid per-session token |
+| **Studio MCP server** | Tools agents call: `goal_propose`, `issue_report`, `issue_comment`, `issue_create` (P1), `memory_search`, `memory_save`, `ask_user` | Accept calls without a valid per-session token |
 | **Permission broker** | Access levels, "always allow" rules, pending queue, first-answer-wins, timeouts | — |
 | **Memory service** | Notes CRUD, embeddings, retrieval (pinned + top-k), "used by" counts. Embeddings run in-process: multilingual-e5-small (int8, 384 dims), model downloaded on first `serve`; no Ollama or other external embedder. Go today: hugot; Rust: ort | — |
-| **Terminal service** | Opening a PTY running the user's login shell in a worktree or a repo/folder source path (`worktree_id` or `source_id`), resizing it, streaming its bytes to the client and closing it; pane layout is client state. Opens only when both gates hold: node setting `terminal.enabled` (stored only in `config.toml`, `[terminal] enabled`; on a local node the API may turn it on or off, on a remote node `PATCH /node/settings` may only turn it off and enabling needs `factory config set terminal.enabled true` on the node) and the device's `terminal` permission; revoking either closes open terminals. Shapes: [03-api-spec.md](03-api-spec.md) | Run anything for agents (engines keep their own shell tools); keep shell output in `frames`, events or the replay window; start without a valid stream ticket |
+| **Terminal service** | Opening a PTY running the user's login shell in a worktree or a repo/folder source path (`worktree_id` or `source_id`), resizing it, streaming its bytes to the client and closing it; pane layout is client state. Opens only when both gates hold: node setting `terminal.enabled` (stored only in `config.toml`, `[terminal] enabled`; on a local node the API may turn it on or off, on a remote node `PATCH /node/settings` may only turn it off and enabling needs `studio config set terminal.enabled true` on the node) and the device's `terminal` permission; revoking either closes open terminals. Shapes: [03-api-spec.md](03-api-spec.md) | Run anything for agents (engines keep their own shell tools); keep shell output in `frames`, events or the replay window; start without a valid stream ticket |
 | **Usage service** | Per engine, the subscription plan and its usage windows (5h, weekly: percent used, time to reset), refreshed on demand and on a timer, pushed to clients as an event; "not reported" when an engine exposes nothing. Shapes: [03-api-spec.md](03-api-spec.md) | Estimate usage an engine does not report; spend tokens to measure it |
 | **Telemetry** | Frames, spans, rollups, run rows, activity rows, stall detection, retention; feeds Home and the inspector History tab | — |
 
@@ -255,7 +259,7 @@ sequenceDiagram
   participant U as You (any device)
   participant R as Session router
   participant L as Rhea (lead, claude engine)
-  participant M as Factory MCP
+  participant M as Studio MCP
   participant G as Goal engine
   participant W as Worktree mgr
   participant K as Kai (codex engine)
@@ -270,7 +274,7 @@ sequenceDiagram
   U->>R: "go"
   R->>G: start goal
   G->>W: candidate worktree payments-api goal/healthz
-  G->>K: session/new {cwd: worktree, mcpServers:[factory]} + prompt (issue brief + wake block)
+  G->>K: session/new {cwd: worktree, mcpServers:[studio]} + prompt (issue brief + wake block)
   K-->>U: streamed edits (tool rows)
   K->>R: session/request_permission (go test ./...)
   R-->>U: card: permission (all devices)
@@ -310,7 +314,7 @@ sequenceDiagram
 | No code | A goal with no editing issue has no candidate; it ends with `POST /goals/{id}/accept`. |
 | Cleanup | Removed after `done` with a PR open (the pushed branch stays on the remote); kept for outcome `branch_ready` until you discard the goal. Kept 7 days after `cancelled` (listed in the tree as *cancelled*), then pruned. |
 
-## 5. Engines, ACP and the factory MCP
+## 5. Engines, ACP and the Studio MCP
 
 ### 5.1 Engines
 | Engine | Command | Driver | Notes |
@@ -327,7 +331,7 @@ The daemon is the ACP **client**:
  "clientInfo":{"name":"legos","version":"0.2.0"}}
 ```
 - One **long-lived** ACP session per (agent, chat) and per (agent, issue): the engine process and its `sessionId` stay alive across turns and close after 10 min idle. After a daemon restart, sessions are reopened with `session/load` when the engine advertises `loadSession`, otherwise with a fresh session plus the composed context. The node admits up to eight provider processes, including idle sessions. Starting a new session can evict an idle process when all slots are occupied.
-- `session/new` gets `cwd` = the worktree (or a read-only checkout of the base branch) and `mcpServers` = the factory MCP endpoint with a per-session bearer token.
+- `session/new` gets `cwd` = the worktree (or a read-only checkout of the base branch) and `mcpServers` = the Studio MCP endpoint with a per-session bearer token.
 - `fs/*` requests are confined to `cwd`; read-only sessions reject writes with `-32602`.
 
 ### 5.2 Prompt composition (every turn)
@@ -335,7 +339,7 @@ The daemon is the ACP **client**:
 [system]   You are {agent.name}, {agent.role}. Soul: {agent.soul}
            Access: ask before {agent.access}. (Skills arrive as additionalDirectories, P1.)
            Space "{space.name}" sources: {sources (name, kind, path/url)}.
-           Tools: goal_propose, issue_report, issue_comment, issue_create (P1), memory_search, memory_save, ask_user (factory MCP).
+           Tools: goal_propose, issue_report, issue_comment, issue_create (P1), memory_search, memory_save, ask_user (Studio MCP).
 [memory]   pinned notes + top-k (8) by similarity to the message/brief   ← sqlite-vec
 [context]  session summary (rolling) + last N messages addressed to this agent
 [wake]     why this turn started + new comments + unblocked dependencies
@@ -343,7 +347,7 @@ The daemon is the ACP **client**:
 ```
 Swapping an agent's engine changes only the process that receives this prompt.
 
-### 5.3 Factory MCP tools
+### 5.3 Studio MCP tools
 | Tool | Caller | Effect |
 |---|---|---|
 | `goal_propose {title, checks[], issues[], limits}` | lead agent | Validated → proposal card |
@@ -469,10 +473,10 @@ Frames and spans go through the batched telemetry writer (never written from the
 
 ## 8. Deployment & connectivity
 
-- **`factory init`** (flags `-home`, `-data`, `-port` 7420, `-bind loopback|lan|tailnet`; `lan` and `tailnet` are rejected until TLS exists) creates the data dir (default `<home>/.legos`, mode 0700), runs migrations, writes `config.toml` once (never overwritten: top-level `data`, `port`, `bind`, then one `[[engine]]` table with `command`, `path`, `version` per detected engine), writes `secret.key` (32 random bytes, 0600, kept if present; encrypts engine API keys stored in Legos, P1), prints detected engines with install hints and a 10-minute pairing code. **`factory doctor`** checks data dir (mode 700), migrations, sqlite-vec, the memory model (warning only), each installed engine's `initialize` (at least one engine must pass) and that the port is free; it prints `ok`/`warn` lines and exits non-zero with one line per failure.
-- **Data dir and port resolution** (`serve`, `migrate`, `pair`): `-data`, else an existing `./.factory` (dev), else `~/.legos` if `config.toml` exists there, else `./.factory`. `doctor` uses the same order but falls back to `~/.legos`. `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
+- **`studio init`** (flags `-home`, `-data`, `-port` 7420, `-bind loopback|lan|tailnet`; `lan` and `tailnet` are rejected until TLS exists) creates the data dir (default `<home>/.legos`, mode 0700), runs migrations, writes `config.toml` once (never overwritten: top-level `data`, `port`, `bind`, then one `[[engine]]` table with `command`, `path`, `version` per detected engine), writes `secret.key` (32 random bytes, 0600, kept if present; encrypts engine API keys stored in Legos, P1), prints detected engines with install hints and a 10-minute pairing code. **`studio doctor`** checks data dir (mode 700), migrations, sqlite-vec, the memory model (warning only), each installed engine's `initialize` (at least one engine must pass) and that the port is free; it prints `ok`/`warn` lines and exits non-zero with one line per failure.
+- **Data dir and port resolution** (`serve`, `migrate`, `pair`): `-data`, else an existing `./.studio` (dev), else `~/.legos` if `config.toml` exists there, else `./.studio`. `doctor` uses the same order but falls back to `~/.legos`. `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
 - Loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel (trusted single-user nodes only in P0, §5.4).
-- **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `factory pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest. The first paired device gets the `terminal` permission; other devices get it only when granted from Settings on a device that already has it.
+- **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `studio pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest. The first paired device gets the `terminal` permission; other devices get it only when granted from Settings on a device that already has it. A client on the node's own machine needs no code: the node writes `<data>/local.token` (mode 0600) at `studio init`, the Tauri app exchanges it at `POST /pair/local`, and the node requires an allowed `Host` and `Origin` (spec D23).
 - Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.
 
 ## 9. Client architecture (Tauri + React + TypeScript, D8)
@@ -487,7 +491,7 @@ web/                       Vite + React + TypeScript, Tailwind v4 (seeded from p
     home/                  HomeDashboard: spend cap, tiles, throughput, agent performance, spaces, MCP and skills, recent activity
     spaces/                WorkspaceSidebar (space → repo → worktree → sessions, quick new session from a branch), AddSpaceModal, NewSessionView
     session/               tabs, split panes, ChatThread (agent chat), GoalsChat (one per space, with the lead), Deliverable, GoalTypeIcon, inline cards, composer
-    terminal/              TerminalWorkspace: full-page tab of split panes plus the ⌘J dock, xterm.js per pane
+    terminal/              TerminalWorkspace: full-page tab of split panes toggled by ⌘J, xterm.js per pane
     onboarding/            Onboarding: pair → space → agent → engine
     board/                 BoardView, OverviewList: all goals (planned / working / needs you / done), shared needs-you list
     editor/                CodeViewer: CodeMirror 6 file viewer and diff
@@ -498,7 +502,7 @@ src-tauri/                 thin Rust shell: window, keychain, deep links; may la
 ```
 - One web build, two hosts: Tauri on macOS, and the daemon serving the same bundle to browsers and phones (PWA). All hosts use the same stream-ticket path for WebSockets.
 - `prototype/` (React 19, Vite, Tailwind v4, mock data) is the visual spec. Behaviour comes from [07-spec.md](07-spec.md).
-- Layout (desktop): Rail · Space tree (resizable) · Tabs · Inspector (resizable) · terminal dock · Status bar. Widths come from the design tokens ([05-design-system.md](05-design-system.md) §3.1). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
+- Layout (desktop): Rail · Space tree (resizable) · Tabs · Inspector (resizable) · Status bar. Widths come from the design tokens ([05-design-system.md](05-design-system.md) §3.1). Medium widths collapse the inspector into a toggle; phones show one pane with a bottom bar.
 - Rail: Home, Sessions & code, Board, Agents (org chart & A2A). Settings (General, MCP, Skills) opens from the account menu. There is no Metrics, Activity or Runs view.
 - Status bar: subscription usage per engine (5h and weekly windows), Local or VPS daemon switch (the client's active node), needs you, terminal toggle.
 - One needs-you list feeds sidebar rows, tabs, Board, inspector and status bar.
@@ -514,7 +518,7 @@ src-tauri/                 thin Rust shell: window, keychain, deep links; may la
 - [ ] Push credentials (git/GitHub auth) stay on the node, are used only by the worktree manager, and are never sent to clients, engines or logs
 - [ ] Push goes by explicit URL to the recorded `remote_url` and is refused (`remote_changed`) if git config differs; engine environments have `GH_TOKEN`, `GITHUB_TOKEN` and gh config stripped; agent `git push` and `gh` commands always ask, regardless of "always allow"
 - [ ] A2A packets go through the daemon only; escalation walks `reportsTo` one hop at a time with a new packet per hop; packets are durable and auditable
-- [ ] Factory MCP tokens are per ACP session, expire with it, and only allow that session's agent/space
+- [ ] Studio MCP tokens are per ACP session, expire with it, and only allow that session's agent/space
 - [ ] `fs/*` and file reads confined to the session or issue `cwd`; symlinks resolved first
 - [ ] Checks run in a disposable checkout with a scrubbed environment and timeout
 - [ ] Read-only sessions only on engines with a read-only mode; `fs` writes and edit/execute permission requests rejected

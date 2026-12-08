@@ -22,7 +22,7 @@ legos-factory-next/
 │   │   ├── git.rs                    # git subprocess ops: worktrees, commit, diff, push of the candidate branch
 │   │   ├── goal.rs                   # state tables, executor, checks, PR delivery
 │   │   ├── chat.rs                   # router, mention parsing, prompt composer, goals chat
-│   │   ├── mcp.rs                    # factory MCP server (goal_propose … a2a_send) and user MCP servers
+│   │   ├── mcp.rs                    # Studio MCP server (goal_propose … a2a_send) and user MCP servers
 │   │   ├── a2a.rs                    # packet routing and escalation along reports_to
 │   │   ├── term.rs                   # PTY terminals and their gates
 │   │   ├── usage.rs                  # subscription usage pollers, spend, monthly budgets
@@ -53,12 +53,12 @@ See [current spike evidence](../spikes/README.md) and the Rust spike in [`daemon
 | **S2** | ACP handshake with every engine | `engine:test claude\|codex\|antigravity\|pi` prints capabilities |
 | **S3** | ~~Compose MP shell on 4 targets~~ Superseded by D8: Tauri 2 shell + React (plan F0) | Rail + empty session screenshot on macOS (Tauri) and on a phone (PWA) |
 | **S4** | `git worktree` lifecycle | Create, commit, diff, push the candidate branch to a bare remote, remove a worktree on a test repo; no leftovers |
-| **S5** | Factory MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
+| **S5** | Studio MCP over HTTP from each engine | Each engine calls a `ping` tool passed in `session/new.mcpServers` |
 | **S6** | Embeddings for memory | Local model, top-8 retrieval < 30 ms on 5k notes. Go today: hugot. Rust: `ort` (plan [F4](08-plan.md#2-whats-next-in-order)) |
 
 Antigravity via `agy acp` is the Google harness for P0.
 
-**S5 outcome (decided):** no prose fallback. Engines without MCP over HTTP get no factory tools: their agents can chat and run `edit`/`read` issues (`end_turn` = done) but cannot lead, review, send packets or use memory ([03-api-spec.md §5](03-api-spec.md#5-factory-mcp-tools-agent--daemon)).
+**S5 outcome (decided):** no prose fallback. Engines without MCP over HTTP get no Studio tools: their agents can chat and run `edit`/`read` issues (`end_turn` = done) but cannot lead, review, send packets or use memory ([03-api-spec.md §5](03-api-spec.md#5-studio-mcp-tools-agent--daemon)).
 
 ## 3. Daemon patterns (Rust)
 
@@ -105,7 +105,7 @@ Invariants:
 - The tap only enqueues; telemetry must not add the latency it then measures.
 - `session/update` notifications are processed **in order per session** (one ordered channel per session). Agent *requests* (permission) get their own task, since a permission wait can take minutes.
 - A bad NDJSON line is logged and skipped; lines can be MBs (agents send big diffs), so read with a large line limit.
-- `session/new` always carries the factory MCP server (`type: "http"`, `http://127.0.0.1:7420/mcp`, per-ACP-session bearer, revoked on close) plus the user's confirmed, enabled MCP servers.
+- `session/new` always carries the Studio MCP server (`type: "http"`, `http://127.0.0.1:7420/mcp`, per-ACP-session bearer, revoked on close) plus the user's confirmed, enabled MCP servers.
 - Windows: terminate with `Child::kill`; Unix sends SIGTERM to the process group, then SIGKILL after 5 s.
 
 ### 3.2 Engine process supervisor
@@ -210,7 +210,7 @@ async fn deliver(&self, g: &mut Goal) -> Result<()> {
 ```
 A push or PR failure keeps the goal in `review` with `delivery.state: failed` and the reason; `POST /goals/{id}/publish` calls `deliver` again (idempotent per sha). `forge` is a thin wrapper over the `gh` CLI on the node (`gh auth` supplies the credentials); there is no GitHub SDK. Engine environments have `GH_TOKEN`, `GITHUB_TOKEN` and gh config stripped, and any agent `git push` or `gh` command always asks for permission, regardless of "always allow" rules. `deliver` runs only from `POST /goals/{id}/accept` (and `publish` retries). Tests: no accept → nothing pushed; no remote → `branch_ready`; bare remote + fake `gh` → `pr_open` with number and URL; rejected push → `review` + `failed`; changed remote URL → `remote_changed`; retry succeeds; base branch untouched; the git/gh wrapper's test fake asserts no `git merge` or `gh pr merge` argv is ever invoked.
 
-### 3.9 Factory MCP server
+### 3.9 Studio MCP server
 
 Served at `/mcp` by an axum route. `MCPSession` comes from the bearer token: (ACP session → agent, space, chat session or issue); a token never outlives its ACP session. Each tool is a function `(MCPSession, Input) -> ToolResult`; validation errors return MCP tool errors with the REST codes (`forbidden`, `plan_invalid`, `outside_space`). `goal_propose` checks `can_lead`, validates the plan (agents allowed in the space, sources in the space, acyclic `blocked_by`) and posts a `goal_proposal` card. `a2a_send` is in §3.12.
 
@@ -253,7 +253,7 @@ pub async fn stream(ws: WebSocketUpgrade, RawQuery(q): RawQuery, d: Inject<Daemo
 ```
 `resume` rule: **subscribe first (buffering live events), then replay from the DB, then drain the buffer skipping `seq` ≤ the last replayed.** The other order loses events published between the replay query and the subscribe. A subscriber whose queue passes 1,024 events is closed with `4008`; publishers never block. A device revoked mid-connection closes with `4003`; the hub checks every second. Tickets live in a `stream_tickets` table (hash, device, target, expires, used); a sweep deletes expired rows. The terminal upgrade (§3.15) redeems the same table with `Target::Terminal(id)` (stored `terminal:<id>`; the event stream is `stream`). Tickets are never logged at any level, and access logs redact the query string on `/stream` and `/terminals/*/stream`.
 
-A2A packets are rows in `packets`, inserted with their `packet.created` event in one transaction. `a2a.rs` routes by recipient, wakes it, and walks `ESCALATE_APPROVAL` along `reports_to` one hop at a time: each hop is a new packet (one activity row per packet, wake reason `packet`) addressed to the sender's `reports_to`, none skipped, until it reaches the human, where it becomes a `needs` item ([03 §5](03-api-spec.md#5-factory-mcp-tools-agent--daemon)). Tests: escalation walks a three-level chart to the human; a cycle in `reports_to` is rejected; a packet to an agent outside the space is `outside_space`.
+A2A packets are rows in `packets`, inserted with their `packet.created` event in one transaction. `a2a.rs` routes by recipient, wakes it, and walks `ESCALATE_APPROVAL` along `reports_to` one hop at a time: each hop is a new packet (one activity row per packet, wake reason `packet`) addressed to the sender's `reports_to`, none skipped, until it reaches the human, where it becomes a `needs` item ([03 §5](03-api-spec.md#5-studio-mcp-tools-agent--daemon)). Tests: escalation walks a three-level chart to the human; a cycle in `reports_to` is rejected; a packet to an agent outside the space is `outside_space`.
 
 ### 3.13 HTTP handler shape
 
@@ -276,7 +276,7 @@ pub async fn send_message(Params(id): Params<String>, req: Valid<SendMessage>, d
 
 ### 3.14 Fake engine
 
-`testdata/fakeengine` is a ~200 LOC scriptable ACP engine (Go today, built for the Rust tests through `scripts/build-fakeengine.sh`; a Rust port is optional). It can also call factory MCP tools, so whole flows run without a model:
+`testdata/fakeengine` is a ~200 LOC scriptable ACP engine (Go today, built for the Rust tests through `scripts/build-fakeengine.sh`; a Rust port is optional). It can also call Studio MCP tools, so whole flows run without a model:
 
 ```yaml
 # testdata/fakeengine/scripts/kai-healthz.yaml
@@ -314,7 +314,7 @@ pub async fn open(&self, dev: &Device, input: OpenInput) -> Result<Arc<Terminal>
 Invariants:
 - PTY bytes never touch the `events` table or the hub; only `terminal.created/exited/closed` do. Terminal output is never stored.
 - `gates()` runs on open, on every ticket request and on every attach. Turning `terminal.enabled` off, or revoking a device's `terminal` permission, closes the affected terminals (SIGHUP to the group, SIGKILL after 5 s) and their sockets (`4010` / `4009`).
-- The node gate is stored only in the node's `config.toml` (`[terminal] enabled`), never in the database. On a local node the API may turn it on or off; on a remote (VPS) node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`).
+- The node gate is stored only in the node's `config.toml` (`[terminal] enabled`), never in the database. On a local node the API may turn it on or off; on a remote (VPS) node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`studio config set terminal.enabled true`).
 - A slow attached client is closed with `4008` once 1 MiB is unsent; the reader never blocks on it.
 - Tests: open in a worktree and read `pwd`; `cwd` outside the space is `422`; resize is seen by `stty size`; two attachments both get output; close kills the process group; the 17th terminal is `429`; removing a worktree with a running terminal is `409`; a device without `terminal` is `403`; with the node setting off every open terminal closes with `4010`; a reused ticket is `401`.
 
@@ -397,7 +397,7 @@ Layout and behaviour come from `prototype/` (`App.tsx` and `components/`).
 NavRail (Home · Sessions & code · Board · Agents) · WorkspaceSidebar (space → repo → worktree → sessions) · tab strip with resizable, splittable panes · RightInspector (now · explorer · goal · memory · history)
 StatusBar: subscription usage per engine · Local/VPS daemon · needs you · terminal toggle
 Pages: Home (spend, tiles, throughput, agent performance, spaces, MCP and skills, recent activity) · Board · Agents (org chart & A2A) · Settings (general · mcp · skills, from the account menu)
-Also: full-page Terminal tab (split panes) and ⌘J dock · command palette · goals chat per space and a chat per agent · onboarding
+Also: full-page Terminal tab (split panes, toggled by ⌘J) · command palette · goals chat per space and a chat per agent · onboarding
 ```
 No Metrics, Activity or Runs pages. Screens use only design-system components and CSS-variable tokens (`design/tokens.json` → `tokens.css`); a CI grep fails on raw hex colors outside the token files, and where the prototype hard-codes widths that differ from the tokens, the build moves components onto the tokens.
 
@@ -434,7 +434,7 @@ Initial presets are Claude (`claude-agent-acp`), Codex (`codex-acp`) and Antigra
 - Run the scripted ACP fixture for streaming and permission broker regression checks.
 - For each M1 preset, run `engine:test`, open a session in a disposable Git worktree, send a prompt and observe the streamed response over WebSocket.
 - For each M1 preset, trigger a permission request with a harmless test command, answer it through the daemon API and verify the harness receives the decision and the session continues.
-- Track the authenticated Factory MCP `ping` separately under S5. The [M1 smoke test](../daemon/README.md#verification-on-macos) verifies the approval round trip against the Go daemon; the [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
+- Track the authenticated Studio MCP `ping` separately under S5. The [M1 smoke test](../daemon/README.md#verification-on-macos) verifies the approval round trip against the Go daemon; the [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
 
 ### M1 follow-ups before M2
 
@@ -442,7 +442,7 @@ Found in the M1 review; all five are implemented in the Go daemon and covered by
 
 | Follow-up | Rule | Done when |
 |---|---|---|
-| Multi-device pairing | Pairing codes live in `pairing_codes` (hashed, 10 min, one use). The daemon prints one at start; `factory pair` and `POST /pairing-codes` add more | A desktop and a phone pair against one running daemon without a restart |
+| Multi-device pairing | Pairing codes live in `pairing_codes` (hashed, 10 min, one use). The daemon prints one at start; `studio pair` and `POST /pairing-codes` add more | A desktop and a phone pair against one running daemon without a restart |
 | Batched frame writer | The engine stdout reader only enqueues frames; one writer task commits frames and spans in batches (§3.11). `ingest` is measured before the queue | A test stalls the DB for 1 s while an engine streams; stdout reading does not stall, and ingest p99 stays < 1 ms |
 | Long-lived engine sessions | One engine process + ACP session per (agent, chat session) across turns; 10 min idle close; `session/load` after restart when supported | Second message in a session skips spawn/initialize/`session/new` (no new `spawn` span) and the engine remembers the first turn |
 | No slow I/O under a global lock | `git`, engine spawns and network calls never run while holding a daemon-wide lock; take it only to read and update in-memory state | A permission answer completes in < 50 ms while a worktree is being created |

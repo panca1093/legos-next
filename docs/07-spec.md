@@ -8,8 +8,8 @@ The PRD says **what and why**, the architecture says **how it is built**, this s
 
 | # | Topic | Decision | Paperclip reference | Why for Legos |
 |---|---|---|---|---|
-| D1 | Onboarding | `factory init` on the node, then the app wizard: pair → space (+ repo or none) → first agent → engine. No organization step. | `npx paperclipai onboard --yes` writes config, secrets and starts the server; the web wizard asks for an organization name, one agent name, a harness, then opens the agent's chat | A space already is the working context; an organization would be an empty wrapper for a single-owner node |
-| D2 | Chats | Session chat per space (many agents, can grow goals), goals chat per space (with the lead agent), and agent chat (standing 1:1 with one agent, no worktree) | Started as "every chat is an issue"; later added a standing per-agent chat that onboarding opens and that hands work off to tasks | Different context, owner and permissions (§3.2) |
+| D1 | Onboarding | `studio init` on the node, then the app wizard: what you hand off → connect → engines → first space (+ repo or none). No agent or organization step; custom agents are optional (D20). | `npx paperclipai onboard --yes` writes config, secrets and starts the server; the web wizard asks for an organization name, one agent name, a harness, then opens the agent's chat | A space already is the working context; an organization would be an empty wrapper for a single-owner node |
+| D2 | Chats | Session chat per space (many agents, can grow goals), goals chat per space (with the lead agent), and a direct chat with a coding agent (an engine and a model, no custom agent needed) or, optionally, an agent chat (standing 1:1 with a custom agent, no worktree) | Started as "every chat is an issue"; later added a standing per-agent chat that onboarding opens and that hands work off to tasks | Different context, owner and permissions (§3.2) |
 | D3 | Work model | **Goal → issues → sub-issues**; **checks stay** as the goal's done-when; the old job state machine becomes the **run** state of an agent turn | Issues with status, single assignee, parent/sub-issues, blockers, comments; done is a review stage, not an executed check | Task-manager feel and delegation need issues; verified done is Legos' edge, so checks must not be dropped |
 | D4 | Heartbeat vs turn | Unit of execution = **agent turn** (one ACP `session/prompt` → `stopReason`). Trigger = **wake**. "Heartbeat" is only the P1 timer wake | One-shot CLI process per heartbeat, permissions skipped by default, woken by timer, assignment, comment, approval, routine | Legos keeps long-lived ACP sessions with permission requests; it only needs Paperclip's wake queue, not its process model |
 | D5 | Coordination | Replaced by D11: org chart and A2A packets | Delegation through assignment and sub-issues, escalation up the chain of command | See D11 |
@@ -24,9 +24,14 @@ The PRD says **what and why**, the architecture says **how it is built**, this s
 | D14 | Stream tickets | Browser WebSocket auth uses a short-lived, single-use ticket from `POST /stream-tickets`. No bearer token in URLs | — | One code path for web, PWA and Tauri |
 | D15 | Budgets | Monthly, in USD: workspace, per space, per agent. Hard stop at 100%. Engines with no cost count tokens against the workspace `tokenBudget`. Daily token caps are removed | — | Matches how subscriptions and invoices are paid |
 | D16 | Goal types and statuses | Types `code`, `doc`, `research`, `decision`, `ops`, `data`. Statuses `proposed | running | review | done | discarded` are the product vocabulary and the Rust daemon's API values; the Go daemon's older names map onto them until cutover (one table in [03-api-spec.md](03-api-spec.md)) | — | One vocabulary for UI, API and docs |
-| D17 | Navigation and layout | Rail: Home, Sessions & code, Board, Agents. Settings tabs General, MCP, Skills (account menu). Inspector tabs Now, Explorer, Goal, Memory, History. Full-page Terminal tab with split panes plus ⌘J dock. Status bar, command palette. Design-system tokens (`prototype/design/tokens.json`) are the source of truth for sizes; where the prototype hard-codes other widths, the build moves components onto the tokens | — | Matches the prototype |
+| D17 | Navigation and layout | Rail: Home, Sessions & code, Board, Agents. Settings tabs General, MCP, Skills (account menu). Inspector tabs Now, Explorer, Goal, Memory, History. Full-page Terminal tab with split panes, toggled by ⌘J and the status bar (no separate dock). Status bar, command palette. Design-system tokens (`prototype/design/tokens.json`) are the source of truth for sizes; where the prototype hard-codes other widths, the build moves components onto the tokens | — | Matches the prototype |
 | D18 | Subscription usage | Daemon usage service per engine (plan, 5h and weekly windows, percent, reset). "Not reported" when an engine does not expose it; never estimated | — | Honest numbers |
 | D19 | MCP servers and skills | Managed in Settings. MCP servers: transport `stdio`/`sse`, tools, status, enabled. Skills: category, version, trigger, requires approval, assigned agents. Adding a `stdio` MCP server runs a command on the node, so it needs the same confirmation as an `exec` skill | — | Both extend what runs on the node |
+| D20 | Engines first, agents optional | The conversation target is a coding agent (an engine such as Claude, Codex, Antigravity or pi, plus a model) chosen by the user. Custom agents (soul, skills, memory, `title`, `reportsTo`, the org chart) are an optional layer created later in Agents; nothing in onboarding asks for one. Which engine leads a goals chat is picked in the chat header (default: the first ready engine). Implementation may back each engine with an implicit default agent record so the schema does not change | Onboarding creates an agent first | Users already live in Claude, Codex and the like; Studio adds to them instead of asking for a new identity |
+| D21 | Handoff between engines | Studio can offer to run work on a different engine or model than the active conversation (for example, the chat is on Codex and the implementation is offered to Claude Code). A `handoff` tool in the Studio MCP server, callable by any engine, plus a UI action, create a delegated issue on the chosen engine and model in the same space. Studio cannot intercept a harness's own internal subagents; it only offers handoff itself | — | Pick the best engine per job without leaving the conversation |
+| D22 | Nodes and clients | Every running daemon is a **node** and a server. The desktop app and the phone app are **clients** holding a list of nodes, with one device token per node (switching never mixes events or tokens). A pairing is always client to node: the node shows a one-time code and QR (`studio pair`, over SSH for a VPS), the client scans or types it. Local proof, not a code, covers a client on the node's own machine (D23). A2A packets, delegation and every other coordination stay inside one node; there is no federation between nodes. The phone connects directly to each node (for example over Tailscale), not through the desktop; an already-paired device may approve a new one | — | Many VPSs and a Mac, one client, no node-to-node trust to design |
+| D23 | Local pairing | A client on the same machine pairs without a code. The node writes `<data>/local.token` (mode 0600); the Tauri app reads it and exchanges it for a device token, and the node checks the `Host` and `Origin` headers. The first device still gets the `terminal` permission, so no unauthenticated loopback pairing exists | — | A shell is behind the pairing; "no code" must still prove the local user |
+| D24 | MCP and skills gateway | Studio's MCP and skills list is the source of truth and can be installed into each coding agent's own config so servers work in every harness, with or without Studio running a session. The entry written into a harness is a `studio mcp-proxy <server>` stdio command that holds no secret; credentials stay encrypted in Studio and the node connects upstream. Settings has an ON/OFF toggle per server and per harness, enforced at the proxy. A server synced to a harness is not also injected into Studio's own sessions. Config location and format are verified one harness at a time (Claude, Codex, Gemini, then pi and Antigravity) | — | Connect Grafana, Jira, Slack once and use it from every agent, with the secrets out of dotfiles |
 
 ### 1.1 Behaviour that must not change with the stack
 
@@ -57,31 +62,35 @@ Acceptance criteria for the web client and the Rust daemon:
 
 ### 3.1 Onboarding (D1) — PRD SP-1, SP-2, AG-1–AG-3, CL-3
 
-Keep the one-command start, the probe before "ready" and the chat-first ending. No organization, JWT or tool-signing secrets: Factory MCP tokens are per ACP session and in memory (architecture §10). The app wizard follows `prototype/src/components/Onboarding.tsx`.
+Keep the one-command start, the probe before "ready" and the chat-first ending. No organization, JWT or tool-signing secrets: Studio MCP tokens are per ACP session and in memory (architecture §10). The app wizard follows `prototype/src/components/Onboarding.tsx`.
 
 **Node (CLI)**
 
 | Step | Rule |
 |---|---|
-| `factory init` | Creates the data dir (default `~/.legos`, `--data` overrides), runs migrations, writes `config.toml` (data dir, `port` 7420, `bind` `loopback`, `terminal.enabled` `true` for a local node and `false` for a VPS/remote node) |
+| `studio init` | Creates the data dir (default `~/.legos`, `--data` overrides), runs migrations, writes `config.toml` (data dir, `port` 7420, `bind` `loopback`, `terminal.enabled` `true` for a local node and `false` for a VPS/remote node) |
 | Engines | Detects `claude-agent-acp`, `codex-acp`, `agy`, `pi-acp` on `PATH` and records path + version; missing engines are listed with their install command, never installed |
-| Secret key | Writes `<data>/secret.key` (32 random bytes, mode 0600). Used only to encrypt engine API keys a user stores in Legos (P1); subscription logins stay in each engine's own home |
+| Secret key | Writes `<data>/secret.key` (32 random bytes, mode 0600) and `<data>/local.token` (mode 0600, D23). Used only to encrypt engine API keys a user stores in Legos (P1); subscription logins stay in each engine's own home |
 | Bind | `--bind tailnet` or `--bind lan` refuses to start without TLS or a private-network address (PRD CL-6) |
-| Pairing | Prints a one-time code and a QR (architecture §8). The first paired device receives the `terminal` permission (§3.8) |
-| `factory doctor` | Checks data dir permissions, migrations, sqlite-vec, each engine's `initialize`, port free, `gh auth status` and remote reachability for repos with a remote (without them a push may land with no PR; `publish` retries); exits non-zero with one line per failure |
-| Service | `factory init --service` installs a launchd/systemd unit (P1) |
+| Pairing | `studio pair` prints a one-time code (10 minutes) and a QR that encodes the node address and the code, for clients on other machines (§3.14, architecture §8). A client on the node's own machine needs no code (D23). The first paired device receives the `terminal` permission (§3.8) |
+| `studio doctor` | Checks data dir permissions, migrations, sqlite-vec, each engine's `initialize`, port free, `gh auth status` and remote reachability for repos with a remote (without them a push may land with no PR; `publish` retries); exits non-zero with one line per failure |
+| Service | `studio init --service` installs a launchd/systemd unit (P1) |
 
-**App wizard (first pairing only)**
+**App wizard (first run)**
 
-1. **Pair:** code or QR.
-2. **Space:** name, plus an optional repo (path; base branch auto-detected from `HEAD`). "No repo" creates a research space.
-3. **First agent:** name only. Role defaults to `lead`, `reportsTo` the human, soul to the goal-driven default, access to "ask before edits and commands".
-4. **Engine:** pick from detected engines; the daemon runs the engine test (spawn, `initialize`, `session/new` in a temp dir). No prompt is sent, so no quota is spent. Failure shows the engine's own message and a Retry.
-5. **Done:** opens the agent chat (§3.2). The agent's first turn is a welcome that names the space and its sources and asks what to work on. Its first proposal is a goal in the space's goals chat.
+1. **What you hand off:** a one-screen introduction, with a link to connect to an existing node.
+2. **Connect:** "This Mac" connects with no code (D23). Another node (a VPS) is added by its address plus the one-time code or QR from `studio pair` on that node. A client can hold several nodes (D22).
+3. **Engines:** the detected engines, each with the engine test (spawn, `initialize`, `session/new` in a temp dir). No prompt is sent, so no quota is spent. Failure shows the engine's own message and a Retry. Missing engines show their install hint and are never installed.
+4. **First space:** name, plus an optional repo (path; base branch auto-detected from `HEAD`). "No repo" creates a research space.
+5. **Done:** opens a direct chat with the first ready engine (§3.15). Its first turn is a welcome that names the space and its sources and asks what to work on. There is no agent step: custom agents are created later, in Agents (D20).
 
-**Accept:** a fresh machine reaches a streamed welcome in under 5 minutes with one command and five screens; `factory doctor` names every broken prerequisite; no step asks for an organization; a failed engine test never creates a "ready" agent; a fresh local node has `terminal.enabled = true` and a fresh remote node has it `false`.
+The prototype's `Onboarding.tsx` still has a "First agent" step; the web app follows this spec instead.
+
+**Accept:** a fresh machine reaches a streamed welcome in under 5 minutes with one command and four screens; `studio doctor` names every broken prerequisite; no step asks for an organization or an agent; a failed engine test never marks the engine ready; a local client pairs without typing a code, and a remote node cannot be paired without one; a fresh local node has `terminal.enabled = true` and a fresh remote node has it `false`.
 
 ### 3.2 Session chat and agent chat (D2) — PRD SE-1–SE-8, AG-7
+
+A direct chat with a coding agent (D20) behaves like a session chat with one engine and one model chosen in the header; an agent chat is the same thing with a custom agent's soul, skills and memory added. Everything below that says "agent" applies to a custom agent only when one exists.
 
 | | Session chat | Agent chat |
 |---|---|---|
@@ -180,7 +189,7 @@ Take Paperclip's queue, wake reasons, per-issue session and wake payload; keep t
 
 **Org chart.** An agent has `title` and `reportsTo` (the human or another agent). `reportsTo` forms a tree rooted at the human; cycles are rejected on write. The Agents view shows the tree and the packets flowing between agents.
 
-**Packets.** The daemon routes and stores every packet. Agents send packets through Factory MCP tools; they never talk process to process.
+**Packets.** The daemon routes and stores every packet. Agents send packets through Studio MCP tools; they never talk process to process.
 
 | Field | Meaning |
 |---|---|
@@ -191,7 +200,7 @@ Take Paperclip's queue, wake reasons, per-issue session and wake payload; keep t
 | `token_budget` | Cap on the recipient's tokens for work caused by this packet; counts against the goal's limits (the monthly budgets already count every run) |
 | `status` | Daemon-driven: `delivered` (stored and the recipient woken) → `awaiting` (the recipient's issue is running or a human answer is pending) → `completed` (the created issue reaches `done`, the human answers, or the notes are written). The human can also complete a packet with `POST /packets/{id}/complete` |
 
-Agents send packets with the `a2a_send` Factory MCP tool; the human sends one with `POST /packets`. Input per type:
+Agents send packets with the `a2a_send` Studio MCP tool; the human sends one with `POST /packets`. Input per type:
 
 | Type | `a2a_send` input | Who may send | What it triggers | Completes when |
 |---|---|---|---|---|
@@ -199,7 +208,9 @@ Agents send packets with the `a2a_send` Factory MCP tool; the human sends one wi
 | `REVIEW_REQUEST` | `{issue_id}` | The assignee of that edit issue | Creates a review issue for `to` on the same candidate; wake `packet` | The review issue is `done` |
 | `CHANGE_REQUEST` | `{note_id}` | The reviewer of the issue that note belongs to | Creates a fix issue for the edit assignee from that note; checks re-run afterwards; wake `packet` | The fix issue is `done` |
 | `ESCALATE_APPROVAL` | `{question}` | Any agent on that goal, when blocked or when an action needs approval | The daemon ignores `to` and sets it to the sender's `reportsTo`. An agent recipient is woken (wake `packet`) and may resolve it or send a new `ESCALATE_APPROVAL`. When `reportsTo` is the human, one Needs-you card is created | The recipient resolves it, or the human answers the card; the answer is stored on the packet |
-| `MEMORY_SYNC` | `{note_ids, scope}` | Any agent | Writes those notes to the recipient's scope (agent or space) without starting a turn | The notes are written |
+| `MEMORY_SYNC` | `{note_ids, scope}` | Any agent | Writes those notes to the recipient's scope (agent or space) without starting a turn. Inside an unfinished goal the notes are written `pending` and settle when the goal reaches `done`, like `memory_save`; outside a goal they are `saved` at once | The notes are written |
+
+A human `POST /packets` may send only `DELEGATE` and `MEMORY_SYNC`; `REVIEW_REQUEST` and `CHANGE_REQUEST` need an issue or a note and are sent by agents. Packets, delegation and escalation stay inside one node and never cross to another (D22).
 
 | Rule | Decision |
 |---|---|
@@ -244,12 +255,12 @@ A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routin
 
 ### 3.8 Terminal (D13) — architecture §3 Terminal service
 
-A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [03-api-spec.md](03-api-spec.md).
+A terminal is a full-page tab of split panes, toggled by ⌘J and the status bar (there is no separate bottom dock). Each pane is the user's login shell in a PTY on the daemon's node, started in a worktree or a repo/folder source path (`worktree_id` or `source_id`). Wire shapes: [03-api-spec.md](03-api-spec.md).
 
 | Rule | Decision |
 |---|---|
 | Where it runs | On the active node (Local or VPS, §3.9) |
-| Gate A: node | Node setting `terminal.enabled`, stored only in the node's `config.toml` (`[terminal] enabled`): `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens. On a local node the API may turn it on or off; on a remote node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`factory config set terminal.enabled true`) |
+| Gate A: node | Node setting `terminal.enabled`, stored only in the node's `config.toml` (`[terminal] enabled`): `true` by default for a local node, `false` for a VPS/remote node. When `false`, no PTY opens. On a local node the API may turn it on or off; on a remote node `PATCH /node/settings` may only turn it off, and enabling needs the node CLI (`studio config set terminal.enabled true`) |
 | Gate B: device | Per-device `terminal` permission. Granted to the first paired device; any other device gets it only when granted from Settings on a device that already has it |
 | Both required | A PTY opens only when A and B are both true for the requesting device |
 | Revocation | Turning off `terminal.enabled`, or revoking a device's `terminal` permission, closes that scope's open terminals immediately (the node's for A, the device's for B) |
@@ -258,7 +269,7 @@ A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the 
 | Panes | Split row or column, resize, maximize, close; layout is client state |
 | Lifetime | A PTY lives until its pane closes, it is revoked, or the daemon stops; reattach behaviour is defined in [03-api-spec.md](03-api-spec.md) |
 | Isolation | None beyond the OS user (trusted single-user node, architecture §5.4). Engines never read or write through a terminal pane |
-| Toggle | The status bar toggles the terminal dock |
+| Toggle | ⌘J and the status bar toggle the Terminal tab |
 
 **Accept:** with both gates on, two split panes run in two worktrees and resize; with `terminal.enabled = false` a device that has the permission still cannot open a PTY; with the node gate on and the device permission absent the open is refused; a second paired device has no `terminal` permission until granted from the first; revoking the device permission or turning the node setting off closes open terminals; closing a pane ends its shell; a test that types a unique string into a terminal finds it nowhere in the database or event log.
 
@@ -269,7 +280,7 @@ A terminal is a full-page tab of split panes plus a ⌘J dock. Each pane is the 
 | Subscription usage | One entry per detected engine with a plan: percent used and time to reset for the 5h and weekly windows; expanding an engine shows both windows. An engine that reports nothing shows "not reported", never an estimate |
 | Local or VPS switch | Chooses which daemon the client talks to (paired nodes). Switching reloads spaces, sessions and streams for that node; the device token for each node stays in the keychain |
 | Needs you | Count of items waiting on you; opens the shared list |
-| Terminal | Toggles the terminal dock (§3.8); hidden when either gate is off for this device |
+| Terminal | Toggles the Terminal tab (§3.8); hidden when either gate is off for this device |
 
 **Needs you** is one list with one source: permission requests, questions, `ESCALATE_APPROVAL` cards, budget cards, push or PR failures, and goals in `review` that wait on your accept action. Sidebar rows, tabs, Board, inspector and status bar show the same items and counts.
 
@@ -324,10 +335,57 @@ Browser WebSockets cannot send an `Authorization` header, so clients exchange th
 | Hard stop | At 100% of a scope, no new agent turns for that scope (including chat turns); a running turn finishes. One Needs-you card is posted per scope per month |
 | Scope reach | A space at 100% stops turns in that space; an agent at 100% stops that agent everywhere; the workspace at 100% stops all agents |
 | No-cost engines | An engine that reports no cost counts tokens against the workspace `tokenBudget`; the same hard stop applies to it. USD scopes never include estimated cost |
+| Unpriced engines | An engine that has not yet reported a priced run is not gated by `tokenBudget`; it is gated once it has reported null-cost runs and no priced run |
+| Several mentions | A message that mentions several agents is rejected whole with `402` when any target is at its limit; nothing is delivered to the others |
 | Recovery | Issues refused by a budget stay `queued` and resume when the limit is raised or the month resets; they are never set `blocked` (that is for goal limits, §3.4) |
 | Removed | Daily token caps and daily cost budgets do not exist |
 
 **Accept:** a scope at 100% admits no new turn and produces exactly one Needs-you card for that month; raising the limit allows the next turn; a month rollover resets spend to zero; a no-cost engine's tokens count against `tokenBudget` and stop at 100%; Home's spend figure equals the sum of the month's runs.
+
+### 3.14 Nodes, clients and pairing (D22, D23) — PRD CL-3, CL-6
+
+| Rule | Decision |
+|---|---|
+| Node | Every running daemon (a Mac, a VPS, a home server) is a node and a server. A node is independent: its own spaces, agents, memory, budgets and devices |
+| Client | The desktop app and the phone app are clients. Each holds a list of nodes with one device token per node in the keychain, and an active node. Switching reloads that node's spaces, sessions and streams and never mixes events or tokens (§3.9) |
+| Pairing | Client to node only. `studio pair` on the node prints a one-time code (10 minutes) and a QR that encodes the node address and the code. A phone scans it; a desktop types the address and code. Codes are stored hashed and single use |
+| Local client | A client on the node's own machine uses no code. The Tauri app reads `<data>/local.token` (mode 0600) and exchanges it for a device token; the node also requires an allowed `Host` and `Origin`. A browser tab on the same machine has no access to the file and pairs with a code |
+| Phone | Connects directly to each node over the network the node is bound to (for example Tailscale). It does not go through the desktop, so it works while the desktop sleeps |
+| Approving a device | A device that already holds the `terminal` permission may approve a new device from a prompt instead of an SSH session. The new device still receives its own token for that node |
+| Revoking | A device holding the `terminal` permission may revoke another device; any device may revoke itself; the node's `studio` CLI may revoke any device. Revoking closes the device's terminals and refuses its tickets (§3.8, §3.12) |
+| No federation | Nodes do not pair with each other. A2A packets, delegation and escalation never cross nodes (D22) |
+
+**Accept:** a local Tauri client reaches a working workspace without typing a code, and a process without read access to `local.token` cannot obtain a device token; a second node can be added from the same client with its own code and keeps its own token; a code works once and expires after 10 minutes; a request with a foreign `Origin` is refused; a phone paired to two nodes shows each node's data separately; revoking a device on one node leaves its other nodes unaffected.
+
+### 3.15 Direct engine chat and handoff (D20, D21)
+
+| Rule | Decision |
+|---|---|
+| Direct chat | A chat whose target is an engine and a model, chosen in the chat header from the ready engines and the models each reports. No custom agent is needed. The engine's own login and quota apply |
+| Model list | Models come from the engine over ACP where it reports them; an engine that does not report models shows only its default. Never invented |
+| Custom agents | Optional. When one exists it can be chosen as the chat target instead; its soul, skills and memory then apply (§3.2, §3.7) |
+| Goals chat lead | The engine named in the goals chat header leads it (default: the first ready engine) |
+| Handoff | A `handoff` tool in the Studio MCP server (`{engine, model?, title, brief}`) and a UI action offer to run work on another engine. Accepting creates a delegated issue assigned to that engine and model in the same space, under the same budgets and approvals as any issue. The offer is a card the human accepts; an engine never hands off silently |
+| Limit | Studio does not intercept a harness's own internal subagents; handoff is offered only through the tool and the UI |
+
+**Accept:** a chat can be started on any ready engine without creating an agent; in a chat on one engine, a handoff offer to another engine creates one issue that runs on the other engine and reports back into the chat; declining the offer creates nothing; an engine that reports no models shows its default only.
+
+### 3.16 MCP and skills gateway (D24)
+
+| Rule | Decision |
+|---|---|
+| Source of truth | The MCP servers and skills in Settings (D19). A server has a per-harness toggle (Claude, Codex, Gemini, pi, Antigravity) that is OFF until switched on |
+| Entry | Switching a harness ON writes one entry into that harness's own config: a stdio command `studio mcp-proxy <server>` with no secret in it. Switching it OFF, or deleting the server, removes only the entries Studio wrote |
+| Secrets | Credentials stay in Studio's encrypted store (`secret.key`). The proxy asks the node, which connects upstream; no token is written to any harness config |
+| Enforcement | The node checks the toggle on every proxy call, so turning a harness OFF takes effect without relying on the file edit alone, and every call is recorded in the activity log |
+| Availability | Synced servers work while the node's daemon is running. A harness started with the daemon stopped shows the server as unavailable, not as missing |
+| Sessions | A server synced to a harness is not also injected into Studio's own sessions for that harness, so tools never appear twice |
+| Confirmation | A `stdio` server needs the confirmation of D19 before it can be switched ON for any harness |
+| Drift | Studio reads each harness config back and shows entries that were edited or removed outside Studio; "Re-sync" rewrites them. An entry Studio did not write is never touched |
+| Verification | The config path, format, add and remove behaviour and whether a running harness picks the change up are verified one harness at a time, in the order Claude, Codex, Gemini, pi, Antigravity. A harness that is not verified shows "not supported yet" and is never written to |
+| Skills | The same pattern applies to skills, written into each harness's own skills directory once that harness is verified |
+
+**Accept:** switching Grafana ON for Claude makes its tools available in a Claude session started outside Studio, with no secret in the harness config; switching it OFF removes the entry and the tools; deleting the server removes every entry Studio wrote and nothing else; a hand-edited entry shows as drift; a `stdio` server cannot be switched ON before confirmation; an unverified harness cannot be written to.
 
 ## 4. What Legos does not take from Paperclip
 
