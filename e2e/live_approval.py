@@ -109,7 +109,7 @@ async def main(binary, engines):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="Path to the built factory daemon")
+    parser.add_argument("binary", type=Path, help="Path to the built studio daemon")
     parser.add_argument("--engine", choices=ENGINES, action="append", help="Run only the named harness")
     options = parser.parse_args()
     raise SystemExit(not asyncio.run(main(str(options.binary.resolve()), options.engine or ENGINES)))

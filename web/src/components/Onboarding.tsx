@@ -433,7 +433,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                 <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">
                   {probe === 'checking' ? 'Looking on 127.0.0.1:7420…'
                     : probe === 'found' ? `127.0.0.1:7420${daemonVersion ? ` · v${daemonVersion}` : ''}`
-                      : 'Not running. Run factory serve.'}
+                      : 'Not running. Run studio serve.'}
                 </div>
               </div>
               {probe === 'found' ? <span className="flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
@@ -453,7 +453,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                   className="h-11 w-10 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
               ))}
             </div>
-            <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">factory init</span> on the daemon. Codes expire after 10 minutes.</p>
+            <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
           </div>
         </div>
       </>

@@ -2,7 +2,7 @@
 """F4 acceptance: memory REST, events, retrieval into a prompt, agent tools, and daemon RSS around the embedder.
 
 Needs the model files (config.json, model_quantized.onnx, tokenizer*.json, special_tokens_map.json) in --model.
-Usage: python3 e2e/f4.py --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine --model DIR [--wait-unload]
+Usage: python3 e2e/f4.py --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine --model DIR [--wait-unload]
 """
 
 import argparse
@@ -95,7 +95,7 @@ async def acceptance(studio, wait_unload):
     saved_by_agent = [n for n in studio.call("/memory")[1]["items"] if n["saved_by"] == f"agent:{agent['id']}"]
     assert [n["body"] for n in saved_by_agent] == ["Staging uses port 9000"] and saved_by_agent[0]["state"] == "saved"
     assert "Staging uses port 9000" in " ".join(replies), replies
-    print("PASS memory_save and memory_search work through the factory MCP tools", flush=True)
+    print("PASS memory_save and memory_search work through the studio MCP tools", flush=True)
 
     studio.call(f"/memory/{pinned['id']}", "DELETE", expected=204)
     studio.call(f"/memory/{pinned['id']}", expected=404)
@@ -126,7 +126,7 @@ async def acceptance(studio, wait_unload):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--studio", type=Path, required=True)
     parser.add_argument("--fakeengine", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--wait-unload", action="store_true", help="wait 11 minutes for the idle unload and print RSS afterwards")
@@ -149,7 +149,7 @@ def main():
             [{"text": "Again."}],
         ]}))
         env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(fixture), "LEGOS_FAKE_PROMPT_LOG": str(directory / "prompts")}
-        studio = Studio(str(options.factory.resolve()), directory, env)
+        studio = Studio(str(options.studio.resolve()), directory, env)
         models = home / ".legos" / "models"
         models.mkdir(parents=True)
         (models / "multilingual-e5-small").symlink_to(options.model.resolve())

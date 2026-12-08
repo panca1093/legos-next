@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: node e2e/f2-ui.mjs [--factory daemon-rs/target/debug/factory] [--fakeengine daemon-rs/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+// Usage: node e2e/f2-ui.mjs [--studio daemon-rs/target/debug/studio] [--fakeengine daemon-rs/target/fakeengine] [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ import { once } from 'node:events';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const args = new Map(Array.from({ length: (process.argv.length - 2) / 2 }, (_, i) => process.argv.slice(i * 2 + 2, i * 2 + 4)));
-const factory = resolve(args.get('--factory') || 'daemon-rs/target/debug/factory');
+const studio = resolve(args.get('--studio') || 'daemon-rs/target/debug/studio');
 const fakeengine = resolve(args.get('--fakeengine') || 'daemon-rs/target/fakeengine');
 const shots = resolve(args.get('--shots') || 'e2e/screenshots');
 const prototype = args.get('--prototype');
@@ -63,9 +63,9 @@ precmd() {
   git('commit', '-m', 'Add health handler and tests');
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const code = execFileSync(factory, ['init', '--port', String(port)], { env, encoding: 'utf8' })
+  const code = execFileSync(studio, ['init', '--port', String(port)], { env, encoding: 'utf8' })
     .match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
-  const daemon = spawn(factory, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const daemon = spawn(studio, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   processes.push(daemon);
   daemon.stdout.on('data', (data) => logs.push(data.toString()));
   daemon.stderr.on('data', (data) => logs.push(data.toString()));
@@ -103,7 +103,7 @@ precmd() {
   assert.equal((await api('/terminals', 'POST', input, 403, guest.token)).detail, 'terminal_forbidden');
   await api('/node/settings', 'PATCH', { terminal: { enabled: false } });
   assert.equal((await api('/terminals', 'POST', input, 403)).detail, 'terminal_disabled');
-  execFileSync(factory, ['config', 'set', 'terminal.enabled', 'true'], { env });
+  execFileSync(studio, ['config', 'set', 'terminal.enabled', 'true'], { env });
   await eventually(async () => (await api('/node/settings')).terminal.enabled, 'node CLI enabled terminals');
   step('POST /terminals returned 403 terminal_forbidden without the device gate and 403 terminal_disabled without the node gate');
 
@@ -115,7 +115,7 @@ precmd() {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
   const socketPaths = [];
-  async function studio(device) {
+  async function studioPage(device) {
     const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
     await context.addInitScript((pairing) => sessionStorage.setItem('legos.pairing', pairing),
       JSON.stringify({ origin, token: device.token, deviceId: device.device.id }));
@@ -135,8 +135,8 @@ precmd() {
     await page.getByRole('contentinfo', { name: 'Status bar' }).waitFor();
     return page;
   }
-  const ownerPage = await studio(pair);
-  const guestPage = await studio(guest);
+  const ownerPage = await studioPage(pair);
+  const guestPage = await studioPage(guest);
   const toggle = (page) => page.getByRole('button', { name: 'Toggle terminal' });
   const account = (page) => page.getByRole('button', { name: 'Account menu' });
   const settings = async () => {

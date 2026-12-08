@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """F4 + F1: a note saved inside a goal stays pending, is saved when the goal ends `done` and deleted when it is discarded.
 
-Usage: python3 e2e/f4-goal.py --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine
+Usage: python3 e2e/f4-goal.py --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine
 """
 
 import argparse
@@ -63,7 +63,7 @@ def acceptance(studio, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--studio", type=Path, required=True)
     parser.add_argument("--fakeengine", type=Path, required=True)
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="legos-f4-goal-") as folder:
@@ -81,7 +81,7 @@ def main():
             "Iris": [[{"mcp": "issue_report", "args": {"status": "done", "summary": "Looks right", "verdict": "approve"}}]],
         }))
         env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(turns)}
-        studio = Studio(str(options.factory.resolve()), directory, env)
+        studio = Studio(str(options.studio.resolve()), directory, env)
         try:
             acceptance(studio, directory)
         finally:

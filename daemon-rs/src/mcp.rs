@@ -713,7 +713,7 @@ async fn probe_stdio(endpoint: &str) -> anyhow::Result<Vec<String>> {
         .kill_on_drop(true);
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy();
-        if name.starts_with("FACTORY_")
+        if name.starts_with("STUDIO_")
             || matches!(
                 name.as_ref(),
                 "GH_TOKEN" | "GITHUB_TOKEN" | "GH_ENTERPRISE_TOKEN" | "GITHUB_ENTERPRISE_TOKEN"

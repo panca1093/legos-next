@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // F9 Onboarding UI + CLI verification against a fresh daemon with fakeengine.
-// Usage: node e2e/f9-ui.mjs --factory daemon-rs/target/debug/factory --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
+// Usage: node e2e/f9-ui.mjs --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine [--shots e2e/screenshots]
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
-const factory = resolve(arg('factory', 'daemon-rs/target/debug/factory'));
+const studio = resolve(arg('studio', 'daemon-rs/target/debug/studio'));
 const fakeengine = resolve(arg('fakeengine', 'daemon-rs/target/fakeengine'));
 const shots = resolve(arg('shots', 'e2e/screenshots'));
 mkdirSync(shots, { recursive: true });
@@ -79,17 +79,17 @@ try {
   writeScript(binA, 'gh', '#!/bin/sh\necho "You are not logged into any GitHub hosts." >&2\nexit 1\n');
   const envA = { ...process.env, HOME: homeA, PATH: `${binA}:/usr/bin:/bin` };
   const portA = await freePort();
-  const initA = execFileSync(factory, ['init', '--port', String(portA)], { env: envA, encoding: 'utf8' });
+  const initA = execFileSync(studio, ['init', '--port', String(portA)], { env: envA, encoding: 'utf8' });
   const codeA = initA.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
-  const docA = spawnSync(factory, ['doctor'], { env: envA, encoding: 'utf8' });
+  const docA = spawnSync(studio, ['doctor'], { env: envA, encoding: 'utf8' });
   assert.notEqual(docA.status, 0, 'doctor must exit non-zero with no engine and no gh auth');
   const docAFails = docA.stdout.split('\n').filter((line) => line.startsWith('fail '));
   assert.equal(docAFails.filter((l) => l.includes('no ACP engine installed')).length, 1, `doctor no-engine line: ${docA.stdout}`);
   assert.equal(docAFails.filter((l) => l.startsWith('fail gh auth:')).length, 1, `doctor gh-auth line: ${docA.stdout}`);
   pass('doctor CLI reports one fail line each for missing engine and missing gh auth');
 
-  const daemonA = spawn(factory, ['serve'], { env: envA, stdio: 'ignore' });
+  const daemonA = spawn(studio, ['serve'], { env: envA, stdio: 'ignore' });
   procs.push(daemonA);
   await waitUrl(`http://127.0.0.1:${portA}/api/v1/health`);
 
@@ -150,14 +150,14 @@ try {
   initRepo(goodRepo, bare);
 
   const portB = await freePort();
-  const initB = execFileSync(factory, ['init', '--port', String(portB)], { env: envB, encoding: 'utf8' });
+  const initB = execFileSync(studio, ['init', '--port', String(portB)], { env: envB, encoding: 'utf8' });
   const codeB = initB.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 
-  const docB = spawnSync(factory, ['doctor'], { env: envB, encoding: 'utf8' });
+  const docB = spawnSync(studio, ['doctor'], { env: envB, encoding: 'utf8' });
   assert.equal(docB.status, 0, `doctor should pass on clean install: ${docB.stdout}\n${docB.stderr}`);
   pass('doctor CLI exits 0 on clean install with engine and gh auth');
 
-  const daemonB = spawn(factory, ['serve'], { env: envB, stdio: 'ignore' });
+  const daemonB = spawn(studio, ['serve'], { env: envB, stdio: 'ignore' });
   procs.push(daemonB);
   await waitUrl(`http://127.0.0.1:${portB}/api/v1/health`);
 
@@ -255,7 +255,7 @@ try {
   daemonB.kill();
   await sleep(300);
 
-  const docRemote = spawnSync(factory, ['doctor'], { env: envB, encoding: 'utf8' });
+  const docRemote = spawnSync(studio, ['doctor'], { env: envB, encoding: 'utf8' });
   assert.notEqual(docRemote.status, 0, 'doctor must exit non-zero when attached repo remote is unreachable');
   const remoteFails = docRemote.stdout.split('\n').filter((line) => line.startsWith('fail remote bad-repo'));
   assert.equal(remoteFails.length, 1, `expected one unreachable-remote fail line, got:\n${docRemote.stdout}`);

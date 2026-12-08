@@ -274,7 +274,7 @@ sequenceDiagram
   U->>R: "go"
   R->>G: start goal
   G->>W: candidate worktree payments-api goal/healthz
-  G->>K: session/new {cwd: worktree, mcpServers:[studio]} + prompt (issue brief + wake block)
+  G->>K: session/new {cwd: worktree, mcpServers:[legos]} + prompt (issue brief + wake block)
   K-->>U: streamed edits (tool rows)
   K->>R: session/request_permission (go test ./...)
   R-->>U: card: permission (all devices)
@@ -474,7 +474,7 @@ Frames and spans go through the batched telemetry writer (never written from the
 ## 8. Deployment & connectivity
 
 - **`studio init`** (flags `-home`, `-data`, `-port` 7420, `-bind loopback|lan|tailnet`; `lan` and `tailnet` are rejected until TLS exists) creates the data dir (default `<home>/.legos`, mode 0700), runs migrations, writes `config.toml` once (never overwritten: top-level `data`, `port`, `bind`, then one `[[engine]]` table with `command`, `path`, `version` per detected engine), writes `secret.key` (32 random bytes, 0600, kept if present; encrypts engine API keys stored in Legos, P1), prints detected engines with install hints and a 10-minute pairing code. **`studio doctor`** checks data dir (mode 700), migrations, sqlite-vec, the memory model (warning only), each installed engine's `initialize` (at least one engine must pass) and that the port is free; it prints `ok`/`warn` lines and exits non-zero with one line per failure.
-- **Data dir and port resolution** (`serve`, `migrate`, `pair`): `-data`, else an existing `./.studio` (dev), else `~/.legos` if `config.toml` exists there, else `./.studio`. `doctor` uses the same order but falls back to `~/.legos`. `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
+- **Data dir and port resolution** (`serve`, `migrate`, `pair`): `--data`, else `~/.legos`. (The Go daemon's `./.factory` dev directory is not carried over to the Rust daemon.) `port` and `bind` are read from the data dir's `config.toml`; `-port` on the command line wins over the file, and a `bind` other than `loopback` is refused. The daemon listens on `127.0.0.1` only. `--service` installs a launchd/systemd unit (P1).
 - Loopback by default; remote via TLS, Tailscale/WireGuard, or an SSH tunnel (trusted single-user nodes only in P0, §5.4).
 - **Pairing:** codes are one-time, expire after 10 minutes and are stored hashed in SQLite. The daemon prints one at start; `studio pair` (run on the node, writes into the same database) and `POST /pairing-codes` (from an already-paired device, shown as a QR) create more. Each code pairs exactly one device. Device tokens are hashed at rest. The first paired device gets the `terminal` permission; other devices get it only when granted from Settings on a device that already has it. A client on the node's own machine needs no code: the node writes `<data>/local.token` (mode 0600) at `studio init`, the Tauri app exchanges it at `POST /pair/local`, and the node requires an allowed `Host` and `Origin` (spec D23).
 - Worktrees live in the daemon data directory (`<data>/worktrees/<id>`); see §4.4.

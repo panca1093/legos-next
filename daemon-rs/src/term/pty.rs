@@ -188,7 +188,7 @@ impl Drop for ProcessGroups {
 
 fn shell_env(key: &OsString) -> bool {
     let key = key.to_string_lossy();
-    !((key.starts_with("LEGOS_") || key.starts_with("MCP_") || key.starts_with("FACTORY_"))
+    !((key.starts_with("LEGOS_") || key.starts_with("MCP_") || key.starts_with("STUDIO_"))
         && ["TOKEN", "SECRET", "PASSWORD", "KEY"]
             .iter()
             .any(|part| key.contains(part)))

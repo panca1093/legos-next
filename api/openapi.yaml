@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST contract for the Legos (Workspace Agents Studio) daemon. Conventions, message/card model,
-    WebSocket stream, factory MCP tools and ACP mapping are in docs/03-api-spec.md.
+    WebSocket stream, Studio MCP tools and ACP mapping are in docs/03-api-spec.md.
     Every authenticated GET except /stream returns an X-Event-Seq header: the newest stream seq reflected in the body.
 servers:
   - url: http://127.0.0.1:7420/api/v1
@@ -81,7 +81,7 @@ paths:
     post:
       tags: [system]
       operationId: createPairingCode
-      description: From a paired device, create a one-time code (10 min) to pair another device. `factory pair` on the node does the same.
+      description: From a paired device, create a one-time code (10 min) to pair another device. `studio pair` on the node does the same.
       responses:
         "201":
           description: Code created; shown once
@@ -633,7 +633,7 @@ paths:
                 branch: {type: string, description: Required checked-out branch in checkout mode. Optional new branch name in branch mode.}
                 from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch.}
                 worktree_id: {type: string, description: Existing worktree in the selected repository. Required in reuse mode.}
-                title: {type: string, description: Optional title. Factory derives a title from the first message when omitted.}
+                title: {type: string, description: Optional title. Studio derives a title from the first message when omitted.}
                 lead_agent_id: {type: string}
       responses:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
@@ -1592,7 +1592,7 @@ components:
         capabilities:
           type: object
           properties:
-            mcp_http: {type: boolean, description: "Can receive the factory MCP server; false → no lead, review or memory tools"}
+            mcp_http: {type: boolean, description: "Can receive the Studio MCP server; false → no lead, review or memory tools"}
             read_only_mode: {type: boolean, description: "Can host read-only sessions and review issues. False for custom engines."}
             load_session: {type: boolean}
 

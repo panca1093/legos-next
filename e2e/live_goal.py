@@ -254,7 +254,7 @@ def acceptance(studio, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--studio", type=Path, required=True)
     parser.add_argument("--fakeengine", type=Path, required=True)
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="legos-f1-") as folder:
@@ -272,7 +272,7 @@ def main():
         turns.write_text(json.dumps(script(directory)))
         env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(turns),
                "GH_LOG": str(directory / "gh.log")}
-        studio = Studio(str(options.factory.resolve()), directory, env)
+        studio = Studio(str(options.studio.resolve()), directory, env)
         try:
             acceptance(studio, directory)
         finally:

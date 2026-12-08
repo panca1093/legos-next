@@ -312,7 +312,7 @@ async def acceptance(studio):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--studio", type=Path, required=True)
     parser.add_argument("--fakeengine", type=Path, required=True)
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="legos-f0-") as folder:
@@ -330,7 +330,7 @@ def main():
         ]]}))
         env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "LEGOS_FAKE_SCRIPT": str(fixture), "LEGOS_FAKE_PROMPT_LOG": str(directory / "prompts"),
                "F0_GIT_STARTED": str(directory / "git-started"), "F0_GIT_RELEASE": str(directory / "git-release")}
-        studio = Studio(str(options.factory.resolve()), directory, env)
+        studio = Studio(str(options.studio.resolve()), directory, env)
         try:
             asyncio.run(acceptance(studio))
         finally:

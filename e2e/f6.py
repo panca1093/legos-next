@@ -26,7 +26,7 @@ def eventually(read, ready):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--factory", required=True, type=Path)
+    parser.add_argument("--studio", required=True, type=Path)
     parser.add_argument("--fakeengine", required=True, type=Path)
     args = parser.parse_args()
 
@@ -44,7 +44,7 @@ def main():
                                                 {"mcp":"issue_report","args":{"status":"done","summary":"File added"}}]]}))
         (root / "codex-acp").symlink_to(args.fakeengine.resolve())
         (root / "claude-agent-acp").symlink_to(args.fakeengine.resolve())
-        node = Studio(str(args.factory.resolve()), root, {
+        node = Studio(str(args.studio.resolve()), root, {
             **os.environ, "HOME": str(home), "PATH": f"{root}:/usr/bin:/bin",
             "LEGOS_FAKE_SCRIPT": str(script), "TZ": "Asia/Jakarta",
         })
