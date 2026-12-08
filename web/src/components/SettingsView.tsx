@@ -26,6 +26,8 @@ interface SettingsViewProps {
   agents: Schema['Agent'][];
   onAgentsChanged: () => Promise<void>;
   revision: number;
+  terminalSettings?: { enabled: boolean; devices: Schema['Device'][]; remote: boolean; canGrant: boolean; currentDeviceId: string };
+  onTerminalChanged: () => Promise<number>;
 }
 
 const SKILL_CATEGORIES = [
@@ -53,10 +55,26 @@ export function SettingsView({
   onToggleDark,
   agents,
   onAgentsChanged,
-  revision,
+  revision, terminalSettings, onTerminalChanged,
 }: SettingsViewProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [savingTerminal, setSavingTerminal] = useState(false);
+
+  async function updateTerminal(enabled: boolean, device?: string) {
+    setSavingTerminal(true);
+    setError('');
+    try {
+      if (device) await api.request(`/devices/${device}/permissions`, 'PUT', { terminal: enabled });
+      else await api.request('/node/settings', 'PATCH', { terminal: { enabled } });
+      await onTerminalChanged();
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setSavingTerminal(false);
+    }
+  }
+
 
   // Workspace settings
   const [ws, setWs] = useState<Schema['WorkspaceSettings']>({
@@ -446,6 +464,24 @@ export function SettingsView({
         {/* TAB 1: GENERAL & GUARDRAILS */}
         {activeTab === 'general' ? (
           <div role="tabpanel" aria-label="General & Guardrails" className="space-y-5">
+            {terminalSettings && <section className="terminal-settings" aria-label="Terminal permissions">
+              <h2>Terminal</h2>
+              <label className="terminal-setting-row">
+                <span>Enable terminals on this node</span>
+                <input type="checkbox" className="settings-checkbox" checked={terminalSettings.enabled}
+                  disabled={savingTerminal || (!terminalSettings.enabled && (!terminalSettings.canGrant || terminalSettings.remote))}
+                  onChange={(event) => void updateTerminal(event.target.checked)} />
+              </label>
+              {terminalSettings.remote && !terminalSettings.enabled && <p>Enable terminals from the node CLI.</p>}
+              {terminalSettings.devices.filter((device) => device.id && !device.revoked_at).map((device) =>
+                <label key={device.id} className="terminal-setting-row">
+                  <span>{device.name}{device.id === terminalSettings.currentDeviceId ? ' (this device)' : ''}</span>
+                  <input type="checkbox" className="settings-checkbox" aria-label={`Terminal permission for ${device.name}`}
+                    checked={device.permissions?.includes('terminal') || false} disabled={savingTerminal || !terminalSettings.canGrant}
+                    onChange={(event) => void updateTerminal(event.target.checked, device.id)} />
+                </label>)}
+            </section>}
+
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>
                 <h2 className="font-display text-sm font-semibold text-[var(--ink)]">

@@ -175,6 +175,8 @@ sys.exit(proc.wait())
                         ),
                         settings: tokio::sync::Mutex::new(app_config),
                         usage: Default::default(),
+                        terminals: Default::default(),
+                        terminal_paths: Default::default(),
                         shutting_down: AtomicBool::new(false),
                         config_rev: AtomicU64::new(0),
                     });
@@ -197,7 +199,10 @@ sys.exit(proc.wait())
                 .expect("create app");
             app.boot().await.expect("boot app");
             let daemon: Arc<Daemon> = app.resolve::<Daemon>().await.into();
-            let router = app.clone().into_router();
+            let router = app
+                .clone()
+                .into_router()
+                .layer(axum::middleware::from_fn(crate::hub::redact_stream_query));
             let base = format!("http://127.0.0.1:{port}/api/v1");
             let serve_app = app.clone();
             let std_listener = listener.into_std().expect("into_std");
@@ -4567,3 +4572,5 @@ async fn f7_security_and_edge_cases() {
         "closed goal packet must not remain in /questions"
     );
 }
+
+mod terminal;

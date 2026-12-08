@@ -22,7 +22,10 @@ export type CodeTab = {
   worktree: Worktree;
 } & ({ kind: 'file'; path: string } | { kind: 'diff'; goalId: string });
 
-export type Tab = ConversationTab | CodeTab;
+export type Tab = ConversationTab | CodeTab | { kind: 'terminal'; id: string; key: string; label: string };
+export function isConversationTab(tab?: Tab): tab is ConversationTab {
+  return tab?.kind === 'agent' || tab?.kind === 'goals' || tab?.kind === 'session';
+}
 export function isCodeTab(tab?: Tab): tab is CodeTab {
   return tab?.kind === 'file' || tab?.kind === 'diff';
 }

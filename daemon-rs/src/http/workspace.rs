@@ -714,6 +714,7 @@ async fn detach_source(
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
+    let _paths = daemon.terminal_paths.lock().await;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (source, _) = store::get(&mut tx, "source", &id).await?;

@@ -3,6 +3,15 @@ import type { Client, Schema } from './client';
 export type StreamEvent = { op: 'event'; seq: number; topic: string; type: string; data: unknown };
 type ConnectionState = 'connecting' | 'connected' | 'offline';
 
+export async function streamUrl(client: Client, target: Schema['StreamTicketInput']) {
+  const { data } = await client.request<Schema['StreamTicket']>('/stream-tickets', 'POST', target);
+  const path = target.target === 'stream' ? '/stream' : `/terminals/${encodeURIComponent(target.terminal_id)}/stream`;
+  const url = new URL(`/api/v1${path}`, client.origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('ticket', data.ticket);
+  return url;
+}
+
 export class StreamClient {
   private socket?: WebSocket;
   private retry?: ReturnType<typeof setTimeout>;
@@ -22,11 +31,8 @@ export class StreamClient {
     if (this.stopped) return;
     this.state('connecting');
     try {
-      const { data } = await this.client.request<Schema['StreamTicket']>('/stream-tickets', 'POST', { target: 'stream' });
+      const url = await streamUrl(this.client, { target: 'stream' });
       if (this.stopped) return;
-      const url = new URL('/api/v1/stream', this.client.origin);
-      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-      url.searchParams.set('ticket', data.ticket);
       const socket = new WebSocket(url);
       this.socket = socket;
       socket.onopen = () => {

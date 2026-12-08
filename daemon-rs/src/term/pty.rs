@@ -1,0 +1,216 @@
+use std::ffi::OsString;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::unix::AsyncFd;
+use tokio::process::{Child, Command};
+
+use super::Size;
+
+pub struct Pty {
+    fd: Mutex<Option<Arc<AsyncFd<OwnedFd>>>>,
+    pid: i32,
+}
+
+impl Pty {
+    pub fn spawn(shell: &Path, cwd: &Path, id: &str, size: Size) -> io::Result<(Self, Child)> {
+        let (mut master, mut slave) = (-1, -1);
+        unsafe {
+            checked(libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut window(size),
+            ))?;
+        }
+        let (master, slave) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        for fd in [&master, &slave] {
+            unsafe { checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))? };
+        }
+        unsafe {
+            checked(libc::fcntl(
+                master.as_raw_fd(),
+                libc::F_SETFL,
+                libc::O_NONBLOCK,
+            ))?
+        };
+        // AsyncFd owns a nonblocking master and it remains registered until the last PTY handle drops.
+        let fd = unsafe { AsyncFd::register(master)? };
+        let mut command = Command::new(shell);
+        command
+            .arg("-l")
+            .current_dir(cwd)
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(key, _)| shell_env(key)))
+            .env("TERM", "xterm-256color")
+            .env("LEGOS_TERMINAL_ID", id)
+            .stdin(Stdio::from(slave.try_clone()?))
+            .stdout(Stdio::from(slave.try_clone()?))
+            .stderr(Stdio::from(slave))
+            .kill_on_drop(true);
+        // The shell needs its own session and controlling TTY for job control and signals.
+        unsafe {
+            command.pre_exec(|| {
+                checked(libc::setsid())?;
+                checked(libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0))?;
+                Ok(())
+            });
+        }
+        let child = command.spawn()?;
+        Ok((
+            Self {
+                fd: Mutex::new(Some(Arc::new(fd))),
+                pid: child.id().unwrap() as i32,
+            },
+            child,
+        ))
+    }
+
+    fn master(&self) -> io::Result<Arc<AsyncFd<OwnedFd>>> {
+        self.fd
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| io::ErrorKind::BrokenPipe.into())
+    }
+
+    pub fn disconnect(&self) {
+        self.fd.lock().unwrap().take();
+    }
+
+    pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        let fd = self.master()?;
+        loop {
+            let mut ready = fd.readable().await?;
+            if let Ok(result) = ready.try_io(|fd| unsafe {
+                count(libc::read(
+                    fd.as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                ))
+            }) {
+                return result;
+            }
+        }
+    }
+
+    pub async fn write(&self, mut bytes: &[u8]) -> io::Result<()> {
+        let fd = self.master()?;
+        while !bytes.is_empty() {
+            let mut ready = fd.writable().await?;
+            if let Ok(result) = ready.try_io(|fd| unsafe {
+                count(libc::write(
+                    fd.as_raw_fd(),
+                    bytes.as_ptr().cast(),
+                    bytes.len(),
+                ))
+            }) {
+                let n = result?;
+                if n == 0 {
+                    return Err(io::ErrorKind::WriteZero.into());
+                }
+                bytes = &bytes[n..];
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resize(&self, size: Size) -> io::Result<()> {
+        unsafe {
+            checked(libc::ioctl(
+                self.master()?.as_raw_fd(),
+                libc::TIOCSWINSZ as _,
+                &mut window(size),
+            ))
+        }
+    }
+
+    pub fn hang_up(&self) -> ProcessGroups {
+        let foreground = self
+            .master()
+            .map_or(-1, |fd| unsafe { libc::tcgetpgrp(fd.as_raw_fd()) });
+        let groups = ProcessGroups([self.pid, foreground]);
+        groups.signal(libc::SIGHUP);
+        groups
+    }
+}
+
+pub struct ProcessGroups([i32; 2]);
+
+impl ProcessGroups {
+    fn signal(&self, signal: i32) -> bool {
+        let [shell, foreground] = self.0;
+        let signal_group = |group: i32| unsafe { libc::kill(-group, signal) == 0 };
+        let shell_alive = shell > 0 && signal_group(shell);
+        let foreground_alive = foreground > 0 && foreground != shell && signal_group(foreground);
+        shell_alive || foreground_alive
+    }
+
+    pub async fn wait_or_kill(mut self, child: &mut Child, pty: &Pty) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        if tokio::time::timeout_at(deadline, child.wait())
+            .await
+            .is_ok()
+        {
+            if self.0[1] == self.0[0] {
+                self.0[1] = 0;
+            }
+            self.0[0] = 0;
+            while self.signal(0) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if self.signal(0) {
+                self.signal(libc::SIGKILL);
+            }
+            self.0 = [0, 0];
+            pty.disconnect();
+            return;
+        }
+        self.signal(libc::SIGKILL);
+        self.0 = [0, 0];
+        // macOS may defer reaping the session leader until the PTY master closes.
+        pty.disconnect();
+        let _ = child.wait().await;
+    }
+}
+
+impl Drop for ProcessGroups {
+    fn drop(&mut self) {
+        self.signal(libc::SIGKILL);
+    }
+}
+
+fn shell_env(key: &OsString) -> bool {
+    let key = key.to_string_lossy();
+    !((key.starts_with("LEGOS_") || key.starts_with("MCP_") || key.starts_with("FACTORY_"))
+        && ["TOKEN", "SECRET", "PASSWORD", "KEY"]
+            .iter()
+            .any(|part| key.contains(part)))
+}
+
+fn window(size: Size) -> libc::winsize {
+    libc::winsize {
+        ws_col: size.cols,
+        ws_row: size.rows,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    }
+}
+
+fn checked(result: i32) -> io::Result<()> {
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn count(result: isize) -> io::Result<usize> {
+    usize::try_from(result).map_err(|_| io::Error::last_os_error())
+}

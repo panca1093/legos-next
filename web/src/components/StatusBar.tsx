@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { AlertCircle, Check, ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, Plus, RefreshCw, SquareTerminal } from 'lucide-react';
 import { errorText, pairNode, type PairedNode, type Schema } from '../lib/client';
 
 type UsageItem = Schema['Usage'];
@@ -15,6 +15,8 @@ export interface StatusBarProps {
   onAddNode: (node: PairedNode) => Promise<void>;
   needsCount: number;
   onOpenNeeds: () => void;
+  terminalOpen?: boolean;
+  onToggleTerminal?: () => void;
 }
 
 function engineMark(engineId?: string): { mark: string; tone: string } {
@@ -281,7 +283,7 @@ export function StatusBar({
   onSwitchNode,
   onAddNode,
   needsCount,
-  onOpenNeeds,
+  onOpenNeeds, terminalOpen, onToggleTerminal,
 }: StatusBarProps) {
   const [usageOpen, setUsageOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
@@ -494,6 +496,10 @@ export function StatusBar({
           <span>{needsCount} {needsCount === 1 ? 'needs' : 'need'} you</span>
         </button>
       ) : null}
+      {onToggleTerminal && <button type="button" className="status-button terminal-toggle"
+        aria-label="Toggle terminal" aria-pressed={terminalOpen}
+        title={terminalOpen ? 'Hide terminal (⌘J)' : 'Show terminal (⌘J)'}
+        onClick={onToggleTerminal}><SquareTerminal size={12} aria-hidden /> Terminal <kbd>⌘J</kbd></button>}
     </footer>
   );
 }

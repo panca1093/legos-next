@@ -37,11 +37,26 @@ pub struct Args {
     pub command: String,
     pub config: Config,
     pub engines: Option<PathBuf>,
+    pub terminal_enabled: Option<bool>,
 }
 
 impl Args {
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let command = args.next().unwrap_or_else(|| "help".into());
+        let terminal_enabled = if command == "config" {
+            if args.next().as_deref() != Some("set")
+                || args.next().as_deref() != Some("terminal.enabled")
+            {
+                bail!("usage: factory config set terminal.enabled <true|false> [--data PATH]");
+            }
+            Some(
+                args.next()
+                    .context("terminal.enabled requires true or false")?
+                    .parse()?,
+            )
+        } else {
+            None
+        };
         let (mut data, mut engines, mut port, mut binding, mut name, mut kind) =
             (None, None, None, None, None, None);
         while let Some(arg) = args.next() {
@@ -109,6 +124,7 @@ impl Args {
             command,
             config,
             engines,
+            terminal_enabled,
         })
     }
 }
@@ -178,6 +194,50 @@ fn secure_file(path: &Path, bytes: &[u8]) -> Result<()> {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(err) => return Err(err.into()),
     }
+    Ok(())
+}
+
+pub async fn sync_terminal_config(daemon: std::sync::Arc<crate::Daemon>) {
+    use std::os::unix::fs::MetadataExt;
+    let path = daemon.config.data.join("config.toml");
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut seen = None;
+    loop {
+        tick.tick().await;
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
+            continue;
+        };
+        let stamp = (meta.ino(), meta.modified().ok(), meta.len());
+        if seen == Some(stamp) {
+            continue;
+        }
+        let Ok(file) = tokio::fs::read_to_string(&path).await else {
+            continue;
+        };
+        let Ok(config) = toml::from_str::<Config>(&file) else {
+            continue;
+        };
+        seen = Some(stamp);
+        let mut settings = daemon.settings.lock().await;
+        if config.terminal.enabled != settings.terminal.enabled {
+            let enabled = tokio::fs::read_to_string(&path)
+                .await
+                .ok()
+                .and_then(|text| toml::from_str::<Config>(&text).ok())
+                .map_or(config.terminal.enabled, |latest| latest.terminal.enabled);
+            if enabled != settings.terminal.enabled {
+                let _ = device::apply_terminal_setting(&daemon, &mut settings, enabled).await;
+            }
+        }
+    }
+}
+
+pub fn save_config(config: &Config) -> crate::http::Result<()> {
+    let text = toml::to_string(config).map_err(|_| crate::http::Error::internal())?;
+    let mut temp = tempfile::NamedTempFile::new_in(&config.data)?;
+    std::io::Write::write_all(&mut temp, text.as_bytes())?;
+    temp.persist(config.data.join("config.toml"))
+        .map_err(|_| crate::http::Error::internal())?;
     Ok(())
 }
 

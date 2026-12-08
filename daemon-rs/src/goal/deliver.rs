@@ -317,23 +317,14 @@ pub(super) async fn deliver(daemon: &Daemon, goal: &Value) -> Result<()> {
         drive_state(goal, None, None);
     })
     .await?;
-    if opened {
-        let _ = workspace::git(
-            &repo,
-            &["worktree", "remove", "--force", "--", field(&tree, "path")],
-        )
-        .await;
-    }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     say(&mut tx, &goal, words(&message)).await?;
-    if opened {
-        sqlx::query("DELETE FROM entities WHERE id = ?")
-            .bind(field(&tree, "id"))
-            .execute(&mut *tx)
-            .await?;
-    }
     tx.commit().await?;
+    drop(db);
+    if opened {
+        let _ = crate::http::worktree::cleanup_delivered(daemon, field(&tree, "id"), true).await;
+    }
     hub::notify(daemon);
     Ok(())
 }

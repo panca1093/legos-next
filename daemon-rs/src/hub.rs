@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::RawQuery;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::{Extension, extract::Request, middleware::Next, response::Response as AxumResponse};
 use laravel::context::Context;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::Response;
@@ -38,18 +38,46 @@ pub fn notify(daemon: &Daemon) {
     daemon.changed.send_replace(());
 }
 
+#[derive(Clone)]
+pub struct TicketQuery(pub String);
+
+pub async fn redact_stream_query(mut req: Request, next: Next) -> AxumResponse {
+    let path = req.uri().path();
+    if path == "/api/v1/stream"
+        || path
+            .strip_prefix("/api/v1/terminals/")
+            .and_then(|rest| rest.strip_suffix("/stream"))
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    {
+        let ticket = req
+            .uri()
+            .query()
+            .unwrap_or_default()
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("ticket="))
+            .unwrap_or_default()
+            .to_owned();
+        let mut parts = req.uri().clone().into_parts();
+        parts.path_and_query = path.parse().ok();
+        *req.uri_mut() =
+            axum::http::Uri::from_parts(parts).expect("a URI without its query is valid");
+        req.extensions_mut().remove::<axum::extract::OriginalUri>();
+        req.extensions_mut().insert(TicketQuery(ticket));
+        let method = req.method().clone();
+        let path = req.uri().path().to_owned();
+        let response = next.run(req).await;
+        eprintln!("{method} {path} {}", response.status().as_u16());
+        return response;
+    }
+    next.run(req).await
+}
+
 pub async fn upgrade(
     daemon: Inject<Daemon>,
-    RawQuery(query): RawQuery,
+    Extension(ticket): Extension<TicketQuery>,
     up: WebSocketUpgrade,
 ) -> http::Result<Response> {
-    let raw = query
-        .as_deref()
-        .unwrap_or_default()
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("ticket="))
-        .unwrap_or_default();
-    let device = device::consume_ticket(raw).await?;
+    let (device, _) = device::consume_ticket(&ticket.0, "stream").await?;
     let context = Context::current().ok_or_else(http::Error::internal)?;
     let daemon = Arc::from(daemon);
     Ok(Response::from_http(
@@ -79,7 +107,7 @@ async fn send(socket: &mut WebSocket, frame: Value) -> bool {
     .is_ok_and(|result| result.is_ok())
 }
 
-async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+pub async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
     let _ = tokio::time::timeout(
         Duration::from_millis(250),
         socket.send(Message::Close(Some(CloseFrame {

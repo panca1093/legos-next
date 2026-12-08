@@ -1537,6 +1537,7 @@ export interface paths {
         };
         get: operations["listTerminals"];
         put?: never;
+        /** @description Start a login shell in an active worktree or local repo/folder source. Both terminal gates are required. */
         post: operations["createTerminal"];
         delete?: never;
         options?: never;
@@ -1589,7 +1590,15 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description WebSocket for PTY bytes. Close 4009 on device permission revocation and 4010 when node terminals are disabled. */
+        /**
+         * @description Dedicated WebSocket authenticated with a single-use ticket bound to this terminal.
+         *     The first frame is JSON {op: ready, cols, rows, state, replay_bytes}, followed by up to 256 KiB
+         *     of replay and live binary PTY output. Send binary keyboard input or JSON {op: resize, cols, rows}.
+         *     Binary frames are at most 64 KiB. Natural exit sends JSON {op: exit, code} then closes with 1000.
+         *     Close codes include 4003 for a revoked device, 4008 for a slow consumer,
+         *     4009 for a revoked terminal permission, and 4010 for terminals disabled on the node.
+         *     Only lifecycle metadata is published to the event stream.
+         */
         get: operations["streamTerminal"];
         put?: never;
         post?: never;
@@ -2656,20 +2665,20 @@ export interface components {
             title?: string;
         } & (unknown | unknown));
         Terminal: {
-            id?: string;
-            space_id?: string;
+            id: string;
+            space_id: string;
             worktree_id?: string | null;
             source_id?: string | null;
-            cwd?: string;
-            shell?: string;
-            title?: string;
-            cols?: number;
-            rows?: number;
+            cwd: string;
+            shell: string;
+            title: string;
+            cols: number;
+            rows: number;
             /** @enum {string} */
-            state?: "running" | "exited";
+            state: "running" | "exited";
             exit_code?: number | null;
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
         };
         UsagePage: {
             items?: components["schemas"]["Usage"][];
@@ -6000,6 +6009,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     closeTerminal: {
@@ -6021,6 +6031,7 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     renameTerminal: {
@@ -6050,6 +6061,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     resizeTerminal: {
@@ -6075,6 +6087,7 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
         };
     };
@@ -6100,6 +6113,8 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getUsage: {
