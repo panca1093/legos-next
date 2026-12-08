@@ -24,7 +24,7 @@ const step = (text) => console.log(`PASS ${text}`);
 const dir = mkdtempSync(join(tmpdir(), 'legos-f0-ui-'));
 mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
-writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [
   [{ text: 'Welcome to ' }, { permission: { kind: 'execute', title: 'Run test command' } }, { text: 'the F0 test space.' }],
   [{ text: 'Session reply. ' }, { permission: { kind: 'execute', title: 'Run session command' } }, { sleep_ms: 300 }, { text: 'Done after approval.' }],
 ] }));
@@ -62,7 +62,7 @@ try {
   page = await (await browser.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
   await page.goto(`http://127.0.0.1:${webPort}/`);
 
-  // Onboarding follows the prototype: welcome, connect, engines, first agent, first space, ready.
+  // Onboarding follows the prototype: hand-off, connect, engines, first space (the lead engine's implicit agent is named after the engine).
   await page.getByRole('heading', { name: 'Hand off the work. Keep the decisions.' }).waitFor();
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-welcome.png') });
   await page.getByRole('button', { name: 'I have a pairing code' }).click();
@@ -80,9 +80,6 @@ try {
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-engines.png') });
   step('pairing code → engines found');
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('heading', { name: 'Your first agent' }).waitFor();
-  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-agent.png') });
-  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('heading', { name: 'Open a space' }).waitFor();
   await page.getByRole('button', { name: /A repo/ }).click();
   await page.getByLabel('Repository path').fill(repo);
@@ -90,8 +87,8 @@ try {
   await page.getByRole('button', { name: 'Create space' }).click();
   await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-ready.png') });
-  step('agent → space → engine test → ready');
-  await page.getByRole('button', { name: /^Open Rhea/ }).click();
+  step('space → engine test → ready');
+  await page.getByRole('button', { name: /^Open Codex/ }).click();
   await page.getByText('the F0 test space.').first().waitFor();
   assert.match(await page.locator('time').first().innerText(), /^\d\d:\d\d$/);
   await page.screenshot({ path: join(shots, 'f0-ui-chat-light.png') });
@@ -111,7 +108,7 @@ try {
   await page.getByRole('tab', { name: 'New isolated worktree' }).click();
   await page.getByLabel(/What should the team accomplish/).fill('run the session command');
   await page.getByRole('button', { name: /^Start session/ }).click();
-  await page.getByText(/Allow Rhea to .*\?/).first().waitFor();
+  await page.getByText(/Allow Codex to .*\?/).first().waitFor();
   assert.equal(await page.getByText('Welcome to', { exact: false }).count() > 0, true, 'text streamed before the approval card');
   await page.screenshot({ path: join(shots, 'f0-ui-permission.png') });
   await page.getByRole('button', { name: 'Allow once' }).first().click();

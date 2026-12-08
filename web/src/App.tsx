@@ -777,7 +777,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={customAgents}
+              {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents}
                 target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />}
               {!sessionTarget && isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
