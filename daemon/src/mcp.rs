@@ -138,7 +138,12 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                 match name {
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,
-                    _ if daemon.turns.busy(scope.chat.id()) => ask(&daemon, &scope, args).await,
+                    "handoff" if daemon.turns.busy(scope.chat.id()) => {
+                        crate::goal::handoff::offer_from_mcp(&daemon, &scope, args).await
+                    }
+                    "ask_user" if daemon.turns.busy(scope.chat.id()) => {
+                        ask(&daemon, &scope, args).await
+                    }
                     _ => Err(unavailable()),
                 }
             } else {
@@ -188,10 +193,16 @@ fn tools(kind: Kind) -> Vec<Value> {
         "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
         "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
         "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
+    let handoff = json!({"name":"handoff","description":"Offer to hand off work to another engine and optional model. Posts an offer card that the user must accept before any issue is created.",
+        "inputSchema":{"type":"object","required":["engine","title","brief"],"properties":{
+            "engine":{"type":"string","description":"Target engine id, key, or name"},
+            "model":{"type":"string","description":"Optional model id advertised by the target engine"},
+            "title":{"type":"string"},
+            "brief":{"type":"string"}}}});
     let mut list = match kind {
-        Kind::Session | Kind::Goals => vec![propose, ask],
+        Kind::Session | Kind::Goals => vec![propose, ask, handoff],
         Kind::Issue => vec![report],
-        Kind::Agent => vec![],
+        Kind::Agent => vec![handoff],
     };
     list.extend(crate::a2a::tools(kind));
     list

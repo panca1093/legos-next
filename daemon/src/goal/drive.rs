@@ -38,6 +38,7 @@ pub(super) async fn block(daemon: &Daemon, id: &str, reason: &str) -> Result<()>
     if goal["status"] == "running" {
         let mut db = store::connection().await?;
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        handoff::on_goal_blocked(&mut tx, &goal, reason).await?;
         say(
             &mut tx,
             &goal,
@@ -212,13 +213,16 @@ async fn drive_loop(daemon: &Arc<Daemon>, id: &str, last: &mut std::time::Instan
                         drive_state(&mut after, None, None);
                         store::save(&mut tx, &after).await?;
                         emit_changes(&mut tx, &before, &after).await?;
-                        say(
-                            &mut tx,
-                            &after,
-                            json!([{"type":"text","text":format!("Ready for review: {}", field(&after, "title"))},
-                                {"type":"card","card":"goal_result","ref":id}]),
-                        )
-                        .await?;
+                        let parts = match handoff::on_goal_finished(&mut tx, &after, &latest)
+                            .await?
+                        {
+                            Some(parts) => parts,
+                            None => json!([
+                                {"type":"text","text":format!("Ready for review: {}", field(&after, "title"))},
+                                {"type":"card","card":"goal_result","ref":id}
+                            ]),
+                        };
+                        say(&mut tx, &after, parts).await?;
                         tx.commit().await?;
                         hub::notify(daemon);
                         true
@@ -461,10 +465,18 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
         "sub_issues": sub_issues,
         "packets": bounded_packets,
     });
+    let mut chat_data = json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"session_id":goal["session_id"],
+        "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run,"wake_reason":wake_reason,"wake":wake});
+    if let Some(model_id) = issue["model_id"].as_str().filter(|m| !m.is_empty()) {
+        chat_data["model"] = json!({
+            "id": model_id,
+            "engine_id": agent["engine_id"],
+            "agent_id": agent["id"],
+        });
+    }
     let chat = Chat {
         kind: Kind::Issue,
-        data: json!({"id":id,"space_id":goal["space_id"],"goal_id":goal["id"],"session_id":goal["session_id"],
-            "cwd":cwd,"kind":kind,"source_id":issue["source_id"],"run_id":run,"wake_reason":wake_reason,"wake":wake}),
+        data: chat_data,
     };
     let mut prompt = format!(
         "Issue: {}\n{}\n\nWake:\n- reason: {wake_reason}\n- goal: {} ({})\n",

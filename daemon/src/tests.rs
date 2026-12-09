@@ -4634,6 +4634,7 @@ async fn f7_security_and_edge_cases() {
 mod askmode;
 mod cutover;
 mod network;
+mod handoff;
 mod onboarding;
 mod pairing_request;
 mod terminal;

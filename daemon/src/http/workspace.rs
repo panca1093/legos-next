@@ -369,7 +369,10 @@ async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     ))
 }
 
-async fn ensure_engine_agent(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
+pub(crate) async fn ensure_engine_agent(
+    db: &mut SqliteConnection,
+    engine: &acp::Engine,
+) -> Result<Value> {
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT id FROM entities WHERE kind = 'agent' AND json_extract(data, '$.implicit_engine') = ?",
     )
@@ -429,7 +432,11 @@ async fn engine_agent(
     ))
 }
 
-async fn link_agent(
+pub(crate) fn engine_installed(engine: &acp::Engine) -> bool {
+    installed(engine)
+}
+
+pub(crate) async fn link_agent(
     db: &mut SqliteConnection,
     agent: &Value,
     previous: Option<&Value>,

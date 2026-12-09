@@ -7,6 +7,7 @@ import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
+import { EngineModelPicker } from './components/EngineModelPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
 import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
 import type { ReviewNote } from './components/CodeEditor';
@@ -192,6 +193,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
   const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [handoffs, setHandoffs] = useState<Schema['Handoff'][]>([]);
   const [packets, setPackets] = useState<Schema['Packet'][]>([]);
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
@@ -369,11 +371,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       });
     }
     const reload = async () => {
-      const [needs, current, workspace, board, usageSnapshot, budgetSeq, packetSnapshot, terminalSeq] = await Promise.all([
+      const [needs, current, workspace, board, handoffSnapshot, usageSnapshot, budgetSeq, packetSnapshot, terminalSeq] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
         loadWorkspace(),
         api.request<Page<Goal>>('/goals'),
+        api.request<Schema['HandoffList']>('/handoffs').catch(() => undefined),
         api.request<Schema['UsagePage']>('/usage').catch(() => undefined),
         loadQuestions(),
         api.request<Page<Schema['Packet']>>('/packets?limit=200').catch(() => undefined),
@@ -382,6 +385,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       if (!alive) return 0;
       setGoals(board.data.items || []);
       setPermissions(needs.data.items || []);
+      setHandoffs(handoffSnapshot?.data.items || []);
       setMessages(current?.data.items || []);
       setBusy(current?.data.items?.some((message) => message.state === 'streaming') || false);
       if (usageSnapshot) setUsage(usageSnapshot.data.items || []);
@@ -434,6 +438,14 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           const update = frame.data as { permission_id: string; outcome: Schema['PermissionRequest']['outcome']; option_id: string; by: string };
           setPermissions((items) => items.map((item) => item.id === update.permission_id ?
             { ...item, state: 'resolved', outcome: update.outcome, selected_option_id: update.option_id, answered_by: update.by } : item));
+        }
+      }
+      if (frame.type === 'handoff.created' || frame.type === 'handoff.updated') {
+        const next = frame.data as Schema['Handoff'];
+        if (next.id) {
+          setHandoffs((items) => items.some((item) => item.id === next.id)
+            ? items.map((item) => item.id === next.id ? next : item)
+            : [...items, next]);
         }
       }
       if (frame.topic === channel && frame.seq > messageFloor) {
@@ -559,9 +571,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   }
 
   const needs = permissions.filter((item) => item.state === 'pending');
+  const pendingHandoffs = handoffs.filter((item) => item.state === 'pending');
   const packetGoalIds = new Set(packetQuestions.map((pkt) => pkt.goal_id));
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
-  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length;
+  const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
   const openNeeds = () => { setView('sessions'); setRight(true); setInspectorTab('now'); };
   const openHistory = (target: HistoryTarget) => {
     setHistoryTarget(target); setView('sessions'); setRight(true); setInspectorTab('history');
@@ -604,8 +617,85 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       conversation?.kind === 'goals' ? { space_id: conversation.id } : {}
   ).toString() }), [conversation?.kind, conversation?.id]);
   const customAgents = agents.filter(isCustomAgent);
-  const lead = agents.find((agent) => agent.id === conversation?.agentId);
+  const activeSpaceId = conversation?.kind === 'goals' ? conversation.id
+    : conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id)?.space_id
+      : memoryTarget?.scope === 'space' ? memoryTarget.id : trees[0]?.space?.id;
+  const activeAgentId = conversation?.kind === 'goals'
+    ? (trees.find((tree) => tree.space?.id === conversation.id)?.space?.lead_agent_id || conversation.agentId)
+    : conversation?.kind === 'session'
+      ? (sessions.find((session) => session.id === conversation.id)?.lead_agent_id || conversation.agentId)
+      : conversation?.id;
+  const lead = agents.find((agent) => agent.id === activeAgentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
+  const selectChatEngine = async (engineId: string) => {
+    if (!conversation) return;
+    const { data: ensured } = await api.request<Schema['Agent']>(
+      `/engines/${engineId}/agent`,
+      'POST',
+      activeSpaceId ? { space_id: activeSpaceId } : {},
+    );
+    if (conversation.kind === 'agent') {
+      await loadWorkspace();
+      open(agentTab(ensured));
+      return;
+    }
+    if (conversation.kind === 'goals') {
+      const { etag } = await api.request<Schema['Space']>(`/spaces/${conversation.id}`);
+      await api.request(
+        `/spaces/${conversation.id}`,
+        'PATCH',
+        { lead_agent_id: ensured.id },
+        etag ? { 'If-Match': etag } : undefined,
+      );
+    } else if (conversation.kind === 'session') {
+      await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: ensured.id });
+    }
+    await loadWorkspace();
+  };
+  const selectChatAgent = async (agentId: string) => {
+    if (!conversation) return;
+    if (conversation.kind === 'agent') {
+      const target = agents.find((item) => item.id === agentId);
+      if (target) open(agentTab(target));
+      return;
+    }
+    if (conversation.kind === 'goals') {
+      const { data: space, etag } = await api.request<Schema['Space']>(`/spaces/${conversation.id}`);
+      const ids = Array.from(new Set([...(space.agent_ids || []), agentId]));
+      await api.request(
+        `/spaces/${conversation.id}`,
+        'PATCH',
+        { agent_ids: ids, lead_agent_id: agentId },
+        etag ? { 'If-Match': etag } : undefined,
+      );
+    } else if (conversation.kind === 'session') {
+      await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
+    }
+    await loadWorkspace();
+  };
+  const offerHandoff = async (input: { engine_id: string; model_id?: string | null; title: string; brief: string }) => {
+    if (!conversation) return;
+    const { data } = await api.request<Schema['Handoff']>('/handoffs', 'POST', {
+      chat_kind: conversation.kind,
+      chat_id: conversation.id,
+      space_id: activeSpaceId || null,
+      engine_id: input.engine_id,
+      model_id: input.model_id || null,
+      title: input.title,
+      brief: input.brief,
+    });
+    setHandoffs((items) => items.some((item) => item.id === data.id)
+      ? items.map((item) => item.id === data.id ? data : item)
+      : [...items, data]);
+  };
+  const acceptHandoff = async (id: string) => {
+    const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/accept`, 'POST');
+    setHandoffs((items) => items.map((item) => item.id === data.id ? data : item));
+  };
+  const declineHandoff = async (id: string) => {
+    const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/decline`, 'POST');
+    setHandoffs((items) => items.map((item) => item.id === data.id ? data : item));
+  };
   const worktrees = trees.flatMap(({ space, repos }) => (repos || []).flatMap(({ source, worktrees }) =>
     (worktrees || []).flatMap((tree) => tree.id && tree.state === 'active' ? [{
       worktree: { id: tree.id, repo: source?.name || 'Repository', branch: tree.branch || undefined, path: tree.path, external: tree.external },
@@ -807,10 +897,18 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
               {conversation && <div className="conversation" hidden={Boolean(sessionTarget) || isCodeTab(tab)}>
                 <ChatThread key={conversation.key} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
                   kind={conversation.kind} lead={lead} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
-                  messages={messages} agents={agents} permissions={permissions} goals={goals} busy={busy} onSend={send} onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
-                  engineControl={conversation.kind !== 'goals' && <ModelPicker key={conversation.key} api={api}
-                    path={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`}
-                    engineName={engine?.name || 'Model'} busy={busy} />}
+                  messages={messages} agents={agents} permissions={permissions} goals={goals} handoffs={handoffs}
+                  busy={busy} askMode={engine?.capabilities?.read_only_mode === false}
+                  onSend={send} onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
+                  onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
+                  engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
+                    modelPath={conversation.kind === 'agent'
+                      ? `/agents/${conversation.id}/chat/model`
+                      : conversation.kind === 'goals'
+                        ? `/spaces/${conversation.id}/goals-chat/model`
+                        : `/sessions/${conversation.id}/model`}
+                    engines={engines} agents={agents} activeEngine={engine} activeAgent={lead} busy={busy}
+                    onSelectEngine={selectChatEngine} onSelectAgent={selectChatAgent} onOfferHandoff={offerHandoff} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
               </div>}
               {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
@@ -852,6 +950,20 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                       <Icon name="alert" size={14} />
                       <span><strong>{card.name} budget exhausted</strong>
                         <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
+                    </button>)}
+                    {pendingHandoffs.map((item) => <button type="button" className="inspector-approval" key={item.id} onClick={() => {
+                      if (item.chat_kind === 'goals') {
+                        open({ key: `goals:${item.chat_external_id}`, id: item.chat_external_id, kind: 'goals', label: 'Goals chat' });
+                      } else if (item.chat_kind === 'agent') {
+                        const target = agents.find((a) => a.id === item.chat_external_id);
+                        if (target) open(agentTab(target));
+                      } else {
+                        const target = sessions.find((s) => s.id === item.chat_external_id);
+                        if (target) open(sessionTab(target));
+                      }
+                    }}>
+                      <CircleAlert size={14} aria-hidden />
+                      <span><strong>Handoff: {item.title}</strong><small>To {item.engine_name}{item.model_id ? ` · ${item.model_id}` : ''}</small></span>
                     </button>)}
                     {needs.map((item) => {
                       const session = sessions.find((session) => session.id === item.session_id);
@@ -895,33 +1007,4 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={customAgents} defaultSpaceId={spaceModal.defaultSpaceId}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
   </main>;
-}
-
-function ModelPicker({ api, path, busy, engineName }: { api: Client; path: string; busy: boolean; engineName: string }) {
-  const [models, setModels] = useState<Schema['ChatModels']>();
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  async function request(id?: string) {
-    setLoading(true);
-    setError('');
-    try {
-      const { data } = await api.request<Schema['ChatModels']>(path, id ? 'POST' : 'GET', id ? { model_id: id } : undefined);
-      setModels(data);
-    } catch (error) { setError(errorText(error)); }
-    finally { setLoading(false); }
-  }
-
-  return <details className="model-picker" onToggle={(event) => {
-    if (event.currentTarget.open && !busy && !models && !loading) void request();
-  }}>
-    <summary>{models?.items?.find((model) => model.id === models.current_model_id)?.name || engineName}</summary>
-    <div>
-      {busy ? <p>Wait for the current turn to finish.</p> : loading ? <p role="status">Loading models</p> : error ? <>
-        <p role="alert" className="form-error">{error}</p><button type="button" className="secondary-button" onClick={() => void request()}>Retry</button>
-      </> : models?.items?.length ? <label>Engine model<select value={models.current_model_id || ''} onChange={(event) => void request(event.target.value)}>
-        {models.items.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-      </select></label> : <p>No models advertised by this engine.</p>}
-    </div>
-  </details>;
 }

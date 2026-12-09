@@ -68,6 +68,18 @@ impl Daemon {
             .ok_or_else(http::Error::not_found)
     }
 
+    pub(crate) fn find_engine(&self, query: &str) -> http::Result<&acp::Engine> {
+        let needle = query.trim();
+        self.engines
+            .iter()
+            .find(|engine| {
+                engine.id() == needle
+                    || engine.key.eq_ignore_ascii_case(needle)
+                    || engine.name.eq_ignore_ascii_case(needle)
+            })
+            .ok_or_else(|| http::Error::invalid(format!("Unknown engine: {needle}")))
+    }
+
     pub fn config_rev(&self) -> u64 {
         self.config_rev.load(Ordering::SeqCst)
     }

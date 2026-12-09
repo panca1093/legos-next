@@ -7,6 +7,7 @@ import type { Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
+import { HandoffCard } from './HandoffCard';
 
 function Countdown({ until }: { until?: string }) {
   const [now, setNow] = useState(Date.now());
@@ -66,16 +67,20 @@ type Props = {
   agents: Schema['Agent'][];
   permissions: Schema['PermissionRequest'][];
   goals: Goal[];
+  handoffs: Schema['Handoff'][];
   busy: boolean;
+  askMode?: boolean;
   engineControl?: React.ReactNode;
   onSend: (text: string, key: string, files: Attachment[]) => Promise<boolean>;
   onStop: () => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onDiff: (goal: Goal) => void;
   onGoal: (id: string, action: GoalAction) => Promise<void>;
+  onAcceptHandoff: (id: string) => Promise<void>;
+  onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, busy, engineControl, onSend, onStop, onAnswer, onGoal, onDiff }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, askMode, engineControl, onSend, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
@@ -181,6 +186,9 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
                   return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} />;
                 }
+                if (part.type === 'card' && part.card === 'handoff') {
+                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} />;
+                }
                 return null;
               })}
               {message.state === 'streaming' && <span role="status" className="working"><Loader2 size={14} className="animate-spin" aria-hidden /> Responding</span>}
@@ -227,7 +235,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             </>}
             <details className="guardrail">
               <summary className="icon-button" aria-label="Chat permissions"><ShieldCheck size={15} aria-hidden /></summary>
-              <p>{kind === 'session' ? 'The agent pauses for gated edits and commands.' : 'This chat runs in read-only mode.'}</p>
+              <p>{askMode ? 'This engine asks before every change.' : kind === 'session' ? 'The agent pauses for gated edits and commands.' : 'This chat runs in read-only mode.'}</p>
             </details>
             <span className="flex-1" />
             {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}

@@ -21,6 +21,7 @@ use crate::{
 mod api;
 mod deliver;
 mod drive;
+pub mod handoff;
 mod plan;
 
 pub(crate) use drive::limit_reached;
@@ -48,6 +49,7 @@ pub fn routes(route: &mut Router) {
     route.get("/issues/{id}/runs", api::runs);
     route.post("/issues/{id}/cancel", api::cancel_issue);
     route.post("/issues/{id}/retry", api::retry_issue);
+    handoff::routes(route);
 }
 
 pub(super) const GOAL: &[(&str, &[&str])] = &[
@@ -193,7 +195,9 @@ pub(super) async fn emit_issue(
 }
 
 pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Chat> {
-    if field(goal, "session_id").is_empty() {
+    if !field(goal, "agent_chat_agent_id").is_empty() {
+        chat::ensure(db, Kind::Agent, field(goal, "agent_chat_agent_id")).await
+    } else if field(goal, "session_id").is_empty() {
         chat::ensure(db, Kind::Goals, field(goal, "space_id")).await
     } else {
         chat::ensure(db, Kind::Session, field(goal, "session_id")).await
