@@ -51,6 +51,16 @@ main() {
     x86_64 | amd64) arch=x86_64 ;;
     *) die "unsupported architecture '$(uname -m)': only arm64/aarch64 and x86_64 are supported (macOS and Linux)" ;;
   esac
+  if [ "$os" = unknown-linux-gnu ]; then
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+    [ -n "$glibc" ] || die "the Linux build needs glibc (musl, as on Alpine, is not supported)"
+    gmajor="${glibc%%.*}"
+    gminor="${glibc#*.}"
+    gminor="${gminor%%.*}"
+    if [ "$gmajor" -lt 2 ] || { [ "$gmajor" -eq 2 ] && [ "$gminor" -lt 38 ]; }; then
+      die "the Linux build needs glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+, Fedora 39+); this system has $glibc"
+    fi
+  fi
   target="$arch-$os"
   asset="studio-$target.tar.gz"
 
