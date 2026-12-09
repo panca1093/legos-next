@@ -16,7 +16,7 @@ import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
-import { PairRequestPrompt } from './components/PairRequestPrompt';
+import { usePendingPairRequests } from './components/PairRequestPrompt';
 import { StatusBar } from './components/StatusBar';
 import type { TerminalTarget } from './components/TerminalWorkspace';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
@@ -231,6 +231,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   }, [api]);
   const terminalAllowed = terminalAccess?.devices.some((device) => device.id === node.deviceId
     && !device.revoked_at && device.permissions?.includes('terminal')) || false;
+  const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
   const lastNonTerminal = useRef('');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -690,11 +691,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        {!phone && <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />}
+        {!phone && <NavRail view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />}
         {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
             <Settings size={15} aria-hidden />
             Settings, MCP &amp; skills
+            {pair.items.length > 0 && <span className="nav-badge" aria-label={`${pair.items.length} pending device approval`}>{pair.items.length}</span>}
           </button>
           <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
@@ -772,6 +774,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
               ...terminalAccess, remote: node.kind === 'remote', canGrant: terminalAllowed, currentDeviceId: node.deviceId,
             }}
             onTerminalChanged={refreshTerminal}
+            pairRequests={pair}
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
@@ -871,7 +874,6 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           </div>
         </div>
       </div>
-      <PairRequestPrompt api={api} canApprove={terminalAllowed} refreshKey={pairTick} />
       <StatusBar
         usage={usage}
         engines={engines}
@@ -886,7 +888,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         terminalOpen={fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
-      {phone && <NavRail phone view={view} needsCount={needsTotal} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
+      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}

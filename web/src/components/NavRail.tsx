@@ -15,8 +15,8 @@ const phoneItems = [
   { label: 'Settings', icon: Settings, view: 'settings' },
 ] as const;
 
-export function NavRail({ view, needsCount, accountOpen, phone, onChangeView, onToggleAccount }: {
-  view: View; needsCount: number; accountOpen: boolean; phone?: boolean; onChangeView: (view: View) => void; onToggleAccount: () => void;
+export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onChangeView, onToggleAccount }: {
+  view: View; needsCount: number; pairPending: number; accountOpen: boolean; phone?: boolean; onChangeView: (view: View) => void; onToggleAccount: () => void;
 }) {
   if (phone) return <nav aria-label="Primary navigation" className="phone-tabbar">
     {phoneItems.map(({ label, icon: Icon, view: target }) => <button key={label} type="button" aria-label={label}
@@ -24,6 +24,8 @@ export function NavRail({ view, needsCount, accountOpen, phone, onChangeView, on
       <span className="relative"><Icon size={18} aria-hidden />
         {target === 'sessions' && needsCount > 0 && <span aria-label={`${needsCount} pending approval`}
           className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{needsCount}</span>}
+        {target === 'settings' && pairPending > 0 && <span aria-label={`${pairPending} pending device approval`}
+          className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{pairPending}</span>}
       </span>{label}
     </button>)}
   </nav>;
@@ -42,8 +44,10 @@ export function NavRail({ view, needsCount, accountOpen, phone, onChangeView, on
         </button>
       );})}
     </div>
-    <button type="button" className="account-avatar" title="Account menu" aria-label="Account menu" aria-expanded={accountOpen} onClick={onToggleAccount}>
+    <button type="button" className="account-avatar relative" title="Account menu" aria-label="Account menu" aria-expanded={accountOpen} onClick={onToggleAccount}>
       SP
+      {pairPending > 0 && <span aria-label={`${pairPending} pending device approval`}
+        className="tabular-nums absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{pairPending}</span>}
     </button>
   </nav>;
 }

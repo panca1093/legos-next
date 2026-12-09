@@ -1,3 +1,4 @@
+import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -28,6 +29,7 @@ interface SettingsViewProps {
   revision: number;
   terminalSettings?: { enabled: boolean; devices: Schema['Device'][]; remote: boolean; canGrant: boolean; currentDeviceId: string };
   onTerminalChanged: () => Promise<number>;
+  pairRequests: ReturnType<typeof usePendingPairRequests>;
 }
 
 const SKILL_CATEGORIES = [
@@ -55,7 +57,7 @@ export function SettingsView({
   onToggleDark,
   agents,
   onAgentsChanged,
-  revision, terminalSettings, onTerminalChanged,
+  revision, terminalSettings, onTerminalChanged, pairRequests,
 }: SettingsViewProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -500,6 +502,8 @@ export function SettingsView({
 
             <section className="terminal-settings" aria-label="Devices">
               <h2>Devices</h2>
+              {terminalSettings?.canGrant && <PairRequestPrompt api={api} items={pairRequests.items}
+                onResolved={(id) => { pairRequests.remove(id); void loadDevices(); }} onFailed={() => void pairRequests.reload()} />}
               {devices.filter((device) => device.id && !device.revoked_at).map((device) =>
                 <div key={device.id} className="terminal-setting-row">
                   <span>{device.name}{device.id === terminalSettings?.currentDeviceId ? ' (this device)' : ''}{device.platform ? ` · ${device.platform}` : ''}</span>
