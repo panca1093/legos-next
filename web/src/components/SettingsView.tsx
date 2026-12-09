@@ -924,7 +924,7 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => void handleToggleMcp(srv)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-[var(--ds-radius-radius-pill)] border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                             srv.enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1181,7 +1181,7 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => void handleToggleSkill(sk)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-[var(--ds-radius-radius-pill)] border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                             enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)]'
@@ -1215,7 +1215,7 @@ export function SettingsView({
                               <button
                                 type="button"
                                 onClick={() => void handleToggleSkillAgent(slug, agId)}
-                                className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                                className={`flex items-center gap-1 rounded-[var(--ds-radius-radius-pill)] border px-2 py-1 text-[11px] transition-colors ${
                                   assigned
                                     ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--accent)]'
                                     : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'

@@ -58,7 +58,7 @@ export function HarnessAssignments({ name, states, blockEnable, onChange }: Prop
                 aria-disabled={saving || undefined}
                 disabled={status === 'unsupported' || (blockEnable && !enabled)}
                 onClick={() => { if (!saving) void change(harness, !enabled); }}
-                className={`inline-flex min-h-(--control-sm) items-center gap-(--space-1) rounded-[var(--ds-radius-radius-md)] border px-(--space-2) py-(--space-1) text-[length:var(--type-label-size)] transition-colors disabled:text-[var(--muted)] disabled:opacity-100! ${
+                className={`inline-flex min-h-(--control-sm) items-center gap-(--space-1) rounded-[var(--ds-radius-radius-pill)] border px-(--space-2) py-(--space-1) text-[length:var(--type-label-size)] transition-colors disabled:text-[var(--muted)] disabled:opacity-100! ${
                   enabled
                     ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--ink)]'
                     : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
