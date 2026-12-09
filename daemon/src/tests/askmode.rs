@@ -68,7 +68,7 @@ async fn agent_chat_runs_on_engine_without_read_only() {
 }
 
 #[tokio::test]
-async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
+async fn ask_mode_mutations_wait_for_the_user_even_at_full_access() {
     let env = server().await;
     let daemon = env.daemon.clone();
     let weak = engine(false);
@@ -92,10 +92,9 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
         &[("If-Match", etag.as_deref().unwrap())],
     )
     .await;
-    let mut agent = env
+    let agent = env
         .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
         .await;
-    agent["access"] = json!("none");
     let session = env
         .call(
             Method::POST,
@@ -112,6 +111,16 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
             {"optionId": "reject_once", "kind": "reject_once"}
         ]
     });
+    let (_, _, level_etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        "/workspace/settings",
+        Some(json!({"default_policy": "full-access"})),
+        &[("If-Match", level_etag.as_deref().unwrap())],
+    )
+    .await;
     let (ask, strict_res) = env
         .app
         .scope(async || {
@@ -131,6 +140,16 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
         "ask mode must wait for a human answer: {ask:?}"
     );
     assert_eq!(strict_res["outcome"]["optionId"], "reject_once");
+    let (_, _, level_etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        "/workspace/settings",
+        Some(json!({"default_policy": "accept-edits"})),
+        &[("If-Match", level_etag.as_deref().unwrap())],
+    )
+    .await;
 }
 
 #[tokio::test]

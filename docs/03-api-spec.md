@@ -127,6 +127,7 @@ Legos never merges. The worktree manager creates, commits, diffs, removes and **
 | GET | `/sessions/{session_id}/messages` | History with `after_seq`, `limit`, and `latest=true` → `{items, next_cursor: null}` |
 | POST | `/sessions/{session_id}/messages` | Send text, attachments, or both with `Idempotency-Key`. Text can mention an agent. Text-only messages can also answer pending cards. `402 budget_exhausted` when the lead's scope is at its limit |
 | GET / POST | `/sessions/{session_id}/model` or `/agents/{agent_id}/chat/model` | List engine-advertised models or select `{model_id}` for this chat between turns |
+| GET / POST | `/sessions/{session_id}/access` or `/agents/{agent_id}/chat/access` | `GET` → `{level, source: chat\|default, default}`. `POST {level: plan\|accept-edits\|full-access\|null}` sets this chat's access level; `null` clears the override so the chat follows `default_policy`. `plan` → `422 engine_unsupported` when the chat's engine cannot enforce read-only mode. Emits `chat.access_changed` on the chat topic |
 | POST | `/sessions/{session_id}/stop` | Stop all in-flight agent turns in this session |
 | GET | `/history` | Search titles and message text; feeds the inspector History tab and the command palette. Filters `space_id`, `worktree_id`, `q`, `limit` → `{items, next_cursor: null}`. Archived spaces are excluded |
 
@@ -200,6 +201,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 | GET | `/spaces/{space_id}/goals-chat` | `{id: gch_…, space_id, lead_agent_id, created_at}`; created on first call |
 | GET | `/spaces/{space_id}/goals-chat/messages` | History with `after_seq`, `limit`, `latest=true` (as §2.5) |
 | POST | `/spaces/{space_id}/goals-chat/messages` | Send `{text}` with `Idempotency-Key` → `202 {message, routed_to}`; the reply streams on topic `goals:<space_id>` |
+| GET / POST | `/spaces/{space_id}/goals-chat/access` | Same body, result, `422 engine_unsupported` and `chat.access_changed` as `/sessions/{id}/access`, for the goals chat. Goal jobs follow the level of the chat the goal was started from, read live |
 
 It uses the agent-chat message model (`chat_id`), runs read-only in a scratch folder with permission requests rejected, and has the same slash-command and error behaviour as agent chat. The lead proposes goals with `goal_propose` (the goal has no `session_id`; `origin: {goals_chat_message_id}`), and `goal_proposal`, `question` and `goal_result` cards render in it by reference. The daemon appends `system` messages for goal events ("started", "opened PR #42", "needs you"). Starting a goal still uses `POST /goals/{id}/start`; a text answer ("go") resolves a single open proposal as in sessions.
 
@@ -339,7 +341,7 @@ Budgets are **monthly and in USD**: a workspace limit, a per-space budget and a 
 
 | Method | Path | Description |
 |---|---|---|
-| GET / PATCH | `/workspace/settings` | `{monthly_spend_limit_usd, token_budget, default_policy: ask\|allow-tests\|read-only, auto_memory, auto_clean_worktrees, spend:{month:{tokens, cost}}}` (read-only `spend`). `PATCH` needs `If-Match` |
+| GET / PATCH | `/workspace/settings` | `{monthly_spend_limit_usd, token_budget, default_policy: plan\|accept-edits\|full-access, auto_memory, auto_clean_worktrees, spend:{month:{tokens, cost}}}` (read-only `spend`). `default_policy` is the default access level for chats without their own (Settings, "Default access level"). `PATCH` needs `If-Match` |
 
 Space and agent objects carry `budget_monthly_usd` (`null` = no limit) and the read-only `spend` of §2.9. Daily token caps do not exist.
 
@@ -439,6 +441,7 @@ Topics: `node` · `needs` (all pending permissions, questions, budget stops and 
 | `usage.updated` | `node` | One item of `GET /usage` |
 | `mcp_server.updated` | `node` | McpServer (after add, edit, toggle, confirm, test or delete with `{server_id, deleted: true}`) |
 | `node.settings_changed` | `node` | `{terminal:{enabled}}` |
+| `chat.access_changed` | the chat's topic | `{level, source, default}` |
 
 ## 5. Studio MCP tools (agent → daemon)
 
@@ -559,7 +562,7 @@ Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI
 
 | Prototype concept | Treatment |
 |---|---|
-| Approval policy (`ask`, `allow-tests`, `read-only`), "remembers per space" | Workspace default `default_policy` (§2.14); `allow-tests` is a saved exact-command rule, `read-only` the engine read-only mode. Agent `access` accepts only `commands` |
+| Approval policy, "remembers per space" | Workspace `default_policy` (§2.14), the default access level for chats without their own (`/…/access`): `plan` (the engine read-only mode, agents only read), `accept-edits` (edits, deletes and moves run without asking; commands still ask), `full-access` (no prompts). Chats on an engine that cannot enforce read-only mode keep asking for every change at any level. Earlier values read as `ask` and `allow-tests` → `accept-edits`, `read-only` → `plan`. Agent `access` no longer changes prompting |
 | Heartbeat cadence per agent | Not a per-agent setting: routines (§2.4) own scheduled wakes |
 | `gemini` engine id | Not a preset; the client maps its `EngineId` to the daemon's (`claude`, `codex`, `antigravity`, `pi`) |
 | Engine `latencyMs`, `statusNote`, `beta` | `POST /engines/{id}/test` returns `timings_ms`; `beta` is client-only |

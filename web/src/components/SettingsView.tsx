@@ -1,6 +1,6 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from 'virtual:legos-design-system';
+import { Button, Icon, Segmented } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   Check,
@@ -12,10 +12,11 @@ import {
 } from 'lucide-react';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import { HarnessAssignments } from './HarnessAssignments';
+import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
 
-type ApprovalPolicy = 'ask' | 'allow-tests' | 'read-only';
+type ApprovalPolicy = AccessLevel;
 
 interface SettingsViewProps {
   api: Client;
@@ -96,7 +97,7 @@ export function SettingsView({
 
   // Workspace settings
   const [ws, setWs] = useState<Schema['WorkspaceSettings']>({
-    default_policy: 'ask',
+    default_policy: 'accept-edits',
     auto_memory: true,
     auto_clean_worktrees: true,
     monthly_spend_limit_usd: 500,
@@ -561,44 +562,24 @@ export function SettingsView({
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>
                 <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
-                  Execution &amp; Approval Policy
+                  Default access level
                 </h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Applied by default to all new sessions and delegated agent jobs.
+                  Chats that do not set their own level use this. A goal runs at the level of the chat it was started from. Engines that cannot enforce read-only mode still ask before each change.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {(
-                  [
-                    ['ask', 'Ask before commands', 'Pause and escalate shell commands for approval'],
-                    [
-                      'allow-tests',
-                      'Auto-allow test suites',
-                      'Permit go test / vitest automatically; ask for writes',
-                    ],
-                    [
-                      'read-only',
-                      'Read-only inspection',
-                      'Agents can inspect files and MCP metrics only',
-                    ],
-                  ] as [ApprovalPolicy, string, string][]
-                ).map(([id, label, desc]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={ws.default_policy === id}
-                    onClick={() => void patchWorkspace({ default_policy: id })}
-                    className={`rounded-xl border p-3.5 text-left transition-colors ${
-                      ws.default_policy === id
-                        ? 'border-[var(--accent)] bg-[var(--accent-tint)]'
-                        : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-strong)]'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold text-[var(--ink)]">{label}</div>
-                    <div className="mt-1 text-[11.5px] leading-4 text-[var(--muted)]">{desc}</div>
-                  </button>
-                ))}
+              <div className="space-y-2">
+                <Segmented
+                  label="Default access level"
+                  options={ACCESS_LEVELS.map(({ id, label, icon }) => ({ value: id, label, icon }))}
+                  value={ws.default_policy}
+                  onChange={(value) => void patchWorkspace({ default_policy: value as ApprovalPolicy })}
+                />
+                <p className="access-note" data-level={ws.default_policy}>
+                  {ws.default_policy === 'full-access' && <Icon name="alert" size={13} />}
+                  {ACCESS_LEVELS.find((item) => item.id === ws.default_policy)?.desc}
+                </p>
               </div>
 
               <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">

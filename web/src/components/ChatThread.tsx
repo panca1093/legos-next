@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, X } from 'lucide-react';
+import { ArrowUp, Check, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, Square, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -69,7 +69,7 @@ type Props = {
   goals: Goal[];
   handoffs: Schema['Handoff'][];
   busy: boolean;
-  askMode?: boolean;
+  accessControl?: React.ReactNode;
   engineControl?: React.ReactNode;
   onSend: (text: string, key: string, files: Attachment[]) => Promise<boolean>;
   onStop: () => void;
@@ -80,7 +80,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, askMode, engineControl, onSend, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, onSend, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
@@ -233,10 +233,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 </button>
               </div>}
             </>}
-            <details className="guardrail">
-              <summary className="icon-button" aria-label="Chat permissions"><ShieldCheck size={15} aria-hidden /></summary>
-              <p>{askMode ? 'This engine asks before every change.' : kind === 'session' ? 'The agent pauses for gated edits and commands.' : 'This chat runs in read-only mode.'}</p>
-            </details>
+            {accessControl}
             <span className="flex-1" />
             {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
             {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}

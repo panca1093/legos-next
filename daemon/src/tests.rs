@@ -1740,11 +1740,11 @@ async fn test_mcp_sse_server_and_workspace_settings() {
         .call_raw(Method::GET, "/workspace/settings", None, &[])
         .await;
     assert_eq!(st, 200);
-    assert_eq!(ws["default_policy"], "ask");
+    assert_eq!(ws["default_policy"], "accept-edits");
     env.call(
         Method::PATCH,
         "/workspace/settings",
-        Some(json!({"default_policy": "allow-tests"})),
+        Some(json!({"default_policy": "full-access"})),
         412,
     )
     .await;
@@ -1752,12 +1752,12 @@ async fn test_mcp_sse_server_and_workspace_settings() {
         .call_raw(
             Method::PATCH,
             "/workspace/settings",
-            Some(json!({"default_policy": "allow-tests", "monthly_spend_limit_usd": 750})),
+            Some(json!({"default_policy": "full-access", "monthly_spend_limit_usd": 750})),
             &[("If-Match", etag.as_deref().unwrap())],
         )
         .await;
     assert_eq!(st, 200);
-    assert_eq!(updated["default_policy"], "allow-tests");
+    assert_eq!(updated["default_policy"], "full-access");
     assert_eq!(updated["monthly_spend_limit_usd"], 750);
 }
 
@@ -1929,12 +1929,12 @@ async fn test_workspace_read_only_enforces_permissions_and_file_writes() {
         .call_raw(
             Method::PATCH,
             "/workspace/settings",
-            Some(json!({"default_policy": "read-only"})),
+            Some(json!({"default_policy": "plan"})),
             &[("If-Match", etag.as_deref().unwrap())],
         )
         .await;
     assert_eq!(st, 200);
-    assert_eq!(updated["default_policy"], "read-only");
+    assert_eq!(updated["default_policy"], "plan");
 
     let space = env
         .call(Method::POST, "/spaces", Some(json!({"name": "ro"})), 201)
@@ -2023,6 +2023,191 @@ async fn test_workspace_read_only_enforces_permissions_and_file_writes() {
     assert_eq!(exec_res["outcome"]["optionId"], "reject_once");
     assert_eq!(edit_res["outcome"]["optionId"], "reject_once");
     assert_eq!(read_res["outcome"]["optionId"], "allow_once");
+}
+
+#[test]
+fn old_policy_values_read_as_the_new_levels() {
+    use crate::budget::policy_level;
+    assert_eq!(
+        policy_level(&json!({"default_policy": "ask"})),
+        "accept-edits"
+    );
+    assert_eq!(
+        policy_level(&json!({"default_policy": "allow-tests"})),
+        "accept-edits"
+    );
+    assert_eq!(
+        policy_level(&json!({"default_policy": "read-only"})),
+        "plan"
+    );
+    assert_eq!(
+        policy_level(&json!({"default_policy": "full-access"})),
+        "full-access"
+    );
+    assert_eq!(policy_level(&json!({})), "accept-edits");
+}
+
+#[tokio::test]
+async fn test_access_levels_decide_edits_and_commands() {
+    let env = server().await;
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "levels"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+    let agent_val = env
+        .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
+        .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "levels-chat", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Session,
+        data: session,
+    };
+    let daemon = env.daemon.clone();
+    let engine = daemon.engines[0].clone();
+    let options = json!([
+        {"optionId": "allow_once", "kind": "allow_once"},
+        {"optionId": "reject_once", "kind": "reject_once"}
+    ]);
+    let exec = json!({"toolCall": {"kind": "execute", "title": "run", "rawInput": {"command": "echo hi"}}, "options": options});
+    let edit =
+        json!({"toolCall": {"kind": "edit", "title": "edit", "rawInput": {}}, "options": options});
+    let push = json!({"toolCall": {"kind": "execute", "title": "run", "rawInput": {"command": "git push origin HEAD:main"}}, "options": options});
+
+    let decide = async |level: &str| {
+        let (_, _, etag) = env
+            .call_raw(Method::GET, "/workspace/settings", None, &[])
+            .await;
+        let (st, _, _) = env
+            .call_raw(
+                Method::PATCH,
+                "/workspace/settings",
+                Some(json!({"default_policy": level})),
+                &[("If-Match", etag.as_deref().unwrap())],
+            )
+            .await;
+        assert_eq!(st, 200);
+        let wait = Duration::from_millis(400);
+        env.app
+            .scope(async || {
+                let mut out = Vec::new();
+                for params in [&edit, &exec, &push] {
+                    let call =
+                        crate::permission::request(&daemon, &chat, &agent_val, &engine, params);
+                    out.push(match tokio::time::timeout(wait, call).await {
+                        Ok(reply) => reply.unwrap()["outcome"]["optionId"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        Err(_) => "asks".to_owned(),
+                    });
+                }
+                out
+            })
+            .await
+    };
+    assert_eq!(
+        decide("plan").await,
+        ["reject_once", "reject_once", "reject_once"]
+    );
+    assert_eq!(decide("accept-edits").await, ["allow_once", "asks", "asks"]);
+    assert_eq!(
+        decide("full-access").await,
+        ["allow_once", "allow_once", "asks"]
+    );
+    decide("accept-edits").await;
+}
+
+#[tokio::test]
+async fn broker_auto_grants_use_the_once_option() {
+    let env = server().await;
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "once"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+    let agent_val = env
+        .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
+        .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "once-chat", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Session,
+        data: session,
+    };
+    let daemon = env.daemon.clone();
+    let engine = daemon.engines[0].clone();
+    let params = json!({
+        "toolCall": {"kind": "execute", "title": "run", "rawInput": {"command": "echo hi"}},
+        "options": [
+            {"optionId": "allow_always", "kind": "allow_always"},
+            {"optionId": "allow_once", "kind": "allow_once"},
+            {"optionId": "reject_once", "kind": "reject_once"}
+        ]
+    });
+    let set_level = async |level: &str| {
+        let (_, _, etag) = env
+            .call_raw(Method::GET, "/workspace/settings", None, &[])
+            .await;
+        let (st, _, _) = env
+            .call_raw(
+                Method::PATCH,
+                "/workspace/settings",
+                Some(json!({"default_policy": level})),
+                &[("If-Match", etag.as_deref().unwrap())],
+            )
+            .await;
+        assert_eq!(st, 200);
+    };
+    set_level("full-access").await;
+    let reply = env
+        .app
+        .scope(async || {
+            crate::permission::request(&daemon, &chat, &agent_val, &engine, &params)
+                .await
+                .unwrap()
+        })
+        .await;
+    set_level("accept-edits").await;
+    assert_eq!(reply["outcome"]["optionId"], "allow_once");
 }
 
 #[tokio::test]
@@ -4631,6 +4816,7 @@ async fn f7_security_and_edge_cases() {
     );
 }
 
+mod access;
 mod askmode;
 mod cutover;
 mod handoff;

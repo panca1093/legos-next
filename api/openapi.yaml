@@ -804,6 +804,25 @@ paths:
       operationId: stopSession
       responses:
         "202": {description: Stopping}
+  /sessions/{session_id}/access:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    get:
+      tags: [sessions]
+      operationId: getSessionAccess
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [sessions]
+      operationId: setSessionAccess
+      description: Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode.
+      requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/model:
     parameters: [{$ref: "#/components/parameters/SessionId"}]
     get:
@@ -1163,6 +1182,25 @@ paths:
         "502": {description: "engine_error: engine not registered or executable missing", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "503": {description: "shutting_down", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
 
+  /agents/{agent_id}/chat/access:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgentChatAccess
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [agents]
+      operationId: setAgentChatAccess
+      description: Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode.
+      requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/chat/model:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
     get:
@@ -1294,6 +1332,25 @@ paths:
       responses:
         "202": {description: Message accepted, content: {application/json: {schema: {type: object, properties: {message: {$ref: "#/components/schemas/AgentChatMessage"}, routed_to: {type: array, items: {type: string}}}}}}}
         "402": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /spaces/{space_id}/goals-chat/access:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [goals]
+      operationId: getGoalsChatAccess
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [goals]
+      operationId: setGoalsChatAccess
+      description: Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode.
+      requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
   /spaces/{space_id}/goals-chat/model:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
@@ -1686,6 +1743,11 @@ components:
     EventSeq: {description: Newest stream seq reflected in this body; resume the WebSocket from it, schema: {type: integer}}
 
   responses:
+    ChatAccess:
+      description: This chat's access level and where it comes from
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ChatAccess"}
     ChatModels:
       description: Current model and options advertised by the chat engine
       content:
@@ -1696,12 +1758,26 @@ components:
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
 
   requestBodies:
+    ChatAccess:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, required: [level], properties: {level: {type: [string, "null"], enum: [plan, accept-edits, full-access, null]}}}
     ChatModel:
       required: true
       content:
         application/json:
           schema: {type: object, required: [model_id], properties: {model_id: {type: string}}}
   schemas:
+    AccessLevel: {type: string, enum: [plan, accept-edits, full-access]}
+    ChatAccess:
+      type: object
+      required: [level, source, default]
+      description: level is what applies now. source is chat when this chat sets it and default when it follows the workspace default_policy.
+      properties:
+        level: {$ref: "#/components/schemas/AccessLevel"}
+        source: {type: string, enum: [chat, default]}
+        default: {$ref: "#/components/schemas/AccessLevel"}
     ChatModels:
       type: object
       properties:
@@ -2554,7 +2630,7 @@ components:
       properties:
         monthly_spend_limit_usd: {type: [number, string, "null"]}
         token_budget: {type: [integer, "null"]}
-        default_policy: {type: string, enum: [ask, allow-tests, read-only]}
+        default_policy: {type: string, enum: [plan, accept-edits, full-access], description: "Default access level for chats that do not set their own. Values stored as ask or allow-tests read as accept-edits, read-only as plan."}
         auto_memory: {type: boolean}
         auto_clean_worktrees: {type: boolean}
         spend:

@@ -171,7 +171,7 @@ async fn model(
         let read_only = turn::strict_read_only(
             &chat,
             engine,
-            crate::http::workspace::is_read_only(&mut tx).await?,
+            crate::access::level(&mut tx, &chat).await? == "plan",
         );
         turn::can_start(engine, read_only)?;
         let reservation = daemon.turns.reserve(&chat, &agent, engine)?;

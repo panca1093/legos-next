@@ -103,8 +103,9 @@ export interface paths {
         /**
          * @description A new device asks to be approved by an already paired device that holds the `terminal` permission (D22), instead of an SSH session.
          *     Returns a `secret` (shown once, kept by the requester, sent as `X-Pair-Secret` when polling) and a short `code` that the requester
-         *     shows on screen and the approver compares. At most 5 requests are pending at a time (`429` otherwise); they expire after 5 minutes.
-         *     Emits `pair_request.created` on the `node` topic.
+         *     shows on screen and the approver compares. At most 5 requests per peer IP (50 overall) are pending at a time and each peer IP may create 10 per minute (`429` otherwise);
+         *     they expire after 5 minutes, and an approved request not collected within that time expires too (its token is discarded and its device revoked).
+         *     Emits `pair_request.created` on the `node` topic; every device on that topic, terminal or not, can see it (device name, platform and code, never the secret).
          */
         post: operations["createPairRequest"];
         delete?: never;
@@ -888,6 +889,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSessionAccess"];
+        put?: never;
+        /** @description Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode. */
+        post: operations["setSessionAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/model": {
         parameters: {
             query?: never;
@@ -1464,6 +1484,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{agent_id}/chat/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getAgentChatAccess"];
+        put?: never;
+        /** @description Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode. */
+        post: operations["setAgentChatAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{agent_id}/chat/model": {
         parameters: {
             query?: never;
@@ -1632,6 +1671,25 @@ export interface paths {
         get: operations["listGoalsChatMessages"];
         put?: never;
         post: operations["sendGoalsChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{space_id}/goals-chat/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getGoalsChatAccess"];
+        put?: never;
+        /** @description Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode. */
+        post: operations["setGoalsChatAccess"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2090,6 +2148,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        AccessLevel: "plan" | "accept-edits" | "full-access";
+        /** @description level is what applies now. source is chat when this chat sets it and default when it follows the workspace default_policy. */
+        ChatAccess: {
+            level: components["schemas"]["AccessLevel"];
+            /** @enum {string} */
+            source: "chat" | "default";
+            default: components["schemas"]["AccessLevel"];
+        };
         ChatModels: {
             current_model_id?: string;
             items?: {
@@ -3110,8 +3177,11 @@ export interface components {
         WorkspaceSettings: {
             monthly_spend_limit_usd?: number | string | null;
             token_budget?: number | null;
-            /** @enum {string} */
-            default_policy?: "ask" | "allow-tests" | "read-only";
+            /**
+             * @description Default access level for chats that do not set their own. Values stored as ask or allow-tests read as accept-edits, read-only as plan.
+             * @enum {string}
+             */
+            default_policy?: "plan" | "accept-edits" | "full-access";
             auto_memory?: boolean;
             auto_clean_worktrees?: boolean;
             readonly spend?: components["schemas"]["Spend"];
@@ -3159,6 +3229,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description This chat's access level and where it comes from */
+        ChatAccess: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ChatAccess"];
+            };
+        };
         /** @description Current model and options advertised by the chat engine */
         ChatModels: {
             headers: {
@@ -3196,6 +3275,14 @@ export interface components {
         IssueId: string;
     };
     requestBodies: {
+        ChatAccess: {
+            content: {
+                "application/json": {
+                    /** @enum {string|null} */
+                    level: "plan" | "accept-edits" | "full-access" | null;
+                };
+            };
+        };
         ChatModel: {
             content: {
                 "application/json": {
@@ -5106,6 +5193,39 @@ export interface operations {
             };
         };
     };
+    getSessionAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    setSessionAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ChatAccess"];
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     listSessionModels: {
         parameters: {
             query?: never;
@@ -6153,6 +6273,39 @@ export interface operations {
             };
         };
     };
+    getAgentChatAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    setAgentChatAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ChatAccess"];
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     listAgentChatModels: {
         parameters: {
             query?: never;
@@ -6481,6 +6634,39 @@ export interface operations {
             };
             402: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    getGoalsChatAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    setGoalsChatAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ChatAccess"];
+        responses: {
+            200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     getGoalsChatModel: {
