@@ -448,7 +448,7 @@ async fn compose(
     );
     if ask_mode(chat, engine) {
         prompt.push_str(
-            "This engine cannot enforce read-only mode: ask the user before any change.\n",
+            "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
         );
     } else if chat.read_only() {
         prompt.push_str("This conversation is read-only.\n");
