@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST contract for the Legos (Workspace Agents Studio) daemon. Conventions, message/card model,
-    WebSocket stream, Studio MCP tools and ACP mapping are in docs/03-api-spec.md.
+    WebSocket stream, Studio MCP tools and ACP mapping are in docs/v0.2.0/03-api-spec.md.
     Every authenticated GET except /stream returns an X-Event-Seq header: the newest stream seq reflected in the body.
 servers:
   - url: http://127.0.0.1:7420/api/v1
@@ -1281,7 +1281,7 @@ paths:
       tags: [system]
       security: []
       operationId: streamEvents
-      description: WebSocket event stream with seq resume. See docs/03-api-spec.md section 4 for frames.
+      description: WebSocket event stream with seq resume. See docs/v0.2.0/03-api-spec.md section 4 for frames.
       parameters: [{name: ticket, in: query, required: true, schema: {type: string}}]
       responses:
         "101": {description: Switching protocols}

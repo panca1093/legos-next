@@ -21,14 +21,15 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 
 | Doc | What it answers |
 |---|---|
-| [docs/01-prd.md](docs/01-prd.md) | Problem, concepts, requirements, flows, risks |
-| [docs/02-architecture.md](docs/02-architecture.md) | Decisions, components, state machines, engines and ACP, data model |
-| [docs/03-api-spec.md](docs/03-api-spec.md) | Conventions, endpoints, message and card model, WebSocket events, Studio MCP tools |
-| [docs/04-skeleton.md](docs/04-skeleton.md) | Repo layout, daemon and client patterns |
-| [docs/05-design-system.md](docs/05-design-system.md) | Tokens, layout, components, chat cards |
-| [docs/07-spec.md](docs/07-spec.md) | Feature contracts, rules and acceptance criteria |
+| [docs/v0.3.0/](docs/v0.3.0/plan.md) | v0.3.0: orchestrator onboarding and managed engines (ADR, spec, plan) |
+| [docs/v0.2.0/01-prd.md](docs/v0.2.0/01-prd.md) | Problem, concepts, requirements, flows, risks |
+| [docs/v0.2.0/02-architecture.md](docs/v0.2.0/02-architecture.md) | Decisions, components, state machines, engines and ACP, data model |
+| [docs/v0.2.0/03-api-spec.md](docs/v0.2.0/03-api-spec.md) | Conventions, endpoints, message and card model, WebSocket events, Studio MCP tools |
+| [docs/v0.2.0/04-skeleton.md](docs/v0.2.0/04-skeleton.md) | Repo layout, daemon and client patterns |
+| [docs/v0.2.0/05-design-system.md](docs/v0.2.0/05-design-system.md) | Tokens, layout, components, chat cards |
+| [docs/v0.2.0/07-spec.md](docs/v0.2.0/07-spec.md) | Feature contracts, rules and acceptance criteria |
 | [AGENTS.md](AGENTS.md) | How coding agents work in this repo |
-| [App diagram](docs/legos-app.png) · [Editable Excalidraw](docs/legos-app.excalidraw) | Desktop and phone, goal lifecycle, daemon boundaries |
+| [App diagram](docs/v0.2.0/legos-app.png) · [Editable Excalidraw](docs/v0.2.0/legos-app.excalidraw) | Desktop and phone, goal lifecycle, daemon boundaries |
 
 ## Install
 

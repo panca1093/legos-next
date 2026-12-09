@@ -7,10 +7,10 @@
 | Area | State |
 |---|---|
 | Go daemon (`daemon/`) | Built and merged: M0 spikes, M1 headless daemon, M2 goal engine (chat router, Studio MCP, goals, checks, review), M2.5 issue and run model, M2.6 onboarding (`studio init`/`doctor`, agent chat, welcome), memory with e5-small embeddings and idle unload, stream resume, telemetry, M5 autonomy (delegation, escalation, routines, skills, budgets), M6.1 Skill Studio API. PRs #1–#4, #6, #7, #9. Real-engine smoke passed 2026-12-06 (Claude lead and reviewer, Codex and Antigravity builders). It is now the **behavioural reference** for the Rust port and is feature-frozen: bug fixes only |
-| Rust daemon (`daemon-rs/`) | Two spikes on Laravel Rust 0.2 passed: ACP peer over stdio, SQLite, SSE, sqlite-vec through the sqlx pool, WebSocket hub with `seq` replay (smoke 12/12, spike2 13/13). Findings: [daemon-rs/SPIKE.md](../daemon-rs/SPIKE.md), [rust-spike notes](rust-spike/laravel-rust-notes.md). Merged in PR #11 |
+| Rust daemon (`daemon-rs/`) | Two spikes on Laravel Rust 0.2 passed: ACP peer over stdio, SQLite, SSE, sqlite-vec through the sqlx pool, WebSocket hub with `seq` replay (smoke 12/12, spike2 13/13). Findings: [daemon-rs/SPIKE.md](../../daemon-rs/SPIKE.md), [rust-spike notes](rust-spike/laravel-rust-notes.md). Merged in PR #11 |
 | UI prototype (`prototype/`) | React + TypeScript, mock data, merged in PR #10. It is the visual spec and the seed of `web/`. Tokens from `prototype/design/tokens.json` (the Design System artifact) |
 | KMP client (`client/`) | macOS workbench (PRs #5, #8). Retired by D8; deleted at parity (F10) |
-| Docs 01–08 | v1.0, aligned to the prototype and the 2026-12-07 decisions. Merged in PR #11. Agent rules in [AGENTS.md](../AGENTS.md); design system copied to [design/](../design/README.md) |
+| Docs 01–08 | v1.0, aligned to the prototype and the 2026-12-07 decisions. Merged in PR #11. Agent rules in [AGENTS.md](../../AGENTS.md); design system copied to [design/](../../design/README.md) |
 | Built in Go but superseded by the 2026-12-07 decisions | Local squash merge (now PR-only); daily token/cost caps (now monthly USD); Metrics, Activity and Runs views (now Home only); coordination through issues and comments only (now A2A packets and the org chart). These are rebuilt to the new contract in Rust, not changed in Go |
 | F0 — Pair the app and chat with an agent | **Merged** (#13). Implemented on Rust and Tauri. The fake ACP gate covers fresh startup, pairing, chat, permission answers, single-use tickets and replay. |
 | F1 — Goal: propose → run → accept → PR opened | **Merged** (#14). Implemented on Rust and the web client. Goals, issues, checks, candidate worktrees and PR delivery in `daemon-rs/src/goal.rs`; goal cards, goals-chat start and the Board in `web/`. `e2e/live_goal.py` (fakeengine and a fake `gh`) and `e2e/f1-ui.mjs` pass. Not in F1: A2A packets and delegation (F7), budgets (F6), memory notes (F4), worktree diff endpoints (F3), cost and timeline endpoints |
@@ -37,7 +37,7 @@
 
 ## 2. What's next, in order
 
-Work is planned **per feature**: each row is one user deliverable, built end to end (daemon, API, web UI, tests) as one branch and one PR. The code still follows the shared module layout in [04-skeleton.md](04-skeleton.md); a feature adds to the existing modules and never gets its own copy of them. How agents work is in [AGENTS.md](../AGENTS.md). The Go daemon is feature-frozen; everything below is Rust + the web client.
+Work is planned **per feature**: each row is one user deliverable, built end to end (daemon, API, web UI, tests) as one branch and one PR. The code still follows the shared module layout in [04-skeleton.md](04-skeleton.md); a feature adds to the existing modules and never gets its own copy of them. How agents work is in [AGENTS.md](../../AGENTS.md). The Go daemon is feature-frozen; everything below is Rust + the web client.
 
 | # | Deliverable (what you can try) | Scope | Depends on | Verify |
 |---|---|---|---|---|

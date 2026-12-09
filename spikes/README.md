@@ -1,6 +1,6 @@
 # M0 spike evidence
 
-These fixtures run independently of the planned daemon and clients. The milestone criteria remain in the [implementation plan](../docs/04-skeleton.md#2-spikes-before-feature-work-m0).
+These fixtures run independently of the planned daemon and clients. The milestone criteria remain in the [implementation plan](../docs/v0.2.0/04-skeleton.md#2-spikes-before-feature-work-m0).
 
 | Spike | Status | Evidence |
 |---|---|---|

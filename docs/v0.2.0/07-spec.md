@@ -2,7 +2,7 @@
 
 > Status: v1.0 · 2026-12-07 · Feature contracts and acceptance criteria that break [01-prd.md](01-prd.md) and [02-architecture.md](02-architecture.md) into testable behaviour; order of work lives in [08-plan.md](08-plan.md).
 
-The PRD says **what and why**, the architecture says **how it is built**, this spec says **how each feature behaves** (rules and acceptance criteria), and the plan says **in what order**. `prototype/` ([README](../prototype/README.md)) is the visual spec for the client: layout, screens and copy. This spec is the source of behaviour the daemon must back.
+The PRD says **what and why**, the architecture says **how it is built**, this spec says **how each feature behaves** (rules and acceptance criteria), and the plan says **in what order**. `prototype/` ([README](../../prototype/README.md)) is the visual spec for the client: layout, screens and copy. This spec is the source of behaviour the daemon must back.
 
 ## 1. Decisions
 

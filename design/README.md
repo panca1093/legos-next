@@ -9,7 +9,7 @@ Which source wins:
 | Colours, type, spacing, radii, shadows, motion, layout widths | `system/tokens.json` (identical to `prototype/design/tokens.json`) |
 | Component look and states (button, card, status, meter, diff…) | `system/components/*` and `system/README.md` |
 | Which screens and features exist, layout, navigation, flows | `prototype/` |
-| Product rules (PR-only goals, A2A, Home-only, budgets…) | `docs/02-architecture.md` §1 and `docs/07-spec.md` |
+| Product rules (PR-only goals, A2A, Home-only, budgets…) | `docs/v0.2.0/02-architecture.md` §1 and `docs/v0.2.0/07-spec.md` |
 
 The design system predates some decisions: its flow still shows a local merge and it has no Org chart/A2A, MCP or Skills screens. Where it disagrees with `prototype/` or the docs on features, follow those; for visual style, follow the design system.
 

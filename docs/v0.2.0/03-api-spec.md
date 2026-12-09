@@ -1,7 +1,7 @@
 # API Specification — Legos daemon v1
 
 > Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the former Go daemon (removed at F10, in git history) was the behavioural reference, and [§9](#9-contract-changes-vs-the-go-daemon) lists what differs.
-> REST contract: [`../api/openapi.yaml`](../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the Studio MCP tools and the ACP mapping.
+> REST contract: [`../api/openapi.yaml`](../../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the Studio MCP tools and the ACP mapping.
 
 ## 1. Conventions
 
@@ -521,7 +521,7 @@ websocat "ws://localhost:7420/api/v1/stream?ticket=$T"   # {"op":"subscribe","to
 
 ## 8. Client coverage map
 
-Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI source of truth (all data is mock): `App`, `HomeDashboard`, `BoardView`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `GoalsChat` + `useGoalChats`, `RightInspector`, `CodeViewer`, `AgentsView`, `SettingsView`, `StatusBar`, `TerminalWorkspace`, `Onboarding`, `AddSpaceModal`, `CommandPalette`, `NavRail` and `types/studio.ts`. The "Go today" column says whether the Go daemon already serves it: `built`, `changed` (exists with a different shape) or `new` (Rust contract only).
+Source: the React prototype in [`../prototype/`](../../prototype/README.md), the UI source of truth (all data is mock): `App`, `HomeDashboard`, `BoardView`, `WorkspaceSidebar`, `NewSessionView`, `ChatThread`, `GoalsChat` + `useGoalChats`, `RightInspector`, `CodeViewer`, `AgentsView`, `SettingsView`, `StatusBar`, `TerminalWorkspace`, `Onboarding`, `AddSpaceModal`, `CommandPalette`, `NavRail` and `types/studio.ts`. The "Go today" column says whether the Go daemon already serves it: `built`, `changed` (exists with a different shape) or `new` (Rust contract only).
 
 ### 8.1 Screen to endpoint map
 
@@ -582,7 +582,7 @@ Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI
 
 ## 9. Contract changes vs the Go daemon
 
-These must land in [`../api/openapi.yaml`](../api/openapi.yaml) with the Rust daemon; the OpenAPI file still describes the Go daemon.
+These must land in [`../api/openapi.yaml`](../../api/openapi.yaml) with the Rust daemon; the OpenAPI file still describes the Go daemon.
 
 - **Auth:** `POST /stream-tickets`; `?ticket=` on `/stream` and `/terminals/{id}/stream`; no bearer on WebSocket upgrades; error `invalid_ticket`.
 - **Terminals:** `terminal.enabled` via `GET/PATCH /node/settings`; device `permissions` and `PUT /devices/{id}/permissions`; `403 forbidden` gates; close codes `4009`, `4010`; the whole `/terminals` surface.

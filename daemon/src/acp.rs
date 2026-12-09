@@ -36,9 +36,9 @@ impl Engine {
     }
     pub fn install_hint(&self) -> &'static str {
         match self.key.as_str() {
-            "claude" => "npm i -g @zed-industries/claude-agent-acp",
-            "codex" => "npm i -g @zed-industries/codex-acp",
-            "antigravity" => "install Antigravity",
+            "claude" => "npm i -g @agentclientprotocol/claude-agent-acp",
+            "codex" => "npm i -g @agentclientprotocol/codex-acp",
+            "antigravity" => "install the Antigravity CLI (agy)",
             "pi" => "npm i -g pi-acp",
             _ => "check the executable configured on the daemon host",
         }

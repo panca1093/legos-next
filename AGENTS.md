@@ -4,9 +4,9 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## Read first
 
-1. `docs/08-plan.md`: where we are and the feature you were given (§2, rows F0–F11).
-2. `docs/02-architecture.md` §1 (decisions), `docs/07-spec.md` (behaviour and acceptance criteria), `docs/03-api-spec.md` (contract), `docs/04-skeleton.md` (code layout and conventions).
-3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/05-design-system.md`.
+1. `docs/v0.3.0/plan.md`: where we are and the feature you were given (§2). Decisions and behaviour for v0.3.0 are in `docs/v0.3.0/adr.md` and `docs/v0.3.0/spec.md`; the v0.2.0 docs in `docs/v0.2.0/` stay the baseline, and `docs/v0.3.0/` wins where they disagree.
+2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (behaviour and acceptance criteria), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
+3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/v0.2.0/05-design-system.md`.
 
 ## State of the code
 
@@ -24,14 +24,14 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
 - The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
-- Update your row's status in `docs/08-plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
+- Update your row's status in `docs/v0.3.0/plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
 - Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
 - Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
 
 ## Code layout and no redundancy
 
-The code is organized by module as in `docs/04-skeleton.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
+The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by feature**. A feature adds to the existing modules; it never gets its own folder, its own copy of a module, or its own split of the API file.
 
 - Search before you write. If a helper, type, hook, component, query or error already exists, use or extend it. Two functions doing the same job is a bug.
 - One source per concept: one API client (types generated from `api/openapi.yaml`), one stream client, one store per entity, one git/`gh` wrapper, one token stylesheet, one icon set.
@@ -41,7 +41,7 @@ The code is organized by module as in `docs/04-skeleton.md`, **not by feature**.
 
 ## Rust rules (`daemon/`)
 
-From `daemon/SPIKE.md` and `docs/rust-spike/laravel-rust-notes.md`:
+From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.
@@ -62,4 +62,4 @@ From `daemon/SPIKE.md` and `docs/rust-spike/laravel-rust-notes.md`:
 
 - Commit secrets, `.env` files or tokens.
 - Merge code inside Legos' own logic (code goals end in a PR; Legos never merges).
-- Change a decision in `docs/02-architecture.md` §1 without the owner.
+- Change a decision in `docs/v0.2.0/02-architecture.md` §1 or `docs/v0.3.0/adr.md` without the owner.

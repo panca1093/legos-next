@@ -1,7 +1,7 @@
 # Skeleton & Patterns — initial prototype, end to end
 
 > Status: v1.0 · 2026-12-07 · Target skeleton: Rust daemon (Laravel Rust) in `daemon/`, and a React + TypeScript web client in a Tauri 2 shell seeded from `prototype/`; the former Go daemon was the reference and was removed at F10 (git history has it).
-> Repo layout, the patterns every feature copies, and the build order with a pass/fail gate per step. Code is **reference skeleton**: shapes and invariants, not finished code. Laravel Rust API names come from the crate docs and the spike ([`daemon/SPIKE.md`](../daemon/SPIKE.md), [`rust-spike/laravel-rust-notes.md`](rust-spike/laravel-rust-notes.md)); verify each against the pinned `laravel-rust` version when its row is built.
+> Repo layout, the patterns every feature copies, and the build order with a pass/fail gate per step. Code is **reference skeleton**: shapes and invariants, not finished code. Laravel Rust API names come from the crate docs and the spike ([`daemon/SPIKE.md`](../../daemon/SPIKE.md), [`rust-spike/laravel-rust-notes.md`](rust-spike/laravel-rust-notes.md)); verify each against the pinned `laravel-rust` version when its row is built.
 
 ## 1. Repository layout
 
@@ -43,7 +43,7 @@ Rust files stay flat while a module is under about 500 lines; split a module int
 
 ## 2. Spikes before feature work (M0)
 
-See [current spike evidence](../spikes/README.md) and the Rust spike in [`daemon/SPIKE.md`](../daemon/SPIKE.md).
+See [current spike evidence](../../spikes/README.md) and the Rust spike in [`daemon/SPIKE.md`](../../daemon/SPIKE.md).
 
 | Spike | Question | Done when |
 |---|---|---|
@@ -432,7 +432,7 @@ Initial presets are Claude (`claude-agent-acp`), Codex (`codex-acp`) and Antigra
 - Run the scripted ACP fixture for streaming and permission broker regression checks.
 - For each M1 preset, run `engine:test`, open a session in a disposable Git worktree, send a prompt and observe the streamed response over WebSocket.
 - For each M1 preset, trigger a permission request with a harmless test command, answer it through the daemon API and verify the harness receives the decision and the session continues.
-- Track the authenticated Studio MCP `ping` separately under S5. The M1 smoke test (in the removed Go daemon's README, see git history) verified the approval round trip; the [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
+- Track the authenticated Studio MCP `ping` separately under S5. The M1 smoke test (in the removed Go daemon's README, see git history) verified the approval round trip; the [S5 probe](../../spikes/README.md) covers the authenticated tool call separately.
 
 ### M1 follow-ups before M2
 
