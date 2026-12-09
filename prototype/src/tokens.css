@@ -43,6 +43,9 @@
   --fig-white: #f1f2ee;
   --fig-black: #25282d;
   --fig-line: #14161a59;
+  --fig-orange: #ee7a2f;
+  --fig-brown: #6e3b20;
+  --fig-grey: #8f959d;
   --shadow-frame: 0 1px 2px #0e1b1d0f, 0 8px 24px #0e1b1d0a;
   --shadow-pop: 0 12px 32px #0e1b1d24, 0 2px 6px #0e1b1d14;
 }

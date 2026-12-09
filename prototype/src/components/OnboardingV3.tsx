@@ -21,8 +21,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { AgentFigure, FIGURE_PALETTES } from './AgentFigure';
-import type { FigurePalette } from './AgentFigure';
+import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
+import type { FigureOutfit } from './AgentFigure';
 import { OnboardingFrame } from './Onboarding';
 import { OrchestratorChat } from './OrchestratorChat';
 import type { ChatState, Client } from './OrchestratorChat';
@@ -104,7 +104,7 @@ const STATES: { id: string; group: string; label: string; engine?: EngineKey; pa
     screen: 'agent' as Screen,
   })),
   { id: 'ready', group: 'Ready', label: 'Named agent is ready', engine: 'claude', panel: { s: 'signed-in' }, screen: 'ready' },
-  { id: 'figures', group: 'Agent figure', label: 'Compare colours', engine: 'claude', panel: { s: 'signed-in' }, screen: 'figures' },
+  { id: 'figures', group: 'Agent figure', label: 'Compare outfits', engine: 'claude', panel: { s: 'signed-in' }, screen: 'figures' },
   { id: 'chat', group: 'Opening chat', label: 'Greeting and choices', engine: 'claude', screen: 'chat', chat: 'greeting' },
   { id: 'chat-task', group: 'Opening chat', label: 'I have a task in mind', engine: 'claude', screen: 'chat', chat: 'task' },
   { id: 'chat-about', group: 'Opening chat', label: 'What can Legos do?', engine: 'claude', screen: 'chat', chat: 'about' },
@@ -131,7 +131,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   const [name, setName] = useState('Rhea');
   const agentName = name.trim() || 'Rhea';
   const [client, setClient] = useState<Client>(params.get('client') === 'web' ? 'web' : 'app');
-  const [palette, setPalette] = useState<FigurePalette>(FIGURE_PALETTES.find((f) => f.id === params.get('fig'))?.id ?? 'classic');
+  const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'classic');
   const [chatStart, setChatStart] = useState<ChatState>(initial?.chat ?? 'greeting');
   const [chatKey, setChatKey] = useState(0);
   // Deep-linked states hold still for screenshots; anything the user does starts the mock timers.
@@ -190,10 +190,10 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
 
   if (screen === 'chat' && engine) {
     return (
-      <div className={`figs-${palette}`}>
+      <FigureOutfitContext.Provider value={palette}>
         <OrchestratorChat key={chatKey} start={chatStart} client={client} name={agentName} meta={`${engine.name} · ${model}`} onExit={onFinish} />
         {menu}
-      </div>
+      </FigureOutfitContext.Provider>
     );
   }
 
@@ -204,7 +204,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   }));
 
   return (
-    <div className={`figs-${palette}`}>
+    <FigureOutfitContext.Provider value={palette}>
       <OnboardingFrame steps={steps} note="Everything stays on your daemon. Sign-ins stay with each engine, so your terminal uses the same ones." onSkip={onFinish}>
         <div key={screen} className="animate-msg-rise flex w-full max-w-2xl flex-col gap-5 px-8 pb-10 pt-16">
           {screen === 'agent' ? (
@@ -239,16 +239,16 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
           ) : screen === 'figures' ? (
             <>
               <p className="text-overline uppercase text-[var(--accent)]">Prototype</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Agent figure colours</h1>
+              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Agent figure outfits</h1>
               <p className="text-body text-[var(--ink-2)]">Pick the one the prototype uses. Each shows idle, waving and working.</p>
               <div className="grid grid-cols-2 gap-3">
-                {FIGURE_PALETTES.map((f) => (
+                {FIGURE_OUTFITS.map((f) => (
+                  <FigureOutfitContext.Provider key={f.id} value={f.id}>
                   <button
-                    key={f.id}
                     type="button"
                     aria-pressed={palette === f.id}
                     onClick={() => setPalette(f.id)}
-                    className={`figs-${f.id} flex flex-col items-center gap-3 rounded-ds-md border p-4 transition-colors ${FOCUS} ${
+                    className={`flex flex-col items-center gap-3 rounded-ds-md border p-4 transition-colors ${FOCUS} ${
                       palette === f.id ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--line)] hover:bg-[var(--surface-3)]'
                     }`}
                   >
@@ -259,6 +259,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
                     </span>
                     <span className="text-heading text-[var(--ink)]">{f.label}</span>
                   </button>
+                  </FigureOutfitContext.Provider>
                 ))}
               </div>
             </>
@@ -279,7 +280,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
         </div>
       </OnboardingFrame>
       {menu}
-    </div>
+    </FigureOutfitContext.Provider>
   );
 }
 
@@ -503,7 +504,7 @@ function ModelMenu({ engine, value, onChange }: { engine: Engine; value: string;
   );
 }
 
-function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onClient, onPalette }: { current?: string; dark: boolean; client: Client; palette: FigurePalette; onJump: (id: string) => void; onToggleDark: () => void; onClient: (c: Client) => void; onPalette: (p: FigurePalette) => void }) {
+function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onClient, onPalette }: { current?: string; dark: boolean; client: Client; palette: FigureOutfit; onJump: (id: string) => void; onToggleDark: () => void; onClient: (c: Client) => void; onPalette: (p: FigureOutfit) => void }) {
   const { open, setOpen, rootRef } = useMenu();
   const [picked, setPicked] = useState(current);
   const groups = Array.from(new Set(STATES.map((s) => s.group)));
@@ -533,8 +534,8 @@ function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onCl
             </div>
           ))}
           <div className="my-1.5 h-px bg-[var(--line)]" />
-          <div className={head}>Figure colours</div>
-          {FIGURE_PALETTES.map((f) => (
+          <div className={head}>Figure outfit</div>
+          {FIGURE_OUTFITS.map((f) => (
             <button key={f.id} type="button" role="menuitemradio" aria-checked={palette === f.id} onClick={() => onPalette(f.id)} className={MENU_ITEM}>
               <span className="flex-1">{f.label}</span>
               {palette === f.id ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" /> : null}

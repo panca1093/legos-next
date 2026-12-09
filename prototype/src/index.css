@@ -239,19 +239,15 @@ body,
 }
 
 /* AgentFigure: the agent's block figure. Stops under reduced motion like everything else. */
-.figs-classic { --fig-torso-c: var(--fig-red); --fig-legs-c: var(--fig-blue); }
-.figs-builder { --fig-torso-c: var(--fig-blue); --fig-legs-c: var(--fig-black); }
-.figs-astro { --fig-torso-c: var(--fig-white); --fig-legs-c: var(--fig-white); }
-.figs-night { --fig-torso-c: var(--fig-black); --fig-legs-c: var(--fig-black); }
 .fig .fig-arm,
 .fig .fig-eyes,
 .fig .fig-body {
   transform-box: view-box;
 }
-.fig .fig-arm-l { transform-origin: 18px 28px; }
-.fig .fig-arm-r { transform-origin: 42px 28px; }
-.fig .fig-eyes { transform-origin: 30px 12px; }
-.fig .fig-body { transform-origin: 30px 76px; }
+.fig .fig-arm-l { transform-origin: 27px 51px; }
+.fig .fig-arm-r { transform-origin: 53px 51px; }
+.fig .fig-eyes { transform-origin: 40px 29.5px; }
+.fig .fig-body { transform-origin: 40px 111px; }
 .fig-idle .fig-eyes,
 .fig-wave .fig-eyes,
 .fig-work .fig-eyes {
