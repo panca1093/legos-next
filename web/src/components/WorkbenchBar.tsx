@@ -72,7 +72,7 @@ export function WorkbenchBar({
           const agent = isConversationTab(tab) && agents.find((item) => item.id === tab.agentId);
           return (
             <div className="tab" data-active={selected} key={tab.key}>
-              <button type="button" className="tab-label" role="tab" aria-selected={selected}
+              <button type="button" className="tab-label" role="tab" aria-selected={selected} title={label(tab)}
                 onClick={() => { onOpen(tab); setPicker(false); }}>
                 {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" /> : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden /> : <Target size={14} aria-hidden />}

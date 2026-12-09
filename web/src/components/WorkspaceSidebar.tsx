@@ -139,6 +139,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [catalog, setCatalog] = useState<BranchList>();
   const [error, setError] = useState('');
+  const [allBranches, setAllBranches] = useState(false);
   const open = !collapsed || !!filter;
   const worktreeIds = (repo.worktrees || []).map((worktree) => worktree.id).join(',');
 
@@ -158,7 +159,10 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
   for (const branch of catalog?.items || []) {
     if (!branches.has(branch.name)) branches.set(branch.name, []);
   }
-  const names = [...branches.keys()].sort((a, b) => Number(a === repo.source?.base_branch) - Number(b === repo.source?.base_branch));
+  const pinned = (name: string) => branches.get(name)!.length > 0 || name === repo.source?.base_branch || name === catalog?.current_branch
+    || (repo.worktrees || []).some((worktree) => worktree.branch === name);
+  const hidden = [...branches.keys()].filter((name) => !pinned(name));
+  const names = [...branches.keys()].filter((name) => allBranches || !!filter || pinned(name)).sort((a, b) => Number(a === repo.source?.base_branch) - Number(b === repo.source?.base_branch));
   const count = [...branches.values()].reduce((total, sessions) => total + sessions.length, 0);
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const wholeRepo = wholeSpace || matches(repo.source?.name);
@@ -187,7 +191,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
         const toggle = () => setExpanded((current) => ({ ...current, [branch]: !current[branch] }));
         const summary = <>
           {waiting || running ? <SessionStatus waiting={waiting} busy={running} /> : <GitBranch size={13} aria-hidden />}
-          <span className="truncate">{branch}</span>
+          <span className="truncate" title={branch} aria-hidden>{shortBranch(branch)}</span><span className="sr-only">{branch}</span>
           {defaultBranch && <Home size={12} aria-label="Default branch" />}
         </>;
         return <div className="branch-group" data-active={containsActive} key={branch}>
@@ -213,6 +217,11 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
           </button> : <div className="branch-sessions">{sessions.map(renderSession)}</div>}
         </div>;
       })}
+      {!filter && hidden.length > 0 && <button type="button" className="tree-row branch-more" aria-expanded={allBranches} onClick={() => setAllBranches(!allBranches)}>
+        {allBranches ? 'Hide other branches' : `${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
+      </button>}
     </div>}
   </div>;
 }
+
+const shortBranch = (name: string) => name.length > 22 ? `${name.slice(0, 12)}…${name.slice(-8)}` : name;

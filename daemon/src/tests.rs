@@ -4824,3 +4824,126 @@ mod network;
 mod onboarding;
 mod pairing_request;
 mod terminal;
+
+#[tokio::test]
+async fn existing_session_mode_keeps_the_branch_and_rejects_unusable_ones() {
+    let env = server().await;
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    run_git(&["branch", "topic"]);
+    run_git(&["branch", "busy"]);
+
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "existing"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+    let sessions = format!("/spaces/{space_id}/sessions");
+    let create = |branch: &str, want: u16| {
+        env.call(
+            Method::POST,
+            &sessions,
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": branch, "lead_agent_id": agent_id})),
+            want,
+        )
+    };
+
+    let session = create("topic", 201).await;
+    let worktree_id = session["worktree_id"].as_str().unwrap().to_owned();
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    let path = tree["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == worktree_id.as_str())
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(run_git(&["-C", &path, "branch", "--show-current"]), "topic");
+
+    let stored = tree["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == worktree_id.as_str())
+        .unwrap();
+    crate::http::session::remove_new_worktree(repo_dir.path(), stored, false).await;
+    assert!(!Path::new(&path).exists());
+    run_git(&["rev-parse", "--verify", "refs/heads/topic"]);
+
+    let missing = create("nope", 404).await;
+    assert!(
+        missing["detail"]
+            .as_str()
+            .unwrap()
+            .contains("does not exist locally"),
+        "{missing}"
+    );
+    let current = create("main", 409).await;
+    assert!(
+        current["detail"]
+            .as_str()
+            .unwrap()
+            .contains("already checked out"),
+        "{current}"
+    );
+    let other = tempfile::tempdir().unwrap();
+    let other_path = other.path().join("wt");
+    run_git(&[
+        "worktree",
+        "add",
+        "--",
+        other_path.to_str().unwrap(),
+        "busy",
+    ]);
+    let busy = create("busy", 409).await;
+    assert!(
+        busy["detail"]
+            .as_str()
+            .unwrap()
+            .contains("already checked out"),
+        "{busy}"
+    );
+    run_git(&["rev-parse", "--verify", "refs/heads/busy"]);
+}

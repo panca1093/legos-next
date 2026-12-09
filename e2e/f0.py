@@ -190,6 +190,12 @@ async def acceptance(studio):
     assert next(branch for branch in catalog["items"] if branch["name"] == tree["branch"])["worktree_id"] == tree["id"]
     reused = studio.call(sessions, "POST", {"mode": "reuse", "source_id": source["id"], "worktree_id": tree["id"]}, 201)[1]
     assert reused["id"] != session["id"] and reused["worktree_id"] == tree["id"]
+    command(["git", "-C", str(repo), "branch", "topic", "main"], studio.env)
+    adopted = studio.call(sessions, "POST", {"mode": "existing", "source_id": source["id"], "branch": "topic"}, 201)[1]
+    adopted_tree = next(item for item in studio.call(f"/spaces/{space['id']}/tree")[1]["repos"][0]["worktrees"] if item["id"] == adopted["worktree_id"])
+    assert adopted_tree["branch"] == "topic" and Path(adopted_tree["path"], "fixture.txt").read_text() == "Worktree fixture"
+    assert next(branch for branch in studio.call(f"/sources/{source['id']}/branches")[1]["items"] if branch["name"] == "topic")["worktree_id"] == adopted["worktree_id"]
+    command(["git", "-C", str(repo), "rev-parse", "--verify", "refs/heads/topic"], studio.env)
     checkout = {"mode": "checkout", "source_id": source["id"], "branch": "main"}
     first_checkout, second_checkout = [result[1] for result in await asyncio.gather(*(
         asyncio.to_thread(studio.call, sessions, "POST", checkout, 201) for _ in range(2)

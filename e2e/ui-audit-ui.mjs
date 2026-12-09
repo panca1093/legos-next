@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// Screenshots for the v0.2.0 UI audit fixes: markdown in a reply, the branch tree, the new-session form on an existing branch; light and dark.
+// Usage: node e2e/ui-audit-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
+import { spawn, execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+const prototype = arg('prototype', '');
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const step = (text) => console.log(`PASS ${text}`);
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-audit-ui-'));
+mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+chmodSync(join(dir, 'bin'), 0o755);
+const markdown = ['Worktrees', '', '| Worktree | Branch | Verdict |', '|---|---|---|', '| `~/loan-platform` | `feat/LOAN-2844` | **Unused**, merged in PR #490 |', '| `~/.legos/worktrees/wt_01` | `legos/ses_01M9` | Keep, 3 commits ahead |',
+  '', '1. **List what exists.** Read the refs.', '   - uncommitted changes', '   - commits not merged into `main`', '2. **Ask you to confirm.** Nothing is deleted before you say yes.', '', '```', 'git worktree list', 'git branch -d feat/LOAN-2844', '```', 'Done looks like this: a table with evidence per row.'].join('\n');
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [[{ text: markdown }]] }));
+
+const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
+const remote = join(dir, 'remote.git');
+const repo = join(dir, 'repo');
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd, env, stdio: 'ignore' });
+mkdirSync(remote); git(remote, 'init', '--bare', '-b', 'main');
+mkdirSync(repo); git(repo, 'init', '-b', 'main'); git(repo, 'commit', '--allow-empty', '-m', 'init');
+git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', 'origin', 'main');
+for (const name of ['chore/LOAN-2599-uat-scale-and-wiki', 'ci/LOAN-2693-disable-trd', 'docs/epic-planner-template', 'feat/LOAN-2608', 'feat/LOAN-2822-impl', 'fix/loan-2109', 'pipeline/LOAN-2217-sync']) git(repo, 'branch', name);
+const daemonPort = await freePort();
+const webPort = await freePort();
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+const procs = [
+  spawn(studio, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+];
+const cleanup = () => procs.forEach((p) => p.kill());
+process.on('exit', cleanup);
+for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`]) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    assert(i < 100, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+const origin = `http://127.0.0.1:${daemonPort}`;
+let token = '';
+const api = async (path, method = 'GET', body, headers = {}) => {
+  const response = await fetch(`${origin}/api/v1${path}`, { method, body: body && JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...headers, ...(token && { authorization: `Bearer ${token}` }) } });
+  const data = await response.json().catch(() => null);
+  assert(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
+  return data;
+};
+const paired = await api('/pair', 'POST', { code, device_name: 'F1 UI', platform: 'macos' });
+token = paired.token;
+const space = (await api('/spaces', 'POST', { name: 'Payments' })).id;
+const lead = (await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space] })).id;
+await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space });
+const source = (await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'fixture', path: repo })).id;
+
+const session = await api(`/spaces/${space}/sessions`, 'POST', { mode: 'branch', source_id: source, from_branch: 'main', branch: 'legos/ses_01M9DTWXWJRWSQ24H6DCK4CCE2', title: 'Markdown check', lead_agent_id: lead });
+await api(`/sessions/${session.id}/messages`, 'POST', { text: 'List the worktrees' }, { 'idempotency-key': 'audit-1' });
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+let page;
+const shot = async (name) => { for (const theme of ['light', 'dark']) {
+  await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);
+  await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+} await page.evaluate(() => { localStorage.setItem('legos.theme', 'light'); document.documentElement.classList.remove('dark'); }); };
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  await context.addInitScript(([value]) => sessionStorage.setItem('legos.pairing', value),
+    [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
+  page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.locator('.markdown table').waitFor({ timeout: 60000 });
+  assert.equal(await page.locator('.markdown th').count(), 3);
+  assert.equal(await page.locator('.markdown ol li').count(), 2);
+  assert.equal(await page.locator('.markdown ol').first().getAttribute('start'), '1');
+  assert.equal(await page.locator('.markdown pre').count(), 1);
+  assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
+  await shot('markdown-reply');
+  step('agent reply renders a table, ordered and bullet lists, a code fence and bold');
+
+  const other = page.getByRole('button', { name: /^\d+ other branch/ });
+  await other.waitFor();
+  assert.match(await other.innerText(), /7 other branches/);
+  await shot('tree-collapsed');
+  await other.click();
+  await page.getByText('chore/LOAN-2599-uat-scale-and-wiki'.slice(0, 12) + '…', { exact: false }).first().waitFor();
+  await shot('tree-expanded');
+  step('the tree shows worktree and default branches, the rest behind "N other branches"');
+
+  await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
+  await page.getByRole('heading', { name: 'New session' }).waitFor();
+  await page.getByText('feat/LOAN-2608').first().waitFor();
+  await shot('new-session-existing-branch');
+  await page.getByRole('button', { name: 'Change' }).click();
+  assert.equal(await page.getByRole('tab', { name: 'Existing branch' }).getAttribute('aria-selected'), 'true');
+  await shot('new-session-form-existing-branch');
+  step('"+" on a branch row opens a session on that existing branch');
+} catch (error) {
+  failed = true;
+  console.error(error);
+  if (page) await page.screenshot({ path: join(shots, 'ui-audit-failure.png') }).catch(() => {});
+} finally {
+  await browser.close();
+  cleanup();
+}
+process.exit(failed ? 1 : 0);

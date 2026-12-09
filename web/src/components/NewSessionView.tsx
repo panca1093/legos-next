@@ -5,7 +5,7 @@ import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
 import { sessionTab, type Tree } from './WorkspaceSidebar';
 
-type Mode = 'branch' | 'reuse' | 'checkout';
+type Mode = 'branch' | 'existing' | 'reuse' | 'checkout';
 
 export function NewSessionView({ api, trees, agents, target, onClose, onCreated }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; target: SessionTarget;
@@ -35,8 +35,9 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
   const presets = trees.flatMap(({ space, repos }) => repos.length
     ? repos.map(({ source }) => ({ key: `${space?.id}:${source?.id}`, spaceId: space?.id || '', sourceId: source?.id || '', label: source?.name || '', detail: space?.name || '', icon: FolderGit2 }))
     : [{ key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare }]);
-  const options = branches.filter((item) => mode === 'branch'
-    || (mode === 'checkout' ? item.name === catalog?.current_branch : Boolean(item.worktree_id)));
+  const free = (item: { name?: string; worktree_id?: string | null }) => !item.worktree_id && item.name !== catalog?.current_branch;
+  const options = branches.filter((item) => mode === 'branch' ? true
+    : mode === 'existing' ? free(item) : mode === 'checkout' ? item.name === catalog?.current_branch : Boolean(item.worktree_id));
 
   useEffect(() => {
     if (!sourceId) return;
@@ -51,7 +52,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
       }
       setCatalog(data);
       setBranch(selected?.name || data.current_branch || data.items?.[0]?.name || '');
-      setMode(selected?.worktree_id ? 'reuse' : selected?.name && selected.name === data.current_branch ? 'checkout' : 'branch');
+      setMode(selected?.worktree_id ? 'reuse' : selected?.name && selected.name === data.current_branch ? 'checkout' : selected?.name ? 'existing' : 'branch');
     }).catch((error) => { if (running) setError(errorText(error)); });
     return () => { running = false; };
   }, [api, sourceId, target.branch, target.sourceId]);
@@ -69,6 +70,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
     setMode(next);
     setBranch(next === 'checkout' ? catalog?.current_branch || ''
       : next === 'reuse' ? branches.find((item) => item.worktree_id)?.name || ''
+        : next === 'existing' ? branches.find(free)?.name || ''
         : catalog?.current_branch || branches[0]?.name || '');
   }
 
@@ -83,7 +85,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
         const { data } = await api.request<Schema['Session']>(`/spaces/${spaceId}/sessions`, 'POST', {
           title: prompt.trim().length > 42 ? `${prompt.trim().slice(0, 42).trim()}…` : prompt.trim(), lead_agent_id: lead,
           mode: sourceId ? mode : 'none', source_id: sourceId || undefined,
-          branch: sourceId && mode === 'checkout' ? branch : undefined,
+          branch: sourceId && (mode === 'checkout' || mode === 'existing') ? branch : undefined,
           from_branch: sourceId && mode === 'branch' ? branch : undefined,
           worktree_id: sourceId && mode === 'reuse' ? worktree : undefined,
         });
@@ -196,7 +198,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]"><GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />Branch / worktree</span>
               <div role="tablist" aria-label="Worktree mode" className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-0.5">
-                {([['branch', 'New isolated worktree', false], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog.current_branch]] as const).map(([id, text, off]) => (
+                {([['branch', 'New isolated worktree', false], ['existing', 'Existing branch', !branches.some(free)], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog.current_branch]] as const).map(([id, text, off]) => (
                   <button key={id} type="button" role="tab" aria-selected={mode === id} disabled={locked || off} onClick={() => switchMode(id)}
                     className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${mode === id ? 'bg-slate-900 text-white dark:bg-teal-500 dark:text-slate-950' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
                     {text}
