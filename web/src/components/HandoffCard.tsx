@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Status } from 'virtual:legos-design-system';
+import { ArrowRight, TriangleAlert } from 'lucide-react';
 import type { Schema } from '../lib/client';
 
 type Props = {
@@ -12,21 +12,10 @@ export function HandoffCard({ handoff, onAccept, onDecline }: Props) {
   const [busy, setBusy] = useState(false);
 
   if (!handoff) {
-    return <div className="lx-card"><div className="lx-card-body"><p className="handoff-brief">Loading handoff offer…</p></div></div>;
+    return <p className="permission-result">Loading handoff offer…</p>;
   }
 
-  const pending = handoff.state === 'pending';
   const target = handoff.model_id ? `${handoff.engine_name} · ${handoff.model_id}` : handoff.engine_name;
-
-  const statusNode = pending
-    ? <Status state="needs">Offer</Status>
-    : handoff.state === 'declined'
-      ? <Status state="failed">Declined</Status>
-      : handoff.issue_status === 'done'
-        ? <Status state="done">Completed</Status>
-        : handoff.issue_status === 'blocked'
-          ? <Status state="failed">Blocked</Status>
-          : <Status state="working">Running</Status>;
 
   async function act(fn: (id: string) => Promise<void>) {
     if (!handoff || busy) return;
@@ -38,21 +27,36 @@ export function HandoffCard({ handoff, onAccept, onDecline }: Props) {
     }
   }
 
-  return <div className={`lx-card${pending ? ' lx-card-needs' : ''}`} data-testid="handoff-card" data-state={handoff.state}>
-    <div className="lx-card-head">
-      {statusNode}
-      <span className="lx-card-title">{handoff.title}</span>
-      <span className="handoff-target">{target}</span>
-    </div>
-    <div className="lx-card-body">
-      <p className="handoff-brief">{handoff.brief}</p>
+  if (handoff.state !== 'pending') {
+    const declined = handoff.state === 'declined';
+    const blocked = handoff.issue_status === 'blocked';
+    const label = declined
+      ? `Declined · ${handoff.title}`
+      : handoff.issue_status === 'done'
+        ? `Completed on ${target} · ${handoff.title}`
+        : blocked
+          ? `Blocked on ${target} · ${handoff.reason || handoff.title}`
+          : `Accepted · Running on ${target}`;
+    return <div className="handoff-resolved" data-testid="handoff-card" data-state={handoff.state}>
+      <p className="permission-result" data-rejected={declined || blocked}>{label}</p>
       {handoff.summary && <p className="handoff-result">{handoff.summary}</p>}
-      {handoff.reason && <p className="form-error">{handoff.reason}</p>}
+    </div>;
+  }
+
+  return <section className="permission-card" data-testid="handoff-card" data-state={handoff.state}>
+    <div className="permission-head">
+      <span className="flex items-center gap-2 font-semibold">
+        <TriangleAlert size={16} aria-hidden /> Hand off to {target}?
+      </span>
+      <span className="handoff-target">{handoff.title}</span>
     </div>
-    {pending && <div className="lx-card-foot">
-      <Button variant="accent" size="sm" icon="check" disabled={busy} onClick={() => void act(onAccept)}>Accept</Button>
-      <span className="flex-1" />
-      <Button variant="danger" size="sm" disabled={busy} onClick={() => void act(onDecline)}>Decline</Button>
-    </div>}
-  </div>;
+    <div className="handoff-box">
+      <ArrowRight size={14} aria-hidden />
+      <span>{handoff.brief}</span>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <button className="primary-button" type="button" disabled={busy} onClick={() => void act(onAccept)}>Accept</button>
+      <button className="ghost-button" type="button" disabled={busy} onClick={() => void act(onDecline)}>Decline</button>
+    </div>
+  </section>;
 }
