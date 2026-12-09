@@ -349,7 +349,7 @@ async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 
 type DeviceRow = (String, String, String, bool, Option<String>, Option<String>);
 
-fn as_device(
+pub(crate) fn as_device(
     id: String,
     name: String,
     platform: String,

@@ -16,6 +16,7 @@ import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
+import { PairRequestPrompt } from './components/PairRequestPrompt';
 import { StatusBar } from './components/StatusBar';
 import type { TerminalTarget } from './components/TerminalWorkspace';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
@@ -37,6 +38,7 @@ import {
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
+import { usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
@@ -201,6 +203,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const phone = usePhone();
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
@@ -468,6 +471,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
   }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal]);
 
+  useEffect(() => {
+    if (phone && active) { setLeft(false); setRight(false); }
+  }, [phone, active]);
+
   function open(next: Tab | null) {
     if (!next) return;
     setSessionTarget(undefined);
@@ -674,8 +681,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />
-        {account && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
+        {!phone && <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />}
+        {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
             <Settings size={15} aria-hidden />
             Settings, MCP &amp; skills
@@ -769,7 +776,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           <div className="workbench-body">
             {left && <>
               <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
-                onOpen={open} onNew={setSessionTarget}
+                onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { setSessionTarget(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
@@ -855,6 +862,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           </div>
         </div>
       </div>
+      <PairRequestPrompt api={api} canApprove={terminalAllowed} />
       <StatusBar
         usage={usage}
         engines={engines}
@@ -869,6 +877,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         terminalOpen={fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
+      {phone && <NavRail phone view={view} needsCount={needsTotal} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}

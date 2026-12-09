@@ -155,6 +155,9 @@ sys.exit(proc.wait())
                 data: dir.clone(),
                 port,
                 bind: "loopback".into(),
+                addr: None,
+                allowed_hosts: vec![],
+                web_dir: None,
                 name: None,
                 kind: None,
                 terminal: node::Terminal { enabled: true },
@@ -4591,5 +4594,7 @@ async fn f7_security_and_edge_cases() {
 
 mod askmode;
 mod cutover;
+mod network;
 mod onboarding;
+mod pairing_request;
 mod terminal;

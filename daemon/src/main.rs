@@ -18,6 +18,7 @@ mod node;
 mod observability;
 mod permission;
 mod routines;
+mod service;
 mod skills;
 mod store;
 mod term;
@@ -26,6 +27,7 @@ mod tests;
 mod turn;
 mod usage;
 mod vecmem;
+mod web;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -76,6 +78,7 @@ impl Daemon {
 }
 fn api(route: &mut Router) {
     http::device::routes(route);
+    http::pairing::routes(route);
     http::workspace::routes(route);
     http::session::routes(route);
     http::worktree::routes(route);
@@ -112,7 +115,7 @@ async fn run() -> anyhow::Result<()> {
     let args = node::Args::parse(std::env::args().skip(1))?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio <init|pair|doctor|serve|config|revoke <device_id>> [--data PATH] [--port PORT] [--engines PATH]"
+            "studio <init|pair|doctor|serve|config|revoke <device_id>> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
         );
         return Ok(());
     }
@@ -141,6 +144,13 @@ async fn run() -> anyhow::Result<()> {
     let db_path = config.data.clone();
     let boot_config = config.clone();
     let app_config = config.clone();
+    let ip = if matches!(args.command.as_str(), "init" | "pair" | "serve") {
+        node::listen_ip(&config)?
+    } else {
+        std::net::Ipv4Addr::LOCALHOST.into()
+    };
+    let trusted = node::trusted_hosts(&config, ip);
+    let cors_config = config.clone();
 
     vecmem::register();
     let embedder = embed::Embedder::new(config.data.join("models/multilingual-e5-small"));
@@ -175,8 +185,8 @@ async fn run() -> anyhow::Result<()> {
                 .await
                 .map_err(|error| laravel::abort_with(500, error.to_string()))
         })
-        .with_middleware(|middleware, _| {
-            middleware.trust_hosts(["127.0.0.1", "localhost"]);
+        .with_middleware(move |middleware, _| {
+            middleware.trust_hosts(trusted.clone());
         })
         .with_routing(|routing, _| {
             routing.api(api).api_prefix("/api/v1");
@@ -189,7 +199,20 @@ async fn run() -> anyhow::Result<()> {
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     match args.command.as_str() {
-        "init" | "pair" => app.scope(async || node::pair(&config).await).await,
+        "init" | "pair" => {
+            app.scope(async || node::pair(&config, ip).await).await?;
+            if args.service {
+                let home = std::env::var_os("HOME").context("HOME is not set")?;
+                service::install(
+                    &config,
+                    &std::env::current_exe()?,
+                    std::path::Path::new(&home),
+                    cfg!(target_os = "macos"),
+                    args.force,
+                )?;
+            }
+            Ok(())
+        }
         "revoke" => {
             let id = args
                 .device_id
@@ -203,7 +226,7 @@ async fn run() -> anyhow::Result<()> {
         }
         "serve" => {
             node::ensure_local_token(&config.data)?;
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await?;
+            let listener = tokio::net::TcpListener::bind((ip, config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;
@@ -222,8 +245,10 @@ async fn run() -> anyhow::Result<()> {
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
             })
             .await;
-            let allowed = AllowOrigin::predicate(|origin, _| {
-                origin.to_str().is_ok_and(http::device::origin_allowed)
+            let allowed = AllowOrigin::predicate(move |origin, _| {
+                origin
+                    .to_str()
+                    .is_ok_and(|origin| node::origin_ok(&cors_config, ip, origin))
             });
             let cors = CorsLayer::new()
                 .allow_origin(allowed)
@@ -241,9 +266,14 @@ async fn run() -> anyhow::Result<()> {
                     HeaderName::from_static("idempotency-key"),
                 ])
                 .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")]);
+            let router = app.into_router();
+            let router = match web::dir(&config) {
+                Some(root) => web::mount(router, root),
+                None => router,
+            };
             axum::serve(
                 listener,
-                app.into_router()
+                router
                     .layer(cors)
                     .layer(axum::middleware::from_fn(hub::redact_stream_query))
                     .into_make_service_with_connect_info::<std::net::SocketAddr>(),

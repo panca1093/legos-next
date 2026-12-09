@@ -18,7 +18,8 @@ import {
   ShieldCheck,
   Terminal as TerminalIcon,
 } from 'lucide-react';
-import { attachRepository, Client, daemonUrl, errorText, LocalTokenError, pairLocal, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
+import { defaultNodeOrigin } from '../lib/pwa';
+import { attachRepository, Client, daemonUrl, errorText, LocalTokenError, pairByApproval, pairLocal, pairNode, savePairing, type Page, type PairedNode, type Pairing, type Schema } from '../lib/client';
 import { TYPE_NAME, type GoalType } from '../lib/goals';
 import { GoalTypeIcon } from './GoalTypeIcon';
 import { NodeSwitcher } from './StatusBar';
@@ -129,7 +130,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [probe, setProbe] = useState<'checking' | 'found' | 'missing'>('checking');
   const [daemonVersion, setDaemonVersion] = useState('');
   const [probeTick, setProbeTick] = useState(0);
-  const [address, setAddress] = useState(initial?.origin || 'http://127.0.0.1:7420');
+  const [address, setAddress] = useState(initial?.origin || defaultNodeOrigin() || 'http://127.0.0.1:7420');
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
   const [enabledEngines, setEnabledEngines] = useState<Record<string, boolean>>({});
@@ -149,6 +150,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
   const [error, setError] = useState('');
   const [localTokenFailed, setLocalTokenFailed] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const [approval, setApproval] = useState<{ code: string } | null>(null);
+  const approvalAbort = useRef<AbortController | undefined>(undefined);
   const codeRefs = useRef<(HTMLInputElement | null)[]>([]);
   const doctorReqId = useRef(0);
 
@@ -293,6 +296,33 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     codeRefs.current[Math.min(i + chars.length, 5)]?.focus();
   }
 
+  useEffect(() => () => approvalAbort.current?.abort(), []);
+
+  async function askExistingDevice() {
+    approvalAbort.current?.abort();
+    const abort = new AbortController();
+    approvalAbort.current = abort;
+    setError('');
+    setApproval({ code: '' });
+    try {
+      const credentials = await pairByApproval(where === 'local' ? LOCAL : address, (value) => setApproval({ code: value }), abort.signal);
+      setApproval(null);
+      await finishPairing(credentials);
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      setApproval(null);
+      setError(errorText(err));
+    }
+  }
+
+  async function finishPairing(credentials: PairedNode) {
+    setPairing(credentials);
+    await savePairing(credentials);
+    const list = await new Client(credentials.origin, credentials.token).request<Page<Schema['Engine']>>('/engines');
+    applyEngines(list.data.items || []);
+    setStep(3);
+  }
+
   async function next() {
     setError('');
     setPending(true);
@@ -303,11 +333,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       }
       if (step === 2) {
         const credentials = needsCode ? await pairNode(where === 'local' ? LOCAL : address, code.join('')) : await pairLocal(LOCAL);
-        setPairing(credentials);
-        await savePairing(credentials);
-        const list = await new Client(credentials.origin, credentials.token).request<Page<Schema['Engine']>>('/engines');
-        applyEngines(list.data.items || []);
-        setStep(3);
+        await finishPairing(credentials);
         return;
       }
       if (!pairing) throw new Error('Pair a daemon first');
@@ -446,6 +472,17 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
               ))}
             </div>
             <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
+            <div className="mt-3">
+              {approval ? (
+                <div role="status" className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3 text-center">
+                  <div className="font-mono text-[length:var(--type-display-size)] font-semibold tracking-widest text-[var(--ink)]" aria-label={`Approval code ${approval.code.split('').join(' ')}`}>{approval.code || '····'}</div>
+                  <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-secondary)]">Approve this code on a device that is already paired</p>
+                  <button type="button" onClick={() => { approvalAbort.current?.abort(); setApproval(null); }} className="mt-2 text-[length:var(--type-label-size)] font-medium text-[var(--accent)] underline underline-offset-2">Cancel</button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => void askExistingDevice()} disabled={where === 'remote' && !address.trim()} className="text-[length:var(--type-body-size)] text-[var(--accent)] underline underline-offset-2 disabled:opacity-50">{error ? 'Retry: ask an existing device' : 'Ask an existing device'}</button>
+              )}
+            </div>
           </div>}
         </div>
       </>

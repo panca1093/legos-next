@@ -61,6 +61,22 @@ export function SettingsView({
   const [notice, setNotice] = useState('');
   const [savingTerminal, setSavingTerminal] = useState(false);
 
+  const [devices, setDevices] = useState<Schema['Device'][]>([]);
+  const loadDevices = useCallback(() => api.request<{ items?: Schema['Device'][] }>('/devices')
+    .then(({ data }) => setDevices(data.items || [])).catch(() => undefined), [api]);
+  useEffect(() => { void loadDevices(); }, [loadDevices, revision]);
+
+  async function revokeDevice(id: string) {
+    setError('');
+    try {
+      await api.request(`/devices/${id}`, 'DELETE');
+      await loadDevices();
+      if (terminalSettings) await onTerminalChanged();
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
+
   async function updateTerminal(enabled: boolean, device?: string) {
     setSavingTerminal(true);
     setError('');
@@ -481,6 +497,16 @@ export function SettingsView({
                     onChange={(event) => void updateTerminal(event.target.checked, device.id)} />
                 </label>)}
             </section>}
+
+            <section className="terminal-settings" aria-label="Devices">
+              <h2>Devices</h2>
+              {devices.filter((device) => device.id && !device.revoked_at).map((device) =>
+                <div key={device.id} className="terminal-setting-row">
+                  <span>{device.name}{device.id === terminalSettings?.currentDeviceId ? ' (this device)' : ''}{device.platform ? ` · ${device.platform}` : ''}</span>
+                  <button type="button" className="ghost-button" aria-label={`Revoke ${device.name}`}
+                    onClick={() => void revokeDevice(device.id!)}>Revoke</button>
+                </div>)}
+            </section>
 
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>

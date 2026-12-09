@@ -1171,3 +1171,28 @@ a.explorer-source:hover { background: var(--surface-3); }
 .terminal-settings h2 { font-size: var(--type-heading-size); font-weight: 600; }
 .terminal-settings p { color: var(--muted); }
 .terminal-setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+
+/* Phone: one pane at a time, bottom tab bar, sidebar and inspector as full-pane sheets. */
+.phone-tabbar { display: none; }
+@media (max-width: 767px) {
+  :root { --control-sm: 44px; --control-md: 44px; --control-lg: 48px; }
+  .studio-frame { padding: 0; }
+  .workbench { border: 0; border-radius: 0; box-shadow: none; }
+  .workbench-body { position: relative; }
+  .workbench-header { height: auto; min-height: calc(var(--control-md) + var(--space-2)); }
+  .phone-hide, .workbench-body > [role="separator"] { display: none; }
+  .sidebar-cluster.is-open, .inspector-cluster.is-open { width: auto !important; flex: 1; border: 0; }
+  .workbench-header:has(.is-open) .tabs { display: none; }
+  .workspace-sidebar, .inspector { position: absolute; inset: 0; z-index: 15; width: 100% !important; border: 0; }
+  .inspector-content { overflow: auto; }
+  .composer-region { padding: var(--space-2) var(--space-3); }
+  .home-top > .home-cap, .home-top > .home-tiles, .home-details > .home-stack:first-child, .home-details > .home-stack:last-child { grid-column: 1 / -1; }
+  .board-columns { grid-template-columns: minmax(0, 1fr); }
+  .status-bar { height: auto; min-height: 44px; overflow-x: auto; }
+  .account-menu, .agent-picker { width: calc(100% - var(--space-4)); left: var(--space-2); }
+  .phone-tabbar { display: flex; flex: none; border-top: 1px solid var(--line); background: var(--surface-2); padding-bottom: env(safe-area-inset-bottom); }
+  .phone-tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; font-size: 10.5px; color: var(--muted); }
+  .phone-tabbar [aria-current="page"] { color: var(--accent); background: var(--accent-tint); }
+  main button, main summary, main select, main [role="tab"] { min-height: 44px; }
+  main button:not(.home-bar) { min-width: 44px; }
+}
