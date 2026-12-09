@@ -69,6 +69,14 @@ impl ProxyTarget {
     }
 }
 
+fn call_timeout(request: &Value) -> Duration {
+    Duration::from_secs(if field(request, "method") == "tools/call" {
+        300
+    } else {
+        30
+    })
+}
+
 fn unavailable_rpc(request: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"Studio MCP server unavailable"}})
 }
@@ -111,7 +119,7 @@ pub async fn proxy_cli(server: &str) -> anyhow::Result<()> {
                 .and_then(std::result::Result::ok);
         }
         let reply = if let Some(ws) = peer.as_mut() {
-            tokio::time::timeout(Duration::from_secs(32), async {
+            tokio::time::timeout(call_timeout(&request) + Duration::from_secs(2), async {
                 ws.send(Message::Text(line.into())).await.ok()?;
                 while let Some(Ok(message)) = ws.next().await {
                     match message {
@@ -146,7 +154,10 @@ pub async fn proxy_upgrade(
     upgrade: axum::extract::ws::WebSocketUpgrade,
     req: Request,
 ) -> Result<Response> {
-    if req.headers().contains_key("origin") || !harness::supported(&name) {
+    if req.headers().contains_key("origin")
+        || !device::is_local_peer(req.ip())
+        || !harness::supported(&name)
+    {
         return Err(Error::new(
             StatusCode::UNAUTHORIZED,
             "unauthenticated",
@@ -290,7 +301,7 @@ async fn proxy_socket(
                 capabilities.remove(capability);
             }
         }
-        let outcome = tokio::time::timeout(Duration::from_secs(30), async {
+        let outcome = tokio::time::timeout(call_timeout(&request), async {
             let previous = session.as_ref().map(|(revision, _)| revision.as_str());
             let server = authorized_call(&name, &id, &request, previous)
                 .await
