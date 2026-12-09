@@ -4,9 +4,9 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh']
+    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh', 'scripts/build-app.sh', 'src-tauri/**']
   pull_request:
-    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh']
+    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh', 'scripts/build-app.sh', 'src-tauri/**']
   workflow_dispatch:
 
 permissions:
@@ -56,6 +56,10 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n1)
           [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "tag $GITHUB_REF_NAME != Cargo version $version" >&2; exit 1; }
+          tauri_version=$(jq -r .version src-tauri/tauri.conf.json)
+          [ "${GITHUB_REF_NAME#v}" = "$tauri_version" ] || { echo "tag $GITHUB_REF_NAME != tauri.conf.json version $tauri_version" >&2; exit 1; }
+          shell_version=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+          [ "${GITHUB_REF_NAME#v}" = "$shell_version" ] || { echo "tag $GITHUB_REF_NAME != src-tauri Cargo version $shell_version" >&2; exit 1; }
       - run: cargo build --release --locked --target ${{ matrix.target }}
         working-directory: daemon
       - name: Newest glibc symbol the binary needs
@@ -69,9 +73,49 @@ jobs:
             dist/studio-${{ matrix.target }}.tar.gz
             dist/studio-${{ matrix.target }}.tar.gz.sha256
 
+  app:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-aarch64-apple-darwin
+          path: ${{ runner.temp }}/studio-tarball
+      - name: Extract the studio binary
+        run: |
+          tar -xzf "$RUNNER_TEMP/studio-tarball/studio-aarch64-apple-darwin.tar.gz" -C "$RUNNER_TEMP" studio
+          echo "STUDIO_BIN=$RUNNER_TEMP/studio" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-app-aarch64-apple-darwin
+          path: |
+            dist/legos-studio-aarch64-apple-darwin.dmg
+            dist/legos-studio-aarch64-apple-darwin.dmg.sha256
+            dist/legos-studio-aarch64-apple-darwin.app.tar.gz
+            dist/legos-studio-aarch64-apple-darwin.app.tar.gz.sha256
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, app]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,4 +131,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*.tar.gz
+            dist/*.dmg
             dist/SHA256SUMS

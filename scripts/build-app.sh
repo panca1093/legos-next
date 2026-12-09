@@ -1,0 +1,39 @@
+#!/bin/sh
+# Builds "Legos Studio.app" (Apple Silicon) with the studio daemon as sidecar, then dist/legos-studio-aarch64-apple-darwin.{dmg,app.tar.gz} and their .sha256. STUDIO_BIN overrides the daemon binary path.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=aarch64-apple-darwin
+APP_NAME="Legos Studio.app"
+[ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "build-app.sh needs macOS on Apple Silicon" >&2; exit 1; }
+
+[ -f "$ROOT/web/dist/index.html" ] || (cd "$ROOT/web" && npm ci && npm run build)
+
+BIN=${STUDIO_BIN:-$ROOT/daemon/target/release/studio}
+[ -f "$BIN" ] || (cd "$ROOT/daemon" && cargo build --release --locked)
+[ -f "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
+mkdir -p "$ROOT/src-tauri/binaries"
+cp "$BIN" "$ROOT/src-tauri/binaries/studio-$T"
+chmod 755 "$ROOT/src-tauri/binaries/studio-$T"
+
+(cd "$ROOT/web" && npm run tauri -- build --bundles app)
+APP=$ROOT/src-tauri/target/release/bundle/macos/$APP_NAME
+[ -d "$APP" ] || { echo "missing bundle: $APP" >&2; exit 1; }
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+
+OUT=$ROOT/dist
+mkdir -p "$OUT"
+DMG=legos-studio-$T.dmg
+TAR=legos-studio-$T.app.tar.gz
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+ditto "$APP" "$STAGE/$APP_NAME"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$OUT/$DMG"
+hdiutil create -volname "Legos Studio" -srcfolder "$STAGE" -ov -format UDZO "$OUT/$DMG"
+COPYFILE_DISABLE=1 tar -czf "$OUT/$TAR" -C "$(dirname "$APP")" "$APP_NAME"
+for f in "$DMG" "$TAR"; do
+  (cd "$OUT" && shasum -a 256 "$f" > "$f.sha256")
+  echo "$OUT/$f"
+  echo "$OUT/$f.sha256"
+done
