@@ -21,7 +21,7 @@ from pathlib import Path
 
 from websockets.asyncio.client import connect
 
-ENGINES = {"claude": "claude-agent-acp", "codex": "codex-acp"}
+ENGINES = {"claude": "claude-agent-acp", "codex": "codex-acp", "antigravity": "agy"}
 PROMPT = "Reply with exactly: pong"
 BANNER = """\
 ================================================================
@@ -147,7 +147,7 @@ def main():
     ap.add_argument("--yes-spend-tokens", action="store_true", help="Required to send real prompts")
     opts = ap.parse_args()
 
-    wanted = opts.engine or list(ENGINES)
+    wanted = opts.engine or ["claude", "codex"]
     found = {k: shutil.which(ENGINES[k]) for k in wanted}
     for k, path in found.items():
         print(f"{k}: {ENGINES[k]} -> {path or 'NOT INSTALLED (will skip)'}")
