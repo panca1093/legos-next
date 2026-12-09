@@ -302,50 +302,6 @@ fn write_config(path: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<()> 
     Ok(())
 }
 
-fn owned_allow_rule(rule: &str) -> bool {
-    rule.starts_with("mcp(studio-") && rule.ends_with("/*)")
-}
-
-pub fn sync_antigravity_allow(home: &Path, servers: &[String]) -> Result<()> {
-    let _lock = WRITE_LOCK
-        .lock()
-        .map_err(|_| anyhow::anyhow!("harness write lock unavailable"))?;
-    let path = home.join(".gemini/antigravity-cli/settings.json");
-    let before = read_config(&path)?;
-    let mut wanted: Vec<String> = servers
-        .iter()
-        .map(|server| format!("mcp(studio-{server}/*)"))
-        .collect();
-    wanted.sort();
-    wanted.dedup();
-    let marker = b"mcp(studio-";
-    let mentions_rule = before
-        .as_deref()
-        .is_some_and(|bytes| bytes.windows(marker.len()).any(|window| window == marker));
-    if wanted.is_empty() && !mentions_rule {
-        return Ok(());
-    }
-    let mut settings = json_config(before.as_deref())
-        .map_err(|_| anyhow::anyhow!("invalid Antigravity settings JSON"))?;
-    let mut allow: Vec<Value> = match settings["permissions"].get("allow") {
-        None | Some(Value::Null) => vec![],
-        Some(Value::Array(rules)) => rules.clone(),
-        Some(_) => bail!("Antigravity permissions.allow must be an array"),
-    };
-    allow.retain(|rule| !rule.as_str().is_some_and(owned_allow_rule));
-    allow.extend(wanted.into_iter().map(Value::String));
-    if settings["permissions"].get("allow") == Some(&Value::Array(allow.clone())) {
-        return Ok(());
-    }
-    if !settings["permissions"].is_object() {
-        settings["permissions"] = json!({});
-    }
-    settings["permissions"]["allow"] = Value::Array(allow);
-    let mut bytes = serde_json::to_vec_pretty(&settings)?;
-    bytes.push(b'\n');
-    write_config(&path, before.as_deref(), &bytes)
-}
-
 type SkillTree = BTreeMap<PathBuf, Option<Vec<u8>>>;
 
 fn collect_tree(root: &Path, relative: &Path, tree: &mut SkillTree) -> Result<()> {
@@ -751,67 +707,6 @@ mod tests {
         assert!(skill_status(home.path(), "antigravity", "grafana", &source).unwrap());
         sync_skill(home.path(), "antigravity", "grafana", None).unwrap();
         assert!(!installed.exists());
-    }
-
-    #[test]
-    fn antigravity_allow_rules_follow_the_given_servers_and_keep_foreign_rules() {
-        let home = tempfile::tempdir().unwrap();
-        let settings = home.path().join(".gemini/antigravity-cli/settings.json");
-        let rules = |path: &Path| -> Vec<String> {
-            serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["permissions"]["allow"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|rule| rule.as_str().unwrap().to_owned())
-                .collect()
-        };
-
-        sync_antigravity_allow(home.path(), &[]).unwrap();
-        assert!(!settings.exists(), "nothing to remove, nothing created");
-
-        fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        fs::write(
-            &settings,
-            json!({"model": "x", "permissions": {"allow": [
-                "command(git checkout)", "mcp(workbench/whoami)", "mcp(studio-mine/read)"
-            ]}})
-            .to_string(),
-        )
-        .unwrap();
-        sync_antigravity_allow(home.path(), &["mcs_b".into(), "mcs_a".into()]).unwrap();
-        assert_eq!(
-            rules(&settings),
-            [
-                "command(git checkout)",
-                "mcp(workbench/whoami)",
-                "mcp(studio-mine/read)",
-                "mcp(studio-mcs_a/*)",
-                "mcp(studio-mcs_b/*)"
-            ]
-        );
-        sync_antigravity_allow(home.path(), &["mcs_a".into()]).unwrap();
-        assert_eq!(rules(&settings).last().unwrap(), "mcp(studio-mcs_a/*)");
-        assert_eq!(rules(&settings).len(), 4);
-        sync_antigravity_allow(home.path(), &[]).unwrap();
-        assert_eq!(
-            rules(&settings),
-            [
-                "command(git checkout)",
-                "mcp(workbench/whoami)",
-                "mcp(studio-mine/read)"
-            ]
-        );
-        let kept: Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
-        assert_eq!(kept["model"], "x");
-
-        fs::write(&settings, "not json").unwrap();
-        sync_antigravity_allow(home.path(), &[]).unwrap();
-        assert!(sync_antigravity_allow(home.path(), &["mcs_a".into()]).is_err());
-        fs::write(&settings, "not json mcp(studio-mcs_a/*)").unwrap();
-        assert!(
-            sync_antigravity_allow(home.path(), &[]).is_err(),
-            "cannot prove the rule is gone"
-        );
     }
 
     #[test]

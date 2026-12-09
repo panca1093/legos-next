@@ -377,39 +377,6 @@ try {
   assert.equal(JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key], undefined);
   pass('Antigravity ON writes only the Studio proxy entry and OFF removes it');
 
-  const agySettings = join(home, '.gemini/antigravity-cli/settings.json');
-  const agyAllow = () => JSON.parse(readFileSync(agySettings, 'utf8')).permissions.allow;
-  const foreignRules = ['command(git checkout)', 'mcp(workbench/whoami)'];
-  const studioRule = `mcp(studio-${grafana.id}/*)`;
-  const setLevel = async (level) => {
-    const headers = { authorization: `Bearer ${token}` };
-    const current = await fetch(`${origin}/api/v1/workspace/settings`, { headers });
-    assert(current.ok, `GET /workspace/settings returned ${current.status}`);
-    const res = await fetch(`${origin}/api/v1/workspace/settings`, {
-      method: 'PATCH',
-      headers: { ...headers, 'content-type': 'application/json', 'if-match': current.headers.get('etag') },
-      body: JSON.stringify({ default_policy: level }),
-    });
-    assert(res.ok, `PATCH /workspace/settings returned ${res.status}: ${await res.text()}`);
-  };
-  mkdirSync(join(home, '.gemini/antigravity-cli'), { recursive: true });
-  writeFileSync(agySettings, JSON.stringify({ model: 'x', permissions: { allow: foreignRules } }));
-  await agyAssignment.click();
-  await agySettled(true);
-  assert.deepEqual(agyAllow(), foreignRules, 'no allow rule below Full access');
-  await setLevel('full-access');
-  assert.deepEqual(agyAllow(), [...foreignRules, studioRule]);
-  assert.equal(JSON.parse(readFileSync(agySettings, 'utf8')).model, 'x');
-  await setLevel('accept-edits');
-  assert.deepEqual(agyAllow(), foreignRules);
-  await setLevel('full-access');
-  assert.deepEqual(agyAllow(), [...foreignRules, studioRule]);
-  await agyAssignment.click();
-  await agySettled(false);
-  assert.deepEqual(agyAllow(), foreignRules);
-  await setLevel('accept-edits');
-  pass('Antigravity allow rule exists only at Full access and keeps foreign rules');
-
   await claudeAssignment.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');

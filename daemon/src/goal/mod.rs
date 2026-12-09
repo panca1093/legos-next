@@ -194,7 +194,7 @@ pub(super) async fn emit_issue(
     Ok(())
 }
 
-pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Chat> {
+pub(crate) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Chat> {
     if !field(goal, "agent_chat_agent_id").is_empty() {
         chat::ensure(db, Kind::Agent, field(goal, "agent_chat_agent_id")).await
     } else if field(goal, "session_id").is_empty() {

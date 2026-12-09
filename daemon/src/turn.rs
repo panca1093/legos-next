@@ -56,7 +56,11 @@ impl Turns {
         {
             return Err(Error::budget(&card));
         }
-        let read_only = strict_read_only(chat, engine, workspace::is_read_only(db).await?);
+        let read_only = strict_read_only(
+            chat,
+            engine,
+            crate::access::level(db, chat).await? == "plan",
+        );
         can_start(engine, read_only)?;
         self.reserve(chat, agent, engine)
     }
@@ -167,9 +171,8 @@ struct IdlePeer {
     cumulative_cost: Option<i64>,
 }
 
-pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, workspace_read_only: bool) -> bool {
-    workspace_read_only
-        || (chat.read_only() && (engine.read_only() || chat.kind == chat::Kind::Issue))
+pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
+    plan || (chat.read_only() && (engine.read_only() || chat.kind == chat::Kind::Issue))
 }
 
 pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
@@ -177,11 +180,9 @@ pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
 }
 
 pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bool> {
-    Ok(strict_read_only(
-        chat,
-        engine,
-        workspace::is_read_only_now().await?,
-    ))
+    let mut db = store::connection().await?;
+    let plan = crate::access::level(&mut db, chat).await? == "plan";
+    Ok(strict_read_only(chat, engine, plan))
 }
 
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {

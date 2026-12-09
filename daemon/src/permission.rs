@@ -71,7 +71,10 @@ pub async fn request(
     if allow.is_none() {
         return Ok(acp::reject(params));
     }
-    let level = crate::budget::level_now().await.unwrap_or("plan");
+    let level = {
+        let mut db = store::connection().await?;
+        crate::access::level(&mut db, chat).await.unwrap_or("plan")
+    };
     if level == "plan" {
         return Ok(if ordinary {
             acp::outcome(allow.as_deref())

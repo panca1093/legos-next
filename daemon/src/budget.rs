@@ -60,20 +60,6 @@ pub async fn level(db: &mut SqliteConnection) -> Result<&'static str> {
     Ok(policy_level(&data))
 }
 
-pub async fn level_now() -> Result<&'static str> {
-    let mut db = store::connection().await?;
-    level(&mut db).await
-}
-
-pub async fn is_read_only(db: &mut SqliteConnection) -> Result<bool> {
-    Ok(level(db).await? == "plan")
-}
-
-pub async fn is_read_only_now() -> Result<bool> {
-    let mut db = store::connection().await?;
-    is_read_only(&mut db).await
-}
-
 async fn get_settings(req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
@@ -141,7 +127,6 @@ async fn patch_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response
     } else {
         store::save(&mut tx, &data).await?;
     }
-    crate::mcp::sync_agy_allow(&mut tx).await?;
     reconcile(&mut tx, None, None).await?;
     hub::emit(&mut tx, "node", "workspace.settings_changed", &data).await?;
     let response = settings_view(&mut tx).await?;

@@ -5219,6 +5219,7 @@ export interface operations {
         requestBody: components["requestBodies"]["ChatAccess"];
         responses: {
             200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
@@ -6296,6 +6297,7 @@ export interface operations {
         requestBody: components["requestBodies"]["ChatAccess"];
         responses: {
             200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
@@ -6656,6 +6658,7 @@ export interface operations {
         requestBody: components["requestBodies"]["ChatAccess"];
         responses: {
             200: components["responses"]["ChatAccess"];
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };

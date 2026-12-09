@@ -561,10 +561,10 @@ export function SettingsView({
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>
                 <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
-                  Access level
+                  Default access level
                 </h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Applied to every session and delegated agent job. Engines that cannot enforce read-only mode still ask before each change.
+                  Chats that do not set their own level use this. A goal runs at the level of the chat it was started from. Engines that cannot enforce read-only mode still ask before each change.
                 </p>
               </div>
 

@@ -818,6 +818,7 @@ paths:
       requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/model:
@@ -1193,6 +1194,7 @@ paths:
       requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/chat/model:
@@ -1341,6 +1343,7 @@ paths:
       requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
   /spaces/{space_id}/goals-chat/model:

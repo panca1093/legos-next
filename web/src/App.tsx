@@ -7,6 +7,7 @@ import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
+import { AccessPicker } from './components/AccessPicker';
 import { EngineModelPicker } from './components/EngineModelPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
 import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
@@ -898,7 +899,13 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                 <ChatThread key={conversation.key} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
                   kind={conversation.kind} lead={lead} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
                   messages={messages} agents={agents} permissions={permissions} goals={goals} handoffs={handoffs}
-                  busy={busy} askMode={engine?.capabilities?.read_only_mode === false}
+                  busy={busy}
+                  accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
+                    accessPath={conversation.kind === 'agent'
+                      ? `/agents/${conversation.id}/chat/access`
+                      : conversation.kind === 'goals'
+                        ? `/spaces/${conversation.id}/goals-chat/access`
+                        : `/sessions/${conversation.id}/access`} />}
                   onSend={send} onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
                   engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
