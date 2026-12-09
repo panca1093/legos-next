@@ -57,8 +57,8 @@ main() {
     gmajor="${glibc%%.*}"
     gminor="${glibc#*.}"
     gminor="${gminor%%.*}"
-    if [ "$gmajor" -lt 2 ] || { [ "$gmajor" -eq 2 ] && [ "$gminor" -lt 38 ]; }; then
-      die "the Linux build needs glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+, Fedora 39+); this system has $glibc"
+    if [ "$gmajor" -lt 2 ] || { [ "$gmajor" -eq 2 ] && [ "$gminor" -lt 39 ]; }; then
+      die "the Linux build needs glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+); this system has $glibc"
     fi
   fi
   if [ "$os" = apple-darwin ]; then

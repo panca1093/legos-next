@@ -144,7 +144,7 @@ chmod +x "$shim/getconf"
 if env PATH="$shim:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_GLIBC=2.35 HOME="$home" STUDIO_PREFIX="$tmp/other" STUDIO_BASE_URL="http://127.0.0.1:$port" sh "$installer" >"$tmp/out7" 2>&1; then
   fail "glibc 2.35 accepted"
 fi
-grep -q 'glibc 2.38' "$tmp/out7" || { cat "$tmp/out7"; fail "unclear error for an old glibc"; }
+grep -q 'glibc 2.39' "$tmp/out7" || { cat "$tmp/out7"; fail "unclear error for an old glibc"; }
 [ ! -e "$tmp/other" ] || fail "prefix touched on an old glibc"
 pass "old glibc rejected with a clear message"
 
