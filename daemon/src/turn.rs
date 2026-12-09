@@ -285,6 +285,7 @@ async fn acquire(
     let engine_key = engine.probe_key();
     let config_rev = daemon.config_rev();
     let read_only = effective_read_only(chat, engine).await?;
+    let fs_read_only = read_only || chat.read_only();
     can_start(engine, read_only)?;
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
@@ -301,7 +302,7 @@ async fn acquire(
         crate::skills::agent_skills(&mut db, &reservation.agent).await?
     };
     let mut peer = acp::Peer::spawn(engine, cwd, read_only)?;
-    let caps = peer.initialize(cwd, read_only).await?;
+    let caps = peer.initialize(cwd, fs_read_only).await?;
     let capability = &caps["agentCapabilities"];
     let allow_http = capability["mcpCapabilities"]["http"] == true;
     let allow_sse = capability["mcpCapabilities"]["sse"] == true;
@@ -808,13 +809,14 @@ impl FrameScope<'_> {
                     .permission_wait_ms += start.elapsed().as_millis();
                 Ok(Some(answer?))
             }
-            "fs/read_text_file" | "fs/write_text_file" => {
-                Ok(
-                    file_request(self.cwd, field(&frame, "method"), params, self.read_only)
-                        .await
-                        .ok(),
-                )
-            }
+            "fs/read_text_file" | "fs/write_text_file" => Ok(file_request(
+                self.cwd,
+                field(&frame, "method"),
+                params,
+                self.read_only || self.chat.read_only(),
+            )
+            .await
+            .ok()),
             "session/update" => {
                 let mut msg = self.message.lock().await;
                 self.update(&params["update"], &mut msg).await?;
@@ -918,7 +920,7 @@ impl FrameScope<'_> {
     }
 }
 
-async fn file_request(
+pub(crate) async fn file_request(
     cwd: &Path,
     method: &str,
     params: &Value,

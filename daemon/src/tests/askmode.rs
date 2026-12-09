@@ -1,3 +1,5 @@
+use laravel::db::sqlx::Connection;
+
 use super::*;
 use crate::chat::{Chat, Kind};
 
@@ -129,4 +131,135 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
         "ask mode must wait for a human answer: {ask:?}"
     );
     assert_eq!(strict_res["outcome"]["optionId"], "reject_once");
+}
+
+#[tokio::test]
+async fn ask_mode_rejects_acp_file_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("probe.txt");
+    std::fs::write(&probe, "hello").unwrap();
+    let weak = engine(false);
+    let agent_chat = chat(Kind::Agent, json!({"id": "a"}));
+    assert!(crate::turn::ask_mode(&agent_chat, &weak));
+    let fs_read_only =
+        crate::turn::strict_read_only(&agent_chat, &weak, false) || agent_chat.read_only();
+    assert!(fs_read_only);
+
+    let read = crate::turn::file_request(
+        dir.path(),
+        "fs/read_text_file",
+        &json!({"path": "probe.txt"}),
+        fs_read_only,
+    )
+    .await
+    .unwrap();
+    assert_eq!(read["content"], "hello");
+
+    let target = dir.path().join("blocked.txt");
+    let write = crate::turn::file_request(
+        dir.path(),
+        "fs/write_text_file",
+        &json!({"path": "blocked.txt", "content": "nope"}),
+        fs_read_only,
+    )
+    .await;
+    assert!(write.is_err(), "ask mode must reject fs/write_text_file");
+    assert!(!target.exists());
+}
+
+#[tokio::test]
+async fn ask_mode_ignores_remembered_rules_and_cannot_remember() {
+    let env = server().await;
+    let daemon = env.daemon.clone();
+    let weak = engine(false);
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "ask-rule"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let agent = env
+        .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
+        .await;
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let chat = chat(Kind::Agent, session);
+    let raw_input = json!({"command": "echo hi"});
+    let fingerprint = crate::http::device::hash(
+        &json!([
+            agent_id,
+            chat.space(),
+            chat.data["source_id"],
+            weak.probe_key(),
+            raw_input
+        ])
+        .to_string(),
+    );
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            store::add(
+                &mut tx,
+                "rule",
+                &fingerprint,
+                &json!({"id": store::id("rul"), "fingerprint": fingerprint, "pattern": "echo hi"}),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        })
+        .await;
+
+    let params = json!({
+        "toolCall": {"kind": "execute", "title": "echo hi", "rawInput": raw_input},
+        "options": [
+            {"optionId": "allow_once", "kind": "allow_once"},
+            {"optionId": "reject_once", "kind": "reject_once"}
+        ]
+    });
+    let timed_out = env
+        .app
+        .scope(async || {
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                crate::permission::request(&daemon, &chat, &agent, &weak, &params),
+            )
+            .await
+        })
+        .await;
+    assert!(
+        timed_out.is_err(),
+        "ask mode must prompt even when a remembered rule exists: {timed_out:?}"
+    );
+    let pending = env
+        .call(Method::GET, "/permissions?state=pending", None, 200)
+        .await;
+    let perm = pending["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["session_id"] == chat.id())
+        .expect("pending permission created for ask-mode execute");
+    assert_eq!(perm["can_remember"], false);
 }

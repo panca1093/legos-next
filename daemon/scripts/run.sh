@@ -6,4 +6,4 @@ mkdir -p storage run
 echo fixture > run/probe.txt
 export ENGINE_CWD="$PWD/run" ENGINE_COMMAND="${ENGINE_COMMAND:-$PWD/target/fakeengine}"
 export APP_KEY="${APP_KEY:-base64:$(head -c32 /dev/urandom | base64)}"
-exec "${BIN:-./target/debug/daemon}"
+exec "${BIN:-./target/debug/studio}"

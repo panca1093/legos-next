@@ -87,12 +87,16 @@ pub async fn request(
     }
 
     let agent_id = field(agent, "id");
-    let exact = exact(chat, agent_id, engine, tool).filter(|rule| {
-        let command = field(rule, "pattern");
-        !command
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .any(|word| matches!(word, "gh" | "push"))
-    });
+    let exact = if ask {
+        None
+    } else {
+        exact(chat, agent_id, engine, tool).filter(|rule| {
+            let command = field(rule, "pattern");
+            !command
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| matches!(word, "gh" | "push"))
+        })
+    };
     let id = store::id("prm");
     let mut data = json!({"id":id,"session_id":chat.id(),"agent_id":agent_id,"tool_call":tool,"options":params["options"],
         "can_remember":exact.is_some(),"state":"pending","outcome":null,"answered_by":null,"selected_option_id":null,
