@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowUp, Bot, Check, Compass, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, X } from 'lucide-react';
+import { AgentFigure } from './AgentFigure';
 import { BTN, FOCUS } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
@@ -78,7 +79,7 @@ function afterAccept(p: Proposal): Entry[] {
   return [e({ kind: 'event', text: `Goal created · ${p.title} · space ${p.space}` }), e({ kind: 'agent', text: "Started. I'll report back here and stop when I need you." })];
 }
 
-export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatState; client: Client; meta: string; onExit: () => void }) {
+export function OrchestratorChat({ start, client, name, meta, onExit }: { start: ChatState; client: Client; name: string; meta: string; onExit: () => void }) {
   const [entries, setEntries] = useState<Entry[]>(() => seed(start));
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
@@ -134,8 +135,9 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
     <div role="main" aria-label="Orchestrator chat" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
       <div className="flex h-full flex-col overflow-hidden rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-frame)]">
         <header className="flex items-center gap-3 border-b border-[var(--line)] px-6 py-3">
-          <Glyph />
-          <h1 className="text-title">Orchestrator</h1>
+          <AgentFigure mood="idle" size="sm" />
+          <h1 className="text-title">{name}</h1>
+          <span className="text-body-sm text-[var(--muted)]">Orchestrator</span>
           <span className="font-mono text-mono-sm text-[var(--muted)]">{meta}</span>
           <span className="flex-1" />
           <button type="button" className={BTN.ghost} onClick={onExit}>Go to studio <X className="h-3.5 w-3.5" /></button>
@@ -151,7 +153,7 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
                   </div>
                 );
               }
-              if (x.kind === 'agent') return <Said key={x.id}>{x.text}</Said>;
+              if (x.kind === 'agent') return <Said key={x.id} name={name}>{x.text}</Said>;
               if (x.kind === 'event') {
                 return (
                   <div key={x.id} className="animate-msg-rise flex items-center gap-2 pl-10 text-body-sm text-[var(--muted)]">
@@ -192,8 +194,8 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
             })}
             {typing ? (
               <div className="flex items-center gap-3 text-body-sm text-[var(--muted)]">
-                <Glyph />
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" /> Working…
+                <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure mood="work" size="sm" /></span>
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" /> {name} is working…
               </div>
             ) : null}
             <div ref={endRef} />
@@ -203,7 +205,7 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
         <div className="border-t border-[var(--line)] px-6 py-4">
           <div className="mx-auto max-w-chat rounded-ds-lg border border-[var(--line-strong)] bg-[var(--surface-2)] p-3 focus-within:border-[var(--accent)] focus-within:bg-[var(--surface)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
             <label>
-              <span className="sr-only">Message the orchestrator</span>
+              <span className="sr-only">Message {name}</span>
               <textarea
                 rows={2}
                 value={draft}
@@ -219,7 +221,7 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
               />
             </label>
             <div className="flex items-center justify-end gap-2">
-              <span className="text-label text-[var(--muted)]">Orchestrator</span>
+              <span className="text-label text-[var(--muted)]">{name}</span>
               <button type="button" onClick={send} disabled={!draft.trim()} aria-label="Send" className={`flex h-control-md w-control-md items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}>
                 <ArrowUp className="h-4 w-4" />
               </button>
@@ -231,21 +233,13 @@ export function OrchestratorChat({ start, client, meta, onExit }: { start: ChatS
   );
 }
 
-function Glyph() {
-  return (
-    <span aria-hidden="true" className="flex h-control-sm w-control-sm shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-2)] text-[var(--ink-2)]">
-      <Compass className="h-3.5 w-3.5" />
-    </span>
-  );
-}
-
-function Said({ children }: { children: ReactNode }) {
+function Said({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="animate-msg-rise flex items-start gap-3">
-      <Glyph />
+      <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure mood="still" size="sm" /></span>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center justify-between text-label">
-          <span className="font-semibold text-[var(--ink)]">Orchestrator</span>
+          <span className="font-semibold text-[var(--ink)]">{name}</span>
           <span className="font-mono text-mono-sm text-[var(--muted)]">09:41</span>
         </div>
         <div className="text-body text-[var(--ink-2)]">{children}</div>
@@ -387,6 +381,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
 
 function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; meta: string; onAccept: () => void; onDecline: () => void }) {
   const rows: [string, string][] = [
+    ['Name', 'Iris'],
     ['Purpose', 'Reviews every pull request before it reaches you'],
     ['Engine', meta.split(' · ')[0]],
     ['Model', 'Default'],

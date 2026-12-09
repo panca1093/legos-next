@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { AgentFigure } from './AgentFigure';
 import { OnboardingFrame } from './Onboarding';
 import { OrchestratorChat } from './OrchestratorChat';
 import type { ChatState, Client } from './OrchestratorChat';
@@ -101,7 +102,7 @@ const STATES: { id: string; group: string; label: string; engine?: EngineKey; pa
     panel: { s: 'failed', cause } as Panel,
     screen: 'agent' as Screen,
   })),
-  { id: 'ready', group: 'Ready', label: 'Your orchestrator is ready', engine: 'claude', panel: { s: 'signed-in' }, screen: 'ready' },
+  { id: 'ready', group: 'Ready', label: 'Named agent is ready', engine: 'claude', panel: { s: 'signed-in' }, screen: 'ready' },
   { id: 'chat', group: 'Opening chat', label: 'Greeting and choices', engine: 'claude', screen: 'chat', chat: 'greeting' },
   { id: 'chat-task', group: 'Opening chat', label: 'I have a task in mind', engine: 'claude', screen: 'chat', chat: 'task' },
   { id: 'chat-about', group: 'Opening chat', label: 'What can Legos do?', engine: 'claude', screen: 'chat', chat: 'about' },
@@ -125,6 +126,8 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   const [engineKey, setEngineKey] = useState<EngineKey | null>(initial?.engine ?? null);
   const [panel, setPanel] = useState<Panel>(initial?.panel ?? { s: 'signed-in' });
   const [model, setModel] = useState('Default');
+  const [name, setName] = useState('Rhea');
+  const agentName = name.trim() || 'Rhea';
   const [client, setClient] = useState<Client>(params.get('client') === 'web' ? 'web' : 'app');
   const [chatStart, setChatStart] = useState<ChatState>(initial?.chat ?? 'greeting');
   const [chatKey, setChatKey] = useState(0);
@@ -185,7 +188,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   if (screen === 'chat' && engine) {
     return (
       <>
-        <OrchestratorChat key={chatKey} start={chatStart} client={client} meta={`${engine.name} · ${model}`} onExit={onFinish} />
+        <OrchestratorChat key={chatKey} start={chatStart} client={client} name={agentName} meta={`${engine.name} · ${model}`} onExit={onFinish} />
         {menu}
       </>
     );
@@ -217,22 +220,25 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
                   panel={panel}
                   model={model}
                   onModel={setModel}
+                  name={name}
+                  onName={setName}
                   onAct={act}
                   onRetry={() => prepare(engine.key)}
                 />
               ) : null}
               <div className="flex items-center pt-2">
                 <span className="flex-1" />
-                <button type="button" className={BTN.primary} disabled={panel.s !== 'signed-in' || !engine} onClick={() => setScreen('ready')}>
+                <button type="button" className={BTN.primary} disabled={panel.s !== 'signed-in' || !engine || !name.trim()} onClick={() => setScreen('ready')}>
                   Connect <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             </>
           ) : (
             <>
+              <AgentFigure mood="wave" size="lg" className="self-start" />
               <p className="text-overline uppercase text-[var(--accent)]">Ready</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Your orchestrator is ready.</h1>
-              <p className="text-body text-[var(--ink-2)]">It plans the work with you and runs it.</p>
+              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">{agentName} is ready.</h1>
+              <p className="text-body text-[var(--ink-2)]">Your orchestrator. It plans the work with you and runs it.</p>
               <p className="font-mono text-mono-sm text-[var(--muted)]">{engine?.name} · {model}</p>
               <div className="pt-2">
                 <button type="button" className={BTN.primary} onClick={() => { setChatStart('greeting'); setScreen('chat'); }}>
@@ -280,7 +286,7 @@ function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-function EnginePanel({ engine, panel, model, onModel, onAct, onRetry }: { engine: Engine; panel: Panel; model: string; onModel: (m: string) => void; onAct: (p: Panel) => void; onRetry: () => void }) {
+function EnginePanel({ engine, panel, model, onModel, name, onName, onAct, onRetry }: { engine: Engine; panel: Panel; model: string; onModel: (m: string) => void; name: string; onName: (n: string) => void; onAct: (p: Panel) => void; onRetry: () => void }) {
   const spin = <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />;
   let body: ReactNode;
   if (panel.s === 'preparing') {
@@ -303,9 +309,21 @@ function EnginePanel({ engine, panel, model, onModel, onAct, onRetry }: { engine
             <button type="button" className={BTN.link} onClick={() => onAct({ s: 'switch' })}>Use a different account</button>
           ) : null}
         </Row>
-        <div className="mt-4 border-t border-[var(--line)] pt-4">
-          <div className="mb-1.5 text-label text-[var(--ink-2)]">Model</div>
-          <ModelMenu engine={engine} value={model} onChange={onModel} />
+        <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-[var(--line)] pt-4">
+          <AgentFigure mood="idle" size="md" />
+          <label className="block">
+            <span className="mb-1.5 block text-label text-[var(--ink-2)]">Name your agent</span>
+            <input
+              value={name}
+              onChange={(e) => onName(e.target.value)}
+              maxLength={24}
+              className="h-control-md w-48 rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]"
+            />
+          </label>
+          <div>
+            <div className="mb-1.5 text-label text-[var(--ink-2)]">Model</div>
+            <ModelMenu engine={engine} value={model} onChange={onModel} />
+          </div>
         </div>
       </>
     );

@@ -4,24 +4,24 @@
 
 ## 1. Onboarding (D26, D36)
 
-**Steps:** Welcome → Connect (node, local pairing) → **Choose your agent** → Ready → the agent's chat. No organization, agent name, space or repo step.
+**Steps:** Welcome → Connect (node, local pairing) → **Choose your agent** → Ready → the agent's chat. No organization, space or repo step.
 
 **Choose your agent**
 
 - A grid of engine tiles, icon and name only (D32). Engines whose platform is unsupported are not shown.
-- Choosing a tile opens the detail panel below the grid (§2). The model dropdown appears once the panel reaches *Signed in*; it starts on **Default** and lists the engine's ACP-advertised models.
-- **Connect →** is enabled only in *Signed in*.
+- Choosing a tile opens the detail panel below the grid (§2). Once the panel reaches *Signed in* it shows the agent's figure, a **Name your agent** field prefilled with a suggestion (Rhea), and the model dropdown, which starts on **Default** and lists the engine's ACP-advertised models.
+- **Connect →** is enabled only in *Signed in* with a non-empty name.
 
 **Ready**
 
-- Heading "Your orchestrator is ready.", line "It plans the work with you and runs it.", the engine and model as small metadata, button **Start chatting →**.
-- Finishing creates or reuses the engine's implicit agent (`POST /engines/{id}/agent`) with the chosen model and opens its standing chat.
+- The agent's figure waving, heading "{Name} is ready.", line "Your orchestrator. It plans the work with you and runs it.", the engine and model as small metadata, button **Start chatting →**.
+- Finishing creates or reuses the engine's implicit agent (`POST /engines/{id}/agent`) with the chosen name and model and opens its standing chat, which shows the name and the figure.
 
 **Acceptance**
 
 - A fresh install with a signed-in Claude Code reaches the chat in four screens with no typing.
 - No space, goal or issue exists after onboarding.
-- The words "organization" and "name your agent" appear nowhere in the wizard.
+- The word "organization" appears nowhere in the wizard.
 
 ## 2. Engine detail panel (D31, D32, D34)
 
