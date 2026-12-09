@@ -105,45 +105,46 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
 
   const trigger = page.getByRole('button', { name: 'Chat access level' });
-  const popover = page.getByRole('dialog', { name: 'Chat access level' });
+  const menu = page.getByRole('menu', { name: 'Chat access level' });
+  const rows = menu.getByRole('menuitemradio');
+  const row = (name) => menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) });
   await trigger.waitFor({ timeout: 15000 });
   await trigger.filter({ hasText: 'Accept edits' }).waitFor({ timeout: 15000 });
   assert(chatAccessPath, 'picker requested the agent chat access endpoint');
   const homePath = chatAccessPath;
 
-  // 1. Default level, popover options, screenshots.
+  // 1. Default level, menu rows, screenshots.
   await trigger.click();
-  await popover.waitFor();
-  const options = popover.getByRole('option');
-  assert.equal(await options.count(), 4);
-  assert.deepEqual(await options.locator('.engine-picker-option-main').allTextContents(), ['Use default (Accept edits)', 'Plan', 'Accept edits', 'Full access']);
-  assert.equal(await popover.getByRole('option', { name: /Use default \(Accept edits\)/ }).getAttribute('aria-selected'), 'true');
+  await menu.waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.deepEqual(await rows.locator('.access-row-label').allTextContents(), ['Plan', 'Accept edits', 'Full access']);
+  assert.equal(await row('Accept edits').getAttribute('aria-checked'), 'true');
+  assert.equal(await row('Accept edits').locator('.access-row-tag').textContent(), 'Default');
+  assert.equal(await menu.getByRole('menuitem', { name: /Follow default/ }).count(), 0, 'nothing to reset while following the default');
   await setTheme('light');
   await page.screenshot({ path: join(shots, 'access-ui-picker-light.png') });
   await setTheme('dark');
   await page.screenshot({ path: join(shots, 'access-ui-picker-dark.png') });
   await setTheme('light');
-  step('direct chat shows Accept edits; popover has four options with "Use default (Accept edits)" selected; light and dark screenshots');
+  step('direct chat shows Accept edits; menu has Plan, Accept edits, Full access with Accept edits checked and tagged Default; light and dark screenshots');
 
   // 2. Override looser than the default survives a default change.
-  await popover.getByRole('option', { name: 'Full access' }).click();
+  await row('Full access').click();
+  await menu.waitFor({ state: 'hidden' });
   await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
   let access = await api(homePath);
   assert.deepEqual([access.level, access.source], ['full-access', 'chat']);
   await setDefault('plan');
   access = await api(homePath);
   assert.deepEqual([access.level, access.source, access.default], ['full-access', 'chat', 'plan']);
-  await page.keyboard.press('Escape');
   await trigger.click();
-  await popover.getByRole('option', { name: 'Use default (Plan)' }).waitFor({ timeout: 15000 });
-  await popover.getByRole('option', { name: 'Use default (Plan)' }).click();
+  await menu.getByRole('menuitem', { name: 'Follow default (Plan)' }).waitFor({ timeout: 15000 });
+  await menu.getByRole('menuitem', { name: 'Follow default (Plan)' }).click();
   await trigger.filter({ hasText: 'Plan' }).waitFor({ timeout: 15000 });
   access = await api(homePath);
   assert.deepEqual([access.level, access.source], ['plan', 'default']);
-  step('Full access override stays full-access (source chat) when the default becomes plan; "Use default (Plan)" follows the default');
+  step('Full access override stays full-access (source chat) when the default becomes plan; "Follow default (Plan)" resets it');
   await setDefault('accept-edits');
-  await page.keyboard.press('Escape');
-  await popover.waitFor({ state: 'hidden' });
 
   // 3. Keyboard and a11y.
   await page.getByRole('textbox', { name: 'Message' }).focus();
@@ -155,17 +156,19 @@ try {
   assert(focused, 'access trigger reachable with Tab');
   assert.notEqual(await trigger.evaluate((el) => getComputedStyle(el).outlineStyle), 'none', 'trigger has visible focus outline');
   await page.keyboard.press('Enter');
-  await popover.waitFor();
-  const tags = await options.evaluateAll((els) => els.map((el) => [el.tagName, el.getAttribute('aria-selected')]));
+  await menu.waitFor();
+  await row('Accept edits').and(page.locator('[aria-checked="true"]')).waitFor({ timeout: 15000 });
+  const tags = await rows.evaluateAll((els) => els.map((el) => [el.tagName, el.getAttribute('aria-checked')]));
   assert(tags.every(([tag]) => tag === 'BUTTON'));
-  assert.deepEqual(tags.map(([, sel]) => sel), ['true', 'false', 'false', 'false']);
+  assert.deepEqual(tags.map(([, checked]) => checked), ['false', 'true', 'false']);
   await page.keyboard.press('Escape');
-  await popover.waitFor({ state: 'hidden' });
-  step('trigger reachable by Tab with visible focus outline; Escape closes; options are buttons with aria-selected');
+  await menu.waitFor({ state: 'hidden' });
+  assert(await trigger.evaluate((el) => el === document.activeElement), 'Escape returns focus to the trigger');
+  step('trigger reachable by Tab with visible focus outline; Escape closes and returns focus; rows are buttons with aria-checked');
 
   // 4. Another chat of the same space is independent.
   await trigger.click();
-  await popover.getByRole('option', { name: 'Full access' }).click();
+  await row('Full access').click();
   await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
   const goals = await api(`/spaces/${space}/goals-chat/access`, 'POST', { level: 'plan' });
   assert.deepEqual([goals.level, goals.source], ['plan', 'chat']);
@@ -174,14 +177,14 @@ try {
   step('setting the goals chat to Plan leaves the direct chat at its own Full access');
 
   // 5. Plan is disabled when the engine cannot enforce read-only mode.
-  await page.locator('.engine-picker-trigger:not([aria-label="Chat access level"])').first().click();
+  await page.locator('.engine-picker-trigger').first().click();
   await page.getByRole('dialog', { name: 'Engine and model' }).getByRole('option', { name: /Antigravity/ }).click();
   await page.locator('.engine-picker-trigger', { hasText: 'Antigravity' }).waitFor({ timeout: 15000 });
   await page.keyboard.press('Escape');
   await trigger.click();
-  await popover.waitFor();
-  await popover.getByText('This engine cannot enforce read-only mode').first().waitFor({ timeout: 15000 });
-  assert(await popover.getByRole('option', { name: /^Plan/ }).isDisabled(), 'Plan option disabled');
+  await menu.waitFor();
+  await menu.getByText('This engine cannot enforce read-only mode').first().waitFor({ timeout: 15000 });
+  assert(await row('Plan').isDisabled(), 'Plan row disabled');
   step('Plan is disabled with "This engine cannot enforce read-only mode" on an Antigravity chat');
 } catch (err) {
   failed = true;

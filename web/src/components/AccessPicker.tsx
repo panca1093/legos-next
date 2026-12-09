@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
-
-type Level = Schema['ChatAccess']['level'];
+import { ACCESS_LEVELS, accessLabel, type AccessLevel } from '../lib/accessLevels';
 
 type Props = {
   api: Client;
@@ -11,24 +9,17 @@ type Props = {
   activeEngine?: Schema['Engine'];
 };
 
-const LEVELS: { id: Level; label: string; desc: string }[] = [
-  { id: 'plan', label: 'Plan', desc: 'Read and plan; nothing is edited' },
-  { id: 'accept-edits', label: 'Accept edits', desc: 'Edits run without asking; commands still ask' },
-  { id: 'full-access', label: 'Full access', desc: 'No prompts: runs commands and edits files on its own' },
-];
-
-const labelOf = (level: Level) => LEVELS.find((item) => item.id === level)?.label || level;
-
 export function AccessPicker({ api, accessPath, activeEngine }: Props) {
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<Schema['ChatAccess']>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const readOnlyUnsupported = activeEngine?.capabilities?.read_only_mode === false;
+  const askOnly = activeEngine?.capabilities?.read_only_mode === false;
 
-  async function load(level?: Level | null) {
+  async function load(level?: AccessLevel | null) {
     setSaving(true);
     setError('');
     try {
@@ -38,6 +29,7 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
         level === undefined ? undefined : { level },
       );
       setAccess(data);
+      if (level !== undefined) setOpen(false);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -56,7 +48,9 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      triggerRef.current?.focus();
     }
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -72,56 +66,56 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
     if (next && !saving) void load();
   }
 
-  const followsDefault = access?.source === 'default';
-  const options: { key: string; value: Level | null; label: string; desc?: string; selected: boolean; disabled?: boolean }[] = [
-    {
-      key: 'default',
-      value: null,
-      label: `Use default${access ? ` (${labelOf(access.default)})` : ''}`,
-      selected: followsDefault,
-    },
-    ...LEVELS.map((item) => ({
-      key: item.id,
-      value: item.id,
-      label: item.label,
-      desc: item.id === 'plan' && readOnlyUnsupported ? 'This engine cannot enforce read-only mode' : item.desc,
-      selected: !followsDefault && access?.level === item.id,
-      disabled: item.id === 'plan' && readOnlyUnsupported,
-    })),
-  ];
-
-  return <div className="engine-picker access-picker" ref={rootRef}>
+  const level = access?.level;
+  return <div className="access-picker" ref={rootRef}>
     <button
+      ref={triggerRef}
       type="button"
-      className="engine-picker-trigger"
+      className="access-trigger"
+      data-level={level}
       aria-label="Chat access level"
-      aria-haspopup="dialog"
+      aria-haspopup="menu"
       aria-expanded={open}
       onClick={toggle}
     >
-      <ShieldCheck size={15} aria-hidden />
-      {access && <span className={access.level === 'full-access' ? 'engine-picker-badge' : undefined}>{labelOf(access.level)}</span>}
+      <Icon name="shield" size={14} />
+      {level && <span>{accessLabel(level)}</span>}
+      <Icon name="chevronDown" size={12} />
     </button>
-    {open && <div className="engine-picker-popover" role="dialog" aria-label="Chat access level">
-      <ul className="engine-picker-list" role="listbox" aria-label="Access levels">
-        {options.map((option) => <li key={option.key}>
-          <button
-            type="button"
-            role="option"
-            aria-selected={option.selected}
-            disabled={saving || option.disabled}
-            className={`engine-picker-option${option.selected ? ' is-selected' : ''}${option.value === 'full-access' ? ' is-warn' : ''}`}
-            onClick={() => void load(option.value)}
-          >
-            <span className="engine-picker-option-main">
-              <span className="engine-picker-check">{option.selected && <Icon name="check" size={12} />}</span>
-              <span>{option.label}</span>
+    {open && <div className="access-menu" role="menu" aria-label="Chat access level">
+      <div className="access-menu-heading">Access level</div>
+      {ACCESS_LEVELS.map((item) => {
+        const blocked = item.id === 'plan' && askOnly;
+        const selected = level === item.id;
+        return <button
+          key={item.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          disabled={saving || blocked}
+          className="access-row"
+          data-level={item.id}
+          onClick={() => void load(item.id)}
+        >
+          <Icon name={item.icon} size={14} />
+          <span className="access-row-text">
+            <span className="access-row-name">
+              <span className="access-row-label">{item.label}</span>
+              {access?.default === item.id && <span className="access-row-tag">Default</span>}
             </span>
-            {option.desc && <span className="engine-picker-note">{option.desc}</span>}
-          </button>
-        </li>)}
-      </ul>
-      {readOnlyUnsupported && <p className="engine-picker-muted">This engine asks before every change at any level.</p>}
+            <small>{blocked ? 'This engine cannot enforce read-only mode' : item.desc}</small>
+          </span>
+          {selected && <Icon name="check" size={14} className="access-row-check" />}
+        </button>;
+      })}
+      {access?.source === 'chat' && <>
+        <div className="access-menu-sep" />
+        <button type="button" role="menuitem" className="access-row" disabled={saving} onClick={() => void load(null)}>
+          <Icon name="refresh" size={14} />
+          <span className="access-row-text"><span className="access-row-label">Follow default ({accessLabel(access.default)})</span></span>
+        </button>
+      </>}
+      {askOnly && <p className="access-menu-note">This engine asks before every change at any level.</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
     </div>}
   </div>;

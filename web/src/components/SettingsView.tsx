@@ -1,6 +1,6 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from 'virtual:legos-design-system';
+import { Button, Icon, Segmented } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   Check,
@@ -12,10 +12,11 @@ import {
 } from 'lucide-react';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import { HarnessAssignments } from './HarnessAssignments';
+import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
 
-type ApprovalPolicy = 'plan' | 'accept-edits' | 'full-access';
+type ApprovalPolicy = AccessLevel;
 
 interface SettingsViewProps {
   api: Client;
@@ -568,31 +569,17 @@ export function SettingsView({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {(
-                  [
-                    ['plan', 'Plan', 'Agents read and present a plan; nothing is edited'],
-                    ['accept-edits', 'Accept edits', 'Edits and deletes run without asking; commands still ask'],
-                    ['full-access', 'Full access', 'No prompts: agents run commands and edit files on their own'],
-                  ] as [ApprovalPolicy, string, string][]
-                ).map(([id, label, desc]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={ws.default_policy === id}
-                    onClick={() => void patchWorkspace({ default_policy: id })}
-                    className={`rounded-xl border p-3.5 text-left transition-colors ${
-                      ws.default_policy === id
-                        ? id === 'full-access'
-                          ? 'border-[var(--warn)] bg-[var(--warn-tint)]'
-                          : 'border-[var(--accent)] bg-[var(--accent-tint)]'
-                        : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-strong)]'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold text-[var(--ink)]">{label}</div>
-                    <div className="mt-1 text-[11.5px] leading-4 text-[var(--muted)]">{desc}</div>
-                  </button>
-                ))}
+              <div className="space-y-2">
+                <Segmented
+                  label="Default access level"
+                  options={ACCESS_LEVELS.map(({ id, label, icon }) => ({ value: id, label, icon }))}
+                  value={ws.default_policy}
+                  onChange={(value) => void patchWorkspace({ default_policy: value as ApprovalPolicy })}
+                />
+                <p className="access-note" data-level={ws.default_policy}>
+                  {ws.default_policy === 'full-access' && <Icon name="alert" size={13} />}
+                  {ACCESS_LEVELS.find((item) => item.id === ws.default_policy)?.desc}
+                </p>
               </div>
 
               <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">

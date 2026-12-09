@@ -147,11 +147,12 @@ try {
   step('opened Workspace settings from Account menu');
 
   // TAB 1: General & Guardrails (verify the three access levels persist)
-  await page.getByRole('button', { name: /^Plan / }).click();
+  const accessLevels = page.getByRole('group', { name: 'Default access level' });
+  await accessLevels.getByRole('button', { name: 'Plan' }).click();
   await sleep(200);
   const wsRo = await api('/workspace/settings');
   assert.equal(wsRo.default_policy, 'plan');
-  await page.getByRole('button', { name: /^Full access / }).click();
+  await accessLevels.getByRole('button', { name: 'Full access' }).click();
   await sleep(200);
   const wsAfter = await api('/workspace/settings');
   assert.equal(wsAfter.default_policy, 'full-access');
