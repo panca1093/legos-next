@@ -32,10 +32,11 @@ export function Markdown({ text }: { text: string }) {
       </table></div>);
     } else if (bullet.test(line)) {
       const ordered = /^\s*\d/.test(line);
+      const start = ordered ? parseInt(line.trim(), 10) : undefined;
       const items: string[] = [];
-      for (; i < lines.length && bullet.test(lines[i]); i++) items.push(lines[i].replace(bullet, ''));
+      for (; i < lines.length && bullet.test(lines[i]) && /^\s*\d/.test(lines[i]) === ordered; i++) items.push(lines[i].replace(bullet, ''));
       const list = items.map((item, index) => <li key={index}>{inline(item)}</li>);
-      blocks.push(ordered ? <ol key={blocks.length}>{list}</ol> : <ul key={blocks.length}>{list}</ul>);
+      blocks.push(ordered ? <ol start={start} key={blocks.length}>{list}</ol> : <ul key={blocks.length}>{list}</ul>);
     } else if (heading.test(line)) {
       blocks.push(<p className="md-heading" key={blocks.length}>{inline(line.replace(/^#+\s+/, ''))}</p>);
       i++;
