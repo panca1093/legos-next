@@ -115,7 +115,7 @@ def smoke_engine(d, key):
     engine = d.call(f"/engines/{engine_id}")
     if not engine.get("installed") or engine.get("status") in ("missing", "unsupported"):
         return {"engine": key, "skipped": f"not usable on daemon (status={engine.get('status')})"}
-    d.call(f"/engines/{engine_id}/test")  # spawn+initialize only, no tokens
+    d.call(f"/engines/{engine_id}/test", "POST", {})  # spawn+initialize only, no tokens
     space = d.call("/spaces", "POST", {"name": f"F10 smoke {key}"})["id"]
     agent = d.call(f"/engines/{engine_id}/agent", "POST", {"space_id": space})["id"]
     reply, turn_ms = asyncio.run(one_turn(d, agent))
