@@ -1340,3 +1340,14 @@ a.explorer-source:hover { background: var(--surface-3); }
 .md-table th, .md-table td { text-align: left; vertical-align: top; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
 .md-table th { background: var(--surface-2); color: var(--ink); font-weight: 650; }
 .md-table tr:last-child td { border-bottom: 0; }
+
+.working-ring {
+  width: var(--space-4); height: var(--space-4); border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0%, var(--accent-bright) 55%, var(--accent) 100%);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  animation: working-spin 0.9s linear infinite;
+}
+.working { animation: working-pulse 1.8s ease-in-out infinite; }
+@keyframes working-spin { to { transform: rotate(360deg); } }
+@keyframes working-pulse { 50% { opacity: 0.65; } }
+@media (prefers-reduced-motion: reduce) { .working-ring, .working { animation: none; } }
