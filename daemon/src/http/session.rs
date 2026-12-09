@@ -204,6 +204,35 @@ async fn prepare_worktree(
         let branch = required(input, "branch", 255)?.to_owned();
         if existing {
             git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
+            let reference = format!("refs/heads/{branch}");
+            if git(
+                repo_path,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &reference,
+                ],
+            )
+            .await
+            .is_err()
+            {
+                return Err(Error::new(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    format!("Branch {branch} does not exist locally"),
+                ));
+            }
+            let trees = git(repo_path, &["worktree", "list", "--porcelain"]).await?;
+            if trees
+                .lines()
+                .any(|line| line.strip_prefix("branch ") == Some(reference.as_str()))
+            {
+                return Err(Error::conflict(format!(
+                    "Branch {branch} is already checked out in another worktree"
+                )));
+            }
         } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));
         }
@@ -271,7 +300,7 @@ async fn prepare_worktree(
     })
 }
 
-async fn remove_new_worktree(repo: &Path, tree: &Value, delete_branch: bool) {
+pub(crate) async fn remove_new_worktree(repo: &Path, tree: &Value, delete_branch: bool) {
     if git(repo, &["worktree", "remove", "--", field(tree, "path")])
         .await
         .is_ok()
