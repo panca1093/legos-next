@@ -61,6 +61,10 @@ main() {
       die "the Linux build needs glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+, Fedora 39+); this system has $glibc"
     fi
   fi
+  if [ "$os" = apple-darwin ]; then
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] && arch=aarch64
+    [ "$arch" = aarch64 ] || die "Intel Macs are not supported: the macOS build is Apple Silicon only"
+  fi
   target="$arch-$os"
   asset="studio-$target.tar.gz"
 

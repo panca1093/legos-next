@@ -119,6 +119,23 @@ done
 [ ! -e "$tmp/other" ] || fail "prefix touched on unsupported platform"
 pass "unsupported OS/arch rejected"
 
+cat >"$shim/sysctl" <<'SHIM'
+#!/bin/sh
+echo "${FAKE_ARM64}"
+SHIM
+chmod +x "$shim/sysctl"
+if env PATH="$shim:$PATH" FAKE_OS=Darwin FAKE_ARCH=x86_64 FAKE_ARM64=0 HOME="$home" STUDIO_PREFIX="$tmp/other" STUDIO_BASE_URL="http://127.0.0.1:$port" sh "$installer" >"$tmp/out8" 2>&1; then
+  fail "an Intel Mac was accepted"
+fi
+grep -q 'Apple Silicon' "$tmp/out8" || { cat "$tmp/out8"; fail "unclear error for an Intel Mac"; }
+[ ! -e "$tmp/other" ] || fail "prefix touched on an Intel Mac"
+pass "Intel Mac rejected with a clear message"
+if [ "$target" = aarch64-apple-darwin ]; then
+  env PATH="$shim:$PATH" FAKE_OS=Darwin FAKE_ARCH=x86_64 FAKE_ARM64=1 HOME="$home" STUDIO_PREFIX="$tmp/rosetta" STUDIO_BASE_URL="http://127.0.0.1:$port" sh "$installer" >"$tmp/out9" 2>&1 || { cat "$tmp/out9"; fail "Apple Silicon under Rosetta was rejected"; }
+  [ -x "$tmp/rosetta/bin/studio" ] || fail "nothing installed under Rosetta"
+  pass "Apple Silicon under Rosetta installs the arm64 build"
+fi
+
 cat >"$shim/getconf" <<'SHIM'
 #!/bin/sh
 echo "glibc ${FAKE_GLIBC}"

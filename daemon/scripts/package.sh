@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TARGET=${1:?usage: package.sh <target> [out-dir]}
 OUT=${2:-$ROOT/dist}
 case "$TARGET" in
-aarch64-apple-darwin | x86_64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
+aarch64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
 *) echo "unsupported target: $TARGET" >&2; exit 1 ;;
 esac
 if [ -z "${BIN:-}" ]; then
