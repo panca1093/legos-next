@@ -131,7 +131,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   const [name, setName] = useState('Rhea');
   const agentName = name.trim() || 'Rhea';
   const [client, setClient] = useState<Client>(params.get('client') === 'web' ? 'web' : 'app');
-  const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'classic');
+  const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'builder');
   const [chatStart, setChatStart] = useState<ChatState>(initial?.chat ?? 'greeting');
   const [chatKey, setChatKey] = useState(0);
   // Deep-linked states hold still for screenshots; anything the user does starts the mock timers.

@@ -1,29 +1,30 @@
 import { createContext, useContext, useId } from 'react';
 
 export type FigureMood = 'still' | 'idle' | 'wave' | 'work';
-export type FigureOutfit = 'classic' | 'builder' | 'pilot' | 'night';
+export type FigureOutfit = 'builder' | 'scientist' | 'inspector' | 'captain';
 
 interface Outfit {
   id: FigureOutfit;
   label: string;
-  top: 'hair' | 'hardhat' | 'helmet' | 'hood';
+  top: 'hardhat' | 'wildhair' | 'flatcap' | 'captainhat';
   topColor: string;
   torso: string;
   arms: string;
   legs: string;
-  print: 'jacket' | 'vest' | 'harness' | 'hoodie';
+  print: 'vest' | 'labcoat' | 'trench' | 'captain';
+  glasses?: boolean;
 }
 
 const c = (name: string) => `var(--fig-${name})`;
 export const FIGURE_OUTFITS: Outfit[] = [
-  { id: 'classic', label: 'Classic', top: 'hair', topColor: c('brown'), torso: c('red'), arms: c('red'), legs: c('blue'), print: 'jacket' },
   { id: 'builder', label: 'Builder', top: 'hardhat', topColor: c('white'), torso: c('orange'), arms: c('grey'), legs: c('black'), print: 'vest' },
-  { id: 'pilot', label: 'Pilot', top: 'helmet', topColor: c('white'), torso: c('blue'), arms: c('blue'), legs: c('blue'), print: 'harness' },
-  { id: 'night', label: 'Night', top: 'hood', topColor: c('black'), torso: c('black'), arms: c('black'), legs: c('grey'), print: 'hoodie' },
+  { id: 'scientist', label: 'Scientist', top: 'wildhair', topColor: c('grey'), torso: c('white'), arms: c('white'), legs: c('black'), print: 'labcoat', glasses: true },
+  { id: 'inspector', label: 'Inspector', top: 'flatcap', topColor: c('brown'), torso: c('tan'), arms: c('tan'), legs: c('brown'), print: 'trench' },
+  { id: 'captain', label: 'Captain', top: 'captainhat', topColor: c('white'), torso: c('blue'), arms: c('blue'), legs: c('black'), print: 'captain' },
 ];
 
 /** Which outfit every AgentFigure below draws. */
-export const FigureOutfitContext = createContext<FigureOutfit>('classic');
+export const FigureOutfitContext = createContext<FigureOutfit>('builder');
 
 const SIZE = { sm: 'h-8', md: 'h-16', lg: 'h-40' };
 const EDGE = { stroke: c('line'), strokeWidth: 0.8, strokeLinejoin: 'round' as const };
@@ -70,14 +71,6 @@ function Arm({ side, color }: { side: 'l' | 'r'; color: string }) {
 
 function Top({ outfit, round }: { outfit: Outfit; round: string }) {
   const fill = outfit.topColor;
-  if (outfit.top === 'hair') {
-    return (
-      <g>
-        <Face d="M27 35 C23 15 32 5 47 5 C61 5 69 12 67 30 L67 41 L62 43 L62 27 C60 21 55 18.5 49 18.5 C40 18.5 33 22 30 29 Z" fill={fill} wash={round} />
-        <path d="M33 13 C38 9 46 8 53 10" fill="none" stroke={c('white')} strokeOpacity="0.3" strokeWidth="1.6" strokeLinecap="round" />
-      </g>
-    );
-  }
   if (outfit.top === 'hardhat') {
     return (
       <g>
@@ -87,27 +80,47 @@ function Top({ outfit, round }: { outfit: Outfit; round: string }) {
       </g>
     );
   }
-  const f = outfit.top === 'hood' ? 54 : 45;
+  if (outfit.top === 'wildhair') {
+    return (
+      <Face
+        d="M27 33 L21 27 L27 24 L22 16 L31 16 L29 7 L38 11 L43 3 L48 10 L55 4 L57 12 L66 9 L64 17 L72 20 L66 25 L70 31 L64 32 L63 24 C60 20 54 18.5 46 18.5 C38 18.5 33 20 30 24 Z"
+        fill={fill}
+        wash={round}
+      />
+    );
+  }
+  if (outfit.top === 'flatcap') {
+    return (
+      <g>
+        <Face d="M26 22 C25 11 34 5 47 5 C60 5 68 10 68 19 L67 23 C58 20 36 20 26 22 Z" fill={fill} wash={round} />
+        <Face d="M24 23 Q44 16 66 21 L62 26 Q44 21.5 27 27.5 Z" fill={fill} wash={SIDE} />
+        <path d="M36 8 C41 6 50 6 56 8" fill="none" stroke={c('line')} strokeWidth="0.9" />
+      </g>
+    );
+  }
   return (
     <g>
-      <Face d={`M24 ${f} V26 C24 10 34 3 46 3 C58 3 69 10 69 26 V${f} H62.5 V28 C62.5 22 58 18.5 52 18.5 H40 C34 18.5 29.5 22 29.5 28 V${f} Z`} fill={fill} wash={round} />
-      {outfit.top === 'helmet' ? <path d="M43 3.3 H50 V17.5 H43 Z" fill={c('red')} /> : null}
-      {outfit.top === 'hood' ? <path d="M62.5 30 L69 27 V52 L62.5 54 Z" style={SIDE} /> : null}
+      <Face d="M28 13 V20 C28 22.5 64 22.5 64 20 V13 Z" fill={c('black')} wash={round} />
+      <Face d="M24 11 C24 6 34 2.5 46 2.5 C58 2.5 68 6 68 11 C68 14.5 58 16 46 16 C34 16 24 14.5 24 11 Z" fill={fill} wash={round} />
+      <Face d="M28 20 Q46 26.5 64 20 L62 24.5 Q46 30.5 30 24.5 Z" fill={c('black')} wash={TOP} />
+      <circle cx="46" cy="17.8" r="2.6" fill={c('yellow')} style={EDGE} />
+    </g>
+  );
+}
+
+function Glasses() {
+  return (
+    <g fill={c('white')} fillOpacity="0.25" stroke={c('black')} strokeWidth="1.3">
+      <circle cx="38.5" cy="31.5" r="4.6" />
+      <circle cx="50" cy="31.5" r="4.6" />
+      <path d="M43.1 31 H45.4 M33.9 30.5 L30 29.5 M54.6 30.5 L62 29" fill="none" />
     </g>
   );
 }
 
 function Print({ outfit }: { outfit: Outfit }) {
   const white = c('white');
-  if (outfit.print === 'jacket') {
-    return (
-      <g>
-        <path d="M38 51 L44 62 L50 51 Z" fill={white} />
-        <path d="M38 51 L41 60 M50 51 L47 60" stroke={c('line')} strokeWidth="1" />
-        <path d="M44 62 V84 M28 72 H36 M52 72 H60" stroke={c('line')} strokeWidth="1.1" />
-      </g>
-    );
-  }
+  const line = c('line');
   if (outfit.print === 'vest') {
     return (
       <g>
@@ -116,18 +129,35 @@ function Print({ outfit }: { outfit: Outfit }) {
       </g>
     );
   }
-  if (outfit.print === 'harness') {
+  if (outfit.print === 'labcoat') {
     return (
       <g>
-        <path d="M33 51.5 L40 84 M55 51.5 L48 84" stroke={white} strokeWidth="3" />
-        <path d="M39 63 H49 V71 H39 Z" fill={c('grey')} style={EDGE} />
+        <path d="M37.5 51 L44 68 L50.5 51 Z" fill={c('blue')} />
+        <path d="M43 52 H45 L46.3 63 L44 66.5 L41.7 63 Z" fill={c('red')} />
+        <path d="M37.5 51 L44 68 L50.5 51 M44 68 V84" fill="none" stroke={line} strokeWidth="1" />
+        <path d="M50 69 H58 V76 H50 Z" fill="none" stroke={line} strokeWidth="1" />
+        <path d="M52.5 69.5 V66 M55.5 69.5 V65.5" stroke={c('blue')} strokeWidth="1.5" strokeLinecap="round" />
+      </g>
+    );
+  }
+  if (outfit.print === 'trench') {
+    return (
+      <g>
+        <path d="M38 51 L44 59 L50 51 Z" fill={white} />
+        <path d="M33 51 L41.5 63 L38 51 Z M55 51 L46.5 63 L50 51 Z" style={SOFT} />
+        <path d="M25.5 71 H62.5 V75.5 H25 Z" fill={c('brown')} />
+        <path d="M42 70.5 H47 V76 H42 Z" fill="none" stroke={c('yellow')} strokeWidth="1.2" />
+        {[37, 51].map((x) => [64, 80].map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.1" fill={c('brown')} />))}
       </g>
     );
   }
   return (
     <g>
-      <path d="M41 52 V61 M47 52 V61" stroke={white} strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M30 74 H58 L60 84 H28 Z" style={SOFT} />
+      <path d="M39 51 L44 59 L49 51 Z" fill={white} />
+      <path d="M43 52 H45 L45.6 58 L44 60 L42.4 58 Z" fill={c('black')} />
+      <path d="M44 59 V84" stroke={line} strokeWidth="1" />
+      {[38, 50].map((x) => [64, 70, 76].map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.3" fill={c('yellow')} style={EDGE} />))}
+      <path d="M25.5 79 H62.5" stroke={c('yellow')} strokeWidth="1.6" />
     </g>
   );
 }
@@ -186,6 +216,7 @@ export function AgentFigure({ mood = 'idle', size = 'md', className = '' }: { mo
           <circle cx="50.6" cy="30.6" r="0.6" fill={c('white')} />
         </g>
         <path d="M36.5 37 Q44 43.5 51.5 37" fill="none" stroke={ink} strokeWidth="1.7" strokeLinecap="round" />
+        {outfit.glasses ? <Glasses /> : null}
         <Top outfit={outfit} round={round} />
       </g>
     </svg>
