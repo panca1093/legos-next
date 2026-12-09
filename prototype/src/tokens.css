@@ -37,6 +37,12 @@
   --term-clean-ink: #ffffff;
   --term-dirty: #d9a21b;
   --term-dirty-ink: #1b1c1f;
+  --fig-yellow: #f2c230;
+  --fig-red: #d0342c;
+  --fig-blue: #2b5fb4;
+  --fig-white: #f1f2ee;
+  --fig-black: #25282d;
+  --fig-line: #14161a59;
   --shadow-frame: 0 1px 2px #0e1b1d0f, 0 8px 24px #0e1b1d0a;
   --shadow-pop: 0 12px 32px #0e1b1d24, 0 2px 6px #0e1b1d14;
 }
