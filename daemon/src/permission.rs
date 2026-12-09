@@ -67,22 +67,19 @@ pub async fn request(
     // Only known harmless reads bypass the broker; adapter input can hide shell invocations.
     let ordinary = field(tool, "kind") == "read" && command.is_empty();
     let mutation = matches!(field(tool, "kind"), "edit" | "delete" | "move") && command.is_empty();
-    let policy = field(agent, "access");
     let allow = option(params, "allow_");
     if allow.is_none() {
         return Ok(acp::reject(params));
     }
-    let ws_read_only = crate::http::workspace::is_read_only_now()
-        .await
-        .unwrap_or(true);
-    if ws_read_only {
+    let level = crate::budget::level_now().await.unwrap_or("plan");
+    if level == "plan" {
         return Ok(if ordinary {
             acp::outcome(allow.as_deref())
         } else {
             acp::reject(params)
         });
     }
-    if ordinary || (!ask && mutation && matches!(policy, "commands" | "none")) {
+    if ordinary || (!ask && (mutation || level == "full-access")) {
         return Ok(acp::outcome(allow.as_deref()));
     }
 

@@ -31,7 +31,7 @@ async fn settings(db: &mut SqliteConnection) -> Result<(Value, i64)> {
         Some((data, version)) => Ok((store::parse(&data)?, version)),
         None => Ok((
             json!({"id":WORKSPACE,"monthly_spend_limit_usd":null,"token_budget":null,
-            "default_policy":"ask","auto_memory":true,"auto_clean_worktrees":false}),
+            "default_policy":"accept-edits","auto_memory":true,"auto_clean_worktrees":false}),
             0,
         )),
     }
@@ -43,12 +43,30 @@ async fn settings_view(db: &mut SqliteConnection) -> Result<Response> {
         .ok_or_else(Error::internal)?
         .remove("id");
     data["spend"] = obs::spend(db, None, None).await?;
+    data["default_policy"] = json!(policy_level(&data));
     Ok(snapshot(data, store::head(db).await?, Some(version)))
 }
 
-pub async fn is_read_only(db: &mut SqliteConnection) -> Result<bool> {
+pub fn policy_level(data: &Value) -> &'static str {
+    match field(data, "default_policy") {
+        "plan" | "read-only" => "plan",
+        "full-access" => "full-access",
+        _ => "accept-edits",
+    }
+}
+
+pub async fn level(db: &mut SqliteConnection) -> Result<&'static str> {
     let (data, _) = settings(db).await?;
-    Ok(field(&data, "default_policy") == "read-only")
+    Ok(policy_level(&data))
+}
+
+pub async fn level_now() -> Result<&'static str> {
+    let mut db = store::connection().await?;
+    level(&mut db).await
+}
+
+pub async fn is_read_only(db: &mut SqliteConnection) -> Result<bool> {
+    Ok(level(db).await? == "plan")
 }
 
 pub async fn is_read_only_now() -> Result<bool> {
@@ -91,7 +109,10 @@ async fn patch_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response
         ));
     }
     if let Some(policy) = input.get("default_policy")
-        && !matches!(policy.as_str(), Some("ask" | "allow-tests" | "read-only"))
+        && !matches!(
+            policy.as_str(),
+            Some("plan" | "accept-edits" | "full-access")
+        )
     {
         return Err(Error::invalid("Invalid default_policy"));
     }
@@ -120,6 +141,7 @@ async fn patch_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response
     } else {
         store::save(&mut tx, &data).await?;
     }
+    crate::mcp::sync_agy_allow(&mut tx).await?;
     reconcile(&mut tx, None, None).await?;
     hub::emit(&mut tx, "node", "workspace.settings_changed", &data).await?;
     let response = settings_view(&mut tx).await?;

@@ -15,7 +15,7 @@ import { HarnessAssignments } from './HarnessAssignments';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
 
-type ApprovalPolicy = 'ask' | 'allow-tests' | 'read-only';
+type ApprovalPolicy = 'plan' | 'accept-edits' | 'full-access';
 
 interface SettingsViewProps {
   api: Client;
@@ -96,7 +96,7 @@ export function SettingsView({
 
   // Workspace settings
   const [ws, setWs] = useState<Schema['WorkspaceSettings']>({
-    default_policy: 'ask',
+    default_policy: 'accept-edits',
     auto_memory: true,
     auto_clean_worktrees: true,
     monthly_spend_limit_usd: 500,
@@ -561,27 +561,19 @@ export function SettingsView({
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>
                 <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
-                  Execution &amp; Approval Policy
+                  Access level
                 </h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Applied by default to all new sessions and delegated agent jobs.
+                  Applied to every session and delegated agent job. Engines that cannot enforce read-only mode still ask before each change.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {(
                   [
-                    ['ask', 'Ask before commands', 'Pause and escalate shell commands for approval'],
-                    [
-                      'allow-tests',
-                      'Auto-allow test suites',
-                      'Permit go test / vitest automatically; ask for writes',
-                    ],
-                    [
-                      'read-only',
-                      'Read-only inspection',
-                      'Agents can inspect files and MCP metrics only',
-                    ],
+                    ['plan', 'Plan', 'Agents read and present a plan; nothing is edited'],
+                    ['accept-edits', 'Accept edits', 'Edits and deletes run without asking; commands still ask'],
+                    ['full-access', 'Full access', 'No prompts: agents run commands and edit files on their own'],
                   ] as [ApprovalPolicy, string, string][]
                 ).map(([id, label, desc]) => (
                   <button
@@ -591,7 +583,9 @@ export function SettingsView({
                     onClick={() => void patchWorkspace({ default_policy: id })}
                     className={`rounded-xl border p-3.5 text-left transition-colors ${
                       ws.default_policy === id
-                        ? 'border-[var(--accent)] bg-[var(--accent-tint)]'
+                        ? id === 'full-access'
+                          ? 'border-[var(--warn)] bg-[var(--warn-tint)]'
+                          : 'border-[var(--accent)] bg-[var(--accent-tint)]'
                         : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-strong)]'
                     }`}
                   >

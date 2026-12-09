@@ -2554,7 +2554,7 @@ components:
       properties:
         monthly_spend_limit_usd: {type: [number, string, "null"]}
         token_budget: {type: [integer, "null"]}
-        default_policy: {type: string, enum: [ask, allow-tests, read-only]}
+        default_policy: {type: string, enum: [plan, accept-edits, full-access], description: "Global access level. Values stored as ask or allow-tests read as accept-edits, read-only as plan."}
         auto_memory: {type: boolean}
         auto_clean_worktrees: {type: boolean}
         spend:

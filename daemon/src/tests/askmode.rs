@@ -112,6 +112,16 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
             {"optionId": "reject_once", "kind": "reject_once"}
         ]
     });
+    let (_, _, level_etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        "/workspace/settings",
+        Some(json!({"default_policy": "full-access"})),
+        &[("If-Match", level_etag.as_deref().unwrap())],
+    )
+    .await;
     let (ask, strict_res) = env
         .app
         .scope(async || {
@@ -131,6 +141,16 @@ async fn ask_mode_mutations_wait_for_the_user_even_with_access_none() {
         "ask mode must wait for a human answer: {ask:?}"
     );
     assert_eq!(strict_res["outcome"]["optionId"], "reject_once");
+    let (_, _, level_etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        "/workspace/settings",
+        Some(json!({"default_policy": "accept-edits"})),
+        &[("If-Match", level_etag.as_deref().unwrap())],
+    )
+    .await;
 }
 
 #[tokio::test]

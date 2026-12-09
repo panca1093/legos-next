@@ -146,17 +146,17 @@ try {
   await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
   step('opened Workspace settings from Account menu');
 
-  // TAB 1: General & Guardrails (verify read-only guardrail and allow-tests persistence)
-  await page.getByRole('button', { name: /Read-only inspection/ }).click();
+  // TAB 1: General & Guardrails (verify the three access levels persist)
+  await page.getByRole('button', { name: /^Plan / }).click();
   await sleep(200);
   const wsRo = await api('/workspace/settings');
-  assert.equal(wsRo.default_policy, 'read-only');
-  await page.getByRole('button', { name: /Auto-allow test suites/ }).click();
+  assert.equal(wsRo.default_policy, 'plan');
+  await page.getByRole('button', { name: /^Full access / }).click();
   await sleep(200);
   const wsAfter = await api('/workspace/settings');
-  assert.equal(wsAfter.default_policy, 'allow-tests');
+  assert.equal(wsAfter.default_policy, 'full-access');
   await page.screenshot({ path: join(shots, 'f8-general-light.png') });
-  step('General & Guardrails policy update (read-only + allow-tests) persisted');
+  step('General & Guardrails access level (plan + full access) persisted');
 
   // TAB 2: MCP Connections (stdio confirmation + SSE probe)
   await page.getByRole('tab', { name: /MCP Connections/ }).click();

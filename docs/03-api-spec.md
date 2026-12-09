@@ -339,7 +339,7 @@ Budgets are **monthly and in USD**: a workspace limit, a per-space budget and a 
 
 | Method | Path | Description |
 |---|---|---|
-| GET / PATCH | `/workspace/settings` | `{monthly_spend_limit_usd, token_budget, default_policy: ask\|allow-tests\|read-only, auto_memory, auto_clean_worktrees, spend:{month:{tokens, cost}}}` (read-only `spend`). `PATCH` needs `If-Match` |
+| GET / PATCH | `/workspace/settings` | `{monthly_spend_limit_usd, token_budget, default_policy: plan\|accept-edits\|full-access, auto_memory, auto_clean_worktrees, spend:{month:{tokens, cost}}}` (read-only `spend`). `PATCH` needs `If-Match` |
 
 Space and agent objects carry `budget_monthly_usd` (`null` = no limit) and the read-only `spend` of §2.9. Daily token caps do not exist.
 
@@ -559,7 +559,7 @@ Source: the React prototype in [`../prototype/`](../prototype/README.md), the UI
 
 | Prototype concept | Treatment |
 |---|---|
-| Approval policy (`ask`, `allow-tests`, `read-only`), "remembers per space" | Workspace default `default_policy` (§2.14); `allow-tests` is a saved exact-command rule, `read-only` the engine read-only mode. Agent `access` accepts only `commands` |
+| Approval policy, "remembers per space" | Workspace `default_policy` (§2.14), one global access level: `plan` (the engine read-only mode, agents only read), `accept-edits` (edits, deletes and moves run without asking; commands still ask), `full-access` (no prompts). Chats on an engine that cannot enforce read-only mode keep asking for every change at any level. Earlier values read as `ask` and `allow-tests` → `accept-edits`, `read-only` → `plan`. Agent `access` no longer changes prompting |
 | Heartbeat cadence per agent | Not a per-agent setting: routines (§2.4) own scheduled wakes |
 | `gemini` engine id | Not a preset; the client maps its `EngineId` to the daemon's (`claude`, `codex`, `antigravity`, `pi`) |
 | Engine `latencyMs`, `statusNote`, `beta` | `POST /engines/{id}/test` returns `timings_ms`; `beta` is client-only |

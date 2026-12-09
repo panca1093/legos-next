@@ -235,7 +235,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             </>}
             <details className="guardrail">
               <summary className="icon-button" aria-label="Chat permissions"><ShieldCheck size={15} aria-hidden /></summary>
-              <p>{askMode ? 'This engine asks before every change.' : kind === 'session' ? 'The agent pauses for gated edits and commands.' : 'This chat runs in read-only mode.'}</p>
+              <p>{askMode ? 'This engine asks before every change.' : kind === 'session' ? 'Access follows the global level in Settings: Plan, Accept edits or Full access.' : 'This chat runs in read-only mode.'}</p>
             </details>
             <span className="flex-1" />
             {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}

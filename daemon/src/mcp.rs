@@ -635,6 +635,7 @@ async fn delete_server(
     if let Some(error) = cleanup_error {
         server["enabled"] = json!(false);
         store::save(&mut tx, &server).await?;
+        sync_agy_allow(&mut tx).await?;
         hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
         tx.commit().await?;
         daemon.invalidate_peers();
@@ -647,6 +648,7 @@ async fn delete_server(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+    sync_agy_allow(&mut tx).await?;
     store::record_activity(
         &mut tx,
         "",
@@ -846,6 +848,21 @@ fn sync_error(error: anyhow::Error) -> Error {
     Error::conflict(error.to_string())
 }
 
+pub async fn sync_agy_allow(db: &mut SqliteConnection) -> Result<()> {
+    let ids: Vec<String> = if crate::budget::level(db).await? == "full-access" {
+        store::list(db, "mcp_server", None)
+            .await?
+            .iter()
+            .filter(|server| server["harness_sync"]["antigravity"].is_string())
+            .map(|server| field(server, "id").to_owned())
+            .collect()
+    } else {
+        vec![]
+    };
+    let home = harness::default_home().map_err(sync_error)?;
+    harness::sync_antigravity_allow(&home, &ids).map_err(sync_error)
+}
+
 fn write_harness_server(daemon: &Daemon, name: &str, id: &str, enabled: bool) -> Result<()> {
     let home = harness::default_home().map_err(sync_error)?;
     harness::sync_server(
@@ -993,6 +1010,9 @@ async fn sync_server(
         None
     };
     store::save(&mut tx, &server).await?;
+    if name == "antigravity" {
+        sync_agy_allow(&mut tx).await?;
+    }
     hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
     tx.commit().await?;
     daemon.invalidate_peers();
