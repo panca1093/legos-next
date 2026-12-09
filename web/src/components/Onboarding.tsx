@@ -479,7 +479,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                   <TerminalIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{e.name}</div>
-                    <div title={e.command || undefined} className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{cmd}{note ? ` · ${note}` : ''}</div>
+                    <div className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{cmd}{note ? ` · ${note}` : ''}</div>
                   </div>
                   <span className={`shrink-0 text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
                     {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
