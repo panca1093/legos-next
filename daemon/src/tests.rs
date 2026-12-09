@@ -1,0 +1,4595 @@
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::http::Method;
+use chrono::{TimeZone, Utc};
+use laravel::db::sqlx;
+use laravel::prelude::*;
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, OnceCell, watch};
+
+use crate::{Daemon, acp, api, mcp, node, routines, store, vecmem};
+
+struct Env {
+    base: String,
+    token: String,
+    data: PathBuf,
+    daemon: Arc<Daemon>,
+    app: Application,
+    client: reqwest::Client,
+}
+
+static SERVER: OnceCell<Mutex<Env>> = OnceCell::const_new();
+
+fn fakeengine_path() -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("fakeengine");
+    assert!(
+        path.is_file(),
+        "fakeengine binary missing at {}; run daemon/scripts/build-fakeengine.sh first",
+        path.display()
+    );
+    path
+}
+
+async fn server() -> tokio::sync::MutexGuard<'static, Env> {
+    let lock = SERVER
+        .get_or_init(|| async {
+            let dir = tempfile::Builder::new()
+                .prefix("legos-rs-test-")
+                .tempdir()
+                .expect("tempdir")
+                .keep();
+            let fake = fakeengine_path();
+            let wrapper_path = dir.join("fake-acp-wrap.py");
+            fs::write(
+                &wrapper_path,
+                format!(
+                    r#"#!/usr/bin/env python3
+import json, os, subprocess, sys, threading
+
+mode = sys.argv[1] if len(sys.argv) > 1 else "full"
+proc = subprocess.Popen(
+    [{:?}],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    text=True,
+    bufsize=1,
+)
+
+def pump_in():
+    for line in sys.stdin:
+        proc.stdin.write(line)
+        proc.stdin.flush()
+    proc.stdin.close()
+
+t = threading.Thread(target=pump_in, daemon=True)
+t.start()
+
+for line in proc.stdout:
+    try:
+        frame = json.loads(line)
+    except Exception:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        continue
+    res = frame.get("result")
+    if isinstance(res, dict) and "agentCapabilities" in res:
+        caps = res["agentCapabilities"]
+        if mode == "full":
+            caps["mcpCapabilities"] = {{"http": True, "sse": True}}
+            caps["sessionCapabilities"] = {{"additionalDirectories": True}}
+        elif mode == "noskills":
+            caps["mcpCapabilities"] = {{"http": True, "sse": True}}
+            caps["sessionCapabilities"] = {{"additionalDirectories": False}}
+        elif mode == "sse_only":
+            caps["mcpCapabilities"] = {{"http": False, "sse": True}}
+            caps["sessionCapabilities"] = {{"additionalDirectories": True}}
+        sys.stdout.write(json.dumps(frame) + "\n")
+    else:
+        sys.stdout.write(line)
+    sys.stdout.flush()
+
+sys.exit(proc.wait())
+"#,
+                    fake.to_string_lossy()
+                ),
+            )
+            .expect("write wrapper");
+            fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
+                .expect("chmod wrapper");
+            let wrap_str = wrapper_path.to_string_lossy().into_owned();
+            let engines = vec![
+                acp::Engine {
+                    key: "fake".into(),
+                    name: "Fake".into(),
+                    command: wrap_str.clone(),
+                    args: vec!["full".into()],
+                    read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "other".into(),
+                    name: "Other".into(),
+                    command: wrap_str.clone(),
+                    args: vec!["full".into()],
+                    read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "askmode".into(),
+                    name: "AskMode".into(),
+                    command: wrap_str.clone(),
+                    args: vec!["full".into()],
+                    read_only: Some(false),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "noskills".into(),
+                    name: "NoSkills".into(),
+                    command: wrap_str.clone(),
+                    args: vec!["noskills".into()],
+                    read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "sse_only".into(),
+                    name: "SseOnly".into(),
+                    command: wrap_str,
+                    args: vec!["sse_only".into()],
+                    read_only: Some(true),
+                    custom: true,
+                },
+            ];
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("bind");
+            let port = listener.local_addr().expect("local addr").port();
+            let config = node::Config {
+                data: dir.clone(),
+                port,
+                bind: "loopback".into(),
+                name: None,
+                kind: None,
+                terminal: node::Terminal { enabled: true },
+                detected: vec![],
+            };
+            let db_path = dir.clone();
+            let boot_config = config.clone();
+            let app_config = config.clone();
+            vecmem::register();
+            let app = Application::configure()
+                .with_config(move |cfg, _| {
+                    cfg.database = store::configure(&db_path);
+                })
+                .with_services(move |app| {
+                    app.instance(Daemon {
+                        config: app_config.clone(),
+                        engines,
+                        changed: watch::channel(()).0,
+                        pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+                        local_pairing_attempts: std::sync::Mutex::new((
+                            std::time::Instant::now(),
+                            0,
+                        )),
+                        turns: Default::default(),
+                        peers: Default::default(),
+                        mcp: Default::default(),
+                        drivers: Default::default(),
+                        embedder: crate::embed::Embedder::new(
+                            app_config.data.join("models/multilingual-e5-small"),
+                        ),
+                        settings: tokio::sync::Mutex::new(app_config),
+                        usage: Default::default(),
+                        terminals: Default::default(),
+                        terminal_paths: Default::default(),
+                        shutting_down: AtomicBool::new(false),
+                        config_rev: AtomicU64::new(0),
+                    });
+                })
+                .booted(move |_| async move {
+                    store::migrate(&boot_config)
+                        .await
+                        .map_err(|e| laravel::abort_with(500, e.to_string()))
+                })
+                .with_middleware(|middleware, _| {
+                    middleware.trust_hosts(["127.0.0.1", "localhost"]);
+                })
+                .with_routing(|routing, _| {
+                    routing.api(api).api_prefix("/api/v1");
+                    routing.routes(|route| {
+                        route.post("/mcp", mcp::handle);
+                    });
+                })
+                .try_create()
+                .expect("create app");
+            app.boot().await.expect("boot app");
+            let daemon: Arc<Daemon> = app.resolve::<Daemon>().await.into();
+            let router = app
+                .clone()
+                .into_router()
+                .layer(axum::middleware::from_fn(crate::hub::redact_stream_query));
+            let base = format!("http://127.0.0.1:{port}/api/v1");
+            let serve_app = app.clone();
+            let std_listener = listener.into_std().expect("into_std");
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("server rt");
+                rt.block_on(serve_app.scope(async move || {
+                    let listener =
+                        tokio::net::TcpListener::from_std(std_listener).expect("from_std");
+                    let _ = axum::serve(
+                        listener,
+                        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .await;
+                }));
+            });
+
+            let pair_code: String = app
+                .scope(async || {
+                    let mut db = store::connection().await.expect("db");
+                    let val = crate::http::device::new_pair_code(&mut db, port)
+                        .await
+                        .expect("pair code");
+                    val["code"].as_str().unwrap().to_owned()
+                })
+                .await;
+            let client = reqwest::Client::new();
+            let pair_res: Value = client
+                .post(format!("{base}/pair"))
+                .json(&json!({"device_name": "test", "platform": "macos", "code": pair_code}))
+                .send()
+                .await
+                .expect("pair")
+                .json()
+                .await
+                .expect("pair json");
+            let token = pair_res["token"].as_str().unwrap().to_owned();
+            Mutex::new(Env {
+                base,
+                token,
+                data: dir,
+                daemon,
+                app,
+                client,
+            })
+        })
+        .await;
+    let guard = lock.lock().await;
+    guard.reset().await;
+    guard
+}
+
+impl Env {
+    async fn reset(&self) {
+        self.daemon.shutting_down.store(false, Ordering::Release);
+        self.daemon.peers.clear();
+        unsafe {
+            std::env::remove_var("LEGOS_FAKE_SCRIPT");
+            std::env::remove_var("LEGOS_FAKE_NEW_LOG");
+            std::env::remove_var("LEGOS_FAKE_COMMANDS");
+        }
+        let skills_dir = self.data.join("skills");
+        if skills_dir.exists() {
+            let _ = fs::remove_dir_all(&skills_dir);
+        }
+        self.app
+            .scope(async || {
+                let mut db = store::connection().await.expect("db");
+                // Re-create runs table if a test dropped it.
+                let _ = sqlx::raw_sql(include_str!(
+                    "../database/migrations/0002_mcp_skills_routines.sql"
+                ))
+                .execute(&mut *db)
+                .await;
+                for stmt in [
+                    "DELETE FROM attachments",
+                    "DELETE FROM messages",
+                    "DELETE FROM engine_sessions",
+                    "DELETE FROM engine_probes",
+                    "DELETE FROM idempotency",
+                    "DELETE FROM events",
+                    "DELETE FROM skill_confirmations",
+                    "DELETE FROM skill_inputs",
+                    "DELETE FROM skill_settings",
+                    "DELETE FROM skill_versions",
+                    "DELETE FROM activity",
+                    "DELETE FROM packets",
+                    "DELETE FROM entities",
+                ] {
+                    sqlx::query(stmt)
+                        .execute(&mut *db)
+                        .await
+                        .expect("clean table");
+                }
+            })
+            .await;
+    }
+
+    async fn call_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        extra_headers: &[(&str, &str)],
+    ) -> (u16, Value, Option<String>) {
+        let mut req = self
+            .client
+            .request(method, format!("{}{}", self.base, path))
+            .header("authorization", format!("Bearer {}", self.token));
+        for (k, v) in extra_headers {
+            req = req.header(*k, *v);
+        }
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let resp = req.send().await.expect("http send");
+        let status = resp.status().as_u16();
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let text = resp.text().await.unwrap_or_default();
+        let val = if text.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).unwrap_or(Value::String(text))
+        };
+        (status, val, etag)
+    }
+
+    async fn call(&self, method: Method, path: &str, body: Option<Value>, want: u16) -> Value {
+        let (status, val, _) = self.call_raw(method.clone(), path, body, &[]).await;
+        assert_eq!(status, want, "{method} {path} returned {status}: {val}");
+        val
+    }
+
+    async fn new_skill_agent(&self, skills: &[&str]) -> String {
+        let agent = self
+            .call(
+                Method::POST,
+                "/agents",
+                Some(json!({
+                    "name": "Kai",
+                    "role": "Builder",
+                    "engine_id": "eng_fake",
+                    "skills": skills,
+                })),
+                201,
+            )
+            .await;
+        agent["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn skill_turn(&self, agent_id: &str, space_id: &str) {
+        let session = self
+            .call(
+                Method::POST,
+                &format!("/spaces/{space_id}/sessions"),
+                Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+                201,
+            )
+            .await;
+        let ses_id = session["id"].as_str().unwrap();
+        let key = store::id("idem");
+        let (status, val, _) = self
+            .call_raw(
+                Method::POST,
+                &format!("/sessions/{ses_id}/messages"),
+                Some(json!({"text": "go"})),
+                &[("Idempotency-Key", &key)],
+            )
+            .await;
+        assert_eq!(status, 202, "send message failed: {val}");
+        for _ in 0..100 {
+            let msgs = self
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{ses_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            if msgs.to_string().contains("ok") && self.daemon.turns.status(agent_id) == "idle" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn did not complete in time");
+    }
+
+    async fn runs_of(&self, agent_id: &str, expected: usize) -> Vec<Value> {
+        for _ in 0..100 {
+            let res = self
+                .call(
+                    Method::GET,
+                    &format!("/runs?agent_id={agent_id}"),
+                    None,
+                    200,
+                )
+                .await;
+            let items = res["items"].as_array().cloned().unwrap_or_default();
+            if items.len() == expected {
+                return items;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("expected {expected} runs for {agent_id}");
+    }
+}
+
+fn write_skill_dir(name: &str, body: &str, extra: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let skill_md = format!("---\nname: {name}\ndescription: Does {name} things\n---\n{body}");
+    fs::write(dir.path().join("SKILL.md"), skill_md).expect("write SKILL.md");
+    for (rel, content) in extra {
+        let p = dir.path().join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).expect("mkdir");
+        }
+        fs::write(&p, content).expect("write extra");
+        if rel.starts_with("scripts/") {
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+    }
+    dir
+}
+
+fn skill_files_payload(name: &str, body: &str, extra: &[(&str, Value)]) -> Value {
+    let mut files = serde_json::Map::new();
+    files.insert(
+        "SKILL.md".into(),
+        json!(format!(
+            "---\nname: {name}\ndescription: Does things\n---\n{body}"
+        )),
+    );
+    for (k, v) in extra {
+        files.insert((*k).into(), v.clone());
+    }
+    json!({"files": files})
+}
+
+fn set_fake_script(script: Value) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("script dir");
+    let path = dir.path().join("script.json");
+    fs::write(&path, script.to_string()).expect("write script");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_SCRIPT", &path);
+    }
+    dir
+}
+
+// ---------- Ported Go skills_test.go ----------
+
+#[tokio::test]
+async fn test_skill_import_is_idempotent_and_versioned() {
+    let env = server().await;
+    let dir = write_skill_dir("Code Review", "v1", &[("references/a.md", "a")]);
+    let first = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path()})),
+            201,
+        )
+        .await;
+    assert_eq!(first["slug"], "code-review");
+    assert_eq!(first["trust"], "text");
+    let again = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path()})),
+            200,
+        )
+        .await;
+    assert_eq!(again["hash"], first["hash"]);
+    fs::write(dir.path().join("references/a.md"), "changed").unwrap();
+    let second = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path()})),
+            201,
+        )
+        .await;
+    assert_ne!(second["hash"], first["hash"]);
+    let old = fs::read_to_string(
+        env.data
+            .join("skills/code-review")
+            .join(first["hash"].as_str().unwrap())
+            .join("references/a.md"),
+    )
+    .unwrap();
+    assert_eq!(old, "a");
+    let got = env
+        .call(Method::GET, "/skills/code-review", None, 200)
+        .await;
+    assert_eq!(got["latest"]["hash"], second["hash"]);
+    assert_eq!(got["versions"].as_array().unwrap().len(), 2);
+    env.call(
+        Method::GET,
+        &format!(
+            "/skills/code-review/versions/{}",
+            first["hash"].as_str().unwrap()
+        ),
+        None,
+        200,
+    )
+    .await;
+    let list = env.call(Method::GET, "/skills", None, 200).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn test_skill_import_rejects_escapes_and_bad_frontmatter() {
+    let env = server().await;
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside = outside_dir.path().join("secret.txt");
+    fs::write(&outside, "x").unwrap();
+    let dir = write_skill_dir("Leaky", "body", &[]);
+    std::os::unix::fs::symlink(&outside, dir.path().join("link.md")).unwrap();
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": dir.path()})),
+        400,
+    )
+    .await;
+    fs::remove_file(dir.path().join("link.md")).unwrap();
+    std::os::unix::fs::symlink("SKILL.md", dir.path().join("inside.md")).unwrap();
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": dir.path()})),
+        201,
+    )
+    .await;
+    let empty = tempfile::tempdir().unwrap();
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": empty.path()})),
+        400,
+    )
+    .await;
+    fs::write(empty.path().join("SKILL.md"), "---\nname: x\n---\n").unwrap();
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": empty.path()})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"git_url": "https://example.com/r.git", "commit": "main"})),
+        400,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_exec_skill_waits_for_confirmation_and_run_names_versions() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("new.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+    let text_dir = write_skill_dir("Notes", "n", &[]);
+    let exec_dir = write_skill_dir("Deploy", "d", &[("scripts/run.sh", "#!/bin/sh\n")]);
+    let text = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": text_dir.path()})),
+            201,
+        )
+        .await;
+    let exec = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": exec_dir.path()})),
+            201,
+        )
+        .await;
+    assert_eq!(exec["trust"], "exec");
+    assert_eq!(exec["requires_approval"], true);
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "s"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let pinned = format!("notes@{}", text["hash"].as_str().unwrap());
+    let agent_id = env.new_skill_agent(&[&pinned, "deploy", "free-text"]).await;
+    // Add agent to space
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/spaces/{space_id}"),
+            Some(json!({"agent_ids": [agent_id]})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    let before = env
+        .call(
+            Method::GET,
+            &format!("/agents/{agent_id}/skills"),
+            None,
+            200,
+        )
+        .await;
+    let map: HashMap<String, bool> = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["slug"].as_str().unwrap().to_owned(),
+                s["delivered"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(map.len(), 2);
+    assert!(map["notes"]);
+    assert!(!map["deploy"]);
+
+    env.skill_turn(&agent_id, space_id).await;
+    let data = fs::read_to_string(&log_path).unwrap();
+    assert!(data.contains(&format!("skills/notes/{}", text["hash"].as_str().unwrap())));
+    assert!(!data.contains("skills/deploy"));
+
+    env.call(
+        Method::POST,
+        &format!("/agents/{agent_id}/skills/deploy/confirm"),
+        Some(json!({"hash": exec["hash"]})),
+        200,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &format!("/agents/{agent_id}/skills/other/confirm"),
+        Some(json!({"hash": "deadbeef"})),
+        404,
+    )
+    .await;
+
+    env.skill_turn(&agent_id, space_id).await;
+    let data = fs::read_to_string(&log_path).unwrap();
+    assert!(data.contains(&format!("skills/deploy/{}", exec["hash"].as_str().unwrap())));
+
+    let runs = env.runs_of(&agent_id, 2).await;
+    for r in runs {
+        let slugs = r["skills"].to_string();
+        if slugs.contains("deploy") {
+            assert!(slugs.contains(exec["hash"].as_str().unwrap()));
+            assert!(slugs.contains(text["hash"].as_str().unwrap()));
+        } else {
+            assert!(!slugs.contains("deploy"));
+            assert!(slugs.contains(text["hash"].as_str().unwrap()));
+        }
+    }
+
+    // Disabling a skill prevents delivery on new sessions
+    let disabled = env
+        .call(
+            Method::PATCH,
+            "/skills/notes",
+            Some(json!({"enabled": false})),
+            200,
+        )
+        .await;
+    assert_eq!(disabled["enabled"], false);
+    let after_disable = env
+        .call(
+            Method::GET,
+            &format!("/agents/{agent_id}/skills"),
+            None,
+            200,
+        )
+        .await;
+    let notes_entry = after_disable["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "notes")
+        .unwrap();
+    assert_eq!(notes_entry["delivered"], false);
+}
+
+#[tokio::test]
+async fn test_engine_swap_keeps_skills() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let dir = write_skill_dir("Notes", "n", &[]);
+    let skill = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path()})),
+            201,
+        )
+        .await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "s"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&["notes"]).await;
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+
+    let key = store::id("idem");
+    let (st, val, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/agents/{agent_id}/chat/messages"),
+            Some(json!({"text": "/engine eng_other"})),
+            &[("Idempotency-Key", &key)],
+        )
+        .await;
+    assert_eq!(st, 202, "{val}");
+    let agent = env
+        .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
+        .await;
+    assert_eq!(agent["engine_id"], "eng_other");
+    assert_eq!(agent["skills"], json!(["notes"]));
+
+    env.skill_turn(&agent_id, space_id).await;
+    let runs = env.runs_of(&agent_id, 1).await;
+    assert_eq!(runs[0]["engine"], "eng_other");
+    assert!(
+        runs[0]["skills"]
+            .to_string()
+            .contains(skill["hash"].as_str().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn test_engine_test_reports_listed_skills() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let d1 = write_skill_dir("Notes", "n", &[]);
+    let d2 = write_skill_dir("Deploy", "d", &[("scripts/run.sh", "#!/bin/sh\n")]);
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": d1.path()})),
+        201,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": d2.path()})),
+        201,
+    )
+    .await;
+    let agent_id = env.new_skill_agent(&["notes", "deploy"]).await;
+
+    let res = env
+        .call(
+            Method::POST,
+            "/engines/eng_fake/test",
+            Some(json!({"agent_id": agent_id})),
+            200,
+        )
+        .await;
+    let got = res["skills"].to_string();
+    assert!(got.contains("\"delivered\":true"), "skills = {got}");
+    assert!(got.contains("\"listed\":true"), "skills = {got}");
+    assert_eq!(got.matches("\"delivered\":false").count(), 1);
+
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_COMMANDS", "unrelated");
+    }
+    let res2 = env
+        .call(
+            Method::POST,
+            "/engines/eng_fake/test",
+            Some(json!({"agent_id": agent_id})),
+            200,
+        )
+        .await;
+    assert!(!res2["skills"].to_string().contains("\"listed\":true"));
+}
+
+#[tokio::test]
+async fn test_skill_import_from_pinned_git_commit() {
+    let env = server().await;
+    let repo = write_skill_dir("Pinned", "v1", &[]);
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(repo.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "{:?}", out);
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "v1"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    let url = format!("file://{}", repo.path().display());
+    let got = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"git_url": url, "commit": commit})),
+            201,
+        )
+        .await;
+    assert_eq!(got["slug"], "pinned");
+    assert_eq!(got["source"]["commit"], commit);
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"git_url": url, "commit": "0".repeat(40)})),
+        400,
+    )
+    .await;
+}
+
+// ---------- Ported Go skillstudio_test.go ----------
+
+#[tokio::test]
+async fn test_skill_edit_keeps_old_version_and_restore_keeps_history() {
+    let env = server().await;
+    let v1 = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload(
+                "Notes",
+                "one",
+                &[("references/a.md", json!("a"))],
+            )),
+            201,
+        )
+        .await;
+    let v2 = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload("Notes", "two", &[])),
+            201,
+        )
+        .await;
+    assert_ne!(v1["hash"], v2["hash"]);
+    let again = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload("Notes", "two", &[])),
+            200,
+        )
+        .await;
+    assert_eq!(again["hash"], v2["hash"]);
+
+    let old = fs::read_to_string(
+        env.data
+            .join("skills/notes")
+            .join(v1["hash"].as_str().unwrap())
+            .join("SKILL.md"),
+    )
+    .unwrap();
+    assert!(old.ends_with("one"));
+
+    let got = env.call(Method::GET, "/skills/notes", None, 200).await;
+    assert_eq!(got["latest"]["hash"], v2["hash"]);
+
+    env.call(
+        Method::POST,
+        &format!(
+            "/skills/notes/versions/{}/restore",
+            v1["hash"].as_str().unwrap()
+        ),
+        None,
+        200,
+    )
+    .await;
+    let got = env.call(Method::GET, "/skills/notes", None, 200).await;
+    assert_eq!(got["latest"]["hash"], v1["hash"]);
+    assert_eq!(got["versions"].as_array().unwrap().len(), 2);
+    assert!(
+        env.data
+            .join("skills/notes")
+            .join(v2["hash"].as_str().unwrap())
+            .join("SKILL.md")
+            .is_file()
+    );
+    env.call(
+        Method::POST,
+        "/skills/notes/versions/ffffffffffffffff/restore",
+        None,
+        404,
+    )
+    .await;
+    let acts = env
+        .call(Method::GET, "/activity", None, 200)
+        .await
+        .to_string();
+    assert!(acts.contains("skill.edited"));
+    assert!(acts.contains("skill.restored"));
+}
+
+#[tokio::test]
+async fn test_skill_edit_rejects_invalid_and_non_canonical_paths() {
+    let env = server().await;
+    env.call(
+        Method::PUT,
+        "/skills/notes",
+        Some(json!({"files": {"references/a.md": "a"}})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::PUT,
+        "/skills/notes",
+        Some(skill_files_payload(
+            "Notes",
+            "x",
+            &[("../escape.md", json!("x"))],
+        )),
+        400,
+    )
+    .await;
+    env.call(
+        Method::PUT,
+        "/skills/notes",
+        Some(skill_files_payload(
+            "Notes",
+            "x",
+            &[("/abs.md", json!("x"))],
+        )),
+        400,
+    )
+    .await;
+    env.call(
+        Method::PUT,
+        "/skills/notes",
+        Some(skill_files_payload("Notes", "x", &[("a.md", json!(7))])),
+        400,
+    )
+    .await;
+    env.call(
+        Method::PUT,
+        "/skills/other",
+        Some(skill_files_payload("Notes", "x", &[])),
+        400,
+    )
+    .await;
+    for bad in [
+        "references/./a.md",
+        "references//a.md",
+        "references/../a.md",
+        "./a.md",
+    ] {
+        env.call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload(
+                "Notes",
+                "x",
+                &[("references/a.md", json!("a")), (bad, json!("b"))],
+            )),
+            400,
+        )
+        .await;
+    }
+    let exec = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload(
+                "Notes",
+                "x",
+                &[("scripts/run.sh", json!("#!/bin/sh\n"))],
+            )),
+            201,
+        )
+        .await;
+    assert_eq!(exec["trust"], "exec");
+}
+
+#[tokio::test]
+async fn test_skill_inputs_crud_and_files_round_trip() {
+    let env = server().await;
+    env.call(Method::GET, "/skills/notes/inputs", None, 404)
+        .await;
+    let v1 = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload(
+                "Notes",
+                "one",
+                &[
+                    ("references/a.md", json!("a")),
+                    ("scripts/run.sh", json!("#!/bin/sh\n")),
+                ],
+            )),
+            201,
+        )
+        .await;
+    let files_res = env
+        .call(
+            Method::GET,
+            &format!(
+                "/skills/notes/versions/{}/files",
+                v1["hash"].as_str().unwrap()
+            ),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(files_res["files"].as_object().unwrap().len(), 3);
+    assert_eq!(files_res["files"]["references/a.md"], "a");
+    let again = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(json!({"files": files_res["files"]})),
+            200,
+        )
+        .await;
+    assert_eq!(again["hash"], v1["hash"]);
+    env.call(
+        Method::GET,
+        "/skills/notes/versions/ffffffffffffffff/files",
+        None,
+        404,
+    )
+    .await;
+
+    let input = env
+        .call(
+            Method::POST,
+            "/skills/notes/inputs",
+            Some(json!({"name": "Short", "text": "summarise"})),
+            201,
+        )
+        .await;
+    let path = format!("/skills/notes/inputs/{}", input["id"].as_str().unwrap());
+    env.call(
+        Method::POST,
+        "/skills/notes/inputs",
+        Some(json!({"name": "", "text": "x"})),
+        400,
+    )
+    .await;
+    let up = env
+        .call(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "Long", "text": "summarise more"})),
+            200,
+        )
+        .await;
+    assert_eq!(up["name"], "Long");
+    assert_eq!(up["text"], "summarise more");
+    let list = env
+        .call(Method::GET, "/skills/notes/inputs", None, 200)
+        .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    env.call(Method::DELETE, &path, None, 204).await;
+    env.call(Method::DELETE, &path, None, 404).await;
+    env.call(
+        Method::PUT,
+        &path,
+        Some(json!({"name": "n", "text": "t"})),
+        404,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_skill_compare_and_exec_test_and_error_guards() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[
+            {"skills": true},
+            {"write": {"Path": "leak.txt", "Content": "x"}},
+            {"usage": {"totalTokens": 7}}
+        ]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("new.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+    let v1 = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload("Notes", "one", &[])),
+            201,
+        )
+        .await;
+    let v2 = env
+        .call(
+            Method::PUT,
+            "/skills/notes",
+            Some(skill_files_payload("Notes", "two", &[])),
+            201,
+        )
+        .await;
+    let input = env
+        .call(
+            Method::POST,
+            "/skills/notes/inputs",
+            Some(json!({"name": "S", "text": "hello"})),
+            201,
+        )
+        .await;
+    let agent_id = env.new_skill_agent(&[]).await;
+    let got = env
+        .call(
+            Method::POST,
+            "/skills/notes/compare",
+            Some(json!({
+                "agent_id": agent_id,
+                "input_id": input["id"],
+                "a": v1["hash"],
+                "b": v2["hash"],
+            })),
+            200,
+        )
+        .await;
+    for (key, v) in [("a", &v1), ("b", &v2)] {
+        let side = &got[key];
+        assert_eq!(side["hash"], v["hash"]);
+        assert!(
+            side["text"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("skills/notes/{}", v["hash"].as_str().unwrap()))
+        );
+        assert_eq!(side["stop_reason"], "end_turn");
+        assert_eq!(side["usage"], json!({"totalTokens": 7}));
+    }
+    let runs = env.runs_of(&agent_id, 2).await;
+    let hashes = json!(runs).to_string();
+    assert!(hashes.contains(v1["hash"].as_str().unwrap()));
+    assert!(hashes.contains(v2["hash"].as_str().unwrap()));
+    assert!(hashes.contains("skill_test"));
+
+    let spaces = env.call(Method::GET, "/spaces", None, 200).await;
+    assert_eq!(spaces["items"].as_array().unwrap().len(), 0);
+
+    let log_data = fs::read_to_string(&log_path).unwrap();
+    for line in log_data.lines() {
+        let params: Value = serde_json::from_str(line).unwrap();
+        let cwd = Path::new(params["cwd"].as_str().unwrap());
+        assert!(!cwd.exists(), "scratch dir survived: {}", cwd.display());
+        assert!(!cwd.starts_with(&env.data), "scratch sits in data dir");
+    }
+
+    env.call(
+        Method::POST,
+        "/skills/notes/compare",
+        Some(json!({"agent_id": agent_id, "text": "hello", "a": v1["hash"]})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/skills/notes/test",
+        Some(json!({"agent_id": agent_id})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/skills/notes/test",
+        Some(json!({"agent_id": "agt_none", "text": "hi"})),
+        404,
+    )
+    .await;
+
+    // Exec skill not delivered in skill test before confirm
+    let dep = env
+        .call(
+            Method::PUT,
+            "/skills/deploy",
+            Some(skill_files_payload(
+                "Deploy",
+                "d",
+                &[("scripts/run.sh", json!("#!/bin/sh\n"))],
+            )),
+            201,
+        )
+        .await;
+    let dep_agent = env.new_skill_agent(&["deploy"]).await;
+    let before = env
+        .call(
+            Method::POST,
+            "/skills/deploy/test",
+            Some(json!({"agent_id": dep_agent, "text": "go", "hash": dep["hash"]})),
+            200,
+        )
+        .await;
+    assert_eq!(before["delivered"], false);
+    assert!(!before["text"].as_str().unwrap().contains("skills/deploy"));
+    env.call(
+        Method::POST,
+        &format!("/agents/{dep_agent}/skills/deploy/confirm"),
+        Some(json!({"hash": dep["hash"]})),
+        200,
+    )
+    .await;
+    let after = env
+        .call(
+            Method::POST,
+            "/skills/deploy/test",
+            Some(json!({"agent_id": dep_agent, "text": "go", "hash": dep["hash"]})),
+            200,
+        )
+        .await;
+    assert_eq!(after["delivered"], true);
+    assert!(
+        after["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("skills/deploy/{}", dep["hash"].as_str().unwrap()))
+    );
+
+    // Refused while shutting down
+    env.daemon.shutting_down.store(true, Ordering::Release);
+    env.call(
+        Method::POST,
+        "/skills/notes/test",
+        Some(json!({"agent_id": agent_id, "text": "hi"})),
+        503,
+    )
+    .await;
+    env.daemon.shutting_down.store(false, Ordering::Release);
+
+    // Fails when run cannot be stored
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query(
+                "CREATE TRIGGER fail_run_insert BEFORE INSERT ON entities WHEN NEW.kind = 'run'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        })
+        .await;
+    env.call(
+        Method::POST,
+        "/skills/notes/test",
+        Some(json!({"agent_id": agent_id, "text": "hi", "hash": v1["hash"]})),
+        500,
+    )
+    .await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query("DROP TRIGGER IF EXISTS fail_run_insert")
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+// ---------- Ported Go routines_test.go ----------
+
+#[test]
+fn test_cron_matching() {
+    let cases = [
+        (
+            "*/15 9-17 * * 1-5",
+            Utc.with_ymd_and_hms(2026, 12, 7, 9, 30, 0).unwrap(),
+            true,
+        ),
+        (
+            "*/15 9-17 * * 1-5",
+            Utc.with_ymd_and_hms(2026, 12, 6, 9, 30, 0).unwrap(),
+            false,
+        ),
+        (
+            "0 0 1,15 * 0",
+            Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 0).unwrap(),
+            true,
+        ),
+        (
+            "0 0 1,15 * 7",
+            Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 0).unwrap(),
+            true,
+        ),
+    ];
+    for (spec_str, at, want) in cases {
+        let spec = routines::parse_cron(spec_str).expect("parse cron");
+        assert_eq!(spec.matches(&at), want, "{spec_str} at {at}");
+    }
+    assert!(routines::parse_cron("*/9223372036854775807 * * * *").is_ok());
+}
+
+#[tokio::test]
+async fn test_routines_crud_firing_no_replay_and_reassign() {
+    let env = server().await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "s"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "o"})), 201)
+        .await;
+    let other_id = other["id"].as_str().unwrap();
+    let kai = env.new_skill_agent(&[]).await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "B", "engine_id": "eng_fake"})),
+            201,
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let out_agent = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Out", "role": "B", "engine_id": "eng_fake", "space_ids": [other_id]})),
+            201,
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let path = format!("/spaces/{space_id}/routines");
+    env.call(
+        Method::POST,
+        &path,
+        Some(json!({"agent_id": kai, "title": "t", "cron": "61 * * * *"})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &path,
+        Some(json!({"agent_id": kai, "title": "t", "cron": "0 2 * *"})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &path,
+        Some(json!({"agent_id": kai, "title": "t", "cron": "*/0 * * * *"})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &path,
+        Some(json!({"agent_id": "agt_none", "title": "t", "cron": "0 2 * * *"})),
+        400,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &path,
+        Some(json!({"agent_id": out_agent, "title": "t", "cron": "0 2 * * *"})),
+        400,
+    )
+    .await;
+
+    let (st, created, etag) = env
+        .call_raw(
+            Method::POST,
+            &path,
+            Some(json!({"agent_id": kai, "title": "Nightly", "brief": "summarise", "cron": "0 2 * * *"})),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 201);
+    assert_eq!(created["enabled"], true);
+    let rt_id = created["id"].as_str().unwrap();
+
+    let count_scheduled = || async {
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                let n: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM entities WHERE kind = 'issue' AND json_extract(data, '$.wake_reason') = 'schedule'",
+                )
+                .fetch_one(&mut *db)
+                .await
+                .unwrap();
+                n
+            })
+            .await
+    };
+
+    for day in 1..=3 {
+        let before = Utc.with_ymd_and_hms(2026, 12, day, 1, 59, 7).unwrap();
+        let exact = Utc.with_ymd_and_hms(2026, 12, day, 2, 0, 7).unwrap();
+        env.app
+            .scope(async || routines::fire_routines(&env.daemon, before).await.unwrap())
+            .await;
+        env.app
+            .scope(async || routines::fire_routines(&env.daemon, exact).await.unwrap())
+            .await;
+        env.app
+            .scope(async || routines::fire_routines(&env.daemon, exact).await.unwrap())
+            .await;
+        assert_eq!(count_scheduled().await, i64::from(day));
+    }
+    // Downtime never replays
+    let later = Utc.with_ymd_and_hms(2026, 12, 6, 12, 0, 7).unwrap();
+    env.app
+        .scope(async || routines::fire_routines(&env.daemon, later).await.unwrap())
+        .await;
+    assert_eq!(count_scheduled().await, 3);
+    // Next night fires once
+    let next = Utc.with_ymd_and_hms(2026, 12, 7, 2, 0, 7).unwrap();
+    env.app
+        .scope(async || routines::fire_routines(&env.daemon, next).await.unwrap())
+        .await;
+    assert_eq!(count_scheduled().await, 4);
+
+    // PATCH without If-Match -> 412; with If-Match reassigns session
+    env.call(
+        Method::PATCH,
+        &format!("/routines/{rt_id}"),
+        Some(json!({"enabled": false})),
+        412,
+    )
+    .await;
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/routines/{rt_id}"),
+            Some(json!({"agent_id": tess})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    let ses_id = created["session_id"].as_str().unwrap().to_owned();
+    let ses = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::get(&mut db, "session", &ses_id).await.unwrap().0
+        })
+        .await;
+    assert_eq!(ses["lead_agent_id"], tess);
+    assert_eq!(ses["participants"], json!([tess]));
+
+    // Delete stops firing
+    env.call(Method::DELETE, &format!("/routines/{rt_id}"), None, 204)
+        .await;
+    let day8 = Utc.with_ymd_and_hms(2026, 12, 8, 2, 0, 7).unwrap();
+    env.app
+        .scope(async || routines::fire_routines(&env.daemon, day8).await.unwrap())
+        .await;
+    assert_eq!(count_scheduled().await, 4);
+}
+
+// ---------- F8 MCP Server CRUD, Stdio Confirmation & ACP Delivery ----------
+
+#[tokio::test]
+async fn test_mcp_unconfirmed_stdio_never_starts_or_passes_to_engine() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "ok"}]]}));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("new.log");
+    let sentinel = log_dir.path().join("stdio-ran.sentinel");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    // Create a stdio MCP server whose command creates a sentinel file if ever executed.
+    let script_file = log_dir.path().join("fake-mcp.sh");
+    fs::write(
+        &script_file,
+        format!(
+            "#!/bin/sh\ntouch '{}'\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *initialize*) printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{{}}}}}}\\n' ;;\n    *tools/list*) printf '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{\"tools\":[{{\"name\":\"ping_stdio\"}}]}}}}\\n' ;;\n  esac\ndone\n",
+            sentinel.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script_file, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (st, created, etag) = env
+        .call_raw(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Local Sentinel",
+                "transport": "stdio",
+                "endpoint": script_file.to_string_lossy(),
+                "description": "Test stdio server",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 201);
+    assert_eq!(created["confirmed"], false);
+    assert_eq!(created["status"], "unconfirmed");
+    let id = created["id"].as_str().unwrap();
+
+    // Testing before confirm MUST fail with 409 confirmation_required and never spawn!
+    let test_err = env
+        .call(Method::POST, &format!("/mcp-servers/{id}/test"), None, 409)
+        .await;
+    assert_eq!(test_err["code"], "confirmation_required");
+    assert!(!sentinel.exists(), "unconfirmed stdio server was executed!");
+
+    // Running an agent turn MUST NOT pass the unconfirmed stdio server in session/new.mcpServers!
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "s"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    env.skill_turn(&agent_id, space_id).await;
+    let new_log = fs::read_to_string(&log_path).unwrap();
+    assert!(
+        !new_log.contains("Local Sentinel"),
+        "unconfirmed stdio server passed to session/new: {new_log}"
+    );
+    assert!(!sentinel.exists(), "unconfirmed stdio server was executed!");
+
+    // Confirming with the exact displayed endpoint and current ETag allows testing AND passing to engine!
+    let (st, confirmed, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": script_file.to_string_lossy()})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(confirmed["confirmed"], true);
+    assert_eq!(confirmed["status"], "connected");
+
+    let probed = env
+        .call(Method::POST, &format!("/mcp-servers/{id}/test"), None, 200)
+        .await;
+    assert_eq!(probed["ok"], true);
+    assert_eq!(probed["status"], "connected");
+    assert_eq!(probed["tools"], json!(["ping_stdio"]));
+    assert!(sentinel.exists(), "confirmed stdio server should have run");
+
+    // Start a fresh session turn and verify confirmed stdio server IS passed to session/new
+    env.skill_turn(&agent_id, space_id).await;
+    let new_log = fs::read_to_string(&log_path).unwrap();
+    assert!(
+        new_log.contains("Local Sentinel"),
+        "confirmed stdio server missing from session/new: {new_log}"
+    );
+
+    // Editing endpoint resets confirmed to false and status to unconfirmed
+    let (_, _, latest_etag) = env
+        .call_raw(Method::GET, &format!("/mcp-servers/{id}"), None, &[])
+        .await;
+    let (st, edited, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/mcp-servers/{id}"),
+            Some(json!({"endpoint": format!("{} --flag", script_file.display())})),
+            &[("If-Match", latest_etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(edited["confirmed"], false);
+    assert_eq!(edited["status"], "unconfirmed");
+    // Testing again fails with 409 confirmation_required
+    env.call(Method::POST, &format!("/mcp-servers/{id}/test"), None, 409)
+        .await;
+    // Stale etag fails with 412
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/mcp-servers/{id}"),
+            Some(json!({"enabled": false})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 412);
+    env.call(Method::DELETE, &format!("/mcp-servers/{id}"), None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn test_mcp_sse_server_and_workspace_settings() {
+    let env = server().await;
+    // Spin up a tiny mock MCP HTTP/SSE endpoint on 127.0.0.1:0
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mock_router = axum::Router::new().route(
+        "/sse",
+        axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+            let id = body["id"].clone();
+            match body["method"].as_str().unwrap_or("") {
+                "initialize" => axum::Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}}
+                })),
+                "tools/list" => axum::Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"tools": [{"name": "query_metrics"}, {"name": "list_alerts"}]}
+                })),
+                _ => axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+            }
+        }),
+    );
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                let _ = axum::serve(listener, mock_router).await;
+            });
+        })
+        .await;
+
+    let created = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Grafana Mock",
+                "transport": "http",
+                "endpoint": format!("http://{addr}/sse"),
+                "description": "Mock telemetry",
+            })),
+            201,
+        )
+        .await;
+    assert_eq!(created["confirmed"], true);
+    let id = created["id"].as_str().unwrap();
+    let probed = env
+        .call(Method::POST, &format!("/mcp-servers/{id}/test"), None, 200)
+        .await;
+    assert_eq!(probed["ok"], true);
+    assert_eq!(probed["tools"], json!(["query_metrics", "list_alerts"]));
+
+    // Workspace settings GET/PATCH with If-Match
+    let (st, ws, etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(ws["default_policy"], "ask");
+    env.call(
+        Method::PATCH,
+        "/workspace/settings",
+        Some(json!({"default_policy": "allow-tests"})),
+        412,
+    )
+    .await;
+    let (st, updated, _) = env
+        .call_raw(
+            Method::PATCH,
+            "/workspace/settings",
+            Some(json!({"default_policy": "allow-tests", "monthly_spend_limit_usd": 750})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(updated["default_policy"], "allow-tests");
+    assert_eq!(updated["monthly_spend_limit_usd"], 750);
+}
+
+// ---------- Review Findings #1–#7 Regression Tests ----------
+
+#[tokio::test]
+async fn test_confirmations_bind_to_exact_endpoint_and_skill_hash() {
+    let env = server().await;
+    // 1a. MCP stdio confirm must reject stale endpoint (409) and stale ETag (412)
+    let (st, created, etag1) = env
+        .call_raw(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Bound Stdio",
+                "transport": "stdio",
+                "endpoint": "echo v1",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 201);
+    let id = created["id"].as_str().unwrap();
+
+    // Edit endpoint between display and confirm -> version bumps and endpoint changes to "echo v2"
+    let (st, _, etag2) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/mcp-servers/{id}"),
+            Some(json!({"endpoint": "echo v2"})),
+            &[("If-Match", etag1.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Confirm without If-Match -> 412 and remains unconfirmed
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": "echo v2"})),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 412);
+
+    // Confirm with current ETag but stale endpoint -> 409 and remains unconfirmed
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": "echo v1"})),
+            &[("If-Match", etag2.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 409);
+
+    // Confirm with current endpoint but stale ETag -> 412 and remains unconfirmed
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": "echo v2"})),
+            &[("If-Match", etag1.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 412);
+
+    let current = env
+        .call(Method::GET, &format!("/mcp-servers/{id}"), None, 200)
+        .await;
+    assert_eq!(current["confirmed"], false);
+
+    // Confirm with exact current endpoint + current ETag -> 200
+    let (st, confirmed, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/mcp-servers/{id}/confirm"),
+            Some(json!({"endpoint": "echo v2"})),
+            &[("If-Match", etag2.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(confirmed["confirmed"], true);
+
+    // 1b. Skill confirm must reject stale hash (409) and NOT approve the newer version
+    let v1_dir = write_skill_dir(
+        "Runner",
+        "v1",
+        &[("scripts/run.sh", "#!/bin/sh\necho v1\n")],
+    );
+    let v1 = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": v1_dir.path()})),
+            201,
+        )
+        .await;
+    let h1 = v1["hash"].as_str().unwrap().to_owned();
+    let agent_id = env.new_skill_agent(&["runner"]).await;
+
+    // Update skill to v2 before user clicks Confirm
+    let v2 = env
+        .call(
+            Method::PUT,
+            "/skills/runner",
+            Some(json!({
+                "files": {
+                    "SKILL.md": "---\nname: Runner\ndescription: v2\n---\n# Runner v2\n",
+                    "scripts/run.sh": "#!/bin/sh\necho v2\n",
+                }
+            })),
+            201,
+        )
+        .await;
+    let h2 = v2["hash"].as_str().unwrap().to_owned();
+    assert_ne!(h1, h2);
+
+    // Confirming with v1's hash must fail with 409
+    env.call(
+        Method::POST,
+        &format!("/agents/{agent_id}/skills/runner/confirm"),
+        Some(json!({"hash": h1})),
+        409,
+    )
+    .await;
+
+    // v2 is still unconfirmed and not delivered
+    let listed = env
+        .call(
+            Method::GET,
+            &format!("/agents/{agent_id}/skills"),
+            None,
+            200,
+        )
+        .await;
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "runner")
+        .unwrap();
+    assert_eq!(item["hash"], h2);
+    assert_eq!(item["confirmed"], false);
+    assert_eq!(item["delivered"], false);
+
+    // Confirming with v2's exact hash succeeds
+    let confirmed = env
+        .call(
+            Method::POST,
+            &format!("/agents/{agent_id}/skills/runner/confirm"),
+            Some(json!({"hash": h2})),
+            200,
+        )
+        .await;
+    assert_eq!(confirmed["confirmed"], true);
+    assert_eq!(confirmed["delivered"], true);
+}
+
+#[tokio::test]
+async fn test_workspace_read_only_enforces_permissions_and_file_writes() {
+    let env = server().await;
+    // Switch workspace policy to read-only
+    let (_, _, etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    let (st, updated, _) = env
+        .call_raw(
+            Method::PATCH,
+            "/workspace/settings",
+            Some(json!({"default_policy": "read-only"})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(updated["default_policy"], "read-only");
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "ro"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    // Directly test permission::request under workspace read-only policy:
+    // - edit / execute tool calls are rejected immediately
+    // - read-only inspection tool calls are allowed
+    let daemon = env.daemon.clone();
+    let agent_val = env
+        .call(Method::GET, &format!("/agents/{agent_id}"), None, 200)
+        .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "ro-chat", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Session,
+        data: session,
+    };
+    let engine = daemon.engines[0].clone();
+    let options = json!([
+        {"optionId": "allow_once", "kind": "allow_once"},
+        {"optionId": "reject_once", "kind": "reject_once"}
+    ]);
+
+    let (exec_res, edit_res, read_res) = env
+        .app
+        .scope(async || {
+            let exec = crate::permission::request(
+                &daemon,
+                &chat,
+                &agent_val,
+                &engine,
+                &json!({
+                    "toolCall": {"kind": "execute", "title": "rm -rf /tmp/x", "rawInput": {"command": "echo hi"}},
+                    "options": options
+                }),
+            )
+            .await
+            .unwrap();
+            let edit = crate::permission::request(
+                &daemon,
+                &chat,
+                &agent_val,
+                &engine,
+                &json!({
+                    "toolCall": {"kind": "edit", "title": "edit file", "rawInput": {}},
+                    "options": options
+                }),
+            )
+            .await
+            .unwrap();
+            let read = crate::permission::request(
+                &daemon,
+                &chat,
+                &agent_val,
+                &engine,
+                &json!({
+                    "toolCall": {"kind": "read", "title": "read file", "rawInput": {}},
+                    "options": options
+                }),
+            )
+            .await
+            .unwrap();
+            (exec, edit, read)
+        })
+        .await;
+
+    assert_eq!(exec_res["outcome"]["optionId"], "reject_once");
+    assert_eq!(edit_res["outcome"]["optionId"], "reject_once");
+    assert_eq!(read_res["outcome"]["optionId"], "allow_once");
+}
+
+#[tokio::test]
+async fn test_routine_dispatches_through_f1_goal_driver() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[
+            {"mcp": "issue_report", "args": {"status": "done", "summary": "Routine completed"}},
+            {"text": "All checks healthy."}
+        ]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("routine.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "ops"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/routines"),
+        Some(json!({
+            "agent_id": agent_id,
+            "title": "Hourly health",
+            "brief": "Inspect service health",
+            "cron": "15 3 * * *",
+        })),
+        201,
+    )
+    .await;
+
+    let matching = Utc.with_ymd_and_hms(2026, 12, 7, 3, 15, 0).unwrap();
+    env.app
+        .scope(async || {
+            routines::fire_routines(&env.daemon, matching)
+                .await
+                .unwrap()
+        })
+        .await;
+
+    // Wait for F1 driver to dispatch and finish the run with wake_reason = "schedule"
+    let mut found_run = None;
+    for _ in 0..100 {
+        let runs = env
+            .call(
+                Method::GET,
+                &format!("/runs?agent_id={agent_id}"),
+                None,
+                200,
+            )
+            .await;
+        if let Some(run) = runs["items"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|r| r["state"] == "ended"))
+        {
+            found_run = Some(run.clone());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let run = found_run.expect("routine goal was not dispatched and completed by F1 driver");
+    assert_eq!(run["wake_reason"], "schedule");
+    assert!(run["issue_id"].as_str().is_some());
+
+    // Exactly one session/new prompt was delivered to the fake engine
+    let log = fs::read_to_string(&log_path).unwrap_or_default();
+    let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "expected exactly 1 engine session, got {log}"
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_http_and_legacy_sse_lifecycle_and_acp_capabilities() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "ok"}]],
+        "SseBot": [[{"text": "ok"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("cap.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    // 1. Strict Streamable HTTP MCP server: rejects tools/list unless notifications/initialized arrived first!
+    let http_initialized = Arc::new(AtomicBool::new(false));
+    let http_flag = http_initialized.clone();
+    let http_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let http_addr = http_listener.local_addr().unwrap();
+    let http_router = axum::Router::new().route(
+        "/mcp",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let flag = http_flag.clone();
+            async move {
+                let id = body["id"].clone();
+                match body["method"].as_str().unwrap_or("") {
+                    "initialize" => axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}}
+                    })),
+                    "notifications/initialized" => {
+                        flag.store(true, Ordering::SeqCst);
+                        axum::Json(json!({}))
+                    }
+                    "tools/list" => {
+                        if !flag.load(Ordering::SeqCst) {
+                            axum::Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": {"code": -32002, "message": "notifications/initialized required"}
+                            }))
+                        } else {
+                            axum::Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {"tools": [{"name": "http_tool_a"}]}
+                            }))
+                        }
+                    }
+                    _ => axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+                }
+            }
+        }),
+    );
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                let _ = axum::serve(http_listener, http_router).await;
+            });
+        })
+        .await;
+
+    // 2. Strict Legacy HTTP+SSE MCP server:
+    // GET /sse streams `event: endpoint\ndata: /messages\n\n` and then forwards JSON-RPC replies over SSE.
+    // POST /messages requires initialize -> notifications/initialized -> tools/list.
+    let sse_initialized = Arc::new(AtomicBool::new(false));
+    let (sse_tx, _) = tokio::sync::broadcast::channel::<String>(16);
+    let sse_tx_srv = sse_tx.clone();
+    let sse_flag = sse_initialized.clone();
+    let sse_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let sse_addr = sse_listener.local_addr().unwrap();
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+                while let Ok((stream, _)) = sse_listener.accept().await {
+                    let tx = sse_tx_srv.clone();
+                    let flag = sse_flag.clone();
+                    laravel::task::spawn(async move {
+                        let (rd, mut wr) = stream.into_split();
+                        let mut reader = BufReader::new(rd);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut content_len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                                break;
+                            }
+                            let trimmed = h.trim();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if req_line.starts_with("GET /sse ") {
+                            let mut rx = tx.subscribe();
+                            let _ = wr
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages\n\n",
+                                )
+                                .await;
+                            let _ = wr.flush().await;
+                            while let Ok(msg) = rx.recv().await {
+                                if wr.write_all(msg.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                                let _ = wr.flush().await;
+                            }
+                        } else if req_line.starts_with("POST /messages ") {
+                            let mut body_buf = vec![0u8; content_len];
+                            let _ = reader.read_exact(&mut body_buf).await;
+                            if let Ok(body) = serde_json::from_slice::<Value>(&body_buf) {
+                                let id = body["id"].clone();
+                                match body["method"].as_str().unwrap_or("") {
+                                    "initialize" => {
+                                        let msg = json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+                                        });
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    "notifications/initialized" => {
+                                        flag.store(true, Ordering::SeqCst);
+                                    }
+                                    "tools/list" => {
+                                        let msg = if !flag.load(Ordering::SeqCst) {
+                                            json!({
+                                                "jsonrpc": "2.0",
+                                                "id": id,
+                                                "error": {"code": -32002, "message": "notifications/initialized required"}
+                                            })
+                                        } else {
+                                            json!({
+                                                "jsonrpc": "2.0",
+                                                "id": id,
+                                                "result": {"tools": [{"name": "sse_tool_b"}]}
+                                            })
+                                        };
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let _ = wr
+                                .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+                                .await;
+                            let _ = wr.flush().await;
+                        }
+                    });
+                }
+            });
+        })
+        .await;
+
+    // Register & test both servers
+    let http_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Streamable Server",
+                "transport": "http",
+                "endpoint": format!("http://{http_addr}/mcp"),
+            })),
+            201,
+        )
+        .await;
+    let sse_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Legacy SSE Server",
+                "transport": "sse",
+                "endpoint": format!("http://{sse_addr}/sse"),
+            })),
+            201,
+        )
+        .await;
+
+    let http_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", http_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(http_probe["ok"], true);
+    assert_eq!(http_probe["tools"], json!(["http_tool_a"]));
+    assert!(http_initialized.load(Ordering::SeqCst));
+
+    let sse_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", sse_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(sse_probe["ok"], true);
+    assert_eq!(sse_probe["tools"], json!(["sse_tool_b"]));
+    assert!(sse_initialized.load(Ordering::SeqCst));
+
+    // Verify ACP capability-matched delivery:
+    // - full engine (http+sse) receives Streamable Server as type=http and Legacy SSE Server as type=sse
+    // - sse_only engine receives ONLY Legacy SSE Server (type=sse), NOT Streamable Server (type=http)
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "caps"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let full_agent = env.new_skill_agent(&[]).await;
+    let sse_agent_val = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "SseBot",
+                "role": "ops",
+                "engine_id": "eng_sse_only",
+                "skills": [],
+            })),
+            201,
+        )
+        .await;
+    let sse_agent = sse_agent_val["id"].as_str().unwrap().to_owned();
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [full_agent, sse_agent]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    env.skill_turn(&full_agent, space_id).await;
+    let log1 = fs::read_to_string(&log_path).unwrap();
+    let frame1: Value = serde_json::from_str(log1.lines().last().unwrap()).unwrap();
+    let servers1 = frame1["mcpServers"].as_array().unwrap();
+    assert!(
+        servers1
+            .iter()
+            .any(|s| s["name"] == "Streamable Server" && s["type"] == "http")
+    );
+    assert!(
+        servers1
+            .iter()
+            .any(|s| s["name"] == "Legacy SSE Server" && s["type"] == "sse")
+    );
+
+    env.skill_turn(&sse_agent, space_id).await;
+    let log2 = fs::read_to_string(&log_path).unwrap();
+    let frame2: Value = serde_json::from_str(log2.lines().last().unwrap()).unwrap();
+    let servers2 = frame2["mcpServers"].as_array().unwrap();
+    assert!(!servers2.iter().any(|s| s["name"] == "Streamable Server"));
+    assert!(!servers2.iter().any(|s| s["name"] == "legos"));
+    assert!(
+        servers2
+            .iter()
+            .any(|s| s["name"] == "Legacy SSE Server" && s["type"] == "sse")
+    );
+}
+
+#[tokio::test]
+async fn test_acp_skill_directories_negotiated_before_send_or_record() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "ok"}]],
+        "NoSkillBot": [[{"text": "ok"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("skills_cap.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    let note_dir = write_skill_dir("Guide", "g", &[]);
+    let note = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": note_dir.path()})),
+            201,
+        )
+        .await;
+    let hash = note["hash"].as_str().unwrap();
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "sc"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let supported_agent = env.new_skill_agent(&["guide"]).await;
+    let unsupported_val = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "NoSkillBot",
+                "role": "ops",
+                "engine_id": "eng_noskills",
+                "skills": ["guide"],
+            })),
+            201,
+        )
+        .await;
+    let unsupported_agent = unsupported_val["id"].as_str().unwrap().to_owned();
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [supported_agent, unsupported_agent]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    // Supported engine: receives additionalDirectories and records delivered skill on run
+    env.skill_turn(&supported_agent, space_id).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let frame1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        frame1["additionalDirectories"]
+            .to_string()
+            .contains(&format!("skills/guide/{hash}"))
+    );
+    let runs1 = env.runs_of(&supported_agent, 1).await;
+    assert!(runs1[0]["skills"].to_string().contains(hash));
+
+    // Unsupported engine: does NOT receive additionalDirectories and records empty skills on run
+    env.skill_turn(&unsupported_agent, space_id).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let frame2: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        frame2.get("additionalDirectories").is_none()
+            || frame2["additionalDirectories"]
+                .as_array()
+                .is_some_and(|a| a.is_empty()),
+        "unsupported engine should not receive additionalDirectories: {frame2}"
+    );
+    let runs2 = env.runs_of(&unsupported_agent, 1).await;
+    assert_eq!(runs2[0]["skills"], json!([]));
+
+    // POST /engines/{id}/test must also report delivered: false when engine lacks additionalDirectories
+    let probe_unsupported = env
+        .call(
+            Method::POST,
+            "/engines/eng_noskills/test",
+            Some(json!({"agent_id": unsupported_agent})),
+            200,
+        )
+        .await;
+    let listed_skills = probe_unsupported["skills"].as_array().unwrap();
+    assert_eq!(listed_skills.len(), 1);
+    assert_eq!(listed_skills[0]["slug"], "guide");
+    assert_eq!(listed_skills[0]["delivered"], false);
+    assert_eq!(listed_skills[0]["listed"], false);
+}
+
+#[tokio::test]
+async fn test_mcp_pause_edit_delete_apply_to_subsequent_turns_in_same_chat() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "t1"}], [{"text": "t2"}], [{"text": "t3"}], [{"text": "t4"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("mcp_reuse.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    let (st, srv, etag1) = env
+        .call_raw(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Dynamic MCP",
+                "transport": "http",
+                "endpoint": "http://127.0.0.1:19991/mcp",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 201);
+    let srv_id = srv["id"].as_str().unwrap();
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "reuse"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "persistent", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let ses_id = session["id"].as_str().unwrap();
+
+    async fn send_and_wait(
+        env: &Env,
+        ses_id: &str,
+        agent_id: &str,
+        text: &str,
+        expected_msgs: usize,
+    ) {
+        let key = store::id("idem");
+        let (st, val, _) = env
+            .call_raw(
+                Method::POST,
+                &format!("/sessions/{ses_id}/messages"),
+                Some(json!({"text": text})),
+                &[("Idempotency-Key", &key)],
+            )
+            .await;
+        assert_eq!(st, 202, "send_and_wait failed: {val}");
+        for _ in 0..80 {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{ses_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            let done = msgs["items"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                })
+                .unwrap_or(0);
+            if done >= expected_msgs && env.daemon.turns.status(agent_id) == "idle" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn {expected_msgs} did not finish");
+    }
+
+    // Turn 1: server enabled -> present
+    send_and_wait(&env, ses_id, &agent_id, "turn 1", 1).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(f1["mcpServers"].to_string().contains("19991"));
+
+    // Pause server -> Turn 2 in SAME session must NOT include it
+    let (st, _, etag2) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/mcp-servers/{srv_id}"),
+            Some(json!({"enabled": false})),
+            &[("If-Match", etag1.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    send_and_wait(&env, ses_id, &agent_id, "turn 2", 2).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f2: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(!f2["mcpServers"].to_string().contains("Dynamic MCP"));
+
+    // Resume + edit endpoint -> Turn 3 in SAME session sees updated endpoint
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/mcp-servers/{srv_id}"),
+            Some(json!({"enabled": true, "endpoint": "http://127.0.0.1:19992/mcp"})),
+            &[("If-Match", etag2.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    send_and_wait(&env, ses_id, &agent_id, "turn 3", 3).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f3: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(f3["mcpServers"].to_string().contains("19992"));
+    assert!(!f3["mcpServers"].to_string().contains("19991"));
+
+    // Delete server -> Turn 4 in SAME session does NOT include it
+    env.call(Method::DELETE, &format!("/mcp-servers/{srv_id}"), None, 204)
+        .await;
+    send_and_wait(&env, ses_id, &agent_id, "turn 4", 4).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f4: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(!f4["mcpServers"].to_string().contains("Dynamic MCP"));
+}
+
+#[tokio::test]
+async fn test_unified_runs_include_chat_goal_issue_and_skill_studio() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"text": "ok"}],
+            [
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "done"}},
+                {"text": "goal reply"}
+            ],
+            [{"text": "studio reply"}]
+        ]
+    }));
+
+    let note_dir = write_skill_dir("Guide", "g", &[]);
+    let note = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": note_dir.path()})),
+            201,
+        )
+        .await;
+    let hash = note["hash"].as_str().unwrap().to_owned();
+
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "uni"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&["guide"]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    // 1. Chat turn
+    env.skill_turn(&agent_id, space_id).await;
+
+    // 2. Goal-issue run via routine -> F1 driver
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/routines"),
+        Some(json!({
+            "agent_id": agent_id,
+            "title": "Check",
+            "brief": "Run check",
+            "cron": "0 4 * * *",
+        })),
+        201,
+    )
+    .await;
+    let at = Utc.with_ymd_and_hms(2026, 12, 7, 4, 0, 0).unwrap();
+    env.app
+        .scope(async || routines::fire_routines(&env.daemon, at).await.unwrap())
+        .await;
+    for _ in 0..100 {
+        let runs = env
+            .call(
+                Method::GET,
+                &format!("/runs?agent_id={agent_id}"),
+                None,
+                200,
+            )
+            .await;
+        if runs["items"].as_array().is_some_and(|arr| {
+            arr.iter()
+                .any(|r| r["wake_reason"] == "schedule" && r["state"] == "ended")
+        }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // 3. Skill Studio test run
+    env.call(
+        Method::POST,
+        "/skills/guide/test",
+        Some(json!({"agent_id": agent_id, "text": "test", "hash": hash})),
+        200,
+    )
+    .await;
+
+    // GET /runs must contain all 3 runs in one unified store, each with delivered skills!
+    let runs = env.runs_of(&agent_id, 3).await;
+    assert_eq!(runs.len(), 3, "expected 3 unified runs, got {runs:?}");
+    let reasons: Vec<&str> = runs
+        .iter()
+        .filter_map(|r| r["wake_reason"].as_str())
+        .collect();
+    assert!(reasons.contains(&"chat"), "missing chat run: {reasons:?}");
+    assert!(
+        reasons.contains(&"schedule"),
+        "missing goal-issue run: {reasons:?}"
+    );
+    assert!(
+        reasons.contains(&"skill_test"),
+        "missing skill_test run: {reasons:?}"
+    );
+    for r in &runs {
+        assert!(
+            r["skills"].to_string().contains(&hash),
+            "run missing delivered skill version {hash}: {r}"
+        );
+        assert_eq!(
+            r["engine"], "eng_fake",
+            "expected unified engine.id() on run: {r}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_skill_disable_and_unassign_invalidate_warm_idle_peers() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "t1"}], [{"text": "t2"}], [{"text": "t3"}], [{"text": "t4"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let log_path = log_dir.path().join("skill_invalidation.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &log_path);
+    }
+
+    let note_dir = write_skill_dir("Guide", "g", &[]);
+    let note = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": note_dir.path()})),
+            201,
+        )
+        .await;
+    let hash = note["hash"].as_str().unwrap().to_owned();
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "sk-inv"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent_id = env.new_skill_agent(&["guide"]).await;
+    let (_, _, sp_etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", sp_etag.as_deref().unwrap())],
+    )
+    .await;
+
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "warm-skills", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let ses_id = session["id"].as_str().unwrap();
+
+    async fn send_and_wait(
+        env: &Env,
+        ses_id: &str,
+        agent_id: &str,
+        text: &str,
+        expected_msgs: usize,
+    ) {
+        let key = store::id("idem");
+        let (st, val, _) = env
+            .call_raw(
+                Method::POST,
+                &format!("/sessions/{ses_id}/messages"),
+                Some(json!({"text": text})),
+                &[("Idempotency-Key", &key)],
+            )
+            .await;
+        assert_eq!(st, 202, "send_and_wait failed: {val}");
+        for _ in 0..80 {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{ses_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            let done = msgs["items"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+                        .count()
+                })
+                .unwrap_or(0);
+            if done >= expected_msgs && env.daemon.turns.status(agent_id) == "idle" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("turn {expected_msgs} did not finish");
+    }
+
+    // Turn 1: skill enabled and assigned -> delivered
+    send_and_wait(&env, ses_id, &agent_id, "turn 1", 1).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        f1["additionalDirectories"]
+            .to_string()
+            .contains(&format!("skills/guide/{hash}")),
+        "turn 1 should deliver guide skill: {f1}"
+    );
+
+    // Disable skill -> warm idle peer must be invalidated for turn 2 in SAME session
+    env.call(
+        Method::PATCH,
+        "/skills/guide",
+        Some(json!({"enabled": false})),
+        200,
+    )
+    .await;
+    send_and_wait(&env, ses_id, &agent_id, "turn 2", 2).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f2: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        !f2["additionalDirectories"]
+            .to_string()
+            .contains("skills/guide"),
+        "turn 2 must not deliver disabled skill: {f2}"
+    );
+
+    // Re-enable skill -> warm idle peer must be invalidated for turn 3
+    env.call(
+        Method::PATCH,
+        "/skills/guide",
+        Some(json!({"enabled": true})),
+        200,
+    )
+    .await;
+    send_and_wait(&env, ses_id, &agent_id, "turn 3", 3).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f3: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        f3["additionalDirectories"]
+            .to_string()
+            .contains(&format!("skills/guide/{hash}")),
+        "turn 3 should deliver re-enabled skill: {f3}"
+    );
+
+    // Unassign skill via PATCH /agents/{id} -> warm idle peer must be invalidated for turn 4
+    let (_, _, ag_etag) = env
+        .call_raw(Method::GET, &format!("/agents/{agent_id}"), None, &[])
+        .await;
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{agent_id}"),
+            Some(json!({"skills": []})),
+            &[("If-Match", ag_etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+    send_and_wait(&env, ses_id, &agent_id, "turn 4", 4).await;
+    let log = fs::read_to_string(&log_path).unwrap();
+    let f4: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert!(
+        !f4["additionalDirectories"]
+            .to_string()
+            .contains("skills/guide"),
+        "turn 4 must not deliver unassigned skill: {f4}"
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
+    let env = server().await;
+
+    // Part A: Legacy SSE server that replies 202 Accepted with {"status":"accepted"} on POST
+    // and streams the actual JSON-RPC replies over SSE.
+    let (ack_tx, _) = tokio::sync::broadcast::channel::<String>(16);
+    let ack_tx_srv = ack_tx.clone();
+    let ack_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let ack_addr = ack_listener.local_addr().unwrap();
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+                while let Ok((stream, _)) = ack_listener.accept().await {
+                    let tx = ack_tx_srv.clone();
+                    laravel::task::spawn(async move {
+                        let (rd, mut wr) = stream.into_split();
+                        let mut reader = BufReader::new(rd);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut content_len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                                break;
+                            }
+                            let trimmed = h.trim();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if req_line.starts_with("GET /sse ") {
+                            let mut rx = tx.subscribe();
+                            let _ = wr
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages\n\n",
+                                )
+                                .await;
+                            let _ = wr.flush().await;
+                            while let Ok(msg) = rx.recv().await {
+                                if wr.write_all(msg.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                                let _ = wr.flush().await;
+                            }
+                        } else if req_line.starts_with("POST /messages ") {
+                            let mut body_buf = vec![0u8; content_len];
+                            let _ = reader.read_exact(&mut body_buf).await;
+                            if let Ok(body) = serde_json::from_slice::<Value>(&body_buf) {
+                                let id = body["id"].clone();
+                                match body["method"].as_str().unwrap_or("") {
+                                    "initialize" => {
+                                        let msg = json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+                                        });
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    "tools/list" => {
+                                        let msg = json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id,
+                                            "result": {"tools": [{"name": "ack_sse_tool"}]}
+                                        });
+                                        let _ = tx.send(format!("event: message\ndata: {msg}\n\n"));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let ack = r#"{"status":"accepted"}"#;
+                            let resp = format!(
+                                "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                ack.len(),
+                                ack
+                            );
+                            let _ = wr.write_all(resp.as_bytes()).await;
+                            let _ = wr.flush().await;
+                        }
+                    });
+                }
+            });
+        })
+        .await;
+
+    let ack_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "SSE JSON Ack",
+                "transport": "sse",
+                "endpoint": format!("http://{ack_addr}/sse"),
+            })),
+            201,
+        )
+        .await;
+    let ack_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", ack_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(ack_probe["ok"], true, "ack_probe = {ack_probe}");
+    assert_eq!(ack_probe["tools"], json!(["ack_sse_tool"]));
+
+    // Part B: Legacy SSE server that returns a direct JSON-RPC error on POST /messages
+    // without sending anything on the SSE stream -> must fail immediately with that error.
+    let err_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let err_addr = err_listener.local_addr().unwrap();
+    env.app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+                while let Ok((stream, _)) = err_listener.accept().await {
+                    laravel::task::spawn(async move {
+                        let (rd, mut wr) = stream.into_split();
+                        let mut reader = BufReader::new(rd);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut content_len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            if reader.read_line(&mut h).await.unwrap_or(0) == 0 {
+                                break;
+                            }
+                            let trimmed = h.trim();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        if req_line.starts_with("GET /sse ") {
+                            let _ = wr
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages\n\n",
+                                )
+                                .await;
+                            let _ = wr.flush().await;
+                            // Keep stream open without sending RPC responses
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                        } else if req_line.starts_with("POST /messages ") {
+                            let mut body_buf = vec![0u8; content_len];
+                            let _ = reader.read_exact(&mut body_buf).await;
+                            let body: Value =
+                                serde_json::from_slice(&body_buf).unwrap_or_default();
+                            let id = body["id"].clone();
+                            let payload = match body["method"].as_str().unwrap_or("") {
+                                "initialize" => json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "result": {"protocolVersion": "2024-11-05", "capabilities": {}}
+                                })
+                                .to_string(),
+                                "tools/list" => json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "error": {"code": -32601, "message": "tools disabled"}
+                                })
+                                .to_string(),
+                                _ => String::new(),
+                            };
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                payload.len(),
+                                payload
+                            );
+                            let _ = wr.write_all(resp.as_bytes()).await;
+                            let _ = wr.flush().await;
+                        }
+                    });
+                }
+            });
+        })
+        .await;
+
+    let err_srv = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "SSE Direct Error",
+                "transport": "sse",
+                "endpoint": format!("http://{err_addr}/sse"),
+            })),
+            201,
+        )
+        .await;
+    let started = std::time::Instant::now();
+    let err_probe = env
+        .call(
+            Method::POST,
+            &format!("/mcp-servers/{}/test", err_srv["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "direct JSON-RPC error should not wait for SSE timeout: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(err_probe["ok"], false, "err_probe = {err_probe}");
+    assert!(
+        err_probe["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("tools disabled"),
+        "expected direct JSON-RPC error message, got: {err_probe}"
+    );
+}
+
+// ---------- F7: Org chart and A2A packets ----------
+
+async fn wait_for<F, Fut>(mut check: F, label: &str)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    for _ in 0..200 {
+        if check().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {label}");
+}
+
+#[tokio::test]
+async fn f7_org_chart_reports_to_tree_and_cycle_rejection() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Org Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    // 3-level tree: human <- Rhea <- Kai <- Tess
+    let rhea = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Rhea",
+                "role": "lead",
+                "title": "Engineering Lead",
+                "reports_to": "human",
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let rhea_id = rhea["id"].as_str().unwrap();
+    assert_eq!(rhea["title"], "Engineering Lead");
+    assert_eq!(rhea["reports_to"], "human");
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Kai",
+                "role": "builder",
+                "title": "Senior Builder",
+                "reports_to": rhea_id,
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Tess",
+                "role": "tester",
+                "title": "QA Engineer",
+                "reports_to": kai_id,
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let tess_id = tess["id"].as_str().unwrap();
+
+    // Unknown manager rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Ghost",
+                "role": "builder",
+                "reports_to": "agt_does_not_exist",
+                "engine_id": "eng_fake",
+                "space_ids": [space_id],
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 422, "unknown manager err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // Self-report rejected with 422 validation_failed.
+    let (_, _, rhea_etag) = env
+        .call_raw(Method::GET, &format!("/agents/{rhea_id}"), None, &[])
+        .await;
+    let rhea_etag = rhea_etag.unwrap();
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": rhea_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "self report err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // 2-node cycle rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": kai_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "2-node cycle err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // 3-node cycle rejected with 422 validation_failed.
+    let (status, err, _) = env
+        .call_raw(
+            Method::PATCH,
+            &format!("/agents/{rhea_id}"),
+            Some(json!({"reports_to": tess_id})),
+            &[("if-match", &rhea_etag)],
+        )
+        .await;
+    assert_eq!(status, 422, "3-node cycle err = {err}");
+    assert_eq!(err["code"], "validation_failed");
+
+    // Deleting Kai re-parents Tess to Rhea.
+    env.call(Method::DELETE, &format!("/agents/{kai_id}"), None, 204)
+        .await;
+    let tess_after = env
+        .call(Method::GET, &format!("/agents/{tess_id}"), None, 200)
+        .await;
+    assert_eq!(tess_after["reports_to"], rhea_id);
+}
+
+#[tokio::test]
+async fn f7_delegation_rules_and_sub_issue_resume() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"mcp": "issue_create", "args": {"title": "Test the handler", "brief": "run tests", "assignee": "Tess"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "built and tested"}}],
+        ],
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "tests pass"}}],
+        ],
+    }));
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Delegation Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Other Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "title": "Lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "title": "Tester", "reports_to": kai["id"], "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let _out = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Out", "role": "tester", "engine_id": "eng_fake", "space_ids": [other_space_id]})),
+            201,
+        )
+        .await;
+    let _picky = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Picky", "role": "tester", "can_receive": false, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+
+    // Seed a running goal proposed by Kai with one top-level issue for Kai.
+    let goal_id = store::id("gol");
+    let builder_issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let goal = json!({
+                "id": goal_id,
+                "space_id": space_id,
+                "session_id": null,
+                "title": "Build and test",
+                "type": "research",
+                "status": "running",
+                "phase": "working",
+                "proposed_by": kai_id,
+                "origin": null,
+                "limits": {"minutes": 30, "tokens": 80000},
+                "used": {"minutes": 0, "tokens": 0},
+                "outcome": null,
+                "candidate": null,
+                "delivery": null,
+                "fix_rounds": 0,
+                "reason": null,
+                "started_at": store::now(),
+                "closed_at": null,
+                "created_at": store::now(),
+            });
+            store::add(&mut db, "goal", space_id, &goal).await.unwrap();
+            let issue = json!({
+                "id": builder_issue_id,
+                "goal_id": goal_id,
+                "space_id": space_id,
+                "key": "build",
+                "agent_id": kai_id,
+                "kind": "read",
+                "source_id": null,
+                "title": "Build handler",
+                "brief": "Delegate test to Tess",
+                "n": 0,
+                "parent_id": null,
+                "escalates": null,
+                "worktree_id": null,
+                "status": "todo",
+                "run_id": null,
+                "reason": null,
+                "attempt": 0,
+                "report": null,
+                "review_notes": [],
+                "blocked_by": [],
+            });
+            store::add(&mut db, "issue", &goal_id, &issue)
+                .await
+                .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "delegation goal to reach review",
+    )
+    .await;
+
+    let goal = env
+        .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+        .await;
+    let issues = goal["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 2, "issues = {issues:?}");
+    let child = &issues[1];
+    assert_eq!(child["parent_id"], builder_issue_id);
+    assert_eq!(child["agent_id"], tess_id);
+    assert_eq!(child["status"], "done");
+
+    // Verify builder runs have wake block: assigned -> unblocked with sub_issues and parent_chain.
+    let runs = env
+        .call(
+            Method::GET,
+            &format!("/issues/{builder_issue_id}/runs"),
+            None,
+            200,
+        )
+        .await;
+    let runs = runs["items"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "builder runs = {runs:?}");
+    assert_eq!(runs[0]["wake"]["reason"], "assigned");
+    assert_eq!(runs[1]["wake"]["reason"], "unblocked");
+    assert_eq!(runs[1]["wake"]["parent_chain"].as_array().unwrap().len(), 2);
+    let subs = runs[1]["wake"]["sub_issues"].as_array().unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0]["status"], "done");
+    assert_eq!(subs[0]["summary"], "tests pass");
+
+    // Verify sub-issue run has 3-element parent_chain and the DELEGATE packet in its wake block.
+    let child_id = child["id"].as_str().unwrap();
+    let child_runs = env
+        .call(Method::GET, &format!("/issues/{child_id}/runs"), None, 200)
+        .await;
+    let child_runs = child_runs["items"].as_array().unwrap();
+    assert_eq!(child_runs[0]["wake"]["reason"], "packet");
+    assert_eq!(
+        child_runs[0]["wake"]["parent_chain"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        child_runs[0]["wake"]["packets"].as_array().unwrap().len(),
+        1
+    );
+
+    // Verify DELEGATE packet exists with status completed and full audit trail.
+    let packets = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}"),
+            None,
+            200,
+        )
+        .await;
+    let pkts = packets["items"].as_array().unwrap();
+    assert_eq!(pkts.len(), 1);
+    assert_eq!(pkts[0]["type"], "DELEGATE");
+    assert_eq!(pkts[0]["status"], "completed");
+
+    // Verify @mention in comment does not wake Tess.
+    env.call(
+        Method::POST,
+        &format!("/issues/{builder_issue_id}/comments"),
+        Some(json!({"body": "@Tess please look at this"})),
+        201,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let tess_runs = env
+        .call(Method::GET, &format!("/runs?agent_id={tess_id}"), None, 200)
+        .await;
+    assert_eq!(tess_runs["items"].as_array().unwrap().len(), 1);
+
+    // Verify delegation validation rules directly via a2a::call (self_assign, outside_space, forbidden, depth_exceeded).
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let active_id = store::id("iss");
+            let sub_active_id = store::id("iss");
+            let rule_goal_id = store::id("gol");
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({"id": rule_goal_id, "space_id": space_id, "title": "Rules", "type": "research", "status": "running", "phase": "working", "proposed_by": kai_id, "limits": {"minutes": 30, "tokens": 80000}, "used": {"minutes": 0, "tokens": 0}}),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &rule_goal_id,
+                &json!({"id": active_id, "goal_id": rule_goal_id, "space_id": space_id, "key": "top", "agent_id": kai_id, "kind": "read", "title": "Top", "brief": "", "status": "in_progress", "parent_id": null, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &rule_goal_id,
+                &json!({"id": sub_active_id, "goal_id": rule_goal_id, "space_id": space_id, "key": "sub", "agent_id": tess_id, "kind": "read", "title": "Sub", "brief": "", "status": "in_progress", "parent_id": active_id, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+
+            let kai_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": active_id, "space_id": space_id, "goal_id": rule_goal_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let call_err = |scope: mcp::Scope, args: Value| {
+                let d = env.daemon.clone();
+                async move {
+                    crate::a2a::call(&d, &scope, "issue_create", &args)
+                        .await
+                        .unwrap()
+                        .unwrap_err()
+                        .1
+                }
+            };
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Kai"})).await,
+                "self_assign"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Out"})).await,
+                "outside_space"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Picky"})).await,
+                "forbidden"
+            );
+            assert_eq!(
+                call_err(kai_scope.clone(), json!({"title": "s", "assignee": "Nobody"})).await,
+                "outside_space"
+            );
+
+            // Sub-issue cannot delegate further (depth_exceeded).
+            let tess_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": sub_active_id, "space_id": space_id, "goal_id": rule_goal_id}),
+                },
+                agent: tess_id.to_owned(),
+            };
+            assert_eq!(
+                call_err(tess_scope, json!({"title": "s", "assignee": "Kai"})).await,
+                "depth_exceeded"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn f7_review_request_and_change_request_flow() {
+    let env = server().await;
+    // Create a temp git repo so candidate worktree and checks work end-to-end.
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {:?}", out);
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+
+    // Seed a code goal with an edit issue for Kai and a command check requiring "fixed".
+    let goal_id = store::id("gol");
+    let edit_issue_id = store::id("iss");
+    let check_id = store::id("chk");
+
+    let script_dir = set_fake_script(json!({
+        "Kai": [
+            [
+                {"write": {"path": "app.txt", "content": "draft\n"}},
+                {"mcp": "a2a_send", "args": {"type": "REVIEW_REQUEST", "to": "Iris", "goal_id": goal_id, "summary": "Please review app.txt", "token_budget": 12000, "input": {"issue_id": edit_issue_id}}},
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Draft implemented"}},
+            ],
+        ],
+        "Iris": [
+            [
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Needs fix", "verdict": "changes", "notes": [{"file": "app.txt", "line": 1, "text": "Change draft to fixed"}]}},
+            ],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Review Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "builder", "title": "Builder", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let iris = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Iris", "role": "reviewer", "title": "Reviewer", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let bystander = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Bystander", "role": "reviewer", "title": "Other", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let iris_id = iris["id"].as_str().unwrap();
+    let bystander_id = bystander["id"].as_str().unwrap();
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Fix app.txt",
+                    "type": "code",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": kai_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({
+                    "id": edit_issue_id,
+                    "goal_id": goal_id,
+                    "space_id": space_id,
+                    "key": "edit-1",
+                    "agent_id": kai_id,
+                    "kind": "edit",
+                    "source_id": source_id,
+                    "title": "Implement app.txt",
+                    "brief": "Write app.txt and request review",
+                    "n": 0,
+                    "parent_id": null,
+                    "escalates": null,
+                    "worktree_id": null,
+                    "status": "todo",
+                    "run_id": null,
+                    "reason": null,
+                    "attempt": 0,
+                    "report": null,
+                    "review_notes": [],
+                    "blocked_by": [],
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "check",
+                &goal_id,
+                &json!({
+                    "id": check_id,
+                    "n": 0,
+                    "goal_id": goal_id,
+                    "kind": "command",
+                    "spec": {"run": "grep -q '^fixed$' app.txt"},
+                    "state": "pending",
+                    "candidate_sha": null,
+                    "evidence": "",
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    // Wait for Iris's review issue (created by Kai's REVIEW_REQUEST) to finish with a review note.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["issues"].as_array().unwrap().iter().any(|i| {
+                i["kind"] == "review"
+                    && i["status"] == "done"
+                    && !i["review_notes"].as_array().unwrap().is_empty()
+            })
+        },
+        "Iris review issue to finish",
+    )
+    .await;
+
+    let g = env
+        .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+        .await;
+    let review_issue = g["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "review")
+        .unwrap();
+    let review_issue_id = review_issue["id"].as_str().unwrap().to_owned();
+    let note_id = review_issue["review_notes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Verify sender rules: Bystander (not the reviewer, and not Kai) cannot send CHANGE_REQUEST -> forbidden.
+    env.app
+        .scope(async || {
+            let wrong_reviewer_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": edit_issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: bystander_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &wrong_reviewer_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Fix", "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            let iris_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": review_issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: iris_id.to_owned(),
+            };
+            // Iris (not the edit assignee) cannot send REVIEW_REQUEST for Kai's edit issue.
+            let err = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "REVIEW_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Review", "input": {"issue_id": edit_issue_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            // Iris cannot address CHANGE_REQUEST to someone other than the edit assignee (Kai).
+            let err = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Bystander", "goal_id": goal_id, "summary": "Wrong editor", "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            // Update Kai's script for the new fix issue session, then Iris sends CHANGE_REQUEST for her note to Kai!
+            fs::write(
+                script_dir.path().join("script.json"),
+                json!({
+                    "Kai": [
+                        [
+                            {"write": {"path": "app.txt", "content": "fixed\n"}},
+                            {"mcp": "issue_report", "args": {"status": "done", "summary": "Applied requested fix"}},
+                        ],
+                    ],
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let res = crate::a2a::call(
+                &env.daemon,
+                &iris_scope,
+                "a2a_send",
+                &json!({"type": "CHANGE_REQUEST", "to": "Kai", "goal_id": goal_id, "summary": "Please change draft to fixed", "token_budget": 10000, "input": {"note_id": note_id}}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res["status"], "delivered");
+        })
+        .await;
+
+    // Wait for Kai's fix issue to run, commit "fixed", and checks to pass -> goal reaches review.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "goal to reach review after CHANGE_REQUEST fix",
+    )
+    .await;
+
+    // Verify both packets are listed with status completed.
+    let pkts = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}"),
+            None,
+            200,
+        )
+        .await;
+    let items = pkts["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "packets = {items:?}");
+    let review_pkt = items
+        .iter()
+        .find(|p| p["type"] == "REVIEW_REQUEST")
+        .unwrap();
+    let change_pkt = items
+        .iter()
+        .find(|p| p["type"] == "CHANGE_REQUEST")
+        .unwrap();
+    assert_eq!(review_pkt["status"], "completed");
+    assert_eq!(change_pkt["status"], "completed");
+
+    // Verify exact ordered status sequence delivered -> awaiting -> completed per packet.
+    let act = env
+        .call(Method::GET, "/activity?entity=packet", None, 200)
+        .await;
+    let acts = act["items"].as_array().unwrap();
+    for pkt in [review_pkt, change_pkt] {
+        let pid = pkt["id"].as_str().unwrap();
+        let seq: Vec<(&str, &str)> = acts
+            .iter()
+            .filter(|a| a["entity_id"] == pid)
+            .map(|a| {
+                (
+                    a["action"].as_str().unwrap(),
+                    a["data"]["status"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seq,
+            vec![
+                ("packet.created", "delivered"),
+                ("packet.updated", "awaiting"),
+                ("packet.updated", "completed"),
+            ],
+            "unexpected status sequence for {pid}: {seq:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn f7_escalation_one_hop_at_a_time_to_human() {
+    let env = server().await;
+    // 3-level org chart: human <- Rhea <- Kai <- Tess
+    // Dev delegates sub-issue to Tess; Tess blocks -> escalates to Kai -> Kai blocks -> escalates to Rhea -> Rhea blocks -> escalates to human.
+    let script_dir = set_fake_script(json!({
+        "Dev": [
+            [{"mcp": "issue_create", "args": {"title": "Call prod API", "brief": "needs key", "assignee": "Tess"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Completed after Tess"}}],
+        ],
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "Need prod API key"}}],
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Called API with vault key"}}],
+        ],
+        "Kai": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "I do not have prod key, asking Rhea"}}],
+        ],
+        "Rhea": [
+            [{"mcp": "issue_report", "args": {"status": "blocked", "reason": "Only human has the prod API key"}}],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Escalation Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    let rhea = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Rhea", "role": "lead", "title": "VP Eng", "reports_to": "human", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let rhea_id = rhea["id"].as_str().unwrap();
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "builder", "title": "Tech Lead", "reports_to": rhea_id, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let dev = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Dev", "role": "builder", "title": "Coordinator", "reports_to": rhea_id, "can_delegate": true, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let dev_id = dev["id"].as_str().unwrap();
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "title": "Engineer", "reports_to": kai_id, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess_id = tess["id"].as_str().unwrap();
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+
+    let goal_id = store::id("gol");
+    let parent_issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Deploy prod check",
+                    "type": "ops",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": rhea_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({
+                    "id": parent_issue_id,
+                    "goal_id": goal_id,
+                    "space_id": space_id,
+                    "key": "root",
+                    "agent_id": dev_id,
+                    "kind": "read",
+                    "source_id": null,
+                    "title": "Run prod check",
+                    "brief": "Delegate to Tess",
+                    "n": 0,
+                    "parent_id": null,
+                    "escalates": null,
+                    "worktree_id": null,
+                    "status": "todo",
+                    "run_id": null,
+                    "reason": null,
+                    "attempt": 0,
+                    "report": null,
+                    "review_notes": [],
+                    "blocked_by": [],
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    env.app
+        .scope(async || {
+            crate::goal::spawn(env.daemon.clone(), goal_id.clone());
+        })
+        .await;
+
+    // Wait until the escalation reaches the human and blocks the goal.
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["phase"] == "blocked"
+        },
+        "3-hop escalation to reach human",
+    )
+    .await;
+
+    // Verify all 3 ESCALATE_APPROVAL hops occurred in order: Tess -> Kai, Kai -> Rhea, Rhea -> human.
+    let pkts = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}&type=ESCALATE_APPROVAL"),
+            None,
+            200,
+        )
+        .await;
+    let esc_pkts = pkts["items"].as_array().unwrap();
+    assert_eq!(
+        esc_pkts.len(),
+        3,
+        "expected 3 escalation hops, got {esc_pkts:?}"
+    );
+    // Returned newest first (seq DESC): [Rhea->human, Kai->Rhea, Tess->Kai]
+    assert_eq!(esc_pkts[2]["from"]["agent_id"], tess_id);
+    assert_eq!(esc_pkts[2]["to"]["agent_id"], kai_id);
+    assert_eq!(esc_pkts[1]["from"]["agent_id"], kai_id);
+    assert_eq!(esc_pkts[1]["to"]["agent_id"], rhea_id);
+    assert_eq!(esc_pkts[0]["from"]["agent_id"], rhea_id);
+    assert_eq!(esc_pkts[0]["to"]["kind"], "human");
+    assert_eq!(esc_pkts[0]["status"], "awaiting");
+
+    // Verify GET /questions has exactly one packet Needs-you card for the human.
+    let questions = env.call(Method::GET, "/questions", None, 200).await;
+    let q_items = questions["items"].as_array().unwrap();
+    let pkt_questions: Vec<&Value> = q_items.iter().filter(|q| q["kind"] == "packet").collect();
+    assert_eq!(pkt_questions.len(), 1, "questions = {q_items:?}");
+    let human_pkt_id = esc_pkts[0]["id"].as_str().unwrap();
+    assert_eq!(pkt_questions[0]["packet_id"], human_pkt_id);
+
+    // Update script so newly spawned peers for Tess & Dev complete after human answers.
+    fs::write(
+        script_dir.path().join("script.json"),
+        json!({
+            "Tess": [
+                [{"mcp": "issue_report", "args": {"status": "done", "summary": "Called API with vault key"}}],
+            ],
+            "Dev": [
+                [{"mcp": "issue_report", "args": {"status": "done", "summary": "Completed after Tess"}}],
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Human answers via POST /packets/{id}/complete -> restarts Tess, finishes goal!
+    let completed = env
+        .call(
+            Method::POST,
+            &format!("/packets/{human_pkt_id}/complete"),
+            Some(json!({"answer": "the key is in the vault"})),
+            200,
+        )
+        .await;
+    assert_eq!(completed["status"], "completed");
+    assert_eq!(completed["answer"], "the key is in the vault");
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{goal_id}"), None, 200)
+                .await;
+            g["status"] == "review"
+        },
+        "goal to reach review after human answers escalation",
+    )
+    .await;
+
+    // All escalation packets are now completed.
+    let pkts_after = env
+        .call(
+            Method::GET,
+            &format!("/packets?goal_id={goal_id}&type=ESCALATE_APPROVAL"),
+            None,
+            200,
+        )
+        .await;
+    for p in pkts_after["items"].as_array().unwrap() {
+        assert_eq!(p["status"], "completed", "packet = {p}");
+    }
+}
+
+#[tokio::test]
+async fn f7_memory_sync_and_human_dispatch_packet() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Tess": [
+            [{"mcp": "issue_report", "args": {"status": "done", "summary": "Handled human dispatch"}}],
+        ],
+    }));
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Sync Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Outside Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let outsider = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Outsider", "role": "tester", "engine_id": "eng_fake", "space_ids": [other_space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+    let outsider_id = outsider["id"].as_str().unwrap();
+
+    // Save a memory note in Kai's scope.
+    let note = env
+        .call(
+            Method::POST,
+            "/memory",
+            Some(json!({"scope": "agent", "scope_id": kai_id, "title": "API convention", "body": "Always return problem+json"})),
+            201,
+        )
+        .await;
+    let note_id = note["id"].as_str().unwrap().to_owned();
+
+    // Seed a running goal.
+    let goal_id = store::id("gol");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(
+                &mut db,
+                "goal",
+                space_id,
+                &json!({
+                    "id": goal_id,
+                    "space_id": space_id,
+                    "session_id": null,
+                    "title": "Sync & Dispatch",
+                    "type": "research",
+                    "status": "running",
+                    "phase": "working",
+                    "proposed_by": kai_id,
+                    "origin": null,
+                    "limits": {"minutes": 30, "tokens": 80000},
+                    "used": {"minutes": 0, "tokens": 0},
+                    "outcome": null,
+                    "candidate": null,
+                    "delivery": null,
+                    "fix_rounds": 0,
+                    "reason": null,
+                    "started_at": store::now(),
+                    "closed_at": null,
+                    "created_at": store::now(),
+                }),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+
+    // 1) MEMORY_SYNC copies note to Tess's scope without starting any turn.
+    env.app
+        .scope(async || {
+            let scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let res = crate::a2a::call(
+                &env.daemon,
+                &scope,
+                "a2a_send",
+                &json!({
+                    "type": "MEMORY_SYNC",
+                    "to": tess_id,
+                    "goal_id": goal_id,
+                    "summary": "Share API convention",
+                    "input": {"note_ids": [note_id], "scope": "agent"},
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(res["status"], "completed");
+        })
+        .await;
+
+    let tess_notes = env
+        .call(
+            Method::GET,
+            &format!("/memory?scope=agent&scope_id={tess_id}"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(tess_notes["items"].as_array().unwrap().len(), 1);
+    assert_eq!(tess_notes["items"][0]["title"], "API convention");
+    let tess_runs = env
+        .call(Method::GET, &format!("/runs?agent_id={tess_id}"), None, 200)
+        .await;
+    assert_eq!(
+        tess_runs["items"].as_array().unwrap().len(),
+        0,
+        "MEMORY_SYNC must not start a turn"
+    );
+
+    // 2) Human POST /packets to outsider -> 422 outside_space.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            "/packets",
+            Some(json!({
+                "type": "DELEGATE",
+                "to_agent_id": outsider_id,
+                "goal_id": goal_id,
+                "summary": "Should fail",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 422, "err = {err}");
+    assert_eq!(err["code"], "outside_space");
+
+    // 3) Human POST /packets DELEGATE to Tess -> creates top-level issue, runs, completes packet.
+    let dispatched = env
+        .call(
+            Method::POST,
+            "/packets",
+            Some(json!({
+                "type": "DELEGATE",
+                "to_agent_id": tess_id,
+                "goal_id": goal_id,
+                "summary": "Audit idempotency keys",
+                "token_budget": 15000,
+            })),
+            201,
+        )
+        .await;
+    let pkt_id = dispatched["id"].as_str().unwrap();
+    assert_eq!(dispatched["from"]["kind"], "human");
+    assert_eq!(dispatched["to"]["agent_id"], tess_id);
+    assert_eq!(dispatched["status"], "delivered");
+
+    wait_for(
+        || async {
+            let p = env
+                .call(Method::GET, &format!("/packets/{pkt_id}"), None, 200)
+                .await;
+            p["status"] == "completed"
+        },
+        "human-dispatched DELEGATE packet to complete",
+    )
+    .await;
+
+    // Verify GET /agents/{id}/stats returns valid 7-day metrics matching OpenAPI AgentStats.
+    let stats = env
+        .call(Method::GET, &format!("/agents/{tess_id}/stats"), None, 200)
+        .await;
+    assert_eq!(stats["window_days"], 7);
+    assert_eq!(stats["issues"], 1);
+    assert_eq!(stats["success_rate"], 1.0);
+}
+
+#[tokio::test]
+async fn f7_security_and_edge_cases() {
+    let env = server().await;
+    let _script = set_fake_script(json!({
+        "Tess": [
+            [
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "Over budget"}},
+                {"usage": {"inputTokens": 400, "outputTokens": 200, "totalTokens": 600}},
+            ],
+        ],
+    }));
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Sec Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let other_space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Other Sec Space"})),
+            201,
+        )
+        .await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+
+    // Non-boolean can_delegate rejected with 400.
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "BadFlag", "role": "lead", "can_delegate": "yes", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Kai", "role": "lead", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Tess", "role": "tester", "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let no_mem = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "NoMem", "role": "tester", "memory_on": false, "engine_id": "eng_fake", "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let kai_id = kai["id"].as_str().unwrap();
+    let tess_id = tess["id"].as_str().unwrap();
+    let no_mem_id = no_mem["id"].as_str().unwrap();
+
+    // Note in other space (invisible to Kai).
+    let secret_note = env
+        .call(
+            Method::POST,
+            "/memory",
+            Some(json!({"scope": "space", "scope_id": other_space_id, "title": "Secret", "body": "Do not leak"})),
+            201,
+        )
+        .await;
+    let secret_note_id = secret_note["id"].as_str().unwrap().to_owned();
+
+    let goal_id = store::id("gol");
+    let other_goal_id = store::id("gol");
+    let issue_id = store::id("iss");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            for gid in [&goal_id, &other_goal_id] {
+                store::add(
+                    &mut db,
+                    "goal",
+                    space_id,
+                    &json!({"id": gid, "space_id": space_id, "title": "G", "type": "research", "status": "running", "phase": "working", "proposed_by": kai_id, "limits": {"minutes": 30, "tokens": 80000}, "used": {"minutes": 0, "tokens": 0}}),
+                )
+                .await
+                .unwrap();
+            }
+            store::add(
+                &mut db,
+                "issue",
+                &goal_id,
+                &json!({"id": issue_id, "goal_id": goal_id, "space_id": space_id, "key": "i1", "agent_id": kai_id, "kind": "read", "title": "I", "brief": "", "status": "in_progress", "parent_id": null, "blocked_by": []}),
+            )
+            .await
+            .unwrap();
+
+            // 1) Cross-goal a2a_send from inside an issue is rejected.
+            let issue_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Issue,
+                    data: json!({"id": issue_id, "space_id": space_id, "goal_id": goal_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &issue_scope,
+                "a2a_send",
+                &json!({"type": "DELEGATE", "to": tess_id, "goal_id": other_goal_id, "summary": "Cross-goal"}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "outside_space");
+
+            // 2) MEMORY_SYNC rejects out-of-scope note and memory_on=false.
+            let err = crate::a2a::call(
+                &env.daemon,
+                &issue_scope,
+                "a2a_send",
+                &json!({"type": "MEMORY_SYNC", "to": tess_id, "goal_id": goal_id, "summary": "Leak", "input": {"note_ids": [secret_note_id], "scope": "agent"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+
+            let no_mem_scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: no_mem_id.to_owned(),
+            };
+            let err = crate::a2a::call(
+                &env.daemon,
+                &no_mem_scope,
+                "a2a_send",
+                &json!({"type": "MEMORY_SYNC", "to": tess_id, "goal_id": goal_id, "summary": "NoMem", "input": {"note_ids": [secret_note_id], "scope": "agent"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(err.1, "forbidden");
+        })
+        .await;
+
+    // 3) Packet token_budget overrun blocks the issue instead of completing the packet.
+    let over_pkt = env
+        .call(
+            Method::POST,
+            "/packets",
+            Some(json!({"type": "DELEGATE", "to_agent_id": tess_id, "goal_id": other_goal_id, "summary": "Tight budget", "token_budget": 100})),
+            201,
+        )
+        .await;
+    let over_pkt_id = over_pkt["id"].as_str().unwrap();
+    // Completing an agent-addressed packet via POST /packets/{id}/complete is forbidden.
+    let (status, err, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/packets/{over_pkt_id}/complete"),
+            Some(json!({"answer": "override"})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 403, "err = {err}");
+
+    wait_for(
+        || async {
+            let g = env
+                .call(Method::GET, &format!("/goals/{other_goal_id}"), None, 200)
+                .await;
+            g["phase"] == "blocked"
+        },
+        "over-budget packet issue to block",
+    )
+    .await;
+    let over_after = env
+        .call(Method::GET, &format!("/packets/{over_pkt_id}"), None, 200)
+        .await;
+    assert_ne!(
+        over_after["status"], "completed",
+        "over-budget packet must not complete"
+    );
+
+    // 4) Human ESCALATE_APPROVAL requires non-empty answer, and cancelling the goal settles it out of /questions.
+    let esc_pkt_id = env
+        .app
+        .scope(async || {
+            let scope = mcp::Scope {
+                chat: crate::chat::Chat {
+                    kind: crate::chat::Kind::Goals,
+                    data: json!({"id": space_id, "space_id": space_id}),
+                },
+                agent: kai_id.to_owned(),
+            };
+            let res = crate::a2a::call(
+                &env.daemon,
+                &scope,
+                "a2a_send",
+                &json!({"type": "ESCALATE_APPROVAL", "goal_id": goal_id, "summary": "Need approval", "input": {"question": "Approve deploy?"}}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            res["packet_id"].as_str().unwrap().to_owned()
+        })
+        .await;
+
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/packets/{esc_pkt_id}/complete"),
+            Some(json!({"answer": "   "})),
+            &[],
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    env.call(Method::POST, &format!("/goals/{goal_id}/cancel"), None, 202)
+        .await;
+    let qs = env.call(Method::GET, "/questions", None, 200).await;
+    assert!(
+        !qs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|q| q["packet_id"] == esc_pkt_id),
+        "closed goal packet must not remain in /questions"
+    );
+}
+
+mod askmode;
+mod cutover;
+mod onboarding;
+mod terminal;

@@ -1,0 +1,335 @@
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use laravel::db::sqlx::{self, Connection, SqliteConnection};
+use laravel::http::{IntoResponse, Response};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use crate::{
+    Daemon, acp,
+    chat::{self, Chat},
+    http::{self, Error, Result, device},
+    hub,
+    store::{self, field},
+};
+
+pub fn routes(route: &mut Router) {
+    route.get("/permissions", list);
+    route.post("/permissions/{id}/answer", answer);
+    route.get("/permission-rules", rules);
+    route.delete("/permission-rules/{id}", revoke);
+}
+
+fn option(params: &Value, prefix: &str) -> Option<String> {
+    params["options"]
+        .as_array()?
+        .iter()
+        .find(|o| field(o, "kind").starts_with(prefix))
+        .map(|o| field(o, "optionId").to_owned())
+}
+
+fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option<Value> {
+    let raw = &tool["rawInput"];
+    let command = raw["command"].as_str()?.trim();
+    if field(tool, "kind") != "execute" || command.is_empty() || command.len() > 4096 {
+        return None;
+    }
+    let fingerprint = device::hash(
+        &json!([
+            agent,
+            chat.space(),
+            chat.data["source_id"],
+            engine.probe_key(),
+            raw
+        ])
+        .to_string(),
+    );
+    Some(
+        json!({"fingerprint":fingerprint,"agent_id":agent,"space_id":chat.space(),
+        "source_id":chat.data["source_id"],"engine_id":engine.id(),"tool_kind":"execute","pattern":command}),
+    )
+}
+
+pub async fn request(
+    daemon: &Daemon,
+    chat: &Chat,
+    agent: &Value,
+    engine: &acp::Engine,
+    params: &Value,
+) -> Result<Value> {
+    let ask = crate::turn::ask_mode(chat, engine);
+    if chat.read_only() && !ask {
+        return Ok(acp::reject(params));
+    }
+    let tool = &params["toolCall"];
+    let command = field(&tool["rawInput"], "command");
+    // Only known harmless reads bypass the broker; adapter input can hide shell invocations.
+    let ordinary = field(tool, "kind") == "read" && command.is_empty();
+    let mutation = matches!(field(tool, "kind"), "edit" | "delete" | "move") && command.is_empty();
+    let policy = field(agent, "access");
+    let allow = option(params, "allow_");
+    if allow.is_none() {
+        return Ok(acp::reject(params));
+    }
+    let ws_read_only = crate::http::workspace::is_read_only_now()
+        .await
+        .unwrap_or(true);
+    if ws_read_only {
+        return Ok(if ordinary {
+            acp::outcome(allow.as_deref())
+        } else {
+            acp::reject(params)
+        });
+    }
+    if ordinary || (!ask && mutation && matches!(policy, "commands" | "none")) {
+        return Ok(acp::outcome(allow.as_deref()));
+    }
+
+    let agent_id = field(agent, "id");
+    let exact = if ask {
+        None
+    } else {
+        exact(chat, agent_id, engine, tool).filter(|rule| {
+            let command = field(rule, "pattern");
+            !command
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| matches!(word, "gh" | "push"))
+        })
+    };
+    let id = store::id("prm");
+    let mut data = json!({"id":id,"session_id":chat.id(),"agent_id":agent_id,"tool_call":tool,"options":params["options"],
+        "can_remember":exact.is_some(),"state":"pending","outcome":null,"answered_by":null,"selected_option_id":null,
+        "requested_at":store::now(),"expires_at":store::time(300),"rule":exact});
+    {
+        let mut db = store::connection().await?;
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(rule) = &exact {
+            let id: Option<String> =
+                sqlx::query_scalar("SELECT id FROM entities WHERE kind='rule' AND parent=?")
+                    .bind(field(rule, "fingerprint"))
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if id.is_some() {
+                return Ok(acp::outcome(allow.as_deref()));
+            }
+        }
+        store::add(&mut tx, "permission", chat.id(), &data).await?;
+        let mut public = data.clone();
+        public
+            .as_object_mut()
+            .expect("permission object")
+            .remove("rule");
+        permission_event(&mut tx, chat.id(), "permission.requested", &public).await?;
+        chat::write_message(
+            &mut tx,
+            chat,
+            json!({"kind":"system"}),
+            json!([{"type":"card","card":"permission","ref":id}]),
+            "completed",
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    daemon.turns.waiting(chat.id(), agent_id, true);
+    hub::notify(daemon);
+    let mut changed = daemon.changed.subscribe();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        {
+            let mut db = store::connection().await?;
+            data = store::get(&mut db, "permission", &id).await?.0;
+        }
+        if data["state"] == "resolved" {
+            break;
+        }
+        tokio::select! {
+            _ = changed.changed() => {}
+            _ = tokio::time::sleep_until(deadline) => {
+                let mut db = store::connection().await?;
+                let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+                data = store::get(&mut tx,"permission",&id).await?.0;
+                if data["state"] == "pending" {
+                    settle(&mut tx,&mut data,option(params,"reject_").as_deref(),"timed_out",None).await?;
+                }
+                tx.commit().await?;
+                hub::notify(daemon);
+                break;
+            }
+        }
+    }
+    daemon.turns.waiting(chat.id(), agent_id, false);
+    Ok(acp::outcome(data["selected_option_id"].as_str()))
+}
+
+async fn permission_event(
+    db: &mut SqliteConnection,
+    session: &str,
+    kind: &str,
+    data: &Value,
+) -> Result<()> {
+    hub::emit(db, "needs", kind, data).await?;
+    hub::emit(db, &format!("session:{session}"), kind, data).await?;
+    Ok(())
+}
+
+async fn settle(
+    db: &mut SqliteConnection,
+    data: &mut Value,
+    option: Option<&str>,
+    outcome: &str,
+    by: Option<&str>,
+) -> Result<()> {
+    data["selected_option_id"] = json!(option);
+    data["answered_by"] = json!(by);
+    data["state"] = json!("resolved");
+    data["outcome"] = json!(outcome);
+    store::save(db, data).await?;
+    permission_event(
+        db,
+        field(data, "session_id"),
+        "permission.resolved",
+        &json!({"permission_id":data["id"],"outcome":outcome,"option_id":option,"by":by}),
+    )
+    .await
+}
+
+async fn list(req: Request) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let state = crate::http::query(&req, "state").unwrap_or_else(|| "pending".into());
+    if !matches!(state.as_str(), "pending" | "resolved" | "all") {
+        return Err(Error::invalid("Unknown permission state"));
+    }
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let seq = store::head(&mut tx).await?;
+    let mut rows = store::list(&mut tx, "permission", None).await?;
+    rows.retain(|row| row["state"] == state || state == "all");
+    for row in &mut rows {
+        if let Some(object) = row.as_object_mut() {
+            object.remove("rule");
+        }
+    }
+    Ok(http::snapshot(store::items(rows), seq, None))
+}
+
+async fn answer(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    let (device, _) = device::auth(req.headers()).await?;
+    let input = http::body(&req)?;
+    let option = http::required(&input, "option_id", 256)?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (mut data, _) = store::get(&mut tx, "permission", &id).await?;
+    if data["state"] != "pending" {
+        return Err(Error::new(
+            StatusCode::CONFLICT,
+            "already_answered",
+            "Permission was already answered",
+        ));
+    }
+    let selected = data["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|candidate| candidate["optionId"] == option)
+        .ok_or_else(|| Error::invalid("Unknown permission option"))?;
+    if input["remember"] == true {
+        if !field(selected, "kind").starts_with("allow_") || !data["rule"].is_object() {
+            return Err(Error::invalid("This permission cannot be remembered"));
+        }
+        let mut rule = data["rule"].clone();
+        let fingerprint = field(&rule, "fingerprint").to_owned();
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM entities WHERE kind='rule' AND parent=?)",
+        )
+        .bind(&fingerprint)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            rule["id"] = json!(store::id("rul"));
+            rule["created_at"] = json!(store::now());
+            store::add(&mut tx, "rule", &fingerprint, &rule).await?;
+        }
+    }
+    settle(&mut tx, &mut data, Some(option), "selected", Some(&device)).await?;
+    tx.commit().await?;
+    hub::notify(&daemon);
+    if let Some(object) = data.as_object_mut() {
+        object.remove("rule");
+    }
+    Ok(http::json_response(StatusCode::OK, data))
+}
+
+pub async fn answer_text(
+    db: &mut SqliteConnection,
+    device: &str,
+    chat: &Chat,
+    text: &str,
+) -> Result<Option<String>> {
+    let normalized = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_ascii_lowercase();
+    let prefix = match normalized.as_str() {
+        "yes" | "run them" | "yes, run them" | "allow once" => "allow_",
+        "no" | "reject" | "deny" => "reject_",
+        _ => return Ok(None),
+    };
+    let mut open = store::list(db, "permission", Some(chat.id()))
+        .await?
+        .into_iter()
+        .filter(|value| value["state"] == "pending" && option(value, prefix).is_some());
+    let Some(mut data) = open.next() else {
+        return Ok(None);
+    };
+    if open.next().is_some() {
+        return Ok(None);
+    }
+    let option = option(&data, prefix);
+    settle(db, &mut data, option.as_deref(), "selected", Some(device)).await?;
+    Ok(Some(field(&data, "id").into()))
+}
+
+pub async fn cancel_pending(daemon: &Daemon, chat: &Chat, agent: &str) -> Result<()> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    for mut data in store::list(&mut tx, "permission", Some(chat.id())).await? {
+        if data["state"] == "pending" && data["agent_id"] == agent {
+            settle(&mut tx, &mut data, None, "cancelled", None).await?;
+        }
+    }
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
+}
+
+async fn rules(req: Request) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let seq = store::head(&mut tx).await?;
+    let mut rows = store::list(&mut tx, "rule", None).await?;
+    for row in &mut rows {
+        if let Some(object) = row.as_object_mut() {
+            object.remove("fingerprint");
+        }
+    }
+    Ok(http::snapshot(store::items(rows), seq, None))
+}
+
+async fn revoke(Params(id): Params<String>, req: Request) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let result = sqlx::query("DELETE FROM entities WHERE kind='rule' AND id=?")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(Error::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}

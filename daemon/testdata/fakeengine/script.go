@@ -1,4 +1,4 @@
-package fakeengine
+package main
 
 import (
 	"bufio"
@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"factory/internal/acp"
 )
 
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}. The Nth prompt runs the Nth turn; the last repeats.
@@ -41,24 +39,24 @@ var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
 func runScripted() {
 	scan := bufio.NewScanner(os.Stdin)
 	scan.Buffer(make([]byte, 64<<10), 16<<20)
-	read := func() (acp.Message, bool) {
+	read := func() (Message, bool) {
 		if !scan.Scan() {
-			return acp.Message{}, false
+			return Message{}, false
 		}
-		var msg acp.Message
+		var msg Message
 		if json.Unmarshal(scan.Bytes(), &msg) != nil {
 			os.Exit(2)
 		}
 		return msg, true
 	}
-	write := func(msg acp.Message) {
+	write := func(msg Message) {
 		msg.JSONRPC = "2.0"
 		if json.NewEncoder(os.Stdout).Encode(msg) != nil {
 			os.Exit(2)
 		}
 	}
 	update := func(text string) {
-		write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+		write(Message{Method: "session/update", Params: Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
 			"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}})})
 	}
 	var script map[string][][]step
@@ -80,10 +78,10 @@ func runScripted() {
 		}
 		switch msg.Method {
 		case "initialize":
-			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
+			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
 		case "session/new", "session/load":
 			if reason := os.Getenv("LEGOS_FAKE_FAIL_NEW"); reason != "" {
-				write(acp.Message{ID: msg.ID, Error: &acp.RPCError{Code: -32000, Message: reason}})
+				write(Message{ID: msg.ID, Error: &RPCError{Code: -32000, Message: reason}})
 				continue
 			}
 			var params struct {
@@ -103,7 +101,7 @@ func runScripted() {
 					}
 				}
 			}
-			write(acp.Message{ID: msg.ID, Result: acp.Raw(map[string]any{"sessionId": "fixture"})})
+			write(Message{ID: msg.ID, Result: Raw(map[string]any{"sessionId": "fixture"})})
 			if path := os.Getenv("LEGOS_FAKE_NEW_LOG"); path != "" {
 				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 					fmt.Fprintf(f, "%s\n", msg.Params)
@@ -118,7 +116,7 @@ func runScripted() {
 				commands = []map[string]any{{"name": override, "description": "other"}}
 			}
 			if len(commands) > 0 {
-				write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+				write(Message{Method: "session/update", Params: Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
 					"sessionUpdate": "available_commands_update", "availableCommands": commands}})})
 			}
 		case "session/prompt":
@@ -150,7 +148,7 @@ func runScripted() {
 				case s.Text != "":
 					update(s.Text)
 				case s.Tool != nil:
-					write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": s.Tool})})
+					write(Message{Method: "session/update", Params: Raw(map[string]any{"sessionId": "fixture", "update": s.Tool})})
 				case s.Write != nil:
 					path := filepath.Join(cwd, s.Write.Path)
 					_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -161,7 +159,7 @@ func runScripted() {
 					time.Sleep(time.Duration(s.SleepMS) * time.Millisecond)
 				case s.Permission != nil:
 					id := fmt.Sprintf("perm-%d", prompts)
-					write(acp.Message{ID: acp.Raw(id), Method: "session/request_permission", Params: acp.Raw(map[string]any{
+					write(Message{ID: Raw(id), Method: "session/request_permission", Params: Raw(map[string]any{
 						"sessionId": "fixture", "toolCall": map[string]any{"toolCallId": id, "kind": s.Permission.Kind, "title": s.Permission.Title},
 						"options": []map[string]any{{"optionId": "yes", "name": "Allow once", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}}})})
 					for {
@@ -194,7 +192,7 @@ func runScripted() {
 					usage = s.Usage
 				case s.Cost > 0:
 					cumulative += s.Cost
-					write(acp.Message{Method: "session/update", Params: acp.Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
+					write(Message{Method: "session/update", Params: Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
 						"sessionUpdate": "usage_update", "used": 1, "size": 1000, "cost": map[string]any{"amount": cumulative, "currency": "USD"}}})})
 				}
 			}
@@ -202,10 +200,10 @@ func runScripted() {
 			if usage != nil {
 				result["usage"] = usage
 			}
-			write(acp.Message{ID: msg.ID, Result: acp.Raw(result)})
+			write(Message{ID: msg.ID, Result: Raw(result)})
 		default:
 			if len(msg.ID) > 0 {
-				write(acp.Message{ID: msg.ID, Error: &acp.RPCError{Code: -32601, Message: "unsupported"}})
+				write(Message{ID: msg.ID, Error: &RPCError{Code: -32601, Message: "unsupported"}})
 			}
 		}
 	}

@@ -1,5 +1,0 @@
-CREATE TABLE IF NOT EXISTS custom_engines(
-	id TEXT PRIMARY KEY,
-	parent TEXT NOT NULL,
-	data TEXT NOT NULL
-);

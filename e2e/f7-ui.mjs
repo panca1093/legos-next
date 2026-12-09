@@ -15,8 +15,8 @@ const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`);
   return index > 0 ? process.argv[index + 1] : fallback;
 };
-const studio = resolve(arg('studio', join(root, 'daemon-rs/target/debug/studio')));
-const fakeengine = resolve(arg('fakeengine', join(root, 'daemon-rs/target/fakeengine')));
+const studio = resolve(arg('studio', join(root, 'daemon/target/debug/studio')));
+const fakeengine = resolve(arg('fakeengine', join(root, 'daemon/target/fakeengine')));
 const shots = resolve(arg('shots', join(root, 'e2e/screenshots')));
 const prototype = arg('prototype', '');
 const dir = mkdtempSync(join(tmpdir(), 'legos-f7-ui-'));

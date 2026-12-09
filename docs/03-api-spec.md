@@ -1,6 +1,6 @@
 # API Specification — Legos daemon v1
 
-> Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the Go daemon in `daemon/` is the behavioural reference until cutover, and [§9](#9-contract-changes-vs-the-go-daemon) lists what differs.
+> Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the former Go daemon (removed at F10, in git history) was the behavioural reference, and [§9](#9-contract-changes-vs-the-go-daemon) lists what differs.
 > REST contract: [`../api/openapi.yaml`](../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the Studio MCP tools and the ACP mapping.
 
 ## 1. Conventions

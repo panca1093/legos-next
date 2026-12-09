@@ -10,13 +10,12 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 
 | Path | What |
 |---|---|
-| `daemon-rs/` | The daemon and its `studio` CLI |
+| `daemon/` | The Rust daemon and its `studio` CLI |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell |
 | `api/openapi.yaml` | The REST contract (source of truth) |
 | `prototype/` | Visual spec with mock data, and the design tokens |
 | `design/` | Copy of the Legos Studio Design System |
 | `e2e/` | UI acceptance scripts per feature |
-| `daemon/`, `client/` | Go daemon (behavioural reference, bug fixes only) and the retired Kotlin client |
 
 ## Docs
 
@@ -34,7 +33,7 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 ## Run
 
 ```bash
-cd daemon-rs && cargo run -- init && cargo run -- serve   # the node; prints a one-time pairing code
+cd daemon && cargo run -- init && cargo run -- serve   # the node; prints a one-time pairing code
 cd web && npm install && npm run dev                      # the client in a browser
 cd web && npm run tauri dev                               # the client in the Tauri shell
 cd prototype && npm install && npm run dev                # the prototype with mock data

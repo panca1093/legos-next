@@ -2,7 +2,7 @@
 """F4 acceptance: memory REST, events, retrieval into a prompt, agent tools, and daemon RSS around the embedder.
 
 Needs the model files (config.json, model_quantized.onnx, tokenizer*.json, special_tokens_map.json) in --model.
-Usage: python3 e2e/f4.py --studio daemon-rs/target/debug/studio --fakeengine daemon-rs/target/fakeengine --model DIR [--wait-unload]
+Usage: python3 e2e/f4.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --model DIR [--wait-unload]
 """
 
 import argparse
