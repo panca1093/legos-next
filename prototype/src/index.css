@@ -244,10 +244,10 @@ body,
 .fig .fig-body {
   transform-box: view-box;
 }
-.fig .fig-arm-l { transform-origin: 26px 51px; }
-.fig .fig-arm-r { transform-origin: 55px 50px; }
-.fig .fig-eyes { transform-origin: 38px 28.5px; }
-.fig .fig-body { transform-origin: 42px 110px; }
+.fig .fig-arm-l { transform-origin: 31px 56px; }
+.fig .fig-arm-r { transform-origin: 65px 55px; }
+.fig .fig-eyes { transform-origin: 44px 31.5px; }
+.fig .fig-body { transform-origin: 48px 120px; }
 .fig-idle .fig-eyes,
 .fig-wave .fig-eyes,
 .fig-work .fig-eyes {
