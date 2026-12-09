@@ -41,17 +41,36 @@ pub fn plist(exe: &Path, config: &Config) -> String {
     )
 }
 
-pub fn unit(exe: &Path, config: &Config) -> String {
-    let quote = |a: String| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\""));
+fn systemd_escape(text: &str) -> String {
+    text.replace('%', "%%").replace('$', "$$")
+}
+
+pub fn unit(exe: &Path, config: &Config) -> Result<String> {
+    let log = config.data.join("daemon.log").display().to_string();
+    if std::iter::once(exe.display().to_string())
+        .chain(args(config))
+        .chain([log.clone()])
+        .any(|a| a.contains(['\n', '\r', '\0']))
+    {
+        bail!("service paths and arguments must not contain newlines or NUL");
+    }
+    let quote = |a: String| {
+        format!(
+            "\"{}\"",
+            systemd_escape(&a)
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+        )
+    };
     let exec: Vec<String> = std::iter::once(exe.display().to_string())
         .chain(args(config))
         .map(quote)
         .collect();
-    format!(
+    Ok(format!(
         "[Unit]\nDescription=Legos Studio daemon\nAfter=network-online.target\n\n[Service]\nExecStart={}\nRestart=always\nStandardOutput=append:{log}\nStandardError=append:{log}\n\n[Install]\nWantedBy=default.target\n",
         exec.join(" "),
-        log = config.data.join("daemon.log").display()
-    )
+        log = systemd_escape(&log)
+    ))
 }
 
 pub fn install(config: &Config, exe: &Path, home: &Path, macos: bool, force: bool) -> Result<()> {
@@ -63,7 +82,7 @@ pub fn install(config: &Config, exe: &Path, home: &Path, macos: bool, force: boo
         let path = home.join(".config/systemd/user/studio.service");
         (
             path,
-            unit(exe, config),
+            unit(exe, config)?,
             "systemctl --user daemon-reload && systemctl --user enable --now studio".into(),
         )
     };

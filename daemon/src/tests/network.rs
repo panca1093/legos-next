@@ -76,13 +76,89 @@ fn bind_address_is_private_or_refused() {
 fn interface_output_is_parsed() {
     let ifconfig = "lo0: flags=8049\n\tinet 127.0.0.1 netmask 0xff000000\nen0:\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255\n";
     let ip_out = "2: eth0    inet 10.0.0.7/24 brd 10.0.0.255 scope global eth0\n3: tailscale0    inet 100.90.1.2/32 scope global tailscale0\n";
-    assert_eq!(node::parse_inet(ifconfig).len(), 2);
+    assert_eq!(node::parse_inet(ifconfig).len(), 1);
     assert_eq!(
         node::parse_inet(ip_out),
         [
             "10.0.0.7".parse::<Ipv4Addr>().unwrap(),
             "100.90.1.2".parse().unwrap()
         ]
+    );
+}
+
+#[test]
+fn virtual_interfaces_are_skipped_when_picking_lan() {
+    let ip_out = "1: lo    inet 127.0.0.1/8 scope host lo\n2: docker0    inet 172.17.0.1/16 scope global docker0\n3: br-1a2b    inet 172.18.0.1/16 scope global br-1a2b\n4: veth9@if3    inet 172.19.0.1/16 scope global veth9\n5: virbr0    inet 192.168.122.1/24 scope global virbr0\n6: eth0    inet 192.168.1.20/24 scope global eth0\n7: wlan0    inet 10.0.0.7/24 scope global wlan0\n";
+    let local = node::parse_inet(ip_out);
+    assert_eq!(
+        local,
+        [
+            "192.168.1.20".parse::<Ipv4Addr>().unwrap(),
+            "10.0.0.7".parse().unwrap()
+        ]
+    );
+    assert_eq!(
+        node::pick_addr(&config("lan", None, &[]), &local).unwrap(),
+        ip("192.168.1.20")
+    );
+}
+
+#[test]
+fn systemd_unit_escapes_specifiers_and_refuses_control_characters() {
+    let mut config = config("loopback", None, &[]);
+    config.data = "/data/50%/$HOME".into();
+    let unit = service::unit(Path::new("/bin/studio"), &config).unwrap();
+    assert!(unit.contains("\"/data/50%%/$$HOME\""), "{unit}");
+    assert!(
+        unit.contains("append:/data/50%%/$$HOME/daemon.log"),
+        "{unit}"
+    );
+    config.data = "/data/a\nExecStartPre=/bin/evil".into();
+    assert!(service::unit(Path::new("/bin/studio"), &config).is_err());
+    assert!(service::unit(Path::new("/bin/st\0udio"), &config).is_err());
+}
+
+#[test]
+fn allowed_host_without_port_matches_any_port() {
+    let cfg = config(
+        "loopback",
+        None,
+        &["box.example.test", "pin.example.test:8443"],
+    );
+    let lo = ip("127.0.0.1");
+    assert!(node::origin_ok(&cfg, lo, "https://box.example.test:1234"));
+    assert!(node::origin_ok(&cfg, lo, "http://box.example.test"));
+    assert!(node::origin_ok(&cfg, lo, "https://pin.example.test:8443"));
+    assert!(!node::origin_ok(&cfg, lo, "https://pin.example.test:9"));
+}
+
+#[tokio::test]
+async fn preflight_allows_the_pair_secret_header() {
+    let cfg = config("loopback", None, &[]);
+    let app = axum::Router::new().layer(node::cors(cfg, ip("127.0.0.1")));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    #[allow(clippy::disallowed_methods)]
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let res = reqwest::Client::new()
+        .request(
+            reqwest::Method::OPTIONS,
+            format!("http://127.0.0.1:{port}/pair-requests/x"),
+        )
+        .header("origin", "tauri://localhost")
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "x-pair-secret")
+        .send()
+        .await
+        .unwrap();
+    let allowed = res.headers()["access-control-allow-headers"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(allowed.contains("x-pair-secret"), "{allowed}");
+    assert_eq!(
+        res.headers()["access-control-allow-origin"],
+        "tauri://localhost"
     );
 }
 
@@ -264,7 +340,7 @@ fn generated_unit_content() {
     ] {
         assert!(plist.contains(want), "{want} missing in {plist}");
     }
-    let unit = service::unit(exe, &sample());
+    let unit = service::unit(exe, &sample()).unwrap();
     assert!(unit.contains("ExecStart=\"/usr/local/bin/studio\" \"serve\" \"--data\" \"/data/legos & co\" \"--bind\" \"tailnet\" \"--addr\" \"100.64.0.9\""), "{unit}");
     assert!(unit.contains("Restart=always") && unit.contains("WantedBy=default.target"));
 }

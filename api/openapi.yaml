@@ -112,8 +112,9 @@ paths:
       description: |
         A new device asks to be approved by an already paired device that holds the `terminal` permission (D22), instead of an SSH session.
         Returns a `secret` (shown once, kept by the requester, sent as `X-Pair-Secret` when polling) and a short `code` that the requester
-        shows on screen and the approver compares. At most 5 requests are pending at a time (`429` otherwise); they expire after 5 minutes.
-        Emits `pair_request.created` on the `node` topic.
+        shows on screen and the approver compares. At most 5 requests per peer IP (50 overall) are pending at a time and each peer IP may create 10 per minute (`429` otherwise);
+        they expire after 5 minutes, and an approved request not collected within that time expires too (its token is discarded and its device revoked).
+        Emits `pair_request.created` on the `node` topic; every device on that topic, terminal or not, can see it (device name, platform and code, never the secret).
       requestBody:
         required: true
         content:

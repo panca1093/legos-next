@@ -35,10 +35,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::Context as _;
-use axum::http::{HeaderName, Method, header};
 use laravel::prelude::*;
 use tokio::sync::watch;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 
 struct Daemon {
     config: node::Config,
@@ -226,6 +224,12 @@ async fn run() -> anyhow::Result<()> {
         }
         "serve" => {
             node::ensure_local_token(&config.data)?;
+            if !ip.is_loopback() {
+                println!(
+                    "listening on {ip} (other private candidates: {:?}; pass --addr to choose)",
+                    node::other_candidates(ip)
+                );
+            }
             let listener = tokio::net::TcpListener::bind((ip, config.port)).await?;
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
@@ -245,30 +249,13 @@ async fn run() -> anyhow::Result<()> {
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));
             })
             .await;
-            let allowed = AllowOrigin::predicate(move |origin, _| {
-                origin
-                    .to_str()
-                    .is_ok_and(|origin| node::origin_ok(&cors_config, ip, origin))
-            });
-            let cors = CorsLayer::new()
-                .allow_origin(allowed)
-                .allow_methods([
-                    Method::GET,
-                    Method::POST,
-                    Method::PATCH,
-                    Method::PUT,
-                    Method::DELETE,
-                ])
-                .allow_headers([
-                    header::AUTHORIZATION,
-                    header::CONTENT_TYPE,
-                    header::IF_MATCH,
-                    HeaderName::from_static("idempotency-key"),
-                ])
-                .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")]);
+            let cors = node::cors(cors_config, ip);
             let router = app.into_router();
             let router = match web::dir(&config) {
-                Some(root) => web::mount(router, root),
+                Some(root) => {
+                    println!("serving web client from {}", root.display());
+                    web::mount(router, root)
+                }
                 None => router,
             };
             axum::serve(

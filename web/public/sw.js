@@ -1,4 +1,5 @@
-const CACHE = 'legos-static-v1';
+// Bump CACHE only to purge old entries; hashed /assets/ are immutable and other files revalidate on every fetch.
+const CACHE = 'legos-static-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -19,11 +20,21 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(request).catch(() => caches.match('/')));
     return;
   }
-  event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((response) => {
+  const refresh = () => fetch(request).then((response) => {
     if (response.ok) {
       const copy = response.clone();
       void caches.open(CACHE).then((cache) => cache.put(request, copy));
     }
     return response;
-  })));
+  });
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(caches.match(request).then((hit) => hit || refresh()));
+    return;
+  }
+  event.respondWith(caches.match(request).then((hit) => {
+    const fresh = refresh();
+    if (!hit) return fresh;
+    event.waitUntil(fresh.catch(() => undefined));
+    return hit;
+  }));
 });

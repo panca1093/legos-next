@@ -18,6 +18,7 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addr: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // `host` matches any port; `host:port` pins one. Either scheme (http/https) matches.
     pub allowed_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_dir: Option<PathBuf>,
@@ -184,10 +185,33 @@ fn private(ip: IpAddr) -> Result<IpAddr> {
 }
 
 pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
+    let virtual_iface = |name: &str| {
+        ["docker", "br-", "veth", "virbr"]
+            .iter()
+            .any(|p| name.starts_with(p))
+            || name == "lo"
+            || name.starts_with("lo0")
+    };
+    let mut ifname = String::new();
     text.lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
+            let first = words.clone().next()?;
+            if !line.starts_with(char::is_whitespace) {
+                // `ip -o` lines are "2: eth0 inet ..."; ifconfig headers are "en0: flags=..."
+                ifname = if first.ends_with(':')
+                    && first[..first.len() - 1].bytes().all(|b| b.is_ascii_digit())
+                {
+                    words.clone().nth(1)?.to_owned()
+                } else {
+                    first.trim_end_matches(':').to_owned()
+                };
+                ifname = ifname.split('@').next()?.to_owned();
+            }
             words.find(|w| *w == "inet")?;
+            if virtual_iface(&ifname) {
+                return None;
+            }
             words.next()?.split('/').next()?.parse().ok()
         })
         .collect()
@@ -235,6 +259,13 @@ pub fn pick_addr(config: &Config, local: &[Ipv4Addr]) -> Result<IpAddr> {
         })
 }
 
+pub fn other_candidates(chosen: IpAddr) -> Vec<Ipv4Addr> {
+    local_addrs()
+        .into_iter()
+        .filter(|ip| (ip.is_private() || is_cgnat(*ip)) && IpAddr::V4(*ip) != chosen)
+        .collect()
+}
+
 pub fn listen_ip(config: &Config) -> Result<IpAddr> {
     pick_addr(config, &local_addrs())
 }
@@ -273,6 +304,33 @@ pub fn origin_ok(config: &Config, ip: IpAddr, origin: &str) -> bool {
         || config.allowed_hosts.iter().any(|entry| {
             host_port(entry).is_some_and(|(h, p)| h == host && p.is_none_or(|p| Some(p) == port))
         })
+}
+
+pub fn cors(config: Config, ip: IpAddr) -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderName, Method, header};
+    use tower_http::cors::{AllowOrigin, CorsLayer};
+    let allowed = AllowOrigin::predicate(move |origin, _| {
+        origin
+            .to_str()
+            .is_ok_and(|origin| origin_ok(&config, ip, origin))
+    });
+    CorsLayer::new()
+        .allow_origin(allowed)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::IF_MATCH,
+            HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static("x-pair-secret"),
+        ])
+        .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")])
 }
 
 pub fn executable(command: &Path) -> Option<PathBuf> {

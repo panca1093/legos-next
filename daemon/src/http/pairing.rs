@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,11 +13,57 @@ use super::device::{as_device, auth, hash, token};
 use super::{Error, Result, body, json_response, required};
 use crate::{Daemon, hub, store};
 
-const MAX_PENDING: i64 = 5;
+const MAX_PENDING_PER_IP: i64 = 5;
+const MAX_PENDING: i64 = 50;
+const MAX_TRACKED_IPS: usize = 1024;
 const TTL_SECONDS: i64 = 300;
 
-pub static ATTEMPTS: LazyLock<Mutex<(Instant, u8)>> =
-    LazyLock::new(|| Mutex::new((Instant::now(), 0)));
+pub static ATTEMPTS: LazyLock<Mutex<HashMap<IpAddr, (Instant, u8)>>> =
+    LazyLock::new(Default::default);
+
+fn rate_limited(message: &'static str) -> Error {
+    Error::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message)
+}
+
+fn check_rate(ip: IpAddr) -> Result<()> {
+    let mut map = ATTEMPTS.lock().map_err(|_| Error::internal())?;
+    let minute = Duration::from_secs(60);
+    if map.len() >= MAX_TRACKED_IPS {
+        map.retain(|_, (at, _)| at.elapsed() < minute);
+    }
+    if map.len() >= MAX_TRACKED_IPS && !map.contains_key(&ip) {
+        return Err(rate_limited("Try again in one minute"));
+    }
+    let entry = map.entry(ip).or_insert((Instant::now(), 0));
+    if entry.0.elapsed() >= minute {
+        *entry = (Instant::now(), 0);
+    }
+    if entry.1 >= 10 {
+        return Err(rate_limited("Try again in one minute"));
+    }
+    entry.1 += 1;
+    Ok(())
+}
+
+// An approved request nobody collected within its TTL loses its token and its device.
+async fn expire_approved(tx: &mut sqlx::SqliteConnection) -> Result<()> {
+    let now = store::now();
+    sqlx::query(
+        "UPDATE devices SET revoked_at = ? WHERE revoked_at IS NULL AND id IN
+         (SELECT device_id FROM pair_requests WHERE state = 'approved' AND expires_at <= ?)",
+    )
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE pair_requests SET state = 'expired', token = NULL WHERE state = 'approved' AND expires_at <= ?",
+    )
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
 
 pub fn routes(route: &mut Router) {
     route.post("/pair-requests", create);
@@ -56,20 +104,8 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     if !matches!(platform, "macos" | "windows" | "android" | "ios" | "cli") {
         return Err(Error::invalid("Unknown device platform"));
     }
-    {
-        let mut attempts = ATTEMPTS.lock().map_err(|_| Error::internal())?;
-        if attempts.0.elapsed() >= Duration::from_secs(60) {
-            *attempts = (Instant::now(), 0);
-        }
-        if attempts.1 >= 10 {
-            return Err(Error::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                "Try again in one minute",
-            ));
-        }
-        attempts.1 += 1;
-    }
+    let peer = req.ip();
+    check_rate(peer)?;
     let mut bytes = [0_u8; 4];
     getrandom::fill(&mut bytes).map_err(|_| Error::internal())?;
     let code = format!("{:04}", u32::from_le_bytes(bytes) % 10_000);
@@ -77,26 +113,24 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let (id, now, expires) = (store::id("prq"), store::now(), store::time(TTL_SECONDS));
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    expire_approved(&mut tx).await?;
     sqlx::query("DELETE FROM pair_requests WHERE expires_at < ?")
         .bind(store::time(-3600))
         .execute(&mut *tx)
         .await?;
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pair_requests WHERE state = 'pending' AND expires_at > ?",
+    let (pending, mine): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(peer_ip = ?), 0) FROM pair_requests WHERE state = 'pending' AND expires_at > ?",
     )
+    .bind(peer.to_string())
     .bind(&now)
     .fetch_one(&mut *tx)
     .await?;
-    if pending >= MAX_PENDING {
-        return Err(Error::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many pending pairing requests",
-        ));
+    if pending >= MAX_PENDING || mine >= MAX_PENDING_PER_IP {
+        return Err(rate_limited("Too many pending pairing requests"));
     }
     sqlx::query(
-        "INSERT INTO pair_requests(id,secret_hash,device_name,platform,code,requested_at,expires_at,state)
-         VALUES (?,?,?,?,?,?,?,'pending')",
+        "INSERT INTO pair_requests(id,secret_hash,device_name,platform,code,requested_at,expires_at,state,peer_ip)
+         VALUES (?,?,?,?,?,?,?,'pending',?)",
     )
     .bind(&id)
     .bind(hash(&secret))
@@ -105,6 +139,7 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     .bind(&code)
     .bind(&now)
     .bind(&expires)
+    .bind(peer.to_string())
     .execute(&mut *tx)
     .await?;
     let event = as_request((
@@ -127,7 +162,8 @@ async fn create(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 async fn list(req: Request) -> Result<Response> {
     terminal_caller(req.headers()).await?;
     let mut db = store::connection().await?;
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    expire_approved(&mut tx).await?;
     let seq = store::head(&mut tx).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id,device_name,platform,code,requested_at,expires_at FROM pair_requests WHERE state = 'pending' AND expires_at > ? ORDER BY id",
@@ -151,6 +187,7 @@ async fn poll(Params(id): Params<String>, req: Request) -> Result<Response> {
     );
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    expire_approved(&mut tx).await?;
     let row: Option<PollRow> = sqlx::query_as(
         "SELECT secret_hash,state,token,device_id,expires_at FROM pair_requests WHERE id = ?",
     )

@@ -1,7 +1,7 @@
 use super::*;
 
 async fn reset(env: &Env) {
-    *crate::http::pairing::ATTEMPTS.lock().unwrap() = (std::time::Instant::now(), 0);
+    crate::http::pairing::ATTEMPTS.lock().unwrap().clear();
     env.app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
@@ -169,7 +169,7 @@ async fn non_terminal_device_is_forbidden() {
 }
 
 #[tokio::test]
-async fn pending_cap_is_five() {
+async fn pending_cap_is_five_per_peer() {
     let env = server().await;
     reset(&env).await;
     for _ in 0..5 {
@@ -182,4 +182,75 @@ async fn pending_cap_is_five() {
         429,
     )
     .await;
+}
+
+async fn exec(env: &Env, sql: &'static str) {
+    env.app
+        .scope(async move || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query(sql).execute(&mut *db).await.unwrap();
+        })
+        .await;
+}
+
+fn fill(n: usize, ip: &str) -> String {
+    (0..n)
+        .map(|i| format!("INSERT INTO pair_requests(id,secret_hash,device_name,platform,code,requested_at,expires_at,state,peer_ip) VALUES ('f{ip}{i}','h','x','cli','0000','2000-01-01T00:00:00.000Z','2999-01-01T00:00:00.000Z','pending','{ip}');"))
+        .collect()
+}
+
+#[tokio::test]
+async fn limits_are_per_peer_with_a_global_ceiling() {
+    let env = server().await;
+    reset(&env).await;
+    let other = Box::leak(fill(5, "10.9.9.9").into_boxed_str());
+    exec(&env, other).await;
+    crate::http::pairing::ATTEMPTS
+        .lock()
+        .unwrap()
+        .insert("10.9.9.9".parse().unwrap(), (std::time::Instant::now(), 10));
+    request(&env).await;
+
+    let flood = Box::leak(fill(45, "10.8.8.8").into_boxed_str());
+    exec(&env, flood).await;
+    env.call(
+        Method::POST,
+        "/pair-requests",
+        Some(json!({"device_name":"Phone","platform":"ios"})),
+        429,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn approved_request_expires_and_loses_its_token() {
+    let env = server().await;
+    reset(&env).await;
+    let req = request(&env).await;
+    let secret = req["secret"].as_str().unwrap();
+    let id = req["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/pair-requests/{id}/approve"),
+        None,
+        204,
+    )
+    .await;
+    exec(
+        &env,
+        "UPDATE pair_requests SET expires_at = '2000-01-01T00:00:00.000Z'",
+    )
+    .await;
+    assert_eq!(poll(&env, &req, secret).await.1, json!({"state":"expired"}));
+    let left: i64 = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query_scalar("SELECT count(*) FROM pair_requests WHERE token IS NOT NULL")
+                .fetch_one(&mut *db)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert_eq!(left, 0);
 }

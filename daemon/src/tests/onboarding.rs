@@ -494,3 +494,41 @@ fn f9b_only_loopback_peers_are_local() {
         "0.0.0.0".parse().unwrap()
     ));
 }
+
+#[tokio::test]
+async fn local_pairing_refuses_reverse_proxy_headers() {
+    let env = server().await;
+    crate::node::ensure_local_token(&env.data).expect("local.token");
+    let token = fs::read_to_string(env.data.join("local.token")).expect("read local.token");
+    let body = json!({"device_name":"This Mac","platform":"macos","token":token});
+    // the framework strips Forwarded/X-Forwarded-For from untrusted peers before the handler
+    for header in ["x-real-ip", "tailscale-user-login"] {
+        let res = env
+            .client
+            .post(format!("{}/pair/local", env.base))
+            .header(header, "203.0.113.9")
+            .json(&body)
+            .send()
+            .await
+            .expect("pair/local");
+        assert_eq!(res.status(), 403, "{header}");
+    }
+}
+
+#[test]
+fn same_machine_refuses_any_proxy_header() {
+    use axum::http::HeaderMap;
+    let mut headers = HeaderMap::new();
+    headers.insert("host", "localhost:7420".parse().unwrap());
+    assert!(crate::http::device::same_machine(&headers));
+    for header in [
+        "x-forwarded-for",
+        "forwarded",
+        "x-real-ip",
+        "tailscale-user-login",
+    ] {
+        let mut proxied = headers.clone();
+        proxied.insert(header, "203.0.113.9".parse().unwrap());
+        assert!(!crate::http::device::same_machine(&proxied), "{header}");
+    }
+}

@@ -50,6 +50,10 @@ pub async fn migrate(config: &Config) -> Result<()> {
             5,
             include_str!("../database/migrations/0005_pair_requests.sql"),
         ),
+        (
+            6,
+            include_str!("../database/migrations/0006_pair_request_peer.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",

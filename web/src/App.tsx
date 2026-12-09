@@ -205,6 +205,8 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [error, setError] = useState('');
   const phone = usePhone();
   const [left, setLeft] = useState(true);
+  const [pairTick, setPairTick] = useState(0);
+  const desktopPanels = useRef<[boolean, boolean] | null>(null);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
@@ -395,6 +397,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq, terminalSeq);
     };
     function event(frame: StreamEvent) {
+      if (frame.topic === 'node' && (frame.type === 'pair_request.created' || frame.type === 'pair_request.resolved')) setPairTick((value) => value + 1);
       if (frame.topic === 'node' && ['node.settings_changed', 'terminal.permission_changed', 'device.revoked'].includes(frame.type)) {
         void refreshTerminal();
       }
@@ -472,7 +475,13 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal]);
 
   useEffect(() => {
-    if (phone && active) { setLeft(false); setRight(false); }
+    if (phone && active) {
+      desktopPanels.current ??= [left, right];
+      setLeft(false); setRight(false);
+    } else if (!phone && desktopPanels.current) {
+      setLeft(desktopPanels.current[0]); setRight(desktopPanels.current[1]);
+      desktopPanels.current = null;
+    }
   }, [phone, active]);
 
   function open(next: Tab | null) {
@@ -862,7 +871,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           </div>
         </div>
       </div>
-      <PairRequestPrompt api={api} canApprove={terminalAllowed} />
+      <PairRequestPrompt api={api} canApprove={terminalAllowed} refreshKey={pairTick} />
       <StatusBar
         usage={usage}
         engines={engines}
