@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Icon, Status } from 'virtual:legos-design-system';
+import { Button, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isCustomAgent } from '../lib/conversations';
 
@@ -217,7 +217,7 @@ export function EngineModelPicker({
                   onClick={() => void pickEngine(engine.id)}
                 >
                   <span className="engine-picker-option-main">
-                    <Status state="done" compact />
+                    <span className="engine-picker-check">{selected && <Icon name="check" size={12} />}</span>
                     <span>{engine.name}</span>
                   </span>
                   {askOnly && <span className="engine-picker-note">asks before every change</span>}
