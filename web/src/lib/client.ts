@@ -18,12 +18,19 @@ export type NodeStore = {
 export type Page<T> = { items?: T[]; next_cursor?: string | null };
 export type Snapshot<T> = { data: T; seq: number; etag: string | null };
 
+function privateHost(host: string) {
+  if (host === 'localhost' || host === '[::1]') return true;
+  const [a, b, ...rest] = host.split('.').map(Number);
+  if (rest.length !== 2 || [a, b, ...rest].some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
 export function daemonUrl(input: string) {
   const url = new URL(input.includes('://') ? input : `http://${input}`);
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new Error('Enter the daemon URL with its port');
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && privateHost(url.hostname))) {
     throw new Error('Use HTTPS for a remote daemon');
   }
   return url.origin;
@@ -129,7 +136,12 @@ export async function removeNode(nodeId: string): Promise<NodeStore | null> {
   return next;
 }
 
-const devicePlatform = () => /mac/i.test(navigator.platform) ? 'macos' : /win/i.test(navigator.platform) ? 'windows' : 'cli';
+const devicePlatform = () => /iPhone|iPad/.test(navigator.userAgent) ? 'ios' : /Android/.test(navigator.userAgent) ? 'android'
+  : /mac/i.test(navigator.platform) ? 'macos' : /win/i.test(navigator.platform) ? 'windows' : 'cli';
+const deviceName = () => {
+  const label = { ios: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', android: 'Android', macos: 'Mac', windows: 'Windows', cli: 'browser' }[devicePlatform()];
+  return `Legos Studio on ${label}`.slice(0, 64);
+};
 
 export class LocalTokenError extends Error {}
 
@@ -137,7 +149,7 @@ export async function pairNode(address: string, code: string): Promise<PairedNod
   const origin = daemonUrl(address);
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair', 'POST', {
     code: code.trim().toUpperCase(),
-    device_name: 'Legos Studio',
+    device_name: deviceName(),
     platform: devicePlatform(),
   });
   const api = new Client(origin, data.token);
@@ -152,12 +164,42 @@ export async function pairNode(address: string, code: string): Promise<PairedNod
   });
 }
 
+export async function pairByApproval(address: string, onCode: (code: string) => void, signal: AbortSignal): Promise<PairedNode> {
+  const origin = daemonUrl(address);
+  const anon = new Client(origin);
+  const { data: request } = await anon.request<{ id: string; secret: string; code: string; expires_at: string }>('/pair-requests', 'POST', {
+    device_name: deviceName(),
+    platform: devicePlatform(),
+  });
+  onCode(request.code);
+  let failures = 0;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    let data: { state: string; token?: string; device?: { id?: string } };
+    try {
+      ({ data } = await anon.request<{ state: string; token?: string; device?: { id?: string } }>(
+        `/pair-requests/${request.id}`, 'GET', undefined, { 'X-Pair-Secret': request.secret }));
+      failures = 0;
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status < 500) throw reason;
+      if (++failures < 3) continue;
+      throw new Error('Lost connection while waiting for approval. The request may already have been approved: check the other device and revoke this device there, or ask again.');
+    }
+    if (data.state === 'denied') throw new Error('The request was denied on the other device.');
+    if (data.state === 'expired' || data.state === 'consumed') throw new Error('The request expired. Try again.');
+    if (data.state !== 'approved' || !data.token) continue;
+    const nodeInfo = await new Client(origin, data.token).request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);
+    return normalizeNode({ id: nodeInfo?.id, name: nodeInfo?.name, kind: nodeInfo?.kind, origin, token: data.token, deviceId: data.device?.id || '' });
+  }
+}
+
 export async function pairLocal(address: string): Promise<PairedNode> {
   const origin = daemonUrl(address);
   const token = await invoke<string>('read_local_token').catch((reason) => { throw new LocalTokenError(String(reason)); });
   const { data } = await new Client(origin).request<{ token: string; device: { id: string } }>('/pair/local', 'POST', {
     token,
-    device_name: 'Legos Studio',
+    device_name: deviceName(),
     platform: devicePlatform(),
   });
   const nodeInfo = await new Client(origin, data.token).request<Schema['Node']>('/node').then((res) => res.data).catch(() => undefined);

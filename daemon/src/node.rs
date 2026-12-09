@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,6 +15,13 @@ pub struct Config {
     pub data: PathBuf,
     pub port: u16,
     pub bind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addr: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // `host` matches any port; `host:port` pins one. Either scheme (http/https) matches.
+    pub allowed_hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,6 +49,8 @@ pub struct Args {
     pub engines: Option<PathBuf>,
     pub terminal_enabled: Option<bool>,
     pub device_id: Option<String>,
+    pub service: bool,
+    pub force: bool,
 }
 
 impl Args {
@@ -70,7 +80,12 @@ impl Args {
         };
         let (mut data, mut engines, mut port, mut binding, mut name, mut kind) =
             (None, None, None, None, None, None);
+        let (mut addr, mut web, mut service, mut force) = (None, None, false, false);
         while let Some(arg) = args.next() {
+            if matches!(arg.as_str(), "--service" | "--force") {
+                (service, force) = (service || arg == "--service", force || arg == "--force");
+                continue;
+            }
             let (key, inline) = arg.split_once('=').unwrap_or((&arg, ""));
             let value = if inline.is_empty() {
                 args.next()
@@ -85,6 +100,8 @@ impl Args {
                 "--bind" | "-bind" => binding = Some(value),
                 "--name" | "-name" => name = Some(value),
                 "--kind" | "-kind" => kind = Some(value),
+                "--addr" | "-addr" => addr = Some(value),
+                "--web" | "-web" => web = Some(std::path::absolute(value)?),
                 _ => bail!("unknown option {key}"),
             }
         }
@@ -97,6 +114,9 @@ impl Args {
                 data: data.clone(),
                 port: 7420,
                 bind: "loopback".into(),
+                addr: None,
+                allowed_hosts: vec![],
+                web_dir: None,
                 name: None,
                 kind: None,
                 terminal: Terminal {
@@ -113,6 +133,12 @@ impl Args {
         if let Some(bind) = binding {
             config.bind = bind;
         }
+        if let Some(addr) = addr {
+            config.addr = Some(addr);
+        }
+        if let Some(web) = web {
+            config.web_dir = Some(web);
+        }
         if let Some(name) = name {
             config.name = Some(name);
         }
@@ -122,11 +148,11 @@ impl Args {
             }
             config.kind = Some(kind);
         }
-        if config.bind != "loopback" {
-            bail!(
-                "{} bind needs TLS and a private network address; use loopback",
-                config.bind
-            );
+        if !matches!(config.bind.as_str(), "loopback" | "lan" | "tailnet") {
+            bail!("bind must be loopback, lan or tailnet");
+        }
+        if let Some(addr) = &config.addr {
+            private(addr.parse().context("invalid --addr")?)?;
         }
         if config.port == 0 {
             bail!("port must be between 1 and 65535");
@@ -137,8 +163,174 @@ impl Args {
             engines,
             terminal_enabled,
             device_id,
+            service,
+            force,
         })
     }
+}
+
+fn is_cgnat(ip: Ipv4Addr) -> bool {
+    ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
+}
+
+fn private(ip: IpAddr) -> Result<IpAddr> {
+    let ok = match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || is_cgnat(v4),
+        IpAddr::V6(_) => false,
+    };
+    if !ok {
+        bail!("{ip} needs TLS or a private network address");
+    }
+    Ok(ip)
+}
+
+pub fn parse_inet(text: &str) -> Vec<Ipv4Addr> {
+    let virtual_iface = |name: &str| {
+        ["docker", "br-", "veth", "virbr"]
+            .iter()
+            .any(|p| name.starts_with(p))
+            || name == "lo"
+            || name.starts_with("lo0")
+    };
+    let mut ifname = String::new();
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let first = words.clone().next()?;
+            if !line.starts_with(char::is_whitespace) {
+                // `ip -o` lines are "2: eth0 inet ..."; ifconfig headers are "en0: flags=..."
+                ifname = if first.ends_with(':')
+                    && first[..first.len() - 1].bytes().all(|b| b.is_ascii_digit())
+                {
+                    words.clone().nth(1)?.to_owned()
+                } else {
+                    first.trim_end_matches(':').to_owned()
+                };
+                ifname = ifname.split('@').next()?.to_owned();
+            }
+            words.find(|w| *w == "inet")?;
+            if virtual_iface(&ifname) {
+                return None;
+            }
+            words.next()?.split('/').next()?.parse().ok()
+        })
+        .collect()
+}
+
+fn local_addrs() -> Vec<Ipv4Addr> {
+    for (cmd, args) in [("ip", &["-4", "-o", "addr"][..]), ("ifconfig", &[][..])] {
+        if let Ok(out) = std::process::Command::new(cmd).args(args).output() {
+            let found = parse_inet(&String::from_utf8_lossy(&out.stdout));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    vec![]
+}
+
+pub fn pick_addr(config: &Config, local: &[Ipv4Addr]) -> Result<IpAddr> {
+    if config.bind == "loopback" {
+        return Ok(Ipv4Addr::LOCALHOST.into());
+    }
+    if let Some(addr) = &config.addr {
+        return private(addr.parse().context("invalid --addr")?);
+    }
+    let tailnet = config.bind == "tailnet";
+    local
+        .iter()
+        .find(|ip| {
+            if tailnet {
+                is_cgnat(**ip)
+            } else {
+                ip.is_private()
+            }
+        })
+        .map(|ip| IpAddr::V4(*ip))
+        .with_context(|| {
+            format!(
+                "no {} interface address found; pass --addr IP",
+                if tailnet {
+                    "tailnet (100.64.0.0/10)"
+                } else {
+                    "private"
+                }
+            )
+        })
+}
+
+pub fn other_candidates(chosen: IpAddr) -> Vec<Ipv4Addr> {
+    local_addrs()
+        .into_iter()
+        .filter(|ip| (ip.is_private() || is_cgnat(*ip)) && IpAddr::V4(*ip) != chosen)
+        .collect()
+}
+
+pub fn listen_ip(config: &Config) -> Result<IpAddr> {
+    pick_addr(config, &local_addrs())
+}
+
+fn host_port(entry: &str) -> Option<(String, Option<u16>)> {
+    let url = url::Url::parse(&format!("http://{entry}")).ok()?;
+    Some((url.host_str()?.to_owned(), url.port()))
+}
+
+pub fn trusted_hosts(config: &Config, ip: IpAddr) -> Vec<String> {
+    let mut hosts = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
+    if !ip.is_loopback() {
+        hosts.push(ip.to_string());
+    }
+    hosts.extend(
+        config
+            .allowed_hosts
+            .iter()
+            .filter_map(|entry| host_port(entry).map(|(host, _)| host)),
+    );
+    hosts
+}
+
+pub fn origin_ok(config: &Config, ip: IpAddr, origin: &str) -> bool {
+    if device::origin_allowed(origin) {
+        return true;
+    }
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    let (Some(host), true) = (url.host_str(), matches!(url.scheme(), "http" | "https")) else {
+        return false;
+    };
+    let port = url.port_or_known_default();
+    (!ip.is_loopback() && host == ip.to_string() && port == Some(config.port))
+        || config.allowed_hosts.iter().any(|entry| {
+            host_port(entry).is_some_and(|(h, p)| h == host && p.is_none_or(|p| Some(p) == port))
+        })
+}
+
+pub fn cors(config: Config, ip: IpAddr) -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderName, Method, header};
+    use tower_http::cors::{AllowOrigin, CorsLayer};
+    let allowed = AllowOrigin::predicate(move |origin, _| {
+        origin
+            .to_str()
+            .is_ok_and(|origin| origin_ok(&config, ip, origin))
+    });
+    CorsLayer::new()
+        .allow_origin(allowed)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::IF_MATCH,
+            HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static("x-pair-secret"),
+        ])
+        .expose_headers([header::ETAG, HeaderName::from_static("x-event-seq")])
 }
 
 pub fn executable(command: &Path) -> Option<PathBuf> {
@@ -302,10 +494,10 @@ pub fn health_dir(config: &Config) -> Result<()> {
     Ok(())
 }
 
-pub async fn pair(config: &Config) -> Result<()> {
+pub async fn pair(config: &Config, ip: IpAddr) -> Result<()> {
     let mut db = store::connection().await?;
     let result = device::new_pair_code(&mut db, config.port).await?;
-    let payload = store::field(&result, "qr_payload");
+    let payload = store::field(&result, "qr_payload").replacen("127.0.0.1", &ip.to_string(), 1);
     let qr = qrcode::QrCode::new(payload.as_bytes())?;
     println!(
         "Pairing code (10 minutes): {}",

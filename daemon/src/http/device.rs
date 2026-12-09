@@ -299,7 +299,16 @@ pub fn is_local_peer(ip: std::net::IpAddr) -> bool {
     ip.is_loopback()
 }
 
-fn same_machine(headers: &HeaderMap) -> bool {
+pub(crate) fn same_machine(headers: &HeaderMap) -> bool {
+    let proxied = [
+        "x-forwarded-for",
+        "forwarded",
+        "x-real-ip",
+        "tailscale-user-login",
+    ];
+    if proxied.iter().any(|h| headers.contains_key(*h)) {
+        return false;
+    }
     let host_ok = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
@@ -349,7 +358,7 @@ async fn pair_local(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
 
 type DeviceRow = (String, String, String, bool, Option<String>, Option<String>);
 
-fn as_device(
+pub(crate) fn as_device(
     id: String,
     name: String,
     platform: String,

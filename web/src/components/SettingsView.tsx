@@ -1,3 +1,4 @@
+import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -28,6 +29,7 @@ interface SettingsViewProps {
   revision: number;
   terminalSettings?: { enabled: boolean; devices: Schema['Device'][]; remote: boolean; canGrant: boolean; currentDeviceId: string };
   onTerminalChanged: () => Promise<number>;
+  pairRequests: ReturnType<typeof usePendingPairRequests>;
 }
 
 const SKILL_CATEGORIES = [
@@ -55,11 +57,27 @@ export function SettingsView({
   onToggleDark,
   agents,
   onAgentsChanged,
-  revision, terminalSettings, onTerminalChanged,
+  revision, terminalSettings, onTerminalChanged, pairRequests,
 }: SettingsViewProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [savingTerminal, setSavingTerminal] = useState(false);
+
+  const [devices, setDevices] = useState<Schema['Device'][]>([]);
+  const loadDevices = useCallback(() => api.request<{ items?: Schema['Device'][] }>('/devices')
+    .then(({ data }) => setDevices(data.items || [])).catch(() => undefined), [api]);
+  useEffect(() => { void loadDevices(); }, [loadDevices, revision]);
+
+  async function revokeDevice(id: string) {
+    setError('');
+    try {
+      await api.request(`/devices/${id}`, 'DELETE');
+      await loadDevices();
+      if (terminalSettings) await onTerminalChanged();
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
 
   async function updateTerminal(enabled: boolean, device?: string) {
     setSavingTerminal(true);
@@ -481,6 +499,18 @@ export function SettingsView({
                     onChange={(event) => void updateTerminal(event.target.checked, device.id)} />
                 </label>)}
             </section>}
+
+            <section className="terminal-settings" aria-label="Devices">
+              <h2>Devices</h2>
+              {terminalSettings?.canGrant && <PairRequestPrompt api={api} items={pairRequests.items}
+                onResolved={(id) => { pairRequests.remove(id); void loadDevices(); }} onFailed={() => void pairRequests.reload()} />}
+              {devices.filter((device) => device.id && !device.revoked_at).map((device) =>
+                <div key={device.id} className="terminal-setting-row">
+                  <span>{device.name}{device.id === terminalSettings?.currentDeviceId ? ' (this device)' : ''}{device.platform ? ` · ${device.platform}` : ''}</span>
+                  <button type="button" className="ghost-button" aria-label={`Revoke ${device.name}`}
+                    onClick={() => void revokeDevice(device.id!)}>Revoke</button>
+                </div>)}
+            </section>
 
             <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>

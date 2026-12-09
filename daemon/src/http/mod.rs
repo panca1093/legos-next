@@ -1,4 +1,5 @@
 pub mod device;
+pub mod pairing;
 pub mod session;
 pub mod workspace;
 pub mod worktree;

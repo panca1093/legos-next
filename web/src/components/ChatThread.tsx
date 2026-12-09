@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, SquareTerminal, TriangleAlert, X } from 'lucide-react';
+import { ArrowUp, Check, FolderGit2, FolderOpen, GitBranch, Loader2, Paperclip, ShieldCheck, Square, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
@@ -28,25 +29,19 @@ export function PermissionCard({ value, agents = [], onAnswer }: {
     const rejected = chosen ? chosen.kind?.startsWith('reject') : value.outcome !== 'selected';
     return <p className="permission-result" data-rejected={rejected}>{chosen?.name || value.outcome?.replaceAll('_', ' ')}</p>;
   }
-  return <section className="permission-card">
-    <div className="permission-head">
-      <span className="flex items-center gap-2 font-semibold"><TriangleAlert size={16} aria-hidden /> Allow {name} to {action}?</span>
-      <Countdown until={value.expires_at} />
-    </div>
-    {(typeof command === 'string' || title) && <code className="permission-command"><SquareTerminal size={14} aria-hidden />
-      <span>{typeof command === 'string' ? `$ ${command}` : title}</span></code>}
-    <div className="flex flex-wrap items-center gap-2">
-      {value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember).map((option) =>
-        <button className={option.kind === 'allow_once' ? 'primary-button' : option.kind?.startsWith('reject') ? 'ghost-button' : 'secondary-button'}
-          key={option.optionId} type="button" disabled={pending || !option.optionId}
-          onClick={() => {
-            if (!value.id || !option.optionId) return;
-            setPending(true);
-            void onAnswer(value.id, option.optionId, option.kind === 'allow_always').finally(() => setPending(false));
-          }}>{option.name || 'Answer'}</button>
-      )}
-    </div>
-  </section>;
+  return <ApprovalCard title={`Allow ${name} to ${action}?`} aside={<Countdown until={value.expires_at} />}
+    actions={value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember).map((option) =>
+      <button className={option.kind === 'allow_once' ? 'primary-button' : option.kind?.startsWith('reject') ? 'ghost-button' : 'secondary-button'}
+        key={option.optionId} type="button" disabled={pending || !option.optionId}
+        onClick={() => {
+          if (!value.id || !option.optionId) return;
+          setPending(true);
+          void onAnswer(value.id, option.optionId, option.kind === 'allow_always').finally(() => setPending(false));
+        }}>{option.kind === 'allow_once' && <Check size={14} aria-hidden />}{option.name || 'Answer'}</button>
+    )}>
+    {(typeof command === 'string' || title) && <code className="permission-command">
+      <span>{typeof command === 'string' ? <><b>$</b> {command}</> : title}</span></code>}
+  </ApprovalCard>;
 }
 
 type Attachment = NonNullable<Schema['ChatInput']['attachments']>[number];

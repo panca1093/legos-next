@@ -46,6 +46,14 @@ pub async fn migrate(config: &Config) -> Result<()> {
             include_str!("../database/migrations/0003_observability.sql"),
         ),
         (4, include_str!("../database/migrations/0004_packets.sql")),
+        (
+            5,
+            include_str!("../database/migrations/0005_pair_requests.sql"),
+        ),
+        (
+            6,
+            include_str!("../database/migrations/0006_pair_request_peer.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
@@ -248,6 +256,9 @@ pub async fn in_app<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> 
         data: path.clone(),
         port: 0,
         bind: "loopback".into(),
+        addr: None,
+        allowed_hosts: vec![],
+        web_dir: None,
         name: None,
         kind: None,
         terminal: crate::node::Terminal { enabled: false },

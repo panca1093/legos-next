@@ -16,6 +16,7 @@ import type { GoalAction } from './components/GoalCard';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
+import { usePendingPairRequests } from './components/PairRequestPrompt';
 import { StatusBar } from './components/StatusBar';
 import type { TerminalTarget } from './components/TerminalWorkspace';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
@@ -37,6 +38,7 @@ import {
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
+import { usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
@@ -201,7 +203,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const phone = usePhone();
   const [left, setLeft] = useState(true);
+  const [pairTick, setPairTick] = useState(0);
+  const desktopPanels = useRef<[boolean, boolean] | null>(null);
   const [right, setRight] = useState(() => window.innerWidth >= 1280);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
@@ -226,6 +231,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   }, [api]);
   const terminalAllowed = terminalAccess?.devices.some((device) => device.id === node.deviceId
     && !device.revoked_at && device.permissions?.includes('terminal')) || false;
+  const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
   const lastNonTerminal = useRef('');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -392,6 +398,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq, terminalSeq);
     };
     function event(frame: StreamEvent) {
+      if (frame.topic === 'node' && (frame.type === 'pair_request.created' || frame.type === 'pair_request.resolved')) setPairTick((value) => value + 1);
       if (frame.topic === 'node' && ['node.settings_changed', 'terminal.permission_changed', 'device.revoked'].includes(frame.type)) {
         void refreshTerminal();
       }
@@ -467,6 +474,16 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
   }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal]);
+
+  useEffect(() => {
+    if (phone && active) {
+      desktopPanels.current ??= [left, right];
+      setLeft(false); setRight(false);
+    } else if (!phone && desktopPanels.current) {
+      setLeft(desktopPanels.current[0]); setRight(desktopPanels.current[1]);
+      desktopPanels.current = null;
+    }
+  }, [phone, active]);
 
   function open(next: Tab | null) {
     if (!next) return;
@@ -674,11 +691,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        <NavRail view={view} needsCount={needsTotal} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />
-        {account && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
+        {!phone && <NavRail view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />}
+        {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
             <Settings size={15} aria-hidden />
             Settings, MCP &amp; skills
+            {pair.items.length > 0 && <span className="nav-badge" aria-label={`${pair.items.length} pending device approval`}>{pair.items.length}</span>}
           </button>
           <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
@@ -756,6 +774,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
               ...terminalAccess, remote: node.kind === 'remote', canGrant: terminalAllowed, currentDeviceId: node.deviceId,
             }}
             onTerminalChanged={refreshTerminal}
+            pairRequests={pair}
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
@@ -769,7 +788,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
           <div className="workbench-body">
             {left && <>
               <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
-                onOpen={open} onNew={setSessionTarget}
+                onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { setSessionTarget(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
@@ -869,6 +888,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
         terminalOpen={fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
+      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
     </div>
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}
