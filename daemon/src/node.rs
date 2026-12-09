@@ -54,8 +54,15 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
-        let command = args.next().unwrap_or_else(|| "help".into());
+    pub fn parse(args: impl Iterator<Item = String>) -> Result<Self> {
+        let mut args = args.peekable();
+        let command = match args.peek().map(String::as_str) {
+            None => "start".to_owned(),
+            Some(first) if first.starts_with('-') && !matches!(first, "-h" | "--help") => {
+                "start".to_owned()
+            }
+            Some(_) => args.next().unwrap_or_default(),
+        };
         let terminal_enabled = if command == "config" {
             if args.next().as_deref() != Some("set")
                 || args.next().as_deref() != Some("terminal.enabled")

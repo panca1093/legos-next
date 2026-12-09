@@ -367,3 +367,27 @@ fn service_install_refuses_to_overwrite_a_differing_unit() {
         assert_ne!(fs::read_to_string(&path).unwrap(), "custom");
     }
 }
+
+#[test]
+fn no_arguments_start_the_node() {
+    let args = node::Args::parse(std::iter::empty()).unwrap();
+    assert_eq!(args.command, "start");
+    assert_eq!(args.config.port, 7420);
+}
+
+#[test]
+fn web_client_is_found_in_the_installed_share_directory() {
+    let prefix = tempfile::tempdir().unwrap();
+    let bin = prefix.path().join("bin");
+    let web = prefix.path().join("share/studio/web");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&web).unwrap();
+    fs::write(web.join("index.html"), "<html></html>").unwrap();
+    let config = node::Args::parse(["serve", "--data", "/tmp/x"].map(String::from).into_iter())
+        .unwrap()
+        .config;
+    assert_eq!(
+        web::dir_for(&config, Some(&bin.join("studio"))),
+        Some(web.canonicalize().unwrap())
+    );
+}

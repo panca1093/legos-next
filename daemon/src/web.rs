@@ -8,13 +8,18 @@ use axum::middleware::Next;
 use crate::node::Config;
 
 pub fn dir(config: &Config) -> Option<PathBuf> {
-    let from_exe = || Some(std::env::current_exe().ok()?.parent()?.join("web"));
+    dir_for(config, std::env::current_exe().ok().as_deref())
+}
+
+pub fn dir_for(config: &Config, exe: Option<&Path>) -> Option<PathBuf> {
+    let beside = exe.and_then(Path::parent);
     config
         .web_dir
         .clone()
         .into_iter()
         .chain(std::env::var_os("STUDIO_WEB").map(PathBuf::from))
-        .chain(from_exe())
+        .chain(beside.map(|bin| bin.join("web")))
+        .chain(beside.map(|bin| bin.join("../share/studio/web")))
         .chain([PathBuf::from("web/dist")])
         .find(|dir| dir.join("index.html").is_file())
         .and_then(|dir| dir.canonicalize().ok())

@@ -139,16 +139,23 @@ async fn run() -> anyhow::Result<()> {
         );
         return mcp_proxy::proxy_cli(&server).await;
     }
+    if matches!(
+        command_line.peek().map(String::as_str),
+        Some("version" | "--version" | "-V")
+    ) {
+        println!("studio {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let args = node::Args::parse(command_line)?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
+            "studio [start] | <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>|version> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
         );
         return Ok(());
     }
     if !matches!(
         args.command.as_str(),
-        "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
+        "start" | "init" | "pair" | "doctor" | "serve" | "config" | "revoke"
     ) {
         anyhow::bail!("unknown command {}", args.command);
     }
@@ -163,7 +170,8 @@ async fn run() -> anyhow::Result<()> {
         println!("terminal.enabled = {enabled}");
         return Ok(());
     }
-    if args.command == "init" {
+    let first_run = args.command == "start" && !config.data.join("config.toml").is_file();
+    if args.command == "init" || first_run {
         node::init(&config).await?;
     }
     node::health_dir(&config)?;
@@ -171,7 +179,7 @@ async fn run() -> anyhow::Result<()> {
     let db_path = config.data.clone();
     let boot_config = config.clone();
     let app_config = config.clone();
-    let ip = if matches!(args.command.as_str(), "init" | "pair" | "serve") {
+    let ip = if matches!(args.command.as_str(), "start" | "init" | "pair" | "serve") {
         node::listen_ip(&config)?
     } else {
         std::net::Ipv4Addr::LOCALHOST.into()
@@ -252,7 +260,10 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || node::doctor(&config, &daemon.engines).await)
                 .await
         }
-        "serve" => {
+        "serve" | "start" => {
+            if first_run {
+                app.scope(async || node::pair(&config, ip).await).await?;
+            }
             node::ensure_local_token(&config.data)?;
             node::ensure_proxy_token(&config.data)?;
             if !ip.is_loopback() {
@@ -262,6 +273,15 @@ async fn run() -> anyhow::Result<()> {
                 );
             }
             let listener = tokio::net::TcpListener::bind((ip, config.port)).await?;
+            if args.command == "start" {
+                println!(
+                    "Studio is running at http://{ip}:{} (Ctrl+C stops it)",
+                    config.port
+                );
+                if !first_run {
+                    println!("Pair another device with: studio pair");
+                }
+            }
             app.scope(store::recover).await?;
             app.scope(goal::recover).await?;
             let daemon = app.resolve::<Daemon>().await;

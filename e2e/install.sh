@@ -1,0 +1,128 @@
+#!/bin/sh
+set -eu
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+installer="$root/install.sh"
+
+tmp="$(mktemp -d)"
+srv_pid=""
+cleanup() {
+  if [ -n "$srv_pid" ]; then kill "$srv_pid" 2>/dev/null || true; wait "$srv_pid" 2>/dev/null || true; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL $*" >&2
+  exit 1
+}
+pass() { echo "PASS $*"; }
+
+if [ -n "${STUDIO_TEST_TARGET-}" ]; then
+  target="$STUDIO_TEST_TARGET"
+else
+  case "$(uname -s)" in Darwin) os=apple-darwin ;; Linux) os=unknown-linux-gnu ;; *) fail "unsupported host OS" ;; esac
+  case "$(uname -m)" in arm64 | aarch64) arch=aarch64 ;; x86_64 | amd64) arch=x86_64 ;; *) fail "unsupported host arch" ;; esac
+  target="$arch-$os"
+fi
+asset="studio-$target.tar.gz"
+
+pkg="$tmp/pkg"
+mkdir -p "$pkg/web"
+printf '#!/bin/sh\necho "studio 9.9.9"\n' >"$pkg/studio"
+chmod +x "$pkg/studio"
+echo '<html></html>' >"$pkg/web/index.html"
+echo license >"$pkg/LICENSE"
+
+site="$tmp/site"
+mkdir -p "$site/latest/download" "$site/download/v9.9.9"
+tar -czf "$site/latest/download/$asset" -C "$pkg" studio web LICENSE
+sum() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi; }
+(cd "$site/latest/download" && sum "$asset" | awk '{print $1 "  " $2}' >SHA256SUMS)
+cp "$site/latest/download/$asset" "$site/latest/download/SHA256SUMS" "$site/download/v9.9.9/"
+good_tar="$tmp/good.tar.gz"
+good_sums="$tmp/good.SHA256SUMS"
+cp "$site/latest/download/$asset" "$good_tar"
+cp "$site/latest/download/SHA256SUMS" "$good_sums"
+
+port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site" >"$tmp/server.log" 2>&1 &
+srv_pid=$!
+i=0
+until curl -fs "http://127.0.0.1:$port/latest/download/SHA256SUMS" >/dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -lt 50 ] || fail "test server did not start"
+  sleep 0.1
+done
+
+home="$tmp/home"
+prefix="$tmp/prefix"
+mkdir -p "$home"
+run_install() {
+  env HOME="$home" STUDIO_PREFIX="$prefix" STUDIO_BASE_URL="http://127.0.0.1:$port" "$@" sh "$installer"
+}
+
+run_install >"$tmp/out1" 2>&1 || { cat "$tmp/out1"; fail "latest install"; }
+[ -x "$prefix/bin/studio" ] || fail "bin/studio not executable"
+[ -f "$prefix/share/studio/web/index.html" ] || fail "web/index.html missing"
+[ "$("$prefix/bin/studio" --version)" = "studio 9.9.9" ] || fail "version output"
+grep -q 'Run: studio' "$tmp/out1" || fail "missing run hint"
+grep -q 'export PATH=' "$tmp/out1" || fail "missing PATH hint"
+pass "latest install"
+
+echo stale >"$prefix/share/studio/web/stale.txt"
+run_install STUDIO_VERSION=v9.9.9 >"$tmp/out2" 2>&1 || { cat "$tmp/out2"; fail "pinned reinstall"; }
+[ ! -e "$prefix/share/studio/web/stale.txt" ] || fail "stale web file survived"
+[ -f "$prefix/share/studio/web/index.html" ] || fail "web/index.html missing after reinstall"
+[ ! -e "$prefix/share/studio/web.old" ] && [ ! -e "$prefix/share/studio/web.new" ] || fail "temp web dirs left behind"
+[ "$("$prefix/bin/studio" --version)" = "studio 9.9.9" ] || fail "version after reinstall"
+pass "pinned reinstall replaces web dir"
+
+printf 'x' >>"$site/latest/download/$asset"
+before="$(sum "$prefix/bin/studio")"
+if run_install >"$tmp/out3" 2>&1; then fail "tampered tarball installed"; fi
+grep -qi 'checksum mismatch' "$tmp/out3" || { cat "$tmp/out3"; fail "no checksum error"; }
+[ "$(sum "$prefix/bin/studio")" = "$before" ] || fail "binary changed after failed install"
+cp "$good_tar" "$site/latest/download/$asset"
+pass "tampered tarball rejected, installed binary untouched"
+
+echo "deadbeef  studio-other.tar.gz" >"$site/latest/download/SHA256SUMS"
+if run_install >"$tmp/out4" 2>&1; then fail "install without checksum line"; fi
+grep -q 'no checksum for' "$tmp/out4" || { cat "$tmp/out4"; fail "no missing-line error"; }
+cp "$good_sums" "$site/latest/download/SHA256SUMS"
+pass "missing SHA256SUMS line rejected"
+
+if env HOME="$home" STUDIO_PREFIX="$prefix" STUDIO_BASE_URL="http://127.0.0.1:1" STUDIO_VERSION='latest; rm' sh "$installer" >"$tmp/out5" 2>&1; then
+  fail "invalid STUDIO_VERSION accepted"
+fi
+grep -q 'invalid STUDIO_VERSION' "$tmp/out5" || { cat "$tmp/out5"; fail "no version error"; }
+grep -q 'Downloading' "$tmp/out5" && fail "download started before version validation"
+pass "invalid STUDIO_VERSION rejected before download"
+
+shim="$tmp/shim"
+mkdir -p "$shim"
+cat >"$shim/uname" <<'SHIM'
+#!/bin/sh
+case "$1" in
+  -s) echo "${FAKE_OS:?}" ;;
+  -m) echo "${FAKE_ARCH:?}" ;;
+esac
+SHIM
+chmod +x "$shim/uname"
+for pair in "Plan9 x86_64" "Linux riscv64"; do
+  set -- $pair
+  if env PATH="$shim:$PATH" FAKE_OS="$1" FAKE_ARCH="$2" HOME="$home" STUDIO_PREFIX="$tmp/other" STUDIO_BASE_URL="http://127.0.0.1:$port" sh "$installer" >"$tmp/out6" 2>&1; then
+    fail "unsupported platform $pair accepted"
+  fi
+  grep -q 'macOS and Linux' "$tmp/out6" || { cat "$tmp/out6"; fail "unclear error for $pair"; }
+done
+[ ! -e "$tmp/other" ] || fail "prefix touched on unsupported platform"
+pass "unsupported OS/arch rejected"
+
+sh -n "$installer" || fail "sh -n"
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck "$installer" || fail "shellcheck"
+  pass "sh -n and shellcheck"
+else
+  pass "sh -n (shellcheck not installed, skipped)"
+fi

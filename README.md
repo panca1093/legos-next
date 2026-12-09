@@ -30,6 +30,17 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | [AGENTS.md](AGENTS.md) | How coding agents work in this repo |
 | [App diagram](docs/legos-app.png) · [Editable Excalidraw](docs/legos-app.excalidraw) | Desktop and phone, goal lifecycle, daemon boundaries |
 
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/panca1093/legos-next/main/install.sh | sh
+studio
+```
+
+macOS and Linux, arm64 and x86_64. The installer verifies the release checksum, puts `studio` in `~/.local/bin` and the web client in `~/.local/share/studio/web`. `studio` with no arguments creates `~/.legos` on the first run, prints a one-time pairing code and serves the node and the web client at `http://127.0.0.1:7420`; later runs just start the node (`studio pair` prints a new code). `studio --version` prints the version. Installer options (environment): `STUDIO_VERSION` (a tag such as `v0.1.0`, default latest), `STUDIO_PREFIX` (default `~/.local`), `STUDIO_BASE_URL`.
+
+A release is cut by pushing a tag `vX.Y.Z` that matches `version` in `daemon/Cargo.toml`: the `release` workflow builds the four targets and attaches `studio-<target>.tar.gz` and `SHA256SUMS`. `daemon/scripts/package.sh <target>` builds the same tarball locally, and `e2e/studio-start.sh` installs it into an empty HOME and starts it.
+
 ## Run
 
 ```bash
