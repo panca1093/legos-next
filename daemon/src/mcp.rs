@@ -1028,8 +1028,19 @@ async fn sync_skill(
     }
     let source = daemon.config.data.join("skills").join(&slug).join(hash);
     let home = harness::default_home().map_err(sync_error)?;
-    harness::sync_skill(&home, &name, &slug, enabled.then_some(source.as_path()))
-        .map_err(sync_error)?;
+    let peers: Vec<String> =
+        sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=? AND harness!=?")
+            .bind(&slug)
+            .bind(&name)
+            .fetch_all(&mut *tx)
+            .await?;
+    let shared = peers
+        .iter()
+        .any(|peer| harness::shares_skill_dir(&name, peer));
+    if enabled || !shared {
+        harness::sync_skill(&home, &name, &slug, enabled.then_some(source.as_path()))
+            .map_err(sync_error)?;
+    }
     if enabled {
         sqlx::query("INSERT OR IGNORE INTO skill_harness_sync(slug,harness) VALUES(?,?)")
             .bind(&slug)

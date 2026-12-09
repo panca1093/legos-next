@@ -13,8 +13,18 @@ pub const HARNESSES: [&str; 5] = ["claude", "codex", "gemini", "pi", "antigravit
 const SKILL_MARKER: &str = ".studio-skill.json";
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+pub fn shares_skill_dir(a: &str, b: &str) -> bool {
+    matches!(
+        (a, b),
+        ("gemini", "antigravity") | ("antigravity", "gemini")
+    )
+}
+
 pub fn supported(harness: &str) -> bool {
-    matches!(harness, "claude" | "codex" | "gemini" | "pi")
+    matches!(
+        harness,
+        "claude" | "codex" | "gemini" | "pi" | "antigravity"
+    )
 }
 
 pub fn default_home() -> Result<PathBuf> {
@@ -39,6 +49,10 @@ fn gemini_dir(home: &Path) -> PathBuf {
         .join(".gemini")
 }
 
+fn antigravity_dir(home: &Path) -> PathBuf {
+    home.join(".gemini/config")
+}
+
 fn pi_dir(home: &Path) -> PathBuf {
     config_dir_override(home, "PI_CODING_AGENT_DIR").unwrap_or_else(|| home.join(".pi/agent"))
 }
@@ -53,6 +67,7 @@ fn server_path(home: &Path, harness: &str) -> Result<PathBuf> {
             .join("config.toml")),
         "gemini" => Ok(gemini_dir(home).join("settings.json")),
         "pi" => Ok(pi_dir(home).join("mcp.json")),
+        "antigravity" => Ok(antigravity_dir(home).join("mcp_config.json")),
         _ => bail!("harness not supported yet"),
     }
 }
@@ -76,7 +91,7 @@ fn skill_path(home: &Path, harness: &str, slug: &str) -> Result<PathBuf> {
             config_dir_override(home, "CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"))
         }
         "codex" => config_dir_override(home, "CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
-        "gemini" => gemini_dir(home),
+        "gemini" | "antigravity" => gemini_dir(home),
         "pi" => pi_dir(home),
         _ => bail!("harness not supported yet"),
     };
@@ -95,8 +110,10 @@ fn proxy_entry(harness: &str, server: &str, port: u16, data: &Path) -> Result<Va
             "STUDIO_MCP_DATA": data
         }
     });
-    if harness == "claude" {
-        entry["type"] = json!("stdio");
+    match harness {
+        "claude" => entry["type"] = json!("stdio"),
+        "antigravity" => entry["disabled"] = json!(false),
+        _ => {}
     }
     Ok(entry)
 }
@@ -635,12 +652,64 @@ mod tests {
     }
 
     #[test]
-    fn unverified_harness_refuses_writes() {
+    fn antigravity_uses_its_own_config_root_and_keeps_foreign_entries() {
         let home = tempfile::tempdir().unwrap();
-        for harness in HARNESSES.into_iter().filter(|harness| !supported(harness)) {
-            assert!(sync_server(home.path(), harness, "grafana", 4400, home.path(), true).is_err());
-            assert!(sync_skill(home.path(), harness, "grafana", Some(home.path())).is_err());
-        }
+        let data = home.path().join("node");
+        let root = home.path().join(".gemini/config");
+        fs::create_dir_all(&root).unwrap();
+        let config = root.join("mcp_config.json");
+        let original = json!({"mcpServers": {
+            "personal": {"command": "/bin/echo", "args": ["hi"], "disabled": false}
+        }});
+        fs::write(&config, original.to_string()).unwrap();
+
+        assert!(supported("antigravity"));
+        sync_server(home.path(), "antigravity", "grafana", 4400, &data, true).unwrap();
+        let installed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(
+            installed["mcpServers"]["personal"],
+            original["mcpServers"]["personal"]
+        );
+        assert_eq!(
+            installed["mcpServers"]["studio-grafana"],
+            json!({
+                "command": "studio", "args": ["mcp-proxy", "grafana"], "disabled": false,
+                "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "antigravity",
+                        "STUDIO_MCP_PORT": "4400", "STUDIO_MCP_DATA": data}
+            })
+        );
+        assert!(server_status(home.path(), "antigravity", "grafana", 4400, &data).unwrap());
+        sync_server(home.path(), "antigravity", "grafana", 4400, &data, false).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap(),
+            original
+        );
+        assert!(!home.path().join(".gemini/settings.json").exists());
+
+        let source = home.path().join("library");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "original").unwrap();
+        let installed = home.path().join(".gemini/skills/grafana/SKILL.md");
+        sync_skill(home.path(), "antigravity", "grafana", Some(&source)).unwrap();
+        assert_eq!(fs::read_to_string(&installed).unwrap(), "original");
+        assert!(
+            !root.join("skills").exists(),
+            "Antigravity reads Gemini's skills directory"
+        );
+        assert!(
+            shares_skill_dir("gemini", "antigravity") && !shares_skill_dir("claude", "antigravity")
+        );
+        assert!(skill_status(home.path(), "gemini", "grafana", &source).unwrap());
+        assert!(skill_status(home.path(), "antigravity", "grafana", &source).unwrap());
+        sync_skill(home.path(), "antigravity", "grafana", None).unwrap();
+        assert!(!installed.exists());
+    }
+
+    #[test]
+    fn unknown_harness_refuses_writes() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(sync_server(home.path(), "unknown", "grafana", 4400, home.path(), true).is_err());
+        assert!(sync_skill(home.path(), "unknown", "grafana", Some(home.path())).is_err());
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
     }
 }

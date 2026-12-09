@@ -354,14 +354,28 @@ try {
   assert.deepEqual(config().mcpServers, { personal: foreign });
 
   const gateway = await api('/gateway');
-  const unsupported = gateway.servers[grafana.id].filter((item) => item.status === 'unsupported');
-  assert(unsupported.length > 0, 'fixture expects an unverified harness');
-  for (const state of unsupported) {
-    const name = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', pi: 'pi', antigravity: 'Antigravity' }[state.harness];
-    assert.equal(await harnessButton(group, name).isDisabled(), true);
-    await api(syncPath(grafana, state.harness), 'PUT', { enabled: true }, 'refused');
-  }
-  pass('unconfirmed stdio and unsupported harnesses refuse writes');
+  assert.equal(gateway.servers[grafana.id].length, 5);
+  assert(!gateway.servers[grafana.id].some((item) => item.status === 'unsupported'), 'every listed harness is verified');
+  await api(syncPath(grafana, 'unknown'), 'PUT', { enabled: true }, 'refused');
+  assert.deepEqual(config().mcpServers, { personal: foreign });
+  pass('unconfirmed stdio and unknown harnesses refuse writes');
+
+  const agyConfig = join(home, '.gemini/config/mcp_config.json');
+  const agyAssignment = harnessButton(group, 'Antigravity');
+  const agySettled = (on) => agyAssignment.and(group.locator(`[aria-pressed="${on}"]:not([aria-describedby])`)).waitFor();
+  await agyAssignment.click();
+  await agySettled(true);
+  const agyEntry = JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key];
+  assert.equal(agyEntry.command, 'studio');
+  assert.deepEqual(agyEntry.args, ['mcp-proxy', grafana.id]);
+  assert.equal(agyEntry.disabled, false);
+  assert.equal(agyEntry.env.STUDIO_MCP_HARNESS, 'antigravity');
+  assert(!readFileSync(agyConfig, 'utf8').includes(authorization), 'no upstream credential in Antigravity config');
+  assert.deepEqual(config().mcpServers, { personal: foreign }, 'Claude config untouched');
+  await agyAssignment.click();
+  await agySettled(false);
+  assert.equal(JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key], undefined);
+  pass('Antigravity ON writes only the Studio proxy entry and OFF removes it');
 
   await claudeAssignment.focus();
   await page.keyboard.press('Shift+Tab');
@@ -456,6 +470,19 @@ try {
   assert.equal(existsSync(installedSkill), false);
   assert.equal(readFileSync(personalSkill, 'utf8'), 'Personal skill\n');
   pass('skill ON, drift, Re-sync and OFF preserve the unrelated skill');
+
+  const sharedSkill = join(home, '.gemini/skills', skill.slug, 'SKILL.md');
+  const sharedPath = (harness) => `/skills/${skill.slug}/sync/${harness}`;
+  await api(sharedPath('gemini'), 'PUT', { enabled: true });
+  await api(sharedPath('antigravity'), 'PUT', { enabled: true });
+  assert.equal(readFileSync(sharedSkill, 'utf8'), files['SKILL.md']);
+  assert(!existsSync(join(home, '.gemini/config/skills')), 'Antigravity uses Gemini skills directory');
+  await api(sharedPath('gemini'), 'PUT', { enabled: false });
+  assert.equal(readFileSync(sharedSkill, 'utf8'), files['SKILL.md'], 'Antigravity keeps the shared copy');
+  assert.equal((await api('/gateway')).skills[skill.slug].find((item) => item.harness === 'antigravity').status, 'synced');
+  await api(sharedPath('antigravity'), 'PUT', { enabled: false });
+  assert.equal(existsSync(sharedSkill), false);
+  pass('Gemini and Antigravity share one skill copy that stays until both are OFF');
 
   await selectTab(page, /MCP Connections/);
   await selectTab(proto, /MCP Connections/);
