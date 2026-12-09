@@ -1,6 +1,7 @@
 #![deny(clippy::disallowed_methods)]
 
 mod a2a;
+mod access;
 mod acp;
 mod activity;
 mod attachments;
@@ -95,6 +96,7 @@ fn api(route: &mut Router) {
     http::workspace::routes(route);
     http::session::routes(route);
     http::worktree::routes(route);
+    access::routes(route);
     chat::routes(route);
     goal::routes(route);
     model::routes(route);
