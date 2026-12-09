@@ -745,9 +745,9 @@ paths:
               type: object
               required: [mode]
               properties:
-                mode: {type: string, enum: [branch, reuse, checkout, none], description: "checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo"}
+                mode: {type: string, enum: [branch, existing, reuse, checkout, none], description: "existing creates a worktree on an existing local branch that has none and is not checked out (the branch is kept when the worktree goes); checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo"}
                 source_id: {type: string}
-                branch: {type: string, description: Required checked-out branch in checkout mode. Optional new branch name in branch mode.}
+                branch: {type: string, description: Required checked-out branch in checkout mode and existing local branch in existing mode. Optional new branch name in branch mode.}
                 from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch.}
                 worktree_id: {type: string, description: Existing worktree in the selected repository. Required in reuse mode.}
                 title: {type: string, description: Optional title. Studio derives a title from the first message when omitted.}
@@ -2040,7 +2040,7 @@ components:
         - type: object
           properties:
             space_id: {type: string}
-            mode: {type: string, enum: [branch, reuse, checkout, read_only, none]}
+            mode: {type: string, enum: [branch, existing, reuse, checkout, read_only, none]}
             worktree_id: {type: [string, "null"]}
             participants: {type: array, items: {type: string}}
             goal_id: {type: [string, "null"]}

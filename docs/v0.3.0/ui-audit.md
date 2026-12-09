@@ -39,3 +39,7 @@ Severity: H = blocks reading or trust, M = clear defect, L = polish. "Fixed" = c
 - Home, Agents, Settings, Terminal, phone layout and the Tauri shell were not walked screen by screen against `prototype/`; only the goals chat, Board and inspector (via `e2e/f1-ui.mjs`).
 - Focus rings, keyboard reach and 4.5:1 contrast were not measured; only judged by eye from the f1 shots.
 - Owner screenshots are only in the conversation, not saved to `ui-audit-shots/owner/` (empty dir).
+
+## Added on this branch: start a session on an existing branch
+
+`POST /spaces/{id}/sessions` gets `mode: "existing"` (`branch` required): `git worktree add -- <path> <branch>` on a local branch that has no worktree and is not checked out; the branch is never deleted on failure or cleanup. The new-session form defaults to it when "+" is clicked on a branch row without a worktree (previously it opened "New isolated worktree", a new `legos/ses_*` branch based on that branch), and has an "Existing branch" tab. `api/openapi.yaml` and `web/src/lib/schema.ts` updated; `e2e/f0.py` covers it. Spec question for the owner: `docs/07-spec.md` §3.10 and the PRD SE-1 text only describe branch, reuse and checkout; add `existing` when the spec is next touched.

@@ -2440,7 +2440,7 @@ export interface components {
         Session: components["schemas"]["SessionSummary"] & {
             space_id?: string;
             /** @enum {string} */
-            mode?: "branch" | "reuse" | "checkout" | "read_only" | "none";
+            mode?: "branch" | "existing" | "reuse" | "checkout" | "read_only" | "none";
             worktree_id?: string | null;
             participants?: string[];
             goal_id?: string | null;
@@ -5026,12 +5026,12 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo
+                     * @description existing creates a worktree on an existing local branch that has none and is not checked out (the branch is kept when the worktree goes); checkout uses the attached repository directly and allows edits; branch creates a new worktree; reuse uses an existing Legos worktree; none starts without a repo
                      * @enum {string}
                      */
-                    mode: "branch" | "reuse" | "checkout" | "none";
+                    mode: "branch" | "existing" | "reuse" | "checkout" | "none";
                     source_id?: string;
-                    /** @description Required checked-out branch in checkout mode. Optional new branch name in branch mode. */
+                    /** @description Required checked-out branch in checkout mode and existing local branch in existing mode. Optional new branch name in branch mode. */
                     branch?: string;
                     /** @description Local base branch in branch mode. Defaults to the source base branch. */
                     from_branch?: string;

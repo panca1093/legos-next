@@ -110,7 +110,7 @@ async fn create(
     auth(req.headers()).await?;
     let input = body(&req)?;
     let mode = required(&input, "mode", 12)?;
-    if !matches!(mode, "none" | "branch" | "reuse" | "checkout") {
+    if !matches!(mode, "none" | "branch" | "existing" | "reuse" | "checkout") {
         return Err(Error::invalid("Unknown session mode"));
     }
     let title = field(&input, "title").trim();
@@ -152,9 +152,11 @@ async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Resul
         .await
     };
     if result.is_err()
-        && let (Some(source), Some(PreparedWorktree::Branch(tree))) = (&source, &prepared)
+        && let Some(source) = &source
+        && let Some(PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree)) = &prepared
     {
-        remove_new_worktree(Path::new(field(source, "path")), tree).await;
+        let created = matches!(prepared, Some(PreparedWorktree::Branch(_)));
+        remove_new_worktree(Path::new(field(source, "path")), tree, created).await;
     }
     if result.is_ok() {
         hub::notify(daemon);
@@ -178,6 +180,7 @@ enum PreparedWorktree {
     Reuse(String),
     Checkout(Value),
     Branch(Value),
+    Existing(Value),
 }
 
 async fn prepare_worktree(
@@ -196,9 +199,12 @@ async fn prepare_worktree(
     let repo_path = Path::new(repo);
     let id = store::id("wt");
     let external = mode == "checkout";
-    let branch = if external {
+    let existing = mode == "existing";
+    let branch = if external || existing {
         let branch = required(input, "branch", 255)?.to_owned();
-        if git(repo_path, &["branch", "--show-current"]).await? != branch {
+        if existing {
+            git(repo_path, &["check-ref-format", "--branch", &branch]).await?;
+        } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));
         }
         branch
@@ -216,9 +222,13 @@ async fn prepare_worktree(
             repo.to_owned(),
         )
     } else {
-        let base = input["from_branch"]
-            .as_str()
-            .unwrap_or_else(|| field(source, "base_branch"));
+        let base = if existing {
+            branch.as_str()
+        } else {
+            input["from_branch"]
+                .as_str()
+                .unwrap_or_else(|| field(source, "base_branch"))
+        };
         let reference = if base.is_empty() {
             "HEAD".to_owned()
         } else {
@@ -243,24 +253,29 @@ async fn prepare_worktree(
     if external {
         return Ok(PreparedWorktree::Checkout(tree));
     }
-    if let Err(error) = git(
-        repo_path,
-        &["worktree", "add", "-b", &branch, "--", &path, &base],
-    )
-    .await
-    {
+    let add: Vec<&str> = if existing {
+        vec!["worktree", "add", "--", &path, &branch]
+    } else {
+        vec!["worktree", "add", "-b", &branch, "--", &path, &base]
+    };
+    if let Err(error) = git(repo_path, &add).await {
         if Path::new(&path).is_dir() {
-            remove_new_worktree(repo_path, &tree).await;
+            remove_new_worktree(repo_path, &tree, !existing).await;
         }
         return Err(error);
     }
-    Ok(PreparedWorktree::Branch(tree))
+    Ok(if existing {
+        PreparedWorktree::Existing(tree)
+    } else {
+        PreparedWorktree::Branch(tree)
+    })
 }
 
-async fn remove_new_worktree(repo: &Path, tree: &Value) {
+async fn remove_new_worktree(repo: &Path, tree: &Value, delete_branch: bool) {
     if git(repo, &["worktree", "remove", "--", field(tree, "path")])
         .await
         .is_ok()
+        && delete_branch
     {
         let reference = format!("refs/heads/{}", field(tree, "branch"));
         let _ = git(
@@ -338,7 +353,7 @@ async fn persist_worktree(
             }
             tree
         }
-        PreparedWorktree::Branch(tree) => tree,
+        PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree) => tree,
     };
     store::add(db, "worktree", source_id, new).await?;
     Ok(new.clone())
