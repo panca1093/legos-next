@@ -471,13 +471,15 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             const asksFirst = selectable && !e.capabilities?.read_only_mode;
             const on = selectable && enabledEngines[id] !== false;
             const hint = !e.installed ? e.install_hint : undefined;
+            const cmd = (e.command || '').split('/').pop() || e.command || '';
+            const note = e.status_note || (e.status === 'ready' ? 'Ready' : '');
             return (
               <div key={id} className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
                 <div className="flex items-center gap-3">
                   <TerminalIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{e.name}</div>
-                    <div className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{e.command}{e.status_note ? ` · ${e.status_note}` : ''}</div>
+                    <div title={e.command || undefined} className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{cmd}{note ? ` · ${note}` : ''}</div>
                   </div>
                   <span className={`shrink-0 text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
                     {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
