@@ -148,6 +148,62 @@ grep -q 'glibc 2.39' "$tmp/out7" || { cat "$tmp/out7"; fail "unclear error for a
 [ ! -e "$tmp/other" ] || fail "prefix touched on an old glibc"
 pass "old glibc rejected with a clear message"
 
+app_run() {
+  env HOME="$home" STUDIO_APP_DIR="$tmp/Applications" STUDIO_NO_OPEN=1 STUDIO_BASE_URL="http://127.0.0.1:$port" "$@" sh "$installer" --app
+}
+
+for pair in "Linux x86_64" "Darwin x86_64"; do
+  set -- $pair
+  if env PATH="$shim:$PATH" FAKE_OS="$1" FAKE_ARCH="$2" FAKE_ARM64=0 FAKE_GLIBC=2.39 HOME="$home" STUDIO_APP_DIR="$tmp/noapp" STUDIO_NO_OPEN=1 STUDIO_BASE_URL="http://127.0.0.1:$port" sh "$installer" --app >"$tmp/out10" 2>&1; then
+    fail "--app accepted on $pair"
+  fi
+  grep -q 'Apple Silicon' "$tmp/out10" || { cat "$tmp/out10"; fail "unclear --app error for $pair"; }
+done
+[ ! -e "$tmp/noapp" ] || fail "app dir created on an unsupported platform"
+pass "--app rejected on Linux and Intel Mac with a clear message"
+
+if sh "$installer" --bogus >"$tmp/out11" 2>&1; then fail "unknown flag accepted"; else rc=$?; fi
+[ "$rc" -eq 2 ] || fail "unknown flag exit code $rc, expected 2"
+grep -q 'Usage' "$tmp/out11" || fail "no usage for unknown flag"
+pass "unknown flag exits 2 with usage"
+
+if [ "$target" != aarch64-apple-darwin ]; then
+  echo "SKIP --app install tests (need an Apple Silicon macOS host)"
+else
+  app_asset="legos-studio-aarch64-apple-darwin.app.tar.gz"
+  fake="$tmp/fakeapp"
+  mkdir -p "$fake/Legos Studio.app/Contents/MacOS"
+  printf '#!/bin/sh\necho legos 9.9.9\n' >"$fake/Legos Studio.app/Contents/MacOS/legos-studio"
+  chmod +x "$fake/Legos Studio.app/Contents/MacOS/legos-studio"
+  echo '<plist></plist>' >"$fake/Legos Studio.app/Contents/Info.plist"
+  tar -czf "$site/latest/download/$app_asset" -C "$fake" "Legos Studio.app"
+  (cd "$site/latest/download" && sum "$app_asset" | awk '{print $1 "  " $2}' >>SHA256SUMS)
+  cp "$site/latest/download/$app_asset" "$site/download/v9.9.9/"
+  cp "$site/latest/download/SHA256SUMS" "$site/download/v9.9.9/"
+  app_bin="$tmp/Applications/Legos Studio.app/Contents/MacOS/legos-studio"
+
+  app_run >"$tmp/out12" 2>&1 || { cat "$tmp/out12"; fail "--app install"; }
+  [ -x "$app_bin" ] || fail "app not installed or not executable"
+  [ "$("$app_bin")" = "legos 9.9.9" ] || fail "installed app output"
+  grep -q "Installed $tmp/Applications/Legos Studio.app" "$tmp/out12" || fail "missing install location"
+  [ ! -e "$home/.local/bin/studio" ] || fail "--app installed the CLI"
+  pass "--app installs the app"
+
+  echo stale >"$tmp/Applications/Legos Studio.app/Contents/stale.txt"
+  app_run STUDIO_VERSION=v9.9.9 >"$tmp/out13" 2>&1 || { cat "$tmp/out13"; fail "--app reinstall"; }
+  [ ! -e "$tmp/Applications/Legos Studio.app/Contents/stale.txt" ] || fail "stale app file survived"
+  [ -x "$app_bin" ] || fail "app missing after reinstall"
+  ls "$tmp/Applications" | grep -qv '^Legos Studio.app$' && fail "temp dirs left in the app dir"
+  pass "--app reinstall replaces the old app cleanly"
+
+  echo stale >"$tmp/Applications/Legos Studio.app/Contents/stale.txt"
+  printf 'x' >>"$site/latest/download/$app_asset"
+  if app_run >"$tmp/out14" 2>&1; then fail "tampered app tarball installed"; fi
+  grep -qi 'checksum mismatch' "$tmp/out14" || { cat "$tmp/out14"; fail "no checksum error for the app"; }
+  [ -e "$tmp/Applications/Legos Studio.app/Contents/stale.txt" ] || fail "installed app changed after failed install"
+  pass "tampered app tarball rejected, installed app untouched"
+fi
+
 sh -n "$installer" || fail "sh -n"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "$installer" || fail "shellcheck"
