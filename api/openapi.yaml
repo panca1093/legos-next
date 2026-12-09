@@ -811,6 +811,7 @@ paths:
       operationId: getSessionAccess
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
     post:
       tags: [sessions]
       operationId: setSessionAccess
@@ -821,6 +822,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/model:
     parameters: [{$ref: "#/components/parameters/SessionId"}]
     get:
@@ -1187,6 +1189,7 @@ paths:
       operationId: getAgentChatAccess
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
     post:
       tags: [agents]
       operationId: setAgentChatAccess
@@ -1197,6 +1200,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/chat/model:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
     get:
@@ -1336,6 +1340,7 @@ paths:
       operationId: getGoalsChatAccess
       responses:
         "200": {$ref: "#/components/responses/ChatAccess"}
+        "404": {$ref: "#/components/responses/Problem"}
     post:
       tags: [goals]
       operationId: setGoalsChatAccess
@@ -1346,6 +1351,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /spaces/{space_id}/goals-chat/model:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
     get:

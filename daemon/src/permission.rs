@@ -29,6 +29,11 @@ fn option(params: &Value, prefix: &str) -> Option<String> {
         .map(|o| field(o, "optionId").to_owned())
 }
 
+fn pushes(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| matches!(word, "gh" | "push"))
+}
+
 fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option<Value> {
     let raw = &tool["rawInput"];
     let command = raw["command"].as_str()?.trim();
@@ -67,7 +72,7 @@ pub async fn request(
     // Only known harmless reads bypass the broker; adapter input can hide shell invocations.
     let ordinary = field(tool, "kind") == "read" && command.is_empty();
     let mutation = matches!(field(tool, "kind"), "edit" | "delete" | "move") && command.is_empty();
-    let allow = option(params, "allow_");
+    let allow = option(params, "allow_once").or_else(|| option(params, "allow_"));
     if allow.is_none() {
         return Ok(acp::reject(params));
     }
@@ -82,7 +87,8 @@ pub async fn request(
             acp::reject(params)
         });
     }
-    if ordinary || (!ask && (mutation || level == "full-access")) {
+    let hard_limit = pushes(command) || pushes(field(tool, "title"));
+    if ordinary || (!ask && (mutation || (level == "full-access" && !hard_limit))) {
         return Ok(acp::outcome(allow.as_deref()));
     }
 
@@ -90,12 +96,7 @@ pub async fn request(
     let exact = if ask {
         None
     } else {
-        exact(chat, agent_id, engine, tool).filter(|rule| {
-            let command = field(rule, "pattern");
-            !command
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|word| matches!(word, "gh" | "push"))
-        })
+        exact(chat, agent_id, engine, tool).filter(|rule| !pushes(field(rule, "pattern")))
     };
     let id = store::id("prm");
     let mut data = json!({"id":id,"session_id":chat.id(),"agent_id":agent_id,"tool_call":tool,"options":params["options"],

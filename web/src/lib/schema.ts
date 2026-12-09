@@ -5205,6 +5205,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
         };
     };
     setSessionAccess: {
@@ -5221,6 +5222,7 @@ export interface operations {
             200: components["responses"]["ChatAccess"];
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };
@@ -6283,6 +6285,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
         };
     };
     setAgentChatAccess: {
@@ -6299,6 +6302,7 @@ export interface operations {
             200: components["responses"]["ChatAccess"];
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };
@@ -6644,6 +6648,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ChatAccess"];
+            404: components["responses"]["Problem"];
         };
     };
     setGoalsChatAccess: {
@@ -6660,6 +6665,7 @@ export interface operations {
             200: components["responses"]["ChatAccess"];
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };

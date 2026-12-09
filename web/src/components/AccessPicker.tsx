@@ -16,6 +16,7 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
   const [error, setError] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const askOnly = activeEngine?.capabilities?.read_only_mode === false;
 
@@ -29,7 +30,10 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
         level === undefined ? undefined : { level },
       );
       setAccess(data);
-      if (level !== undefined) setOpen(false);
+      if (level !== undefined) {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -60,6 +64,26 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
     };
   }, [open]);
 
+  useEffect(() => {
+    const menu = menuRef.current;
+    if (!open || saving || !menu || menu.contains(document.activeElement)) return;
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'));
+    (items.find((el) => el.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+  }, [open, saving]);
+
+  function onMenuKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'));
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+      : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next].focus();
+  }
+
   function toggle() {
     const next = !open;
     setOpen(next);
@@ -67,54 +91,64 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
   }
 
   const level = access?.level;
-  return <div className="access-picker" ref={rootRef}>
+  return <div
+    className="access-picker"
+    ref={rootRef}
+    onBlur={(event) => {
+      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false);
+    }}
+  >
     <button
       ref={triggerRef}
       type="button"
       className="access-trigger"
       data-level={level}
+      title={!access && error ? error : undefined}
       aria-label="Chat access level"
       aria-haspopup="menu"
       aria-expanded={open}
       onClick={toggle}
     >
       <Icon name="shield" size={14} />
-      {level && <span>{accessLabel(level)}</span>}
+      {(level || error) && <span>{level ? accessLabel(level) : 'Unavailable'}</span>}
       <Icon name="chevronDown" size={12} />
     </button>
-    {open && <div className="access-menu" role="menu" aria-label="Chat access level">
+    {open && <div className="access-menu">
       <div className="access-menu-heading">Access level</div>
-      {ACCESS_LEVELS.map((item) => {
-        const blocked = item.id === 'plan' && askOnly;
-        const selected = level === item.id;
-        return <button
-          key={item.id}
-          type="button"
-          role="menuitemradio"
-          aria-checked={selected}
-          disabled={saving || blocked}
-          className="access-row"
-          data-level={item.id}
-          onClick={() => void load(item.id)}
-        >
-          <Icon name={item.icon} size={14} />
-          <span className="access-row-text">
-            <span className="access-row-name">
-              <span className="access-row-label">{item.label}</span>
-              {access?.default === item.id && <span className="access-row-tag">Default</span>}
+      <div role="menu" aria-label="Chat access level" ref={menuRef} onKeyDown={onMenuKey}>
+        {ACCESS_LEVELS.map((item) => {
+          const blocked = item.id === 'plan' && askOnly;
+          const selected = level === item.id;
+          return <button
+            key={item.id}
+            type="button"
+            role="menuitemradio"
+            tabIndex={-1}
+            aria-checked={selected}
+            disabled={saving || blocked}
+            className="access-row"
+            data-level={item.id}
+            onClick={() => void load(item.id)}
+          >
+            <Icon name={item.icon} size={14} />
+            <span className="access-row-text">
+              <span className="access-row-name">
+                <span className="access-row-label">{item.label}</span>
+                {access?.default === item.id && <span className="access-row-tag">Default</span>}
+              </span>
+              <small>{blocked ? 'This engine cannot enforce read-only mode' : item.desc}</small>
             </span>
-            <small>{blocked ? 'This engine cannot enforce read-only mode' : item.desc}</small>
-          </span>
-          {selected && <Icon name="check" size={14} className="access-row-check" />}
-        </button>;
-      })}
-      {access?.source === 'chat' && <>
-        <div className="access-menu-sep" />
-        <button type="button" role="menuitem" className="access-row" disabled={saving} onClick={() => void load(null)}>
-          <Icon name="refresh" size={14} />
-          <span className="access-row-text"><span className="access-row-label">Follow default ({accessLabel(access.default)})</span></span>
-        </button>
-      </>}
+            {selected && <Icon name="check" size={14} className="access-row-check" />}
+          </button>;
+        })}
+        {access?.source === 'chat' && <>
+          <div className="access-menu-sep" />
+          <button type="button" role="menuitem" tabIndex={-1} className="access-row" disabled={saving} onClick={() => void load(null)}>
+            <Icon name="refresh" size={14} />
+            <span className="access-row-text"><span className="access-row-label">Follow default ({accessLabel(access.default)})</span></span>
+          </button>
+        </>}
+      </div>
       {askOnly && <p className="access-menu-note">This engine asks before every change at any level.</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
     </div>}

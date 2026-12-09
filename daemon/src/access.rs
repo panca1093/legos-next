@@ -87,9 +87,10 @@ async fn access(
     device::auth(req.headers()).await?;
     let wanted = if set {
         let body = http::body(&req)?;
-        match &body["level"] {
-            Value::Null => Some(None),
-            value => Some(Some(
+        match body.get("level") {
+            None => return Err(Error::invalid("level is required")),
+            Some(Value::Null) => Some(None),
+            Some(value) => Some(Some(
                 LEVELS
                     .into_iter()
                     .find(|level| value == level)
@@ -115,7 +116,9 @@ async fn access(
             .into_iter()
             .next()
             .ok_or_else(Error::not_found)?;
-        crate::turn::can_start(daemon.engine(field(&agent, "engine_id"))?, true)?;
+        if !daemon.engine(field(&agent, "engine_id"))?.read_only() {
+            return Err(crate::turn::read_only_unsupported());
+        }
     }
     match wanted {
         Some(level) => data["access"] = json!(level),
@@ -132,16 +135,25 @@ async fn access(
 }
 
 pub async fn level(db: &mut SqliteConnection, chat: &Chat) -> Result<&'static str> {
-    let mut source = chat.clone();
+    let mut data = chat.data.clone();
     if chat.kind == Kind::Issue
         && let Ok((goal, _)) = store::get(db, "goal", field(&chat.data, "goal_id")).await
     {
-        source = crate::goal::goal_chat(db, &goal).await?;
+        let (kind, external) = if !field(&goal, "agent_chat_agent_id").is_empty() {
+            (Kind::Agent, field(&goal, "agent_chat_agent_id"))
+        } else if field(&goal, "session_id").is_empty() {
+            (Kind::Goals, field(&goal, "space_id"))
+        } else {
+            (Kind::Session, field(&goal, "session_id"))
+        };
+        data = chat::lookup(db, kind, external)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    } else if let Ok((live, _)) = store::get(db, chat.kind.name(), chat.id()).await {
+        data = live;
     }
-    let data = match store::get(db, source.kind.name(), source.id()).await {
-        Ok((data, _)) => data,
-        Err(_) => source.data,
-    };
     match own(&data) {
         Some(level) => Ok(level),
         None => crate::budget::level(db).await,

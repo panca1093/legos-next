@@ -276,28 +276,24 @@ pub fn sync_server(
         return Ok(());
     };
 
-    write_config(&path, before.as_deref(), &after)
-}
-
-fn write_config(path: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<()> {
     let parent = path
         .parent()
         .context("harness config has no parent directory")?;
     fs::create_dir_all(parent)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    if let Some(metadata) = metadata(path)? {
+    if let Some(metadata) = metadata(&path)? {
         staged.as_file().set_permissions(metadata.permissions())?;
     }
-    staged.write_all(after)?;
+    staged.write_all(&after)?;
     staged.as_file().sync_all()?;
     ensure!(
-        read_config(path)?.as_deref() == before,
+        read_config(&path)? == before,
         "harness config changed while Studio was writing"
     );
     if before.is_some() {
-        staged.persist(path)?;
+        staged.persist(&path)?;
     } else {
-        staged.persist_noclobber(path)?;
+        staged.persist_noclobber(&path)?;
     }
     Ok(())
 }

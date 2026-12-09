@@ -331,7 +331,6 @@ code { font-family: var(--font-mono); }
   line-height: var(--type-body-sm-line);
 }
 .access-trigger:hover { background: var(--surface-2); color: var(--ink); }
-.access-trigger:focus-visible, .access-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .access-trigger[data-level="full-access"] { color: var(--warn); }
 .access-menu { padding: var(--space-1); }
 .access-menu-heading {

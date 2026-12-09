@@ -158,18 +158,32 @@ try {
   await page.keyboard.press('Enter');
   await menu.waitFor();
   await row('Accept edits').and(page.locator('[aria-checked="true"]')).waitFor({ timeout: 15000 });
+  const active = () => page.evaluate(() => [document.activeElement?.getAttribute('role'), document.activeElement?.getAttribute('aria-checked'), document.activeElement?.querySelector('.access-row-label')?.textContent]);
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-checked') === 'true');
+  assert.deepEqual(await active(), ['menuitemradio', 'true', 'Accept edits'], 'opening focuses the checked row');
+  await page.keyboard.press('ArrowDown');
+  assert.equal((await active())[2], 'Full access', 'ArrowDown moves to the next row');
+  await page.keyboard.press('ArrowUp');
+  assert.equal((await active())[2], 'Accept edits', 'ArrowUp moves back');
   const tags = await rows.evaluateAll((els) => els.map((el) => [el.tagName, el.getAttribute('aria-checked')]));
   assert(tags.every(([tag]) => tag === 'BUTTON'));
   assert.deepEqual(tags.map(([, checked]) => checked), ['false', 'true', 'false']);
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
   assert(await trigger.evaluate((el) => el === document.activeElement), 'Escape returns focus to the trigger');
+  await page.keyboard.press('Enter');
+  await menu.waitFor();
+  await row('Accept edits').and(page.locator(':focus')).waitFor({ timeout: 15000 });
+  await page.keyboard.press('Tab');
+  await menu.waitFor({ state: 'hidden' });
+  step('Tab out of the open menu closes it');
   step('trigger reachable by Tab with visible focus outline; Escape closes and returns focus; rows are buttons with aria-checked');
 
   // 4. Another chat of the same space is independent.
   await trigger.click();
   await row('Full access').click();
   await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
+  assert(await trigger.evaluate((el) => el === document.activeElement), 'choosing a row returns focus to the trigger');
   const goals = await api(`/spaces/${space}/goals-chat/access`, 'POST', { level: 'plan' });
   assert.deepEqual([goals.level, goals.source], ['plan', 'chat']);
   access = await api(homePath);

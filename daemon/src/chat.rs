@@ -84,7 +84,11 @@ impl Chat {
     }
 }
 
-async fn lookup(db: &mut SqliteConnection, kind: Kind, external: &str) -> Result<Option<Value>> {
+pub(crate) async fn lookup(
+    db: &mut SqliteConnection,
+    kind: Kind,
+    external: &str,
+) -> Result<Option<Value>> {
     if kind == Kind::Session {
         return Ok(Some(store::get(db, "session", external).await?.0));
     }

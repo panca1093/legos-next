@@ -122,6 +122,7 @@ async fn patch_settings(daemon: Inject<Daemon>, req: Request) -> Result<Response
             data[key] = value.clone();
         }
     }
+    data["default_policy"] = json!(policy_level(&data));
     if version == 0 {
         store::add(&mut tx, "workspace_settings", "", &data).await?;
     } else {

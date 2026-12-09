@@ -441,6 +441,7 @@ Topics: `node` · `needs` (all pending permissions, questions, budget stops and 
 | `usage.updated` | `node` | One item of `GET /usage` |
 | `mcp_server.updated` | `node` | McpServer (after add, edit, toggle, confirm, test or delete with `{server_id, deleted: true}`) |
 | `node.settings_changed` | `node` | `{terminal:{enabled}}` |
+| `chat.access_changed` | the chat's topic | `{level, source, default}` |
 
 ## 5. Studio MCP tools (agent → daemon)
 

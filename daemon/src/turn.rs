@@ -185,13 +185,17 @@ pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bo
     Ok(strict_read_only(chat, engine, plan))
 }
 
+pub fn read_only_unsupported() -> Error {
+    Error::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "engine_unsupported",
+        "The engine cannot enforce read-only mode",
+    )
+}
+
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
     if read_only && !engine.read_only() {
-        return Err(Error::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "engine_unsupported",
-            "The engine cannot enforce read-only mode",
-        ));
+        return Err(read_only_unsupported());
     }
     if node::executable(Path::new(&engine.command)).is_none() {
         return Err(Error::engine("Engine executable is missing"));
