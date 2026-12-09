@@ -25,7 +25,8 @@ export function Markdown({ text }: { text: string }) {
     } else if (startsTable(i)) {
       const head = cells(line);
       const rows: string[][] = [];
-      for (i += 2; i < lines.length && lines[i].includes('|'); i++) rows.push(cells(lines[i]));
+      const piped = line.trim().startsWith('|');
+      for (i += 2; i < lines.length && (piped ? lines[i].trim().startsWith('|') : lines[i].includes('|')); i++) rows.push(cells(lines[i]));
       blocks.push(<div className="md-table" key={blocks.length}><table>
         <thead><tr>{head.map((cell, index) => <th key={index}>{inline(cell)}</th>)}</tr></thead>
         <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, index) => <td key={index}>{inline(row[index] || '')}</td>)}</tr>)}</tbody>

@@ -198,7 +198,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]"><GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />Branch / worktree</span>
               <div role="tablist" aria-label="Worktree mode" className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-0.5">
-                {([['branch', 'New branch', false], ['existing', 'Existing branch', !branches.some(free)], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog.current_branch]] as const).map(([id, text, off]) => (
+                {([['branch', 'New isolated worktree', false], ['existing', 'Existing branch', !branches.some(free)], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog.current_branch]] as const).map(([id, text, off]) => (
                   <button key={id} type="button" role="tab" aria-selected={mode === id} disabled={locked || off} onClick={() => switchMode(id)}
                     className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${mode === id ? 'bg-slate-900 text-white dark:bg-teal-500 dark:text-slate-950' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
                     {text}

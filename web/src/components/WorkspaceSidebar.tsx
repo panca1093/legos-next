@@ -191,7 +191,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
         const toggle = () => setExpanded((current) => ({ ...current, [branch]: !current[branch] }));
         const summary = <>
           {waiting || running ? <SessionStatus waiting={waiting} busy={running} /> : <GitBranch size={13} aria-hidden />}
-          <span className="truncate" title={branch}>{shortBranch(branch)}</span>
+          <span className="truncate" title={branch} aria-hidden>{shortBranch(branch)}</span><span className="sr-only">{branch}</span>
           {defaultBranch && <Home size={12} aria-label="Default branch" />}
         </>;
         return <div className="branch-group" data-active={containsActive} key={branch}>
@@ -218,7 +218,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
         </div>;
       })}
       {!filter && hidden.length > 0 && <button type="button" className="tree-row branch-more" aria-expanded={allBranches} onClick={() => setAllBranches(!allBranches)}>
-        {allBranches ? 'Hide other branches' : `${hidden.length} other branches`}
+        {allBranches ? 'Hide other branches' : `${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
       </button>}
     </div>}
   </div>;
