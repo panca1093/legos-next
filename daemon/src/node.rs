@@ -469,10 +469,18 @@ pub async fn init(config: &Config) -> Result<()> {
 }
 
 pub fn ensure_local_token(data: &Path) -> Result<()> {
+    ensure_token(data, "local.token")
+}
+
+pub fn ensure_proxy_token(data: &Path) -> Result<()> {
+    ensure_token(data, "mcp-proxy.token")
+}
+
+fn ensure_token(data: &Path, filename: &str) -> Result<()> {
     let mut raw = [0_u8; 32];
     getrandom::fill(&mut raw).map_err(|_| anyhow::anyhow!("could not generate a token"))?;
     let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
-    let path = data.join("local.token");
+    let path = data.join(filename);
     secure_file(&path, hex.as_bytes())?;
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;

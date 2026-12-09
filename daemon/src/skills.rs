@@ -106,7 +106,7 @@ fn skill_row_to_json(
     }))
 }
 
-async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
+pub async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
     let flag: Option<i64> = sqlx::query_scalar("SELECT enabled FROM skill_settings WHERE slug = ?")
         .bind(slug)
         .fetch_optional(db)
@@ -236,6 +236,19 @@ async fn toggle_skill(
     let Some(hash) = latest_hash else {
         return Err(Error::not_found());
     };
+    if !enabled {
+        let harnesses: Vec<String> =
+            sqlx::query_scalar("DELETE FROM skill_harness_sync WHERE slug=? RETURNING harness")
+                .bind(&slug)
+                .fetch_all(&mut *tx)
+                .await?;
+        for harness in harnesses {
+            let home = crate::harness::default_home()
+                .map_err(|error| Error::conflict(error.to_string()))?;
+            crate::harness::sync_skill(&home, &harness, &slug, None)
+                .map_err(|error| Error::conflict(error.to_string()))?;
+        }
+    }
     sqlx::query(
         "INSERT INTO skill_settings(slug, enabled) VALUES (?, ?)
          ON CONFLICT(slug) DO UPDATE SET enabled = excluded.enabled",

@@ -1,17 +1,17 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   Check,
-  Loader2,
   Plug,
   Plus,
-  RefreshCw,
   Shield,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
+import { HarnessAssignments } from './HarnessAssignments';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
 
@@ -113,6 +113,7 @@ export function SettingsView({
   const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http' | 'sse'>('http');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
   const [mcpDesc, setMcpDesc] = useState('');
+  const [mcpAuthorization, setMcpAuthorization] = useState('');
 
   // Skills
   const [skills, setSkills] = useState<Schema['SkillVersion'][]>([]);
@@ -125,6 +126,43 @@ export function SettingsView({
   const [skillDesc, setSkillDesc] = useState('');
   const [skillApproval, setSkillApproval] = useState(true);
   const [importPath, setImportPath] = useState('');
+
+  const [gateway, setGateway] = useState<Schema['GatewayState']>();
+  const gatewayRequest = useRef(0);
+
+  const loadGateway = useCallback(async () => {
+    const request = ++gatewayRequest.current;
+    try {
+      const { data } = await api.request<Schema['GatewayState']>('/gateway');
+      if (request === gatewayRequest.current) setGateway(data);
+    } catch {
+      if (request === gatewayRequest.current) setGateway(undefined);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (activeTab === 'general') return;
+    void loadGateway();
+    const interval = window.setInterval(() => void loadGateway(), 3000);
+    window.addEventListener('focus', loadGateway);
+    return () => {
+      ++gatewayRequest.current;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', loadGateway);
+    };
+  }, [activeTab, loadGateway, revision]);
+
+  async function syncHarness(resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) {
+    setError('');
+    setNotice('');
+    try {
+      await api.request(`${resource}/sync/${harness}`, 'PUT', { enabled });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      await loadGateway();
+    }
+  }
 
   const loadAll = useCallback(async () => {
     try {
@@ -195,12 +233,17 @@ export function SettingsView({
         endpoint: mcpEndpoint.trim(),
         description: mcpDesc.trim() || 'Custom Model Context Protocol integration.',
         enabled: true,
+        ...(mcpTransport !== 'stdio' && mcpAuthorization.trim()
+          ? { authorization: mcpAuthorization.trim() }
+          : {}),
       });
       setMcpServers((prev) => [...prev, data]);
       setMcpName('');
       setMcpEndpoint('');
       setMcpDesc('');
+      setMcpAuthorization('');
       setAddingMcp(false);
+      await loadGateway();
       if (data.transport === 'stdio' && !data.confirmed) {
         setNotice(`Added "${data.name}". Confirm its command before testing or starting.`);
       }
@@ -248,7 +291,7 @@ export function SettingsView({
       if (!data.ok && data.error) {
         setTestErrors((prev) => ({ ...prev, [srv.id!]: data.error! }));
       }
-      await loadAll();
+      await Promise.all([loadAll(), loadGateway()]);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -268,6 +311,7 @@ export function SettingsView({
         fresh.etag ? { 'If-Match': fresh.etag } : undefined
       );
       setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
+      await loadGateway();
     } catch (err) {
       setError(errorText(err));
     }
@@ -279,6 +323,7 @@ export function SettingsView({
     try {
       await api.request(`/mcp-servers/${srv.id}`, 'DELETE');
       setMcpServers((prev) => prev.filter((m) => m.id !== srv.id));
+      await loadGateway();
     } catch (err) {
       setError(errorText(err));
     }
@@ -297,7 +342,7 @@ export function SettingsView({
         setImportPath('');
         setAddingSkill(false);
         setNotice(`Imported skill "${data.name}".`);
-        await loadAll();
+        await Promise.all([loadAll(), loadGateway()]);
         return;
       }
       if (!skillName.trim()) return;
@@ -334,7 +379,7 @@ export function SettingsView({
       setSkillDesc('');
       setAddingSkill(false);
       setNotice(`Installed skill "${data.name}".`);
-      await loadAll();
+      await Promise.all([loadAll(), loadGateway()]);
     } catch (err) {
       setError(errorText(err));
     }
@@ -350,6 +395,7 @@ export function SettingsView({
         { enabled: !sk.enabled }
       );
       setSkills((prev) => prev.map((item) => (item.slug === sk.slug ? data : item)));
+      await loadGateway();
     } catch (err) {
       setError(errorText(err));
     }
@@ -688,14 +734,16 @@ export function SettingsView({
                   Connect local stdio or remote SSE MCP servers so agents can query databases, telemetry, and issue trackers safely.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAddingMcp((v) => !v)}
-                className="flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90 whitespace-nowrap"
+              <Button
+                variant="accent"
+                icon="plus"
+                onClick={() => {
+                  setAddingMcp((v) => !v);
+                  setMcpAuthorization('');
+                }}
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
                 Add MCP server
-              </button>
+              </Button>
             </div>
 
             {addingMcp ? (
@@ -722,7 +770,10 @@ export function SettingsView({
                     <span className="text-xs text-[var(--muted)]">Transport</span>
                     <select
                       value={mcpTransport}
-                      onChange={(e) => setMcpTransport(e.target.value as 'stdio' | 'http' | 'sse')}
+                      onChange={(e) => {
+                        setMcpTransport(e.target.value as typeof mcpTransport);
+                        if (e.target.value === 'stdio') setMcpAuthorization('');
+                      }}
                       className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       <option value="http">Streamable HTTP</option>
@@ -769,20 +820,31 @@ export function SettingsView({
                   />
                 </label>
 
+                {mcpTransport !== 'stdio' && (
+                  <label className="lx-field">
+                    <span className="lx-field-label">Authorization header (optional)</span>
+                    <span className="lx-input lx-input-mono">
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={mcpAuthorization}
+                        onChange={(e) => setMcpAuthorization(e.target.value)}
+                        placeholder="Bearer …"
+                      />
+                    </span>
+                  </label>
+                )}
+
                 <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddingMcp(false)}
-                    className="rounded-lg px-3 py-1.5 text-xs text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => {
+                    setAddingMcp(false);
+                    setMcpAuthorization('');
+                  }}>
                     Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-90"
-                  >
+                  </Button>
+                  <Button type="submit" variant="accent" size="sm">
                     {mcpTransport === 'stdio' ? 'Add server' : 'Connect server'}
-                  </button>
+                  </Button>
                 </div>
               </form>
             ) : null}
@@ -808,7 +870,7 @@ export function SettingsView({
                           <span className="font-display text-sm font-semibold text-[var(--ink)]">
                             {srv.name}
                           </span>
-                          <span className="font-mono text-[11px] uppercase text-[var(--muted)]">
+                          <span className="font-mono text-[length:var(--type-mono-sm-size)] uppercase text-[var(--muted)]">
                             {srv.transport}
                           </span>
                           <span aria-hidden="true" className="text-[var(--line-strong)]">
@@ -839,14 +901,15 @@ export function SettingsView({
                         {srv.description ? (
                           <p className="text-xs text-[var(--ink-2)]">{srv.description}</p>
                         ) : null}
-                        <div className="pt-1 font-mono text-[11.5px] text-[var(--muted)] truncate">
+                        <div className="pt-1 font-mono text-[length:var(--type-label-size)] text-[var(--muted)] truncate">
                           {srv.endpoint}
                         </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
+                        <Button
+                          size="sm"
+                          icon={isTesting ? 'spinner' : 'refresh'}
                           onClick={() => void handleTestMcp(srv)}
                           disabled={isTesting || unconfirmed}
                           title={
@@ -854,20 +917,14 @@ export function SettingsView({
                               ? 'Confirm this stdio command before testing'
                               : `Test ${srv.name}`
                           }
-                          className="flex items-center gap-1.5 rounded-lg border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ink-2)] hover:bg-[var(--surface-3)] hover:text-[var(--ink)] whitespace-nowrap"
                         >
-                          {isTesting ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                          ) : (
-                            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-                          )}
                           Test
-                        </button>
+                        </Button>
 
                         <button
                           type="button"
                           onClick={() => void handleToggleMcp(srv)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-[var(--ds-radius-radius-pill)] border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                             srv.enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -895,27 +952,23 @@ export function SettingsView({
                             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                             <span>Confirmation required before starting local command</span>
                           </div>
-                          <div className="font-mono text-[11px] text-[var(--ink)] break-all">
+                          <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink)] break-all">
                             {srv.endpoint}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleConfirmMcp(srv)}
-                          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-90 whitespace-nowrap"
-                        >
+                        <Button variant="accent" size="sm" onClick={() => void handleConfirmMcp(srv)}>
                           Confirm command
-                        </button>
+                        </Button>
                       </div>
                     ) : null}
 
                     {probeErr ? (
-                      <div className="mt-2 font-mono text-[11px] text-[var(--danger)]">
+                      <div className="mt-2 font-mono text-[length:var(--type-mono-sm-size)] text-[var(--danger)]">
                         {probeErr}
                       </div>
                     ) : null}
 
-                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--line)] pt-3 text-[11.5px] text-[var(--muted)]">
+                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--line)] pt-3 text-[length:var(--type-label-size)] text-[var(--muted)]">
                       <span className="font-medium text-[var(--ink-2)]">Exposed tools:</span>
                       {srv.tools && srv.tools.length > 0 ? (
                         srv.tools.map((tool) => (
@@ -927,6 +980,14 @@ export function SettingsView({
                         <span>None discovered yet</span>
                       )}
                     </div>
+                    {srv.id && (
+                      <HarnessAssignments
+                        name={srv.name || srv.id}
+                        states={gateway?.servers[srv.id]}
+                        blockEnable={unconfirmed}
+                        onChange={(harness, enabled) => syncHarness(`/mcp-servers/${srv.id}`, harness, enabled)}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -1120,7 +1181,7 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => void handleToggleSkill(sk)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-[var(--ds-radius-radius-pill)] border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                             enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)]'
@@ -1154,7 +1215,7 @@ export function SettingsView({
                               <button
                                 type="button"
                                 onClick={() => void handleToggleSkillAgent(slug, agId)}
-                                className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                                className={`flex items-center gap-1 rounded-[var(--ds-radius-radius-pill)] border px-2 py-1 text-[11px] transition-colors ${
                                   assigned
                                     ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--accent)]'
                                     : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1179,6 +1240,14 @@ export function SettingsView({
                         })}
                       </div>
                     </div>
+                    {slug && (
+                      <HarnessAssignments
+                        name={sk.name || slug}
+                        states={gateway?.skills[slug]}
+                        blockEnable={!enabled || sk.trust === 'exec'}
+                        onChange={(harness, enabled) => syncHarness(`/skills/${slug}`, harness, enabled)}
+                      />
+                    )}
                   </section>
                 );
               })}
