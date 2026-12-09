@@ -90,6 +90,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pair-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Pending requests, for an approver. `403` without the `terminal` permission. */
+        get: operations["listPairRequests"];
+        put?: never;
+        /**
+         * @description A new device asks to be approved by an already paired device that holds the `terminal` permission (D22), instead of an SSH session.
+         *     Returns a `secret` (shown once, kept by the requester, sent as `X-Pair-Secret` when polling) and a short `code` that the requester
+         *     shows on screen and the approver compares. At most 5 requests are pending at a time (`429` otherwise); they expire after 5 minutes.
+         *     Emits `pair_request.created` on the `node` topic.
+         */
+        post: operations["createPairRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pair-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * @description Polled by the requester with the header `X-Pair-Secret` (`404` without a matching secret). When `approved`, the response carries the
+         *     device token exactly once; later polls return `consumed`.
+         */
+        get: operations["getPairRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pair-requests/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Needs the `terminal` permission. The new device gets its own token and no `terminal` permission (a later device is never the first device). */
+        post: operations["approvePairRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pair-requests/{request_id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["denyPairRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pairing-codes": {
         parameters: {
             query?: never;
@@ -1936,6 +2018,16 @@ export interface components {
             ok: boolean;
             checks: components["schemas"]["DoctorCheck"][];
         };
+        PairRequest: {
+            id: string;
+            device_name: string;
+            platform: string;
+            code: string;
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         Device: {
             id?: string;
             name?: string;
@@ -3047,6 +3139,142 @@ export interface operations {
             400: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["Problem"];
+        };
+    };
+    listPairRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["PairRequest"][];
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+        };
+    };
+    createPairRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    device_name: string;
+                    /** @enum {string} */
+                    platform: "macos" | "windows" | "android" | "ios" | "cli";
+                };
+            };
+        };
+        responses: {
+            /** @description Pending */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        secret: string;
+                        /** @description 4 digits, compared on both screens */
+                        code: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+        };
+    };
+    getPairRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Pair-Secret": string;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "pending" | "approved" | "denied" | "expired" | "consumed";
+                        /** @description Only once, with approved */
+                        token?: string;
+                        device?: components["schemas"]["Device"];
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    approvePairRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    denyPairRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Denied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     createPairingCode: {
