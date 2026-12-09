@@ -9,9 +9,12 @@ mod chat;
 mod embed;
 mod exec;
 mod goal;
+mod harness;
 mod http;
 mod hub;
 mod mcp;
+mod mcp_proxy;
+mod mcp_transport;
 mod memory;
 mod model;
 mod node;
@@ -110,10 +113,22 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> anyhow::Result<()> {
-    let args = node::Args::parse(std::env::args().skip(1))?;
+    let mut command_line = std::env::args().skip(1).peekable();
+    if command_line.peek().map(String::as_str) == Some("mcp-proxy") {
+        command_line.next();
+        let server = command_line
+            .next()
+            .context("usage: studio mcp-proxy <server>")?;
+        anyhow::ensure!(
+            command_line.next().is_none(),
+            "usage: studio mcp-proxy <server>"
+        );
+        return mcp_proxy::proxy_cli(&server).await;
+    }
+    let args = node::Args::parse(command_line)?;
     if matches!(args.command.as_str(), "help" | "-h" | "--help") {
         println!(
-            "studio <init|pair|doctor|serve|config|revoke <device_id>> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
+            "studio <init|pair|doctor|serve|config|revoke <device_id>|mcp-proxy <server>> [--data PATH] [--port PORT] [--bind loopback|lan|tailnet] [--addr IP] [--web DIR] [--service [--force]] [--engines PATH]"
         );
         return Ok(());
     }
@@ -190,6 +205,7 @@ async fn run() -> anyhow::Result<()> {
             routing.api(api).api_prefix("/api/v1");
             routing.routes(|route| {
                 route.post("/mcp", mcp::handle);
+                route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
             });
         })
         .try_create()?;
@@ -224,6 +240,7 @@ async fn run() -> anyhow::Result<()> {
         }
         "serve" => {
             node::ensure_local_token(&config.data)?;
+            node::ensure_proxy_token(&config.data)?;
             if !ip.is_loopback() {
                 println!(
                     "listening on {ip} (other private candidates: {:?}; pass --addr to choose)",

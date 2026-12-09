@@ -1785,6 +1785,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/gateway": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getGateway"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/sync/{harness}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Enable, disable, or re-sync a Studio-managed entry in a verified harness. */
+        put: operations["syncMcpServer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{slug}/sync/{harness}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Enable, disable, or re-sync a Studio-managed entry in a verified harness. */
+        put: operations["syncSkill"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/mcp-servers": {
         parameters: {
             query?: never;
@@ -2871,6 +2927,25 @@ export interface components {
             /** Format: date-time */
             fetched_at?: string;
         };
+        /** @enum {string} */
+        Harness: "claude" | "codex" | "gemini" | "pi" | "antigravity";
+        HarnessSync: {
+            enabled: boolean;
+        };
+        HarnessState: {
+            harness: components["schemas"]["Harness"];
+            enabled: boolean;
+            /** @enum {string} */
+            status: "off" | "synced" | "drift" | "unavailable" | "unsupported";
+        };
+        GatewayState: {
+            servers: {
+                [key: string]: components["schemas"]["HarnessState"][];
+            };
+            skills: {
+                [key: string]: components["schemas"]["HarnessState"][];
+            };
+        };
         McpServerInput: {
             name?: string;
             /** @enum {string} */
@@ -2878,10 +2953,13 @@ export interface components {
             endpoint?: string;
             description?: string;
             enabled?: boolean;
+            /** @description HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear. */
+            authorization?: string | null;
         };
         McpServer: components["schemas"]["McpServerInput"] & {
             id?: string;
             confirmed?: boolean;
+            readonly has_authorization?: boolean;
             /** @enum {string} */
             status?: "connected" | "paused" | "error" | "unconfirmed";
             latency_ms?: number | null;
@@ -6554,6 +6632,82 @@ export interface operations {
             429: components["responses"]["Problem"];
         };
     };
+    getGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current harness state and configuration drift */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewayState"];
+                };
+            };
+        };
+    };
+    syncMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessSync"];
+            };
+        };
+        responses: {
+            /** @description Harness configuration updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    syncSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessSync"];
+            };
+        };
+        responses: {
+            /** @description Harness configuration updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
     listMcpServers: {
         parameters: {
             query?: never;
@@ -6645,6 +6799,7 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     updateMcpServer: {

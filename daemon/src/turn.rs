@@ -308,7 +308,7 @@ async fn acquire(
     let allow_sse = capability["mcpCapabilities"]["sse"] == true;
     let extra_mcp = {
         let mut db = store::connection().await?;
-        mcp::enabled_acp_servers(&mut db, allow_http, allow_sse).await?
+        mcp::enabled_acp_servers(&mut db, &engine.key, allow_http, allow_sse).await?
     };
     let (skill_dirs, delivered_skills) = if peer.supports_additional_directories() {
         (

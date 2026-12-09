@@ -1,4 +1,4 @@
-use std::process::Stdio;
+use std::path::Path;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
@@ -7,18 +7,21 @@ use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use crate::{
     Daemon,
     chat::{self, Chat, Kind},
+    harness,
     http::{self, Error, Result, assert_etag, body, device, json_response, required, snapshot},
     hub,
+    mcp_transport::Upstream,
     store::{self, field},
 };
 
 pub fn routes(route: &mut Router) {
+    route.get("/gateway", gateway_status);
+    route.put("/mcp-servers/{id}/sync/{harness}", sync_server);
+    route.put("/skills/{slug}/sync/{harness}", sync_skill);
     route.get("/mcp-servers", list_servers);
     route.post("/mcp-servers", create_server);
     route.get("/mcp-servers/{id}", get_server);
@@ -330,9 +333,12 @@ fn split_command(input: &str) -> Result<(String, Vec<String>)> {
 fn validate_endpoint(transport: &str, endpoint: &str) -> Result<()> {
     match transport {
         "http" | "sse" => {
-            if !url::Url::parse(endpoint)
-                .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
-            {
+            if !url::Url::parse(endpoint).is_ok_and(|u| {
+                matches!(u.scheme(), "http" | "https")
+                    && u.host_str().is_some()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            }) {
                 return Err(Error::invalid(
                     "HTTP/SSE endpoint must be a valid HTTP(S) URL",
                 ));
@@ -364,19 +370,29 @@ fn server_view(mut data: Value) -> Value {
     if let Some(obj) = data.as_object_mut() {
         obj.remove("last_error");
         obj.remove("confirmed_at");
+        obj.remove("harness_sync");
+        let has_authorization = obj
+            .remove("sealed_authorization")
+            .is_some_and(|value| value.is_string());
+        obj.insert("has_authorization".into(), json!(has_authorization));
     }
     data
 }
 
 pub async fn enabled_acp_servers(
     db: &mut SqliteConnection,
+    engine: &str,
     allow_http: bool,
     allow_sse: bool,
 ) -> Result<Vec<Value>> {
     let rows = store::list(db, "mcp_server", None).await?;
     let mut out = Vec::new();
     for srv in rows {
-        if srv["enabled"] != true || srv["confirmed"] != true {
+        if srv["enabled"] != true
+            || srv["confirmed"] != true
+            || srv["harness_sync"][engine].is_string()
+            || srv["sealed_authorization"].is_string()
+        {
             continue;
         }
         let name = field(&srv, "name");
@@ -452,7 +468,7 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
     let enabled = input["enabled"].as_bool().unwrap_or(true);
     let confirmed = matches!(transport, "http" | "sse");
     let id = store::id("mcs");
-    let data = json!({
+    let mut data = json!({
         "id": id,
         "name": name,
         "transport": transport,
@@ -466,6 +482,7 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
         "last_error": false,
         "created_at": store::now(),
     });
+    apply_authorization(&daemon.config.data, &input, &mut data, false)?;
     let view = server_view(data.clone());
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -533,6 +550,22 @@ async fn update_server(
     validate_endpoint(&transport, &endpoint)?;
     let endpoint_changed = after["endpoint"] != before["endpoint"];
     let transport_changed = after["transport"] != before["transport"];
+    apply_authorization(
+        &daemon.config.data,
+        &input,
+        &mut after,
+        endpoint_changed || transport_changed,
+    )?;
+    if (endpoint_changed
+        || transport_changed
+        || after["sealed_authorization"] != before["sealed_authorization"]
+        || after["enabled"] != before["enabled"])
+        && let Some(sync) = after["harness_sync"].as_object_mut()
+    {
+        for revision in sync.values_mut().filter(|revision| revision.is_string()) {
+            *revision = json!(uuid::Uuid::new_v4().to_string());
+        }
+    }
     if transport == "stdio" && (endpoint_changed || transport_changed) {
         after["confirmed"] = json!(false);
         after["confirmed_at"] = Value::Null;
@@ -576,7 +609,29 @@ async fn delete_server(
     device::auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    store::get(&mut tx, "mcp_server", &id).await?;
+    let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
+    let mut cleanup_error = None;
+    for name in harness::HARNESSES {
+        if server["harness_sync"].get(name).is_some() && harness::supported(name) {
+            if let Err(error) = write_harness_server(&daemon, name, &id, false) {
+                cleanup_error = Some(error);
+                server["harness_sync"][name] = json!(false);
+            } else if let Some(sync) = server["harness_sync"].as_object_mut() {
+                sync.remove(name);
+            }
+        }
+    }
+    if let Some(error) = cleanup_error {
+        server["enabled"] = json!(false);
+        store::save(&mut tx, &server).await?;
+        hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
+        tx.commit().await?;
+        daemon.invalidate_peers();
+        hub::notify(&daemon);
+        return Err(Error::conflict(format!(
+            "Server disabled at the node. Config cleanup failed: {error}. Retry delete after repairing the harness config."
+        )));
+    }
     sqlx::query("DELETE FROM entities WHERE id = ? AND kind = 'mcp_server'")
         .bind(&id)
         .execute(&mut *tx)
@@ -668,12 +723,9 @@ async fn test_server(
         ));
     }
     let started = Instant::now();
-    let probe = match field(&server, "transport") {
-        "stdio" => probe_stdio(field(&server, "endpoint")).await,
-        "http" => probe_http(field(&server, "endpoint")).await,
-        "sse" => probe_sse(field(&server, "endpoint")).await,
-        _ => Err(anyhow::anyhow!("Unsupported MCP transport")),
-    };
+    let probe = tokio::time::timeout(Duration::from_secs(10), probe(&daemon.config.data, &server))
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("MCP server timed out")));
     let latency_ms = started.elapsed().as_millis() as i64;
     let (ok, tools, error_text) = match probe {
         Ok(tools) => (true, tools, None),
@@ -703,386 +755,370 @@ async fn test_server(
     Ok(json_response(StatusCode::OK, reply))
 }
 
-async fn probe_stdio(endpoint: &str) -> anyhow::Result<Vec<String>> {
-    let (program, args) = split_command(endpoint).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut cmd = Command::new(&program);
-    cmd.args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    for (key, _) in std::env::vars_os() {
-        let name = key.to_string_lossy();
-        if name.starts_with("STUDIO_")
-            || matches!(
-                name.as_ref(),
-                "GH_TOKEN" | "GITHUB_TOKEN" | "GH_ENTERPRISE_TOKEN" | "GITHUB_ENTERPRISE_TOKEN"
-            )
-        {
-            cmd.env_remove(key);
-        }
-    }
-    let mut child = cmd.spawn()?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("missing stdin"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
 
-    let res = tokio::time::timeout(Duration::from_secs(10), async {
-        let init = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "legos", "version": env!("CARGO_PKG_VERSION")}
-            }
+    #[test]
+    fn gateway_requires_current_toggle_and_confirmation() {
+        let mut server = json!({
+            "transport": "stdio", "enabled": true, "confirmed": false,
+            "harness_sync": {"claude":"lease-1"}
         });
-        stdin.write_all(format!("{init}\n").as_bytes()).await?;
-        stdin.flush().await?;
-        read_rpc_response(&mut lines, 1).await?;
+        assert!(gateway_revision(&server, "claude").is_none());
+        server["confirmed"] = json!(true);
+        assert_eq!(gateway_revision(&server, "claude"), Some("lease-1"));
+        assert!(gateway_revision(&server, "codex").is_none());
+        server["harness_sync"]["claude"] = Value::Null;
+        assert!(gateway_revision(&server, "claude").is_none());
+    }
 
-        let notif = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-        stdin.write_all(format!("{notif}\n").as_bytes()).await?;
-        let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
-        stdin.write_all(format!("{list}\n").as_bytes()).await?;
-        stdin.flush().await?;
-        let tools_res = read_rpc_response(&mut lines, 2).await?;
-        anyhow::Ok(extract_tools(&tools_res))
-    })
-    .await;
-    let _ = child.kill().await;
-    res.map_err(|_| anyhow::anyhow!("MCP stdio server timed out"))?
+    #[test]
+    fn credentials_are_authenticated_and_bound_to_server() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("secret.key"), [4_u8; 32]).unwrap();
+        let sealed = seal_authorization(data.path(), "mcs_a", "Bearer example").unwrap();
+        assert!(!sealed.contains("example"));
+        assert_eq!(
+            open_authorization(data.path(), "mcs_a", &sealed).unwrap(),
+            "Bearer example"
+        );
+        assert!(open_authorization(data.path(), "mcs_b", &sealed).is_err());
+    }
 }
 
-async fn read_rpc_response(
-    lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-    want_id: i64,
-) -> anyhow::Result<Value> {
-    while let Some(line) = lines.next_line().await? {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(frame) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if frame["id"].as_i64() == Some(want_id)
-            || frame["id"].as_str().and_then(|s| s.parse::<i64>().ok()) == Some(want_id)
-        {
-            if let Some(err) = frame.get("error") {
-                anyhow::bail!(
-                    "MCP error: {}",
-                    err["message"].as_str().unwrap_or("unknown error")
-                );
-            }
-            return Ok(frame["result"].clone());
-        }
-    }
-    anyhow::bail!("MCP stdio server closed stdout")
+fn authorization_key(data: &Path) -> Result<ring::aead::LessSafeKey> {
+    let key = std::fs::read(data.join("secret.key")).map_err(|_| Error::internal())?;
+    let key = ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &key)
+        .map_err(|_| Error::internal())?;
+    Ok(ring::aead::LessSafeKey::new(key))
 }
 
-async fn probe_http(endpoint: &str) -> anyhow::Result<Vec<String>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()?;
-    let init = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-03-26",
-            "capabilities": {},
-            "clientInfo": {"name": "legos", "version": env!("CARGO_PKG_VERSION")}
-        }
-    });
-    let resp = client
-        .post(endpoint)
-        .header("Accept", "application/json, text/event-stream")
-        .json(&init)
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        anyhow::bail!("HTTP {}", resp.status());
-    }
-    let session_id = resp
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|v| v.to_str().ok())
-        .map(ToOwned::to_owned);
-    let _ = parse_mcp_http_body(&resp.text().await?)?;
-
-    let mut notif = client
-        .post(endpoint)
-        .header("Accept", "application/json, text/event-stream")
-        .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-    if let Some(sid) = &session_id {
-        notif = notif.header("Mcp-Session-Id", sid);
-    }
-    let notif_resp = notif.send().await?;
-    if !notif_resp.status().is_success() {
-        anyhow::bail!("HTTP {} on notifications/initialized", notif_resp.status());
-    }
-
-    let mut req = client
-        .post(endpoint)
-        .header("Accept", "application/json, text/event-stream")
-        .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}));
-    if let Some(sid) = &session_id {
-        req = req.header("Mcp-Session-Id", sid);
-    }
-    let list_resp = req.send().await?;
-    if !list_resp.status().is_success() {
-        anyhow::bail!("HTTP {}", list_resp.status());
-    }
-    let result = parse_mcp_http_body(&list_resp.text().await?)?;
-    Ok(extract_tools(&result))
+fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
+    use base64::Engine as _;
+    use ring::aead::{Aad, Nonce};
+    let mut nonce = [0_u8; 12];
+    getrandom::fill(&mut nonce).map_err(|_| Error::internal())?;
+    let mut ciphertext = plaintext.as_bytes().to_vec();
+    authorization_key(data)?
+        .seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(server),
+            &mut ciphertext,
+        )
+        .map_err(|_| Error::internal())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode([nonce.as_slice(), &ciphertext].concat()))
 }
 
-struct SseReader {
-    resp: reqwest::Response,
-    buf: String,
-    event_name: String,
-    data_lines: Vec<String>,
+fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+    use base64::Engine as _;
+    use ring::aead::{Aad, Nonce};
+    let mut ciphertext = base64::engine::general_purpose::STANDARD
+        .decode(sealed)
+        .map_err(|_| Error::internal())?;
+    let (nonce, body) = ciphertext
+        .split_at_mut_checked(12)
+        .ok_or_else(Error::internal)?;
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::internal())?;
+    let plaintext = authorization_key(data)?
+        .open_in_place(nonce, Aad::from(server), body)
+        .map_err(|_| Error::internal())?;
+    String::from_utf8(plaintext.to_vec()).map_err(|_| Error::internal())
 }
 
-impl SseReader {
-    fn new(resp: reqwest::Response) -> Self {
-        Self {
-            resp,
-            buf: String::new(),
-            event_name: String::new(),
-            data_lines: Vec::new(),
-        }
-    }
-
-    async fn next_event(&mut self) -> anyhow::Result<Option<(String, String)>> {
-        loop {
-            while let Some(pos) = self.buf.find('\n') {
-                let mut line = self.buf.drain(..=pos).collect::<String>();
-                if line.ends_with('\n') {
-                    line.pop();
-                }
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-                if line.is_empty() {
-                    if !self.data_lines.is_empty() {
-                        let ev = if self.event_name.is_empty() {
-                            "message".to_owned()
-                        } else {
-                            std::mem::take(&mut self.event_name)
-                        };
-                        let data = std::mem::take(&mut self.data_lines).join("\n");
-                        return Ok(Some((ev, data)));
-                    }
-                    self.event_name.clear();
-                    continue;
-                }
-                if line.starts_with(':') {
-                    continue;
-                }
-                if let Some(rest) = line.strip_prefix("event:") {
-                    self.event_name = rest.trim().to_owned();
-                } else if let Some(rest) = line.strip_prefix("data:") {
-                    self.data_lines
-                        .push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
-                }
-            }
-            match self.resp.chunk().await? {
-                Some(chunk) => self.buf.push_str(&String::from_utf8_lossy(&chunk)),
-                None => {
-                    if !self.data_lines.is_empty() {
-                        let ev = if self.event_name.is_empty() {
-                            "message".to_owned()
-                        } else {
-                            std::mem::take(&mut self.event_name)
-                        };
-                        let data = std::mem::take(&mut self.data_lines).join("\n");
-                        return Ok(Some((ev, data)));
-                    }
-                    return Ok(None);
-                }
-            }
-        }
-    }
-
-    async fn read_rpc_response(&mut self, want_id: i64) -> anyhow::Result<Value> {
-        while let Some((event, data)) = self.next_event().await? {
-            if event != "message" {
-                continue;
-            }
-            let Ok(frame) = serde_json::from_str::<Value>(data.trim()) else {
-                continue;
-            };
-            if frame["id"].as_i64() == Some(want_id)
-                || frame["id"].as_str().and_then(|s| s.parse::<i64>().ok()) == Some(want_id)
+fn apply_authorization(
+    data: &Path,
+    input: &Value,
+    server: &mut Value,
+    endpoint_changed: bool,
+) -> Result<()> {
+    match input.get("authorization") {
+        Some(Value::Null) => server["sealed_authorization"] = Value::Null,
+        Some(Value::String(value)) if server["transport"] != "stdio" => {
+            if value.is_empty()
+                || value.len() > 8192
+                || reqwest::header::HeaderValue::from_str(value).is_err()
             {
-                if let Some(err) = frame.get("error") {
-                    anyhow::bail!(
-                        "MCP error: {}",
-                        err["message"].as_str().unwrap_or("unknown error")
-                    );
+                return Err(Error::invalid("Invalid Authorization header"));
+            }
+            server["sealed_authorization"] =
+                json!(seal_authorization(data, field(server, "id"), value)?);
+        }
+        Some(_) => {
+            return Err(Error::invalid(
+                "Authorization requires an HTTP or SSE server",
+            ));
+        }
+        None if endpoint_changed => server["sealed_authorization"] = Value::Null,
+        None => {}
+    }
+    Ok(())
+}
+
+pub fn gateway_revision<'a>(server: &'a Value, harness: &str) -> Option<&'a str> {
+    if server["enabled"] == true && server["confirmed"] == true {
+        server["harness_sync"][harness].as_str()
+    } else {
+        None
+    }
+}
+
+fn sync_error(error: anyhow::Error) -> Error {
+    Error::conflict(error.to_string())
+}
+
+fn write_harness_server(daemon: &Daemon, name: &str, id: &str, enabled: bool) -> Result<()> {
+    let home = harness::default_home().map_err(sync_error)?;
+    harness::sync_server(
+        &home,
+        name,
+        id,
+        daemon.config.port,
+        &daemon.config.data,
+        enabled,
+    )
+    .map_err(sync_error)
+}
+
+fn harness_state(
+    name: &str,
+    enabled: bool,
+    available: bool,
+    current: impl FnOnce() -> anyhow::Result<bool>,
+) -> Value {
+    let status = if !harness::supported(name) {
+        "unsupported"
+    } else if !enabled {
+        "off"
+    } else {
+        match current() {
+            Ok(false) => "drift",
+            Ok(true) if available => "synced",
+            Ok(true) | Err(_) => "unavailable",
+        }
+    };
+    json!({"harness":name,"enabled":enabled,"status":status})
+}
+
+async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin().await?;
+    let seq = store::head(&mut tx).await?;
+    let home = harness::default_home();
+    let mut servers = serde_json::Map::new();
+    for server in store::list(&mut tx, "mcp_server", None).await? {
+        let id = field(&server, "id");
+        let states: Vec<_> = harness::HARNESSES
+            .into_iter()
+            .map(|name| {
+                if harness::supported(name) && server["harness_sync"][name] == false {
+                    return json!({"harness":name,"enabled":false,"status":"drift"});
                 }
-                return Ok(frame["result"].clone());
-            }
-        }
-        anyhow::bail!("MCP SSE stream closed before response {want_id}")
+                harness_state(
+                    name,
+                    server["harness_sync"][name].is_string(),
+                    gateway_revision(&server, name).is_some(),
+                    || {
+                        harness::server_status(
+                            home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                            name,
+                            id,
+                            daemon.config.port,
+                            &daemon.config.data,
+                        )
+                    },
+                )
+            })
+            .collect();
+        servers.insert(id.into(), json!(states));
     }
+    let mut skills = serde_json::Map::new();
+    let versions: Vec<(String, String)> = sqlx::query_as(
+        "SELECT slug,hash FROM skill_versions WHERE seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug)"
+    ).fetch_all(&mut *tx).await?;
+    for (slug, hash) in versions {
+        let source = daemon.config.data.join("skills").join(&slug).join(hash);
+        let on: Vec<String> =
+            sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=?")
+                .bind(&slug)
+                .fetch_all(&mut *tx)
+                .await?;
+        let enabled = crate::skills::skill_enabled(&mut tx, &slug).await?;
+        let states: Vec<_> = harness::HARNESSES
+            .into_iter()
+            .map(|name| {
+                harness_state(name, on.iter().any(|h| h == name), enabled, || {
+                    harness::skill_status(
+                        home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                        name,
+                        &slug,
+                        &source,
+                    )
+                })
+            })
+            .collect();
+        skills.insert(slug, json!(states));
+    }
+    Ok(snapshot(
+        json!({"servers":servers,"skills":skills}),
+        seq,
+        None,
+    ))
 }
 
-async fn probe_sse(endpoint: &str) -> anyhow::Result<Vec<String>> {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let client = reqwest::Client::new();
-        let stream_resp = client
-            .get(endpoint)
-            .header("Accept", "text/event-stream")
-            .send()
-            .await?;
-        if !stream_resp.status().is_success() {
-            anyhow::bail!("HTTP {} on SSE stream", stream_resp.status());
-        }
-        let mut reader = SseReader::new(stream_resp);
-        let post_target = loop {
-            let Some((event, data)) = reader.next_event().await? else {
-                anyhow::bail!("SSE stream closed before endpoint event");
-            };
-            if event == "endpoint" && !data.trim().is_empty() {
-                break data.trim().to_owned();
-            }
-        };
-        let base_url = url::Url::parse(endpoint)?;
-        let post_url = base_url.join(&post_target)?.to_string();
-
-        let init = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "legos", "version": env!("CARGO_PKG_VERSION")}
-            }
-        });
-        let init_resp = client.post(&post_url).json(&init).send().await?;
-        if !init_resp.status().is_success() {
-            anyhow::bail!("HTTP {} on SSE initialize", init_resp.status());
-        }
-        let init_body = init_resp.text().await?;
-        match try_parse_mcp_http_body(&init_body, Some(1)) {
-            RpcBody::Result(_) => {}
-            RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
-            RpcBody::None => {
-                reader.read_rpc_response(1).await?;
-            }
-        }
-
-        let notif_resp = client
-            .post(&post_url)
-            .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
-            .send()
-            .await?;
-        if !notif_resp.status().is_success() {
-            anyhow::bail!(
-                "HTTP {} on SSE notifications/initialized",
-                notif_resp.status()
-            );
-        }
-
-        let list_resp = client
-            .post(&post_url)
-            .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
-            .send()
-            .await?;
-        if !list_resp.status().is_success() {
-            anyhow::bail!("HTTP {} on SSE tools/list", list_resp.status());
-        }
-        let list_body = list_resp.text().await?;
-        let result = match try_parse_mcp_http_body(&list_body, Some(2)) {
-            RpcBody::Result(val) => val,
-            RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
-            RpcBody::None => reader.read_rpc_response(2).await?,
-        };
-        anyhow::Ok(extract_tools(&result))
-    })
-    .await
-    .map_err(|_| anyhow::anyhow!("MCP SSE probe timed out"))?
+fn sync_input(req: &Request, name: &str) -> Result<bool> {
+    if !harness::supported(name) {
+        return Err(Error::conflict("This harness is not supported yet"));
+    }
+    body(req)?["enabled"]
+        .as_bool()
+        .ok_or_else(|| Error::invalid("enabled must be a boolean"))
 }
 
-enum RpcBody {
-    Result(Value),
-    Error(String),
-    None,
-}
-
-fn match_rpc_frame(frame: &Value, want_id: Option<i64>) -> Option<RpcBody> {
-    let has_result = frame.get("result").is_some();
-    let has_error = frame.get("error").is_some();
-    if !has_result && !has_error {
-        return None;
-    }
-    if let Some(id) = want_id {
-        let id_matches = frame["id"].as_i64() == Some(id)
-            || frame["id"].as_str().and_then(|s| s.parse::<i64>().ok()) == Some(id);
-        let null_error_id = has_error && frame["id"].is_null();
-        if !id_matches && !null_error_id {
-            return None;
-        }
-    }
-    if let Some(err) = frame.get("error") {
-        return Some(RpcBody::Error(
-            err["message"]
-                .as_str()
-                .unwrap_or("unknown error")
-                .to_owned(),
+async fn sync_server(
+    daemon: Inject<Daemon>,
+    Params((id, name)): Params<(String, String)>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let enabled = sync_input(&req, &name)?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
+    if enabled && server["transport"] == "stdio" && server["confirmed"] != true {
+        return Err(Error::conflict(
+            "Confirm this stdio MCP server before syncing",
         ));
     }
-    Some(RpcBody::Result(frame["result"].clone()))
-}
-
-fn try_parse_mcp_http_body(body: &str, want_id: Option<i64>) -> RpcBody {
-    let trimmed = body.trim();
-    if trimmed.starts_with('{') {
-        if let Ok(frame) = serde_json::from_str::<Value>(trimmed)
-            && let Some(parsed) = match_rpc_frame(&frame, want_id)
-        {
-            return parsed;
+    let cleanup_error = if enabled {
+        write_harness_server(&daemon, &name, &id, true)?;
+        if !server["harness_sync"][&name].is_string() {
+            server["harness_sync"][&name] = json!(uuid::Uuid::new_v4().to_string());
         }
-        return RpcBody::None;
-    }
-    for line in body.lines() {
-        if let Some(data) = line.strip_prefix("data:") {
-            let data = data.trim();
-            if data.starts_with('{')
-                && let Ok(frame) = serde_json::from_str::<Value>(data)
-                && let Some(parsed) = match_rpc_frame(&frame, want_id)
-            {
-                return parsed;
+        None
+    } else if server["harness_sync"].get(&name).is_some() {
+        match write_harness_server(&daemon, &name, &id, false) {
+            Ok(()) => {
+                if let Some(sync) = server["harness_sync"].as_object_mut() {
+                    sync.remove(&name);
+                }
+                None
+            }
+            Err(error) => {
+                server["harness_sync"][&name] = json!(false);
+                Some(error)
             }
         }
+    } else {
+        None
+    };
+    store::save(&mut tx, &server).await?;
+    hub::emit(&mut tx, "node", "mcp_server.updated", &server_view(server)).await?;
+    tx.commit().await?;
+    daemon.invalidate_peers();
+    hub::notify(&daemon);
+    if let Some(error) = cleanup_error {
+        return Err(Error::conflict(format!(
+            "Server disabled for this harness. Config cleanup failed: {error}"
+        )));
     }
-    RpcBody::None
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-fn parse_mcp_http_body(body: &str) -> anyhow::Result<Value> {
-    match try_parse_mcp_http_body(body, None) {
-        RpcBody::Result(val) => Ok(val),
-        RpcBody::Error(msg) => anyhow::bail!("MCP error: {msg}"),
-        RpcBody::None => anyhow::bail!("Invalid MCP HTTP/SSE response"),
+async fn sync_skill(
+    daemon: Inject<Daemon>,
+    Params((slug, name)): Params<(String, String)>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let enabled = sync_input(&req, &name)?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (hash, trust): (String, String) = sqlx::query_as(
+        "SELECT hash,trust FROM skill_versions WHERE slug=? ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(&slug)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(Error::not_found)?;
+    if enabled && (trust != "text" || !crate::skills::skill_enabled(&mut tx, &slug).await?) {
+        return Err(Error::conflict(
+            "Only enabled text skills can be installed into harnesses",
+        ));
+    }
+    let source = daemon.config.data.join("skills").join(&slug).join(hash);
+    let home = harness::default_home().map_err(sync_error)?;
+    harness::sync_skill(&home, &name, &slug, enabled.then_some(source.as_path()))
+        .map_err(sync_error)?;
+    if enabled {
+        sqlx::query("INSERT OR IGNORE INTO skill_harness_sync(slug,harness) VALUES(?,?)")
+            .bind(&slug)
+            .bind(&name)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
+            .bind(&slug)
+            .bind(&name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
+    let authorization = server["sealed_authorization"]
+        .as_str()
+        .map(|sealed| open_authorization(data, field(server, "id"), sealed))
+        .transpose()?;
+    let endpoint = field(server, "endpoint");
+    match field(server, "transport") {
+        "stdio" => {
+            let (program, args) = split_command(endpoint)?;
+            Upstream::stdio(&program, &args)
+        }
+        transport => Upstream::http(endpoint, transport == "sse", authorization.as_deref()).await,
     }
 }
 
-fn extract_tools(result: &Value) -> Vec<String> {
-    result["tools"]
+async fn probe(data: &Path, server: &Value) -> anyhow::Result<Vec<String>> {
+    let mut peer = upstream(data, server).await?;
+    let protocol = if server["transport"] == "sse" {
+        "2024-11-05"
+    } else {
+        "2025-03-26"
+    };
+    let init = peer.call(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":protocol,"capabilities":{},"clientInfo":{"name":"studio","version":env!("CARGO_PKG_VERSION")}
+    }})).await?;
+    probe_result(server, &init)?;
+    peer.call(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .await?;
+    let response = peer
+        .call(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
+        .await?;
+    peer.close().await;
+    probe_result(server, &response)?;
+    Ok(response["result"]["tools"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|t| t["name"].as_str().map(ToOwned::to_owned))
-        .collect()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
+fn probe_result(server: &Value, reply: &Value) -> anyhow::Result<()> {
+    if reply.get("result").is_some() {
+        return Ok(());
+    }
+    let message = if server["sealed_authorization"].is_string() {
+        "Upstream request failed"
+    } else {
+        reply["error"]["message"]
+            .as_str()
+            .unwrap_or("Upstream request failed")
+    };
+    anyhow::bail!("MCP error: {message}")
 }

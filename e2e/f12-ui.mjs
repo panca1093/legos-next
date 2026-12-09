@@ -1,0 +1,527 @@
+#!/usr/bin/env node
+// Usage: node e2e/f12-ui.mjs [--studio PATH] [--fakeengine PATH] [--shots DIR] [--claude PATH]
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => {
+  const index = process.argv.indexOf(`--${name}`);
+  return index > 0 ? process.argv[index + 1] : fallback;
+};
+const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+const claude = arg('claude');
+const pass = (message) => console.log('PASS', message);
+const temp = mkdtempSync(join(tmpdir(), 'studio-f12-'));
+const home = join(temp, 'home');
+const bin = join(temp, 'bin');
+const claudeConfig = join(home, '.claude.json');
+const config = () => JSON.parse(readFileSync(claudeConfig, 'utf8'));
+const saveConfig = (file) => writeFileSync(claudeConfig, JSON.stringify(file, null, 2));
+const foreign = { type: 'stdio', command: '/usr/bin/false', args: [] };
+
+mkdirSync(join(home, '.claude/skills/personal'), { recursive: true });
+mkdirSync(bin);
+mkdirSync(shots, { recursive: true });
+symlinkSync(studio, join(bin, 'studio'));
+symlinkSync(fakeengine, join(bin, 'codex-acp'));
+saveConfig({ mcpServers: { personal: foreign }, numStartups: 3 });
+const personalSkill = join(home, '.claude/skills/personal/SKILL.md');
+writeFileSync(personalSkill, 'Personal skill\n');
+const sentinel = join(temp, 'ran');
+const turns = join(temp, 'turns.json');
+writeFileSync(turns, JSON.stringify({ Rhea: [[{ text: 'F12 fake-engine fixture.' }]] }));
+const skill = {
+  name: 'Go Test Coverage Guard',
+  slug: 'go-test-coverage-guard',
+  content: '---\nname: Go Test Coverage Guard\ndescription: Checks coverage thresholds.\n---\n\nInspect coverage before reporting.\n',
+};
+const env = {
+  HOME: home,
+  PATH: `${bin}:/usr/bin:/bin`,
+  TMPDIR: temp,
+  LEGOS_FAKE_SCRIPT: turns,
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+};
+
+async function listen(server) {
+  await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
+  return server.address().port;
+}
+
+async function freePort() {
+  const server = createNetServer();
+  const port = await listen(server);
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+async function ready(url) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (await fetch(url).then((res) => res.ok, () => false)) return;
+    await delay(100);
+  }
+  assert.fail(`${url} did not start`);
+}
+
+function replyToModel(response, { model, messages, tools, stream }) {
+  const name = tools?.find((tool) => tool.name?.endsWith('__query_metrics'))?.name;
+  const result = messages.flatMap((message) => message.content)
+    .find((block) => block.type === 'tool_result' && block.tool_use_id === 'toolu_fixture');
+  const stop = result || !name ? 'end_turn' : 'tool_use';
+  const content = stop === 'tool_use'
+    ? { type: 'tool_use', id: 'toolu_fixture', name, input: {} }
+    : { type: 'text', text: result?.content?.[0]?.text || 'fixture unavailable' };
+  const message = {
+    id: 'msg_fixture', type: 'message', role: 'assistant', model, content: [],
+    stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
+  };
+  if (!stream) {
+    response.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ ...message, content: [content], stop_reason: stop }));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  for (const event of [
+    { type: 'message_start', message },
+    { type: 'content_block_start', index: 0, content_block: content.type === 'text' ? { ...content, text: '' } : content },
+    { type: 'content_block_delta', index: 0, delta: content.type === 'text'
+      ? { type: 'text_delta', text: content.text }
+      : { type: 'input_json_delta', partial_json: '{}' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: 'message_stop' },
+  ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  response.end();
+}
+
+const authorization = `Bearer f12-${randomUUID()}`;
+let toolCalls = 0;
+const initialized = new Set();
+const upstream = createHttpServer(async (request, response) => {
+  let payload = '';
+  for await (const chunk of request) payload += chunk;
+  const path = request.url.split('?')[0];
+  if (path === '/v1/messages') {
+    replyToModel(response, JSON.parse(payload));
+    return;
+  }
+  if (path !== '/mcp' || request.method !== 'POST') {
+    response.writeHead(404).end();
+    return;
+  }
+  if (request.headers.authorization !== authorization) {
+    response.writeHead(401).end();
+    return;
+  }
+  const { method, id } = JSON.parse(payload);
+  const session = request.headers['mcp-session-id'];
+  if (method === 'initialize') {
+    response.setHeader('Mcp-Session-Id', randomUUID());
+  } else if (!session || request.headers['mcp-protocol-version'] !== '2025-03-26') {
+    response.writeHead(400).end();
+    return;
+  } else if (method === 'notifications/initialized') {
+    initialized.add(session);
+  } else if (!initialized.has(session)) {
+    response.writeHead(409).end();
+    return;
+  }
+  if (id === undefined) {
+    response.writeHead(202).end();
+    return;
+  }
+  const replies = {
+    initialize: {
+      protocolVersion: '2025-03-26',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'Grafana fixture', version: '1.0.0' },
+    },
+    'tools/list': {
+      tools: [{ name: 'query_metrics', description: 'Read test metrics', inputSchema: { type: 'object' } }],
+    },
+    'tools/call': { content: [{ type: 'text', text: 'fixture: 42' }] },
+  };
+  if (method === 'tools/call') toolCalls++;
+  response.writeHead(200, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ jsonrpc: '2.0', id, result: replies[method] || {} }));
+});
+
+const children = [];
+function start(command, args, options) {
+  const child = spawn(command, args, options);
+  children.push(child);
+  return child;
+}
+
+async function openSettings(page, origin) {
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+}
+
+const selectTab = (page, tab) => page.getByRole('tab', { name: tab }).click();
+const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
+const harnessSwitch = (group, name) => group.getByRole('switch', { name: `Sync with ${name}`, exact: true });
+async function waitStatus(group, status) {
+  const id = await harnessSwitch(group, 'Claude').getAttribute('aria-describedby');
+  await group.locator(`[id=${JSON.stringify(id)}]`).getByText(status, { exact: true }).waitFor();
+}
+const initParams = {
+  protocolVersion: '2025-03-26',
+  capabilities: {},
+  clientInfo: { name: 'external-client-fixture', version: '1.0.0' },
+};
+
+function openProxy(entry) {
+  const child = start(entry.command, entry.args, {
+    cwd: temp, env: { ...env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  const send = (request) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...request })}\n`);
+  return {
+    close: () => child.stdin.end(),
+    notify: (method) => send({ method }),
+    async call(method, params) {
+      send({ id: ++id, method, params });
+      const reply = await Promise.race([
+        reader.next(),
+        delay(6000, null, { ref: false }).then(() => assert.fail(`MCP ${method} timed out`)),
+      ]);
+      assert.equal(reply.done, false, `MCP proxy exited during ${method}`);
+      const body = JSON.parse(reply.value);
+      assert.equal(body.id, id);
+      return body;
+    },
+  };
+}
+
+async function checkChipContrast(page) {
+  const chips = await page.getByRole('group', { name: / harnesses$/ }).locator('[role=status] .lx-status').evaluateAll((items) => {
+    const surface = document.createElement('canvas');
+    surface.width = surface.height = 1;
+    const ctx = surface.getContext('2d');
+    const luminance = () => {
+      const rgb = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+        const s = value / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+    };
+    const paint = (color) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    };
+    return items.map((item) => {
+      const stack = [];
+      for (let el = item; el; el = el.parentElement) stack.unshift(getComputedStyle(el).backgroundColor);
+      paint('#fff');
+      stack.forEach(paint);
+      const background = luminance();
+      paint(getComputedStyle(item).color);
+      const foreground = luminance();
+      return { text: item.textContent, ratio: (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05) };
+    });
+  });
+  assert(chips.length > 0);
+  for (const { text, ratio } of chips) assert(ratio >= 4.5, `${text} contrast is ${ratio.toFixed(2)}:1`);
+}
+
+async function compare(comparison, prototype, studioPage, screen, theme) {
+  for (const page of [prototype, studioPage]) {
+    assert.equal(await page.locator('html').evaluate((node) => node.classList.contains('dark')), theme === 'dark');
+  }
+  await checkChipContrast(studioPage);
+  const capture = (page) => page.screenshot({ animations: 'disabled' });
+  const [reference, actual] = await Promise.all([capture(prototype), capture(studioPage)]);
+  await comparison.setContent(`<!doctype html><style>
+    body { margin: 0; display: flex; gap: 8px; font: 20px system-ui; }
+    figure { margin: 0; } figcaption { padding: 8px 16px; } img { display: block; }
+  </style>
+  <figure><figcaption>Prototype</figcaption><img src="data:image/png;base64,${reference.toString('base64')}" /></figure>
+  <figure><figcaption>Studio F12</figcaption><img src="data:image/png;base64,${actual.toString('base64')}" /></figure>`);
+  await comparison.screenshot({ fullPage: true, path: join(shots, `f12-${screen}-${theme}.png`) });
+}
+
+let browser;
+try {
+  const upstreamPort = await listen(upstream);
+  const daemonPort = await freePort();
+  const webPort = await freePort();
+  const protoPort = await freePort();
+  const origin = `http://127.0.0.1:${daemonPort}`;
+  const webOrigin = `http://127.0.0.1:${webPort}`;
+  const protoOrigin = `http://127.0.0.1:${protoPort}`;
+  const code = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' })
+    .match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+  const daemon = start(studio, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+  for (const [workspace, port] of [['web', webPort], ['prototype', protoPort]]) {
+    const cwd = join(root, workspace);
+    start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'],
+      { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
+  }
+  await Promise.all([ready(`${origin}/api/v1/health`), ready(webOrigin), ready(protoOrigin)]);
+
+  async function request(path, method, body, token) {
+    return fetch(`${origin}/api/v1${path}`, {
+      method,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+  const pair = await request('/pair', 'POST', { device_name: 'F12 Chrome', platform: 'macos', code });
+  assert.equal(pair.ok, true, 'pair device');
+  const { device, token } = await pair.json();
+  const api = async (path, method = 'GET', body, expected) => {
+    const res = await request(path, method, body, token);
+    if (expected === 'refused') {
+      assert(res.status >= 400 && res.status < 500, `${method} ${path} must refuse, got ${res.status}`);
+      return;
+    }
+    const content = await res.text();
+    assert(res.ok, `${method} ${path} returned ${res.status}: ${content}`);
+    return content ? JSON.parse(content) : undefined;
+  };
+  const space = await api('/spaces', 'POST', { name: 'Payments platform' });
+  await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', space_ids: [space.id], can_lead: true });
+  const engine = await api('/engines/eng_codex/test', 'POST', {});
+  assert.equal(engine.ok, true, 'start fake engine');
+  const grafana = await api('/mcp-servers', 'POST', {
+    name: 'Grafana Telemetry',
+    transport: 'http',
+    endpoint: `http://127.0.0.1:${upstreamPort}/mcp`,
+    description: 'Metrics and alerts over Streamable HTTP',
+    authorization,
+    enabled: true,
+  });
+  const serverView = await api(`/mcp-servers/${grafana.id}`);
+  assert.equal(serverView.has_authorization, true);
+  assert(!('authorization' in serverView) && !('sealed_authorization' in serverView));
+  assert(!JSON.stringify(serverView).includes(authorization), 'API never returns upstream credential');
+  const database = join(home, '.legos/legos-rs.db');
+  assert(!readFileSync(database).includes(authorization), 'database contains no plaintext credential');
+  const wal = `${database}-wal`;
+  if (existsSync(wal)) assert(!readFileSync(wal).includes(authorization), 'WAL contains no plaintext credential');
+  const stdio = await api('/mcp-servers', 'POST', {
+    name: 'Local Filesystem', transport: 'stdio', endpoint: `/usr/bin/touch ${sentinel}`, enabled: true,
+  });
+  const version = await api(`/skills/${skill.slug}`, 'PUT', { files: { 'SKILL.md': skill.content } });
+  const { files } = await api(`/skills/${skill.slug}/versions/${version.hash}/files`);
+  const syncPath = (server, harness) => `/mcp-servers/${server.id}/sync/${harness}`;
+  const key = `studio-${grafana.id}`;
+
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' });
+  const page = await context.newPage();
+  await page.addInitScript(({ origin, token, deviceId }) => {
+    sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
+  }, { origin, token, deviceId: device.id });
+  await openSettings(page, webOrigin);
+  await selectTab(page, /MCP Connections/);
+  const group = harnessGroup(page, grafana.name);
+  const claudeToggle = harnessSwitch(group, 'Claude');
+  await waitStatus(group, 'Off');
+  assert.equal(await claudeToggle.getAttribute('aria-checked'), 'false');
+  const stdioToggle = harnessSwitch(harnessGroup(page, stdio.name), 'Claude');
+  await stdioToggle.waitFor();
+  assert.equal(await stdioToggle.isDisabled(), true);
+  await api(syncPath(stdio, 'claude'), 'PUT', { enabled: true }, 'refused');
+  assert.equal(existsSync(sentinel), false);
+  assert.deepEqual(config().mcpServers, { personal: foreign });
+
+  const gateway = await api('/gateway');
+  const unsupported = gateway.servers[grafana.id].filter((item) => item.status === 'unsupported');
+  assert(unsupported.length > 0, 'fixture expects an unverified harness');
+  for (const state of unsupported) {
+    const name = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', pi: 'pi', antigravity: 'Antigravity' }[state.harness];
+    assert.equal(await harnessSwitch(group, name).isDisabled(), true);
+    await api(syncPath(grafana, state.harness), 'PUT', { enabled: true }, 'refused');
+  }
+  pass('unconfirmed stdio and unsupported harnesses refuse writes');
+
+  await claudeToggle.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  assert(await claudeToggle.evaluate((toggle) => toggle.matches(':focus-visible')
+    && getComputedStyle(toggle).outlineStyle !== 'none'), 'switch has visible keyboard focus');
+  await page.keyboard.press('Space');
+  await waitStatus(group, 'Synced');
+  const { mcpServers } = config();
+  const entry = mcpServers[key];
+  assert.equal(entry.command, 'studio');
+  assert.deepEqual(entry.args, ['mcp-proxy', grafana.id]);
+  assert.deepEqual(mcpServers.personal, foreign);
+  assert.equal(Object.keys(mcpServers).length, 2);
+  assert(!JSON.stringify(entry).includes(grafana.endpoint), 'no upstream endpoint in harness config');
+  assert(!readFileSync(claudeConfig, 'utf8').includes(authorization), 'no upstream credential in harness config');
+  assert.deepEqual(Object.keys(entry.env).sort(),
+    ['STUDIO_MCP_DATA', 'STUDIO_MCP_HARNESS', 'STUDIO_MCP_OWNER', 'STUDIO_MCP_PORT']);
+
+  async function runClaude() {
+    const run = promisify(execFile)(resolve(claude), [
+      '--print', '--no-session-persistence', '--allowedTools', `mcp__${key}__query_metrics`,
+      '--', 'Call the query_metrics fixture.',
+    ], {
+      cwd: temp,
+      env: {
+        ...env,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
+        ANTHROPIC_API_KEY: 'loopback-fixture',
+        ENABLE_TOOL_SEARCH: 'false',
+      },
+      timeout: 30000,
+    });
+    run.child.stdin.end();
+    return (await run).stdout.trim();
+  }
+  if (claude) {
+    assert.equal(await runClaude(), 'fixture: 42');
+    pass('standalone Claude session called the installed tool with a loopback model fixture');
+  }
+  const proxy = openProxy(entry);
+  assert((await proxy.call('initialize', initParams)).result?.capabilities.tools);
+  proxy.notify('notifications/initialized');
+  assert.equal((await proxy.call('tools/list')).result.tools[0].name, 'query_metrics');
+  assert.equal((await proxy.call('tools/call', { name: 'query_metrics', arguments: {} })).result.content[0].text, 'fixture: 42');
+  const allowedCalls = claude ? 2 : 1;
+  assert.equal(toolCalls, allowedCalls);
+  pass('external MCP client listed and called the Grafana fixture through the installed entry');
+
+  const changed = config();
+  changed.mcpServers[key].command = '/usr/bin/false';
+  saveConfig(changed);
+  await waitStatus(group, 'Drift');
+  await group.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await waitStatus(group, 'Synced');
+  assert.deepEqual(config().mcpServers[key], entry);
+  pass('edited harness entry shows drift and Re-sync restores it');
+  await page.getByRole('button', { name: 'Test', exact: true }).first().click();
+  await page.getByText('query_metrics', { exact: true }).waitFor();
+
+  const proto = await context.newPage();
+  await proto.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
+  await openSettings(proto, protoOrigin);
+  const comparison = await browser.newPage({ viewport: { width: 2888, height: 1000 } });
+  await selectTab(proto, /MCP Connections/);
+  await compare(comparison, proto, page, 'mcp', 'light');
+
+  await selectTab(page, /Plugin Skills/);
+  await selectTab(proto, /Plugin Skills/);
+  const skillGroup = harnessGroup(page, skill.name);
+  const skillToggle = harnessSwitch(skillGroup, 'Claude');
+  await skillToggle.click();
+  await waitStatus(skillGroup, 'Synced');
+  const installedSkill = join(home, '.claude/skills', skill.slug, 'SKILL.md');
+  assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
+  writeFileSync(installedSkill, 'Edited outside Studio\n');
+  await waitStatus(skillGroup, 'Drift');
+  await skillGroup.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await waitStatus(skillGroup, 'Synced');
+  assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
+  await compare(comparison, proto, page, 'skills', 'light');
+
+  for (const target of [page, proto]) {
+    await selectTab(target, /General & Guardrails/);
+    await target.getByRole('button', { name: 'Switch to Dark' }).click();
+    await selectTab(target, /Plugin Skills/);
+  }
+  await compare(comparison, proto, page, 'skills', 'dark');
+  await skillToggle.click();
+  await waitStatus(skillGroup, 'Off');
+  assert.equal(existsSync(installedSkill), false);
+  assert.equal(readFileSync(personalSkill, 'utf8'), 'Personal skill\n');
+  pass('skill ON, drift, Re-sync and OFF preserve the unrelated skill');
+
+  await selectTab(page, /MCP Connections/);
+  await selectTab(proto, /MCP Connections/);
+  const removed = config();
+  delete removed.mcpServers[key];
+  saveConfig(removed);
+  await waitStatus(group, 'Drift');
+  await compare(comparison, proto, page, 'mcp', 'dark');
+  await group.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await waitStatus(group, 'Synced');
+  pass('captured four side-by-side Settings comparisons in light and dark');
+  await claudeToggle.click();
+  await waitStatus(group, 'Off');
+  assert.deepEqual(config().mcpServers, { personal: foreign });
+  assert((await proxy.call('tools/call', { name: 'query_metrics', arguments: {} })).error,
+    'already-running external clients must be refused after OFF');
+  if (claude) assert.equal(await runClaude(), 'fixture unavailable', 'new Claude session cannot discover the removed entry');
+  assert.equal(toolCalls, allowedCalls, 'revoked call never reached upstream');
+  const audit = await api(`/activity?action=mcp_server.proxy_call&entity_id=${grafana.id}`);
+  assert.deepEqual(audit.items.filter((item) => item.data.method === 'tools/call').map((item) => item.data.allowed),
+    [...Array(allowedCalls).fill(true), false]);
+  assert(!JSON.stringify(audit).includes(authorization), 'activity contains no upstream secret');
+  proxy.close();
+  await claudeToggle.click();
+  await waitStatus(group, 'Synced');
+  await api(`/mcp-servers/${grafana.id}`, 'DELETE');
+  assert.deepEqual(config().mcpServers, { personal: foreign });
+  assert.equal(config().numStartups >= 3, true);
+  pass('OFF revokes the running proxy, activity records both attempts, and delete preserves unrelated config');
+
+  const offlineServer = await api('/mcp-servers', 'POST', {
+    name: 'Offline fixture', transport: grafana.transport, endpoint: grafana.endpoint, enabled: true, authorization,
+  });
+  const offlinePath = syncPath(offlineServer, 'claude');
+  const offlineKey = `studio-${offlineServer.id}`;
+  await api(offlinePath, 'PUT', { enabled: true });
+  const validConfig = config();
+  const running = openProxy(validConfig.mcpServers[offlineKey]);
+  assert((await running.call('initialize', initParams)).result?.capabilities.tools);
+  running.notify('notifications/initialized');
+  assert.equal((await running.call('tools/list')).result.tools[0].name, 'query_metrics');
+
+  writeFileSync(claudeConfig, '{');
+  const failedOff = await request(offlinePath, 'PUT', { enabled: false }, token);
+  assert.equal(failedOff.status, 409);
+  assert.match((await failedOff.json()).detail, /Server disabled for this harness\. Config cleanup failed:/);
+  const pending = (await api('/gateway')).servers[offlineServer.id].find((item) => item.harness === 'claude');
+  assert.deepEqual(pending, { harness: 'claude', enabled: false, status: 'drift' });
+  assert((await running.call('tools/call', { name: 'query_metrics', arguments: {} })).error);
+  assert.equal(toolCalls, allowedCalls, 'config cleanup failure does not keep the revoked upstream active');
+  running.close();
+
+  saveConfig(validConfig);
+  const offlineGroup = harnessGroup(page, offlineServer.name);
+  await waitStatus(offlineGroup, 'Drift');
+  await offlineGroup.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await waitStatus(offlineGroup, 'Off');
+  assert.deepEqual(config().mcpServers, { personal: foreign });
+  pass('OFF revokes access despite malformed config and Re-sync retries cleanup while staying OFF');
+
+  await api(offlinePath, 'PUT', { enabled: true });
+  const offline = openProxy(config().mcpServers[offlineKey]);
+  const daemonStopped = once(daemon, 'exit');
+  daemon.kill();
+  await daemonStopped;
+  const unavailable = await offline.call('initialize', initParams);
+  assert.match(unavailable.error?.message || '', /unavailable/i);
+  assert(config().mcpServers[offlineKey], 'entry remains discoverable while daemon is stopped');
+  offline.close();
+  pass('stopped node leaves the server configured and reports unavailable');
+} finally {
+  await browser?.close();
+  children.forEach((child) => child.kill());
+  upstream.close();
+  rmSync(temp, { recursive: true, force: true });
+}

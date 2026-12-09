@@ -1641,6 +1641,45 @@ async fn test_mcp_unconfirmed_stdio_never_starts_or_passes_to_engine() {
 }
 
 #[tokio::test]
+async fn synced_server_is_not_injected_into_its_harness_sessions() {
+    let env = server().await;
+    let server = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": "Deduplication fixture",
+                "transport": "http",
+                "endpoint": "http://127.0.0.1:1/mcp"
+            })),
+            201,
+        )
+        .await;
+    let id = server["id"].as_str().unwrap();
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let (mut row, _) = store::get(&mut db, "mcp_server", id).await.unwrap();
+            row["harness_sync"] = json!({"claude":"installed"});
+            store::save(&mut db, &row).await.unwrap();
+            for (engine, expected) in [("claude", false), ("codex", true)] {
+                let servers = mcp::enabled_acp_servers(&mut db, engine, true, false)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    servers.iter().any(|entry| entry["name"] == server["name"]),
+                    expected
+                );
+            }
+            row["harness_sync"] = Value::Null;
+            store::save(&mut db, &row).await.unwrap();
+        })
+        .await;
+    env.call(Method::DELETE, &format!("/mcp-servers/{id}"), None, 204)
+        .await;
+}
+
+#[tokio::test]
 async fn test_mcp_sse_server_and_workspace_settings() {
     let env = server().await;
     // Spin up a tiny mock MCP HTTP/SSE endpoint on 127.0.0.1:0

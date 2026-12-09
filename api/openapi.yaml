@@ -1407,6 +1407,40 @@ paths:
       responses:
         "200": {description: Refreshed subscription usage, content: {application/json: {schema: {$ref: "#/components/schemas/UsagePage"}}}}
         "429": {$ref: "#/components/responses/Problem"}
+  /gateway:
+    get:
+      tags: [mcp-servers, skills]
+      operationId: getGateway
+      responses:
+        "200": {description: Current harness state and configuration drift, content: {application/json: {schema: {$ref: "#/components/schemas/GatewayState"}}}}
+  /mcp-servers/{server_id}/sync/{harness}:
+    parameters:
+      - {name: server_id, in: path, required: true, schema: {type: string}}
+      - {name: harness, in: path, required: true, schema: {$ref: "#/components/schemas/Harness"}}
+    put:
+      tags: [mcp-servers]
+      operationId: syncMcpServer
+      description: Enable, disable, or re-sync a Studio-managed entry in a verified harness.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
+      responses:
+        "204": {description: Harness configuration updated}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/sync/{harness}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: harness, in: path, required: true, schema: {$ref: "#/components/schemas/Harness"}}
+    put:
+      tags: [skills]
+      operationId: syncSkill
+      description: Enable, disable, or re-sync a Studio-managed entry in a verified harness.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
+      responses:
+        "204": {description: Harness configuration updated}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /mcp-servers:
     get:
       tags: [mcp-servers]
@@ -1444,6 +1478,7 @@ paths:
       responses:
         "204": {description: Deleted}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}/confirm:
     parameters:
       - {name: server_id, in: path, required: true, schema: {type: string}}
@@ -2377,6 +2412,25 @@ components:
         resets_at: {type: [string, "null"], format: date-time}
         windows: {type: [array, "null"], items: {type: object, properties: {window: {type: string, enum: [5h, weekly]}, percent: {type: number, minimum: 0, maximum: 100}, resets_at: {type: string, format: date-time}}}}
         fetched_at: {type: string, format: date-time}
+    Harness: {type: string, enum: [claude, codex, gemini, pi, antigravity]}
+    HarnessSync:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    HarnessState:
+      type: object
+      required: [harness, enabled, status]
+      properties:
+        harness: {$ref: "#/components/schemas/Harness"}
+        enabled: {type: boolean}
+        status: {type: string, enum: [off, synced, drift, unavailable, unsupported]}
+    GatewayState:
+      type: object
+      required: [servers, skills]
+      properties:
+        servers: {type: object, additionalProperties: {type: array, items: {$ref: "#/components/schemas/HarnessState"}}}
+        skills: {type: object, additionalProperties: {type: array, items: {$ref: "#/components/schemas/HarnessState"}}}
     McpServerInput:
       type: object
       properties:
@@ -2385,6 +2439,7 @@ components:
         endpoint: {type: string}
         description: {type: string}
         enabled: {type: boolean}
+        authorization: {type: [string, "null"], writeOnly: true, description: "HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear."}
     McpServer:
       allOf:
         - {$ref: "#/components/schemas/McpServerInput"}
@@ -2392,6 +2447,7 @@ components:
           properties:
             id: {type: string}
             confirmed: {type: boolean}
+            has_authorization: {type: boolean, readOnly: true}
             status: {type: string, enum: [connected, paused, error, unconfirmed]}
             latency_ms: {type: [number, "null"]}
             tools: {type: array, items: {type: string}}
