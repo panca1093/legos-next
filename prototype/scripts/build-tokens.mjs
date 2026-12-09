@@ -24,12 +24,20 @@ const scalars = ['spacing', 'radius', 'size'].flatMap((family) =>
   tokens[family].tokens.map((i) => `  --${prefix[family] ?? ''}${i.name}: ${i.value};`)
 );
 const fonts = Object.entries(tokens.type.families).map(([k, v]) => `  --font-${k}: ${v};`);
+const typeStyles = tokens.type.groups.flatMap((g) =>
+  g.styles.flatMap((s) => [
+    `  --type-${s.name}-size: ${s.fontSize};`,
+    `  --type-${s.name}-line: ${s.lineHeight};`,
+    `  --type-${s.name}-weight: ${s.fontWeight};`,
+    `  --type-${s.name}-tracking: ${s.letterSpacing ?? 'normal'};`,
+  ])
+);
 
 const css = [
   '/* Legos Studio: generated from design/tokens.json by scripts/build-tokens.mjs. Do not edit. */',
   `:root {\n${declare(themed, first).join('\n')}\n}`,
   ...others.map((th) => `.${th} {\n${declare(themed, th).join('\n')}\n}`),
-  `:root {\n${[...scalars, ...fonts].join('\n')}\n}`,
+  `:root {\n${[...scalars, ...fonts, ...typeStyles].join('\n')}\n}`,
   '',
 ].join('\n');
 

@@ -40,6 +40,7 @@ import { RightInspector } from './components/RightInspector';
 import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
+import { OnboardingV3 } from './components/OnboardingV3';
 import { DeliverableTab } from './components/Deliverable';
 import { GoalTypeIcon } from './components/GoalTypeIcon';
 import { GoalsChat } from './components/GoalsChat';
@@ -124,12 +125,13 @@ function nowTime(): string {
 }
 
 export default function App() {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
   const [view, setView] = useState<NavView>('home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true');
+  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3');
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
   useEffect(() => {
@@ -1445,6 +1447,16 @@ export default function App() {
           >
             <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccountOpen(false);
+              setOnboardingV3(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding (v0.3.0)
+          </button>
           </div>
         </div>
       ) : null}
@@ -2153,7 +2165,17 @@ export default function App() {
       />
       </div>
 
-      {onboarding ? (
+      {onboardingV3 ? (
+        <OnboardingV3
+          dark={dark}
+          onToggleDark={() => setDark((d) => !d)}
+          onFinish={() => {
+            localStorage.setItem(ONBOARDED_KEY, 'true');
+            setOnboardingV3(false);
+            setOnboarding(false);
+          }}
+        />
+      ) : onboarding ? (
         <Onboarding
           onFinish={finishOnboarding}
           onSkip={() => {

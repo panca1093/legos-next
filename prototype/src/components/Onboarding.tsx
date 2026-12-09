@@ -358,40 +358,15 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
     (step === 5 && Boolean(spaceName.trim()));
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
-      <div className="flex h-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
-        <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex">
-          <div className="font-display text-[15px] font-semibold">Legos Studio</div>
-          <ol className="space-y-1">
-            {STEP_NAMES.map((n, i) => {
-              const state = step === 6 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo';
-              return (
-                <li key={n}>
-                  <button
-                    type="button"
-                    disabled={state === 'todo' || step === 6}
-                    onClick={() => setStep(i + 1)}
-                    aria-current={state === 'current' ? 'step' : undefined}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:cursor-default ${
-                      state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
-                    }`}
-                  >
-                    <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
-                      {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
-                    </span>
-                    {n}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
-        </aside>
-
-        <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <button type="button" onClick={onSkip} className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
-            Skip for now <X className="h-3.5 w-3.5" />
-          </button>
+    <OnboardingFrame
+      steps={STEP_NAMES.map((label, i) => ({
+        label,
+        state: step === 6 || step - 1 > i ? 'done' : step - 1 === i ? 'current' : 'todo',
+        onClick: step === 6 ? undefined : () => setStep(i + 1),
+      }))}
+      note="Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys."
+      onSkip={onSkip}
+    >
           <div key={step} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
             {body}
             {step > 0 ? (
@@ -416,6 +391,51 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
               </div>
             ) : null}
           </div>
+    </OnboardingFrame>
+  );
+}
+
+export interface FrameStep {
+  label: string;
+  state: 'done' | 'current' | 'todo';
+  onClick?: () => void;
+}
+
+/** The onboarding window: the deep step panel on the left, the step content on the right. */
+export function OnboardingFrame({ steps, note, onSkip, children }: { steps: FrameStep[]; note: string; onSkip: () => void; children: ReactNode }) {
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
+      <div className="flex h-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+        <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex">
+          <div className="font-display text-[15px] font-semibold">Legos Studio</div>
+          <ol className="space-y-1">
+            {steps.map(({ label, state, onClick }, i) => (
+              <li key={label}>
+                <button
+                  type="button"
+                  disabled={state === 'todo' || !onClick}
+                  onClick={onClick}
+                  aria-current={state === 'current' ? 'step' : undefined}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:cursor-default ${
+                    state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
+                  }`}
+                >
+                  <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
+                    {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
+                  </span>
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">{note}</p>
+        </aside>
+
+        <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
+          <button type="button" onClick={onSkip} className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+            Skip for now <X className="h-3.5 w-3.5" />
+          </button>
+          {children}
         </div>
       </div>
     </div>

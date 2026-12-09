@@ -11,6 +11,8 @@ npm run tokens     # regenerate src/tokens.css from design/tokens.json
 
 First run shows onboarding. Replay it from the account menu, or clear `legos.onboarded.v1` in localStorage.
 
+The v0.3.0 onboarding (choose your agent, Ready, opening chat; `docs/v0.3.0/`) runs beside it: open `?onboarding=v0.3` or pick **Replay onboarding (v0.3.0)** in the account menu. **Prototype states** (bottom right) jumps to any state; `&state=<id>`, `&theme=dark` and `&client=web` do the same from the URL, and `&shot=1` hides the menu. Screenshots of every state are in `screenshots/v0.3.0/`.
+
 ## What it covers
 
 - **Sessions:** Orca-style tree (spaces, repos, worktrees), resizable and splittable panes, chat per agent and a goals chat per space.
