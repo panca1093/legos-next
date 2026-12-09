@@ -526,24 +526,30 @@ code { font-family: var(--font-mono); }
   font-size: 11px;
 }
 .permission-card {
-  display: grid;
-  gap: var(--space-2);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--warn);
   border-radius: var(--ds-radius-radius-md);
-  background: var(--warn-tint);
-  padding: var(--space-3);
+  background: var(--surface);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
-.permission-card .primary-button { background: var(--accent); color: var(--on-accent); }
-.permission-card .primary-button:hover:not(:disabled) { filter: brightness(1.1); }
-.permission-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.permission-head > span:first-child { color: var(--ink); }
-.permission-head svg { color: var(--warn); }
-.permission-timer { color: var(--warn); font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
-.permission-command { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--line); border-radius: var(--ds-radius-radius-md); background: var(--surface); padding: var(--space-2) var(--space-3); overflow-x: auto; white-space: nowrap; }
-.permission-command svg { flex: none; color: var(--muted); }
+.permission-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--warn-tint); }
+.permission-head svg { flex: none; color: var(--warn); }
+.permission-needs { color: var(--warn); font-size: var(--type-label-size); font-weight: 600; }
+.permission-title { flex: 1 1 10rem; min-width: 0; color: var(--ink); font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: 600; }
+.permission-timer { color: var(--warn); font-family: var(--font-mono); font-size: var(--type-mono-size); font-variant-numeric: tabular-nums; }
+.permission-agent { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--ink-2); font-size: var(--type-label-size); font-weight: 500; }
+.permission-agent-tile { display: inline-flex; align-items: center; justify-content: center; width: var(--space-5); height: var(--space-5); border-radius: var(--ds-radius-radius-sm); background: var(--surface-3); color: var(--ink-2); }
+.permission-body { display: grid; gap: var(--space-2); padding: var(--space-3); }
+.permission-command { display: flex; align-items: baseline; gap: var(--space-2); border: 1px solid var(--line); border-radius: var(--ds-radius-radius-sm); background: var(--surface-2); padding: var(--space-2) var(--space-3); overflow-x: auto; font-family: var(--font-mono); font-size: var(--type-mono-size); line-height: var(--type-mono-line); color: var(--ink); }
+.permission-command b { color: var(--code-kw); font-weight: 500; }
+.permission-meta { color: var(--muted); font-family: var(--font-mono); font-size: var(--type-mono-sm-size); font-variant-numeric: tabular-nums; }
+.permission-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); background: var(--surface-2); }
+.permission-foot .primary-button { background: var(--accent); color: var(--on-accent); }
+.permission-foot .primary-button:hover:not(:disabled) { filter: brightness(1.1); }
+.permission-foot .ghost-button { margin-left: auto; border: 1px solid var(--line-strong); color: var(--danger); }
+@media (max-width: 480px) { .permission-foot > button { flex: 1 1 100%; margin-left: 0; } }
 .nav-badge { margin-left: auto; display: flex; height: var(--space-4); min-width: var(--space-4); align-items: center; justify-content: center; border-radius: var(--ds-radius-radius-pill); background: var(--warn); padding: 0 var(--space-1); font-family: var(--font-mono); font-size: var(--type-overline-size); font-weight: 600; color: var(--on-accent); }
-.pair-code { font-family: var(--font-mono); font-size: 28px; font-weight: 600; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; color: var(--ink); text-align: center; padding: var(--space-2) 0; }
+.pair-code { font-size: var(--type-display-size); line-height: var(--type-display-line); font-weight: 600; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
 .permission-result { font-size: 12px; font-weight: 500; color: var(--ok); }
 .permission-result[data-rejected="true"] { color: var(--danger); }
 .ghost-button { padding: var(--space-2) var(--space-3); border-radius: var(--ds-radius-radius-md); color: var(--muted); font-size: 12px; font-weight: 500; }

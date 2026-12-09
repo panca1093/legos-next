@@ -132,7 +132,7 @@ try {
   await desktop.getByRole('button', { name: 'Account menu' }).click();
   await desktop.getByRole('button', { name: /Settings, MCP/ }).locator('.nav-badge').waitFor();
   await desktop.getByRole('button', { name: /Settings, MCP/ }).click();
-  const card = desktop.locator('.permission-card', { hasText: 'wants to pair' });
+  const card = desktop.locator('.permission-card', { hasText: 'Approve new device' });
   await card.getByText(phoneCode, { exact: true }).waitFor({ timeout: 15000 });
   await shotBoth(desktop, 'desktop-approval-settings');
   await card.getByRole('button', { name: 'Approve' }).click();
