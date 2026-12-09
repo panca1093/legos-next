@@ -43,3 +43,5 @@ Severity: H = blocks reading or trust, M = clear defect, L = polish. "Fixed" = c
 ## Added on this branch: start a session on an existing branch
 
 `POST /spaces/{id}/sessions` gets `mode: "existing"` (`branch` required): `git worktree add -- <path> <branch>` on a local branch that has no worktree and is not checked out; the branch is never deleted on failure or cleanup. The new-session form defaults to it when "+" is clicked on a branch row without a worktree (previously it opened "New isolated worktree", a new `legos/ses_*` branch based on that branch), and has an "Existing branch" tab. `api/openapi.yaml` and `web/src/lib/schema.ts` updated; `e2e/f0.py` covers it. Spec question for the owner: `docs/07-spec.md` §3.10 and the PRD SE-1 text only describe branch, reuse and checkout; add `existing` when the spec is next touched.
+
+Screenshots of the fixes (light and dark), produced by `node e2e/ui-audit-ui.mjs`: `ui-audit-shots/fixes/` (`markdown-reply`, `tree-collapsed`, `tree-expanded`, `new-session-existing-branch`, `new-session-form-existing-branch`). Known limit: markdown sub-bullets are not nested under their numbered item.
