@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
-import { HarnessSwitchGroup } from './HarnessSwitchGroup';
+import { HarnessAssignments } from './HarnessAssignments';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
 
@@ -981,7 +981,7 @@ export function SettingsView({
                       )}
                     </div>
                     {srv.id && (
-                      <HarnessSwitchGroup
+                      <HarnessAssignments
                         name={srv.name || srv.id}
                         states={gateway?.servers[srv.id]}
                         blockEnable={unconfirmed}
@@ -1241,9 +1241,10 @@ export function SettingsView({
                       </div>
                     </div>
                     {slug && (
-                      <HarnessSwitchGroup
+                      <HarnessAssignments
                         name={sk.name || slug}
                         states={gateway?.skills[slug]}
+                        blockEnable={!enabled || sk.trust === 'exec'}
                         onChange={(harness, enabled) => syncHarness(`/skills/${slug}`, harness, enabled)}
                       />
                     )}

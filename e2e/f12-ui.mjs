@@ -176,10 +176,16 @@ async function openSettings(page, origin) {
 
 const selectTab = (page, tab) => page.getByRole('tab', { name: tab }).click();
 const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
-const harnessSwitch = (group, name) => group.getByRole('switch', { name: `Sync with ${name}`, exact: true });
+const harnessButton = (group, name) => group.getByRole('button', { name, exact: true });
 async function waitStatus(group, status) {
-  const id = await harnessSwitch(group, 'Claude').getAttribute('aria-describedby');
-  await group.locator(`[id=${JSON.stringify(id)}]`).getByText(status, { exact: true }).waitFor();
+  const claude = harnessButton(group, 'Claude');
+  if (status === 'Off' || status === 'Synced') {
+    await claude.and(group.locator(`[aria-pressed="${status === 'Synced'}"]:not([aria-describedby])`)).waitFor();
+  } else {
+    await claude.and(group.locator('[aria-describedby]')).waitFor();
+    const id = await claude.getAttribute('aria-describedby');
+    await group.locator(`[id=${JSON.stringify(id)}]`).getByText(status, { exact: true }).waitFor();
+  }
 }
 const initParams = {
   protocolVersion: '2025-03-26',
@@ -212,7 +218,7 @@ function openProxy(entry) {
 }
 
 async function checkChipContrast(page) {
-  const chips = await page.getByRole('group', { name: / harnesses$/ }).locator('[role=status] .lx-status').evaluateAll((items) => {
+  const chips = await page.getByRole('group', { name: / harnesses$/ }).locator('[role=status] .lx-status, button[aria-pressed]').evaluateAll((items) => {
     const surface = document.createElement('canvas');
     surface.width = surface.height = 1;
     const ctx = surface.getContext('2d');
@@ -337,12 +343,12 @@ try {
   await openSettings(page, webOrigin);
   await selectTab(page, /MCP Connections/);
   const group = harnessGroup(page, grafana.name);
-  const claudeToggle = harnessSwitch(group, 'Claude');
+  const claudeAssignment = harnessButton(group, 'Claude');
   await waitStatus(group, 'Off');
-  assert.equal(await claudeToggle.getAttribute('aria-checked'), 'false');
-  const stdioToggle = harnessSwitch(harnessGroup(page, stdio.name), 'Claude');
-  await stdioToggle.waitFor();
-  assert.equal(await stdioToggle.isDisabled(), true);
+  assert.equal(await claudeAssignment.getAttribute('aria-pressed'), 'false');
+  const stdioAssignment = harnessButton(harnessGroup(page, stdio.name), 'Claude');
+  await stdioAssignment.waitFor();
+  assert.equal(await stdioAssignment.isDisabled(), true);
   await api(syncPath(stdio, 'claude'), 'PUT', { enabled: true }, 'refused');
   assert.equal(existsSync(sentinel), false);
   assert.deepEqual(config().mcpServers, { personal: foreign });
@@ -352,18 +358,19 @@ try {
   assert(unsupported.length > 0, 'fixture expects an unverified harness');
   for (const state of unsupported) {
     const name = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', pi: 'pi', antigravity: 'Antigravity' }[state.harness];
-    assert.equal(await harnessSwitch(group, name).isDisabled(), true);
+    assert.equal(await harnessButton(group, name).isDisabled(), true);
     await api(syncPath(grafana, state.harness), 'PUT', { enabled: true }, 'refused');
   }
   pass('unconfirmed stdio and unsupported harnesses refuse writes');
 
-  await claudeToggle.focus();
+  await claudeAssignment.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  assert(await claudeToggle.evaluate((toggle) => toggle.matches(':focus-visible')
-    && getComputedStyle(toggle).outlineStyle !== 'none'), 'switch has visible keyboard focus');
+  assert(await claudeAssignment.evaluate((toggle) => toggle.matches(':focus-visible')
+    && getComputedStyle(toggle).outlineStyle !== 'none'), 'assignment chip has visible keyboard focus');
   await page.keyboard.press('Space');
   await waitStatus(group, 'Synced');
+  assert.equal(await harnessButton(group, 'Codex').getAttribute('aria-pressed'), 'false');
   const { mcpServers } = config();
   const entry = mcpServers[key];
   assert.equal(entry.command, 'studio');
@@ -426,8 +433,8 @@ try {
   await selectTab(page, /Plugin Skills/);
   await selectTab(proto, /Plugin Skills/);
   const skillGroup = harnessGroup(page, skill.name);
-  const skillToggle = harnessSwitch(skillGroup, 'Claude');
-  await skillToggle.click();
+  const skillAssignment = harnessButton(skillGroup, 'Claude');
+  await skillAssignment.click();
   await waitStatus(skillGroup, 'Synced');
   const installedSkill = join(home, '.claude/skills', skill.slug, 'SKILL.md');
   assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
@@ -444,7 +451,7 @@ try {
     await selectTab(target, /Plugin Skills/);
   }
   await compare(comparison, proto, page, 'skills', 'dark');
-  await skillToggle.click();
+  await skillAssignment.click();
   await waitStatus(skillGroup, 'Off');
   assert.equal(existsSync(installedSkill), false);
   assert.equal(readFileSync(personalSkill, 'utf8'), 'Personal skill\n');
@@ -460,7 +467,7 @@ try {
   await group.getByRole('button', { name: 'Re-sync Claude' }).click();
   await waitStatus(group, 'Synced');
   pass('captured four side-by-side Settings comparisons in light and dark');
-  await claudeToggle.click();
+  await claudeAssignment.click();
   await waitStatus(group, 'Off');
   assert.deepEqual(config().mcpServers, { personal: foreign });
   assert((await proxy.call('tools/call', { name: 'query_metrics', arguments: {} })).error,
@@ -472,7 +479,7 @@ try {
     [...Array(allowedCalls).fill(true), false]);
   assert(!JSON.stringify(audit).includes(authorization), 'activity contains no upstream secret');
   proxy.close();
-  await claudeToggle.click();
+  await claudeAssignment.click();
   await waitStatus(group, 'Synced');
   await api(`/mcp-servers/${grafana.id}`, 'DELETE');
   assert.deepEqual(config().mcpServers, { personal: foreign });
