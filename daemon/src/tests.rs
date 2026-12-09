@@ -123,6 +123,14 @@ sys.exit(proc.wait())
                     custom: true,
                 },
                 acp::Engine {
+                    key: "askmode".into(),
+                    name: "AskMode".into(),
+                    command: wrap_str.clone(),
+                    args: vec!["full".into()],
+                    read_only: Some(false),
+                    custom: true,
+                },
+                acp::Engine {
                     key: "noskills".into(),
                     name: "NoSkills".into(),
                     command: wrap_str.clone(),
@@ -4581,6 +4589,7 @@ async fn f7_security_and_edge_cases() {
     );
 }
 
+mod askmode;
 mod cutover;
 mod onboarding;
 mod terminal;

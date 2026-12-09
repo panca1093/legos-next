@@ -58,7 +58,8 @@ pub async fn request(
     engine: &acp::Engine,
     params: &Value,
 ) -> Result<Value> {
-    if chat.read_only() {
+    let ask = crate::turn::ask_mode(chat, engine);
+    if chat.read_only() && !ask {
         return Ok(acp::reject(params));
     }
     let tool = &params["toolCall"];
@@ -81,7 +82,7 @@ pub async fn request(
             acp::reject(params)
         });
     }
-    if ordinary || (mutation && matches!(policy, "commands" | "none")) {
+    if ordinary || (!ask && mutation && matches!(policy, "commands" | "none")) {
         return Ok(acp::outcome(allow.as_deref()));
     }
 

@@ -56,7 +56,7 @@ impl Turns {
         {
             return Err(Error::budget(&card));
         }
-        let read_only = chat.read_only() || workspace::is_read_only(db).await?;
+        let read_only = strict_read_only(chat, engine, workspace::is_read_only(db).await?);
         can_start(engine, read_only)?;
         self.reserve(chat, agent, engine)
     }
@@ -167,11 +167,21 @@ struct IdlePeer {
     cumulative_cost: Option<i64>,
 }
 
-pub async fn effective_read_only(chat: &Chat) -> Result<bool> {
-    if chat.read_only() {
-        return Ok(true);
-    }
-    workspace::is_read_only_now().await
+pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, workspace_read_only: bool) -> bool {
+    workspace_read_only
+        || (chat.read_only() && (engine.read_only() || chat.kind == chat::Kind::Issue))
+}
+
+pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
+    chat.read_only() && !engine.read_only() && chat.kind != chat::Kind::Issue
+}
+
+pub async fn effective_read_only(chat: &Chat, engine: &acp::Engine) -> Result<bool> {
+    Ok(strict_read_only(
+        chat,
+        engine,
+        workspace::is_read_only_now().await?,
+    ))
 }
 
 pub fn can_start(engine: &acp::Engine, read_only: bool) -> Result<()> {
@@ -274,7 +284,7 @@ async fn acquire(
     let engine = &reservation.engine;
     let engine_key = engine.probe_key();
     let config_rev = daemon.config_rev();
-    let read_only = effective_read_only(chat).await?;
+    let read_only = effective_read_only(chat, engine).await?;
     can_start(engine, read_only)?;
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
@@ -424,6 +434,7 @@ async fn compose(
     daemon: &Daemon,
     chat: &Chat,
     agent: &Value,
+    engine: &acp::Engine,
     task: &str,
     trigger: &str,
     resumed: bool,
@@ -434,7 +445,11 @@ async fn compose(
         field(agent, "role"),
         field(agent, "soul")
     );
-    if chat.read_only() {
+    if ask_mode(chat, engine) {
+        prompt.push_str(
+            "This engine cannot enforce read-only mode: ask the user before any change.\n",
+        );
+    } else if chat.read_only() {
         prompt.push_str("This conversation is read-only.\n");
     }
     let mut db = store::connection().await?;
@@ -666,7 +681,16 @@ async fn prompt(
         }),
     };
     let delivered_skills = live.delivered_skills.clone();
-    let mut task = compose(daemon, chat, &reservation.profile, task, trigger, resumed).await?;
+    let mut task = compose(
+        daemon,
+        chat,
+        &reservation.profile,
+        &reservation.engine,
+        task,
+        trigger,
+        resumed,
+    )
+    .await?;
     let images = crate::attachments::deliver(
         &daemon.config.data,
         trigger,

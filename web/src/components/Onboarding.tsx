@@ -158,8 +158,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       const next: Record<string, boolean> = {};
       for (const e of items) {
         const id = e.id || '';
-        const usableEngine = Boolean(e.installed && e.capabilities?.read_only_mode);
-        next[id] = usableEngine ? (prev[id] ?? true) : false;
+        next[id] = e.installed ? (prev[id] ?? Boolean(e.capabilities?.read_only_mode)) : false;
       }
       return next;
     });
@@ -267,7 +266,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
     return () => { alive = false; void unlisten.then((stop) => stop()).catch(() => undefined); };
   }, [initial]);
 
-  const usable = engines.filter((engine) => engine.installed && engine.capabilities?.read_only_mode);
+  const usable = engines.filter((engine) => engine.installed);
   const enabledUsable = usable.filter((engine) => enabledEngines[engine.id || ''] !== false);
   const activeEngineId = enabledUsable[0]?.id || '';
   const engineName = engines.find((engine) => engine.id === activeEngineId)?.name || '';
@@ -468,7 +467,8 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <div className="space-y-2">
           {engines.map((e) => {
             const id = e.id || e.key || '';
-            const selectable = Boolean(e.installed && e.capabilities?.read_only_mode);
+            const selectable = Boolean(e.installed);
+            const asksFirst = selectable && !e.capabilities?.read_only_mode;
             const on = selectable && enabledEngines[id] !== false;
             const hint = !e.installed ? e.install_hint : undefined;
             return (
@@ -494,6 +494,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                     <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-[var(--surface)] transition-transform ${on ? 'translate-x-4' : 'translate-x-0'}`} />
                   </button>
                 </div>
+                {asksFirst && <p className="mt-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Cannot enforce read-only mode, so it asks before every change. Off by default.</p>}
                 {hint && (
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-[var(--ds-radius-radius-md)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
                     <code className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-secondary)]">{hint}</code>
