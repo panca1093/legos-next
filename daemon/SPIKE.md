@@ -24,13 +24,13 @@ Porting those buys nothing the Go daemon doesn't already do, while the framework
   - one live engine per session, reused across turns
   - a broadcast channel that relays `session/update` to SSE
   - a `system` message on a failed turn, with the stderr tail logged
-- `scripts/build-fakeengine.sh` builds `daemon-go/testdata/fakeengine` (a library package) with a `go build -overlay` shim, so `./daemon` stays untouched.
+- `scripts/build-fakeengine.sh` builds `daemon/testdata/fakeengine` (a standalone Go module) with a `go build -overlay` shim, so `./daemon` stays untouched.
 - `scripts/smoke.sh` is a trimmed curl port of `TestHeadlessApproval`.
 
 ## Port-compat results
 
 `e2e/live_*.py` need real engines (claude, codex) and the full daemon (pairing, spaces, agents, goals), so I could not reuse them.
-The compat suite that exists is the in-process Go test `daemon-go/handlers/headless_test.go`, which can't target another binary.
+The compat suite that exists is the in-process Go test `handlers/headless_test.go` of the former Go daemon (removed at F10; git history), which can't target another binary.
 `scripts/smoke.sh` is therefore a rewrite of its session/message/stream slice. **12/12 pass** against the real Go fakeengine:
 session create; 400 without Idempotency-Key; 404 unknown session; 202 with `routed_to`; identical retry returns the same body;
 same key with different text gives 409; history holds "Ready. Approved."; turn 2 returns "Turn 2." on one reused engine process; SSE carries both chunks and `message.created`.

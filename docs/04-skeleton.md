@@ -1,6 +1,6 @@
 # Skeleton & Patterns — initial prototype, end to end
 
-> Status: v1.0 · 2026-12-07 · Target skeleton: Rust daemon (Laravel Rust) in `daemon/`, and a React + TypeScript web client in a Tauri 2 shell seeded from `prototype/`; the frozen Go daemon in `daemon-go/` is the reference only.
+> Status: v1.0 · 2026-12-07 · Target skeleton: Rust daemon (Laravel Rust) in `daemon/`, and a React + TypeScript web client in a Tauri 2 shell seeded from `prototype/`; the former Go daemon was the reference and was removed at F10 (git history has it).
 > Repo layout, the patterns every feature copies, and the build order with a pass/fail gate per step. Code is **reference skeleton**: shapes and invariants, not finished code. Laravel Rust API names come from the crate docs and the spike ([`daemon/SPIKE.md`](../daemon/SPIKE.md), [`rust-spike/laravel-rust-notes.md`](rust-spike/laravel-rust-notes.md)); verify each against the pinned `laravel-rust` version when its row is built.
 
 ## 1. Repository layout
@@ -30,7 +30,6 @@ legos-factory-next/
 │   ├── database/migrations/          # forward-only Rust migrations compiled into the binary
 │   ├── scripts/                      # smoke.sh, fakeengine build overlay, run.sh
 │   └── tests/                        # #[laravel::test] suites and the shared e2e gate
-├── daemon-go/                        # Go daemon: frozen behavioural reference; removed one milestone after cutover (plan F10)
 ├── web/                              # Vite + React + TypeScript client, seeded from prototype/ (plan F0)
 ├── src-tauri/                        # Thin Tauri 2 shell: window, keychain, deep links
 ├── e2e/                              # Live daemon smoke tests, run against either daemon
@@ -38,9 +37,9 @@ legos-factory-next/
 └── spikes/                           # M0 probes and evidence
 ```
 
-Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` was renamed `daemon/` and the Go tree moved to `daemon-go/`, to be removed one milestone later (plan [F10](08-plan.md#2-whats-next-in-order)). `client/` is deleted.
+Rust files stay flat while a module is under about 500 lines; split a module into a directory only when it outgrows that. At cutover `daemon-rs/` was renamed `daemon/`, and the Go tree was removed at F10 (plan [F10](08-plan.md#2-whats-next-in-order)); git history has it. `client/` is deleted. The test fake engine lives in `daemon/testdata/fakeengine`, a standalone Go module built by `daemon/scripts/build-fakeengine.sh`.
 
-**Current reference (Go).** `daemon-go/` holds the Go implementation, a Laravel Go app (`handlers/`, `internal/acp|chat|git|store|stream`, `testdata/fakeengine`) with migrations through M2.6. Read it for behaviour the Rust port must match (handlers, `daemon-go/handlers/*_test.go`, the migrations); its code listings are no longer reproduced here.
+**Former reference (Go).** The Go implementation was a Laravel Go app (`handlers/`, `internal/acp|chat|git|store|stream`, `testdata/fakeengine`) with migrations through M2.6. It was removed at F10; read it in git history for behaviour the Rust port must match. Its code listings are no longer reproduced here.
 
 ## 2. Spikes before feature work (M0)
 
@@ -143,7 +142,7 @@ Issue states (the work) and run states (one agent turn) are separate tables:
 
 `completed`, `failed` and `cancelled` are terminal.
 
-Persist rule: the status `UPDATE … WHERE id = ? AND status = ?` and the `events` INSERT commit in one transaction; publish after commit. A table-driven test asserts every pair of states. (Go today: the same tables under `daemon-go/internal`; its names map as in 03 §2.6.)
+Persist rule: the status `UPDATE … WHERE id = ? AND status = ?` and the `events` INSERT commit in one transaction; publish after commit. A table-driven test asserts every pair of states. (The removed Go daemon had the same tables under `internal`; its names map as in 03 §2.6.)
 
 ### 3.4 Session router: one message, the right agent
 
@@ -433,11 +432,11 @@ Initial presets are Claude (`claude-agent-acp`), Codex (`codex-acp`) and Antigra
 - Run the scripted ACP fixture for streaming and permission broker regression checks.
 - For each M1 preset, run `engine:test`, open a session in a disposable Git worktree, send a prompt and observe the streamed response over WebSocket.
 - For each M1 preset, trigger a permission request with a harmless test command, answer it through the daemon API and verify the harness receives the decision and the session continues.
-- Track the authenticated Studio MCP `ping` separately under S5. The [M1 smoke test](../daemon-go/README.md#verification-on-macos) verifies the approval round trip against the Go daemon; the [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
+- Track the authenticated Studio MCP `ping` separately under S5. The M1 smoke test (in the removed Go daemon's README, see git history) verified the approval round trip; the [S5 probe](../spikes/README.md) covers the authenticated tool call separately.
 
 ### M1 follow-ups before M2
 
-Found in the M1 review; all five are implemented in the Go daemon and covered by `daemon-go/handlers` tests (2026-12-05). The Rust daemon must meet the same rules.
+Found in the M1 review; all five are implemented in the Go daemon and covered by the Go daemon's handler tests (2026-12-05; removed at F10). The Rust daemon must meet the same rules.
 
 | Follow-up | Rule | Done when |
 |---|---|---|

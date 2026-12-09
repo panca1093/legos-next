@@ -19,7 +19,7 @@ Coding agents (Claude Code, Codex, Gemini CLI, pi, Antigravity, …) are each st
 
 It is developer-first and chat-first. Conversation is the primary interface; panels show state (files, history, memory, goals) and never force a step-by-step flow.
 
-One headless daemon (Rust, single binary; the frozen Go daemon in `daemon-go/` is the behavioural reference) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
+One headless daemon (Rust, single binary; the former Go daemon was the behavioural reference and was removed at F10; git history has it) runs next to your code (laptop, VPS, home server). A Tauri 2 desktop app (macOS) and the same React + TypeScript UI as a PWA in a browser or phone (served by the daemon) connect to it.
 
 **Stack (D8, D9).** Client: Tauri 2 + React + TypeScript (Vite, Tailwind v4), xterm.js terminal, CodeMirror 6 editor and diffs; `prototype/` is the visual spec and the seed of `web/`. Daemon: Rust on Laravel Rust (axum + sqlx), SQLite + sqlite-vec. Design tokens come from `prototype/design/tokens.json`.
 

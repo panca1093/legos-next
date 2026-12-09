@@ -1,5 +1,5 @@
 #!/bin/sh
-# Trimmed port of daemon-go/handlers/headless_test.go TestHeadlessApproval (session + message + stream slice) against a running daemon.
+# Trimmed port of the removed Go daemon's handlers/headless_test.go TestHeadlessApproval (session + message + stream slice) against a running daemon.
 BASE=${BASE:-http://127.0.0.1:8000/api/v1}
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "PASS $1"; else fail=$((fail+1)); echo "FAIL $1: got [$2] want [$3]"; fi; }

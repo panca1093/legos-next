@@ -1,2 +1,0 @@
-CREATE TABLE IF NOT EXISTS skill_versions(seq INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL, hash TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, trust TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(slug,hash));
-CREATE TABLE IF NOT EXISTS skill_confirmations(agent_id TEXT NOT NULL, slug TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(agent_id,slug,hash));

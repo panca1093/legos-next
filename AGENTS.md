@@ -13,7 +13,6 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 | Path | Status |
 |---|---|
 | `daemon/` | The Rust daemon (Laravel Rust), the default. All new daemon work goes here |
-| `daemon-go/` | Go daemon. **Frozen**: bug fixes only. It is the behavioural reference: port its tests, don't extend it. Removed one milestone after cutover; its `testdata/fakeengine` is still used to build the test fake engine |
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |

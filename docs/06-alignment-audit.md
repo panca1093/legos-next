@@ -7,7 +7,7 @@
 - **UI:** the React + TypeScript prototype in `prototype/` (mock data only; nothing talks to the daemon) is the visual and navigation source of truth.
 - **Design system:** `prototype/design/tokens.json` (same file as the Legos Studio Design System artifact) feeds `npm run tokens` → `src/tokens.css`. Where the prototype hard-codes other sizes, the build moves components onto the tokens.
 - **D8 client stack:** Tauri 2 + React + TypeScript (Vite, Tailwind v4), xterm.js, CodeMirror 6. Phones use the daemon-served PWA until Tauri mobile is proven. Kotlin Multiplatform is retired; `client/` is deleted.
-- **D9 daemon:** Rust on Laravel Rust (axum + sqlx, SQLite + sqlite-vec, single binary). The frozen Go daemon in `daemon-go/` is the behavioural reference. Spike evidence: `daemon/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md`.
+- **D9 daemon:** Rust on Laravel Rust (axum + sqlx, SQLite + sqlite-vec, single binary). The former Go daemon was the behavioural reference and was removed at F10 (git history has it). Spike evidence: `daemon/SPIKE.md`, `docs/rust-spike/laravel-rust-notes.md`.
 - **Shared model:** a node is one daemon with its own database, engines and worktrees; spaces hold sources, chats, goals and memory; agents keep role, skills and memory across engine swaps; the daemon schedules issues, brokers approvals and verifies checks. Desktop and phone answer the same pending permission. The 2026-12-05 decisions (candidate worktree per goal, accept without code, WebSocket replay, memory scopes, metrics buckets) stand; their acceptance checks remain M2 tests.
 
 ## Divergences resolved by the 2026-12-07 brief

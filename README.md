@@ -16,7 +16,6 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 | `prototype/` | Visual spec with mock data, and the design tokens |
 | `design/` | Copy of the Legos Studio Design System |
 | `e2e/` | UI acceptance scripts per feature |
-| `daemon-go/` | Frozen Go daemon (behavioural reference, bug fixes only; removed one milestone after cutover) |
 
 ## Docs
 
