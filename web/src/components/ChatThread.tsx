@@ -8,6 +8,7 @@ import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 import { HandoffCard } from './HandoffCard';
+import { Markdown } from './Markdown';
 
 function Countdown({ until }: { until?: string }) {
   const [now, setNow] = useState(Date.now());
@@ -172,7 +173,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 {time}
               </header>
               {message.parts.map((part, index) => {
-                if (part.type === 'text') return <p className="message-text" key={index}>{part.text}</p>;
+                if (part.type === 'text') return user ? <p className="message-text" key={index}>{part.text}</p> : <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <p className="tool-row" key={index}>
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
