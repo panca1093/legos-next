@@ -34,7 +34,7 @@ type step struct {
 	Cost       float64                         `json:"cost"`
 }
 
-var agentName = regexp.MustCompile(`Agent: (\S+) \(`)
+var agentName = regexp.MustCompile(`Agent: ([^\n(]+) \(`)
 
 func runScripted() {
 	scan := bufio.NewScanner(os.Stdin)
@@ -69,6 +69,17 @@ func runScripted() {
 	var turns [][]step
 	prompts, cwd, cumulative := 0, "", 0.0
 	cwd, _ = os.Getwd()
+	models, currentModel := loadFakeModels()
+	configOptions := func() []map[string]any {
+		if len(models) == 0 {
+			return nil
+		}
+		opts := make([]map[string]any, 0, len(models))
+		for _, m := range models {
+			opts = append(opts, map[string]any{"value": m.ID, "name": m.Name})
+		}
+		return []map[string]any{{"id": "model", "category": "model", "type": "select", "currentValue": currentModel, "options": opts}}
+	}
 	for msg, ok := read(); ok; msg, ok = read() {
 		if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {
 			if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -101,7 +112,11 @@ func runScripted() {
 					}
 				}
 			}
-			write(Message{ID: msg.ID, Result: Raw(map[string]any{"sessionId": "fixture"})})
+			res := map[string]any{"sessionId": "fixture"}
+			if opts := configOptions(); len(opts) > 0 {
+				res["configOptions"] = opts
+			}
+			write(Message{ID: msg.ID, Result: Raw(res)})
 			if path := os.Getenv("LEGOS_FAKE_NEW_LOG"); path != "" {
 				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 					fmt.Fprintf(f, "%s\n", msg.Params)
@@ -119,6 +134,32 @@ func runScripted() {
 				write(Message{Method: "session/update", Params: Raw(map[string]any{"sessionId": "fixture", "update": map[string]any{
 					"sessionUpdate": "available_commands_update", "availableCommands": commands}})})
 			}
+		case "session/set_config_option":
+			var args struct{ Value string }
+			_ = json.Unmarshal(msg.Params, &args)
+			if args.Value != "" {
+				currentModel = args.Value
+			}
+			if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {
+				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(f, "model:%s\n", currentModel)
+					f.Close()
+				}
+			}
+			res := map[string]any{}
+			if opts := configOptions(); len(opts) > 0 {
+				res["configOptions"] = opts
+			}
+			write(Message{ID: msg.ID, Result: Raw(res)})
+		case "session/set_model":
+			var args struct {
+				ModelID string `json:"modelId"`
+			}
+			_ = json.Unmarshal(msg.Params, &args)
+			if args.ModelID != "" {
+				currentModel = args.ModelID
+			}
+			write(Message{ID: msg.ID, Result: Raw(map[string]any{})})
 		case "session/prompt":
 			if path := os.Getenv("LEGOS_FAKE_PROMPT_LOG"); path != "" {
 				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -236,4 +277,33 @@ func callMCP(url, auth, name string, args any) string {
 		return "MCP error: " + out.Result.Content[0].Text
 	}
 	return "MCP ok: " + out.Result.Content[0].Text
+}
+
+type fakeModel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func loadFakeModels() ([]fakeModel, string) {
+	base := filepath.Base(os.Args[0])
+	var b strings.Builder
+	for _, r := range strings.ToUpper(base) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	raw := os.Getenv("LEGOS_FAKE_MODELS_" + b.String())
+	if raw == "" {
+		raw = os.Getenv("LEGOS_FAKE_MODELS")
+	}
+	if raw == "" {
+		return nil, ""
+	}
+	var models []fakeModel
+	if json.Unmarshal([]byte(raw), &models) != nil || len(models) == 0 {
+		return nil, ""
+	}
+	return models, models[0].ID
 }

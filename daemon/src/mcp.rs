@@ -138,7 +138,12 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                 match name {
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,
-                    _ if daemon.turns.busy(scope.chat.id()) => ask(&daemon, &scope, args).await,
+                    "handoff" if daemon.turns.busy(scope.chat.id()) => {
+                        crate::goal::handoff::offer_from_mcp(&daemon, &scope, args).await
+                    }
+                    "ask_user" if daemon.turns.busy(scope.chat.id()) => {
+                        ask(&daemon, &scope, args).await
+                    }
                     _ => Err(unavailable()),
                 }
             } else {
@@ -188,10 +193,16 @@ fn tools(kind: Kind) -> Vec<Value> {
         "inputSchema":{"type":"object","required":["status","summary"],"properties":{"status":{"enum":["done","blocked"]},"summary":{"type":"string"},
         "reason":{"type":"string"},"verdict":{"enum":["approve","changes"]},
         "notes":{"type":"array","items":{"type":"object","required":["text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"text":{"type":"string"}}}}}}});
+    let handoff = json!({"name":"handoff","description":"Offer to hand off work to another engine and optional model. Posts an offer card that the user must accept before any issue is created.",
+        "inputSchema":{"type":"object","required":["engine","title","brief"],"properties":{
+            "engine":{"type":"string","description":"Target engine id, key, or name"},
+            "model":{"type":"string","description":"Optional model id advertised by the target engine"},
+            "title":{"type":"string"},
+            "brief":{"type":"string"}}}});
     let mut list = match kind {
-        Kind::Session | Kind::Goals => vec![propose, ask],
+        Kind::Session | Kind::Goals => vec![propose, ask, handoff],
         Kind::Issue => vec![report],
-        Kind::Agent => vec![],
+        Kind::Agent => vec![handoff],
     };
     list.extend(crate::a2a::tools(kind));
     list
@@ -755,38 +766,6 @@ async fn test_server(
     Ok(json_response(StatusCode::OK, reply))
 }
 
-#[cfg(test)]
-mod gateway_tests {
-    use super::*;
-
-    #[test]
-    fn gateway_requires_current_toggle_and_confirmation() {
-        let mut server = json!({
-            "transport": "stdio", "enabled": true, "confirmed": false,
-            "harness_sync": {"claude":"lease-1"}
-        });
-        assert!(gateway_revision(&server, "claude").is_none());
-        server["confirmed"] = json!(true);
-        assert_eq!(gateway_revision(&server, "claude"), Some("lease-1"));
-        assert!(gateway_revision(&server, "codex").is_none());
-        server["harness_sync"]["claude"] = Value::Null;
-        assert!(gateway_revision(&server, "claude").is_none());
-    }
-
-    #[test]
-    fn credentials_are_authenticated_and_bound_to_server() {
-        let data = tempfile::tempdir().unwrap();
-        std::fs::write(data.path().join("secret.key"), [4_u8; 32]).unwrap();
-        let sealed = seal_authorization(data.path(), "mcs_a", "Bearer example").unwrap();
-        assert!(!sealed.contains("example"));
-        assert_eq!(
-            open_authorization(data.path(), "mcs_a", &sealed).unwrap(),
-            "Bearer example"
-        );
-        assert!(open_authorization(data.path(), "mcs_b", &sealed).is_err());
-    }
-}
-
 fn authorization_key(data: &Path) -> Result<ring::aead::LessSafeKey> {
     let key = std::fs::read(data.join("secret.key")).map_err(|_| Error::internal())?;
     let key = ring::aead::UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &key)
@@ -1121,4 +1100,36 @@ fn probe_result(server: &Value, reply: &Value) -> anyhow::Result<()> {
             .unwrap_or("Upstream request failed")
     };
     anyhow::bail!("MCP error: {message}")
+}
+
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
+
+    #[test]
+    fn gateway_requires_current_toggle_and_confirmation() {
+        let mut server = json!({
+            "transport": "stdio", "enabled": true, "confirmed": false,
+            "harness_sync": {"claude":"lease-1"}
+        });
+        assert!(gateway_revision(&server, "claude").is_none());
+        server["confirmed"] = json!(true);
+        assert_eq!(gateway_revision(&server, "claude"), Some("lease-1"));
+        assert!(gateway_revision(&server, "codex").is_none());
+        server["harness_sync"]["claude"] = Value::Null;
+        assert!(gateway_revision(&server, "claude").is_none());
+    }
+
+    #[test]
+    fn credentials_are_authenticated_and_bound_to_server() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("secret.key"), [4_u8; 32]).unwrap();
+        let sealed = seal_authorization(data.path(), "mcs_a", "Bearer example").unwrap();
+        assert!(!sealed.contains("example"));
+        assert_eq!(
+            open_authorization(data.path(), "mcs_a", &sealed).unwrap(),
+            "Bearer example"
+        );
+        assert!(open_authorization(data.path(), "mcs_b", &sealed).is_err());
+    }
 }

@@ -1638,6 +1638,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{space_id}/goals-chat/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getGoalsChatModel"];
+        put?: never;
+        post: operations["setGoalsChatModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listHandoffs"];
+        put?: never;
+        post: operations["createHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/handoffs/{handoff_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getHandoff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/handoffs/{handoff_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["acceptHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/handoffs/{handoff_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["declineHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/goals": {
         parameters: {
             query?: never;
@@ -2317,7 +2405,7 @@ export interface components {
             /** @description Exit code when supplied by the engine for a failed command */
             exit_code?: number;
             /** @enum {string} */
-            card?: "goal_proposal" | "permission" | "review" | "goal_result" | "cost" | "agent_form" | "question" | "sources" | "budget";
+            card?: "goal_proposal" | "permission" | "review" | "goal_result" | "cost" | "agent_form" | "question" | "sources" | "budget" | "handoff";
             ref?: string;
         };
         Message: {
@@ -2498,6 +2586,8 @@ export interface components {
             goal_id?: string;
             key?: string;
             agent_id?: string;
+            /** @description Optional model id selected for this issue */
+            model_id?: string | null;
             /** @enum {string} */
             kind?: "edit" | "review" | "read";
             title?: string;
@@ -3025,6 +3115,47 @@ export interface components {
             auto_memory?: boolean;
             auto_clean_worktrees?: boolean;
             readonly spend?: components["schemas"]["Spend"];
+        };
+        Handoff: {
+            id: string;
+            chat_id: string;
+            /** @enum {string} */
+            chat_kind: "session" | "goals" | "agent";
+            chat_external_id: string;
+            space_id?: string;
+            from_agent_id?: string;
+            from_engine_id?: string;
+            engine_id: string;
+            engine_name: string;
+            model_id?: string | null;
+            title: string;
+            brief: string;
+            /** @enum {string} */
+            state: "pending" | "accepted" | "declined";
+            goal_id?: string | null;
+            issue_id?: string | null;
+            issue_status?: string | null;
+            summary?: string | null;
+            reason?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            resolved_at?: string | null;
+        };
+        HandoffList: {
+            items: components["schemas"]["Handoff"][];
+        };
+        HandoffCreate: {
+            /** @enum {string} */
+            chat_kind: "session" | "goals" | "agent";
+            /** @description Session id, space id (for goals), or agent id (for agent) */
+            chat_id: string;
+            space_id?: string | null;
+            /** @description Target engine id, key, or name */
+            engine_id: string;
+            model_id?: string | null;
+            title: string;
+            brief: string;
         };
     };
     responses: {
@@ -6349,6 +6480,158 @@ export interface operations {
                 };
             };
             402: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getGoalsChatModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ChatModels"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    setGoalsChatModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ChatModel"];
+        responses: {
+            200: components["responses"]["ChatModels"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    listHandoffs: {
+        parameters: {
+            query?: {
+                chat_id?: string;
+                space_id?: string;
+                state?: "pending" | "accepted" | "declined";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Handoff offers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffList"];
+                };
+            };
+        };
+    };
+    createHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffCreate"];
+            };
+        };
+        responses: {
+            /** @description Pending handoff offer posted to the chat */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    getHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Handoff offer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Handoff accepted and delegated issue queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    declineHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Handoff declined with no issue created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handoff"];
+                };
+            };
+            404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
         };
     };

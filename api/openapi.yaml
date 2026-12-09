@@ -1295,6 +1295,66 @@ paths:
         "202": {description: Message accepted, content: {application/json: {schema: {type: object, properties: {message: {$ref: "#/components/schemas/AgentChatMessage"}, routed_to: {type: array, items: {type: string}}}}}}}
         "402": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+  /spaces/{space_id}/goals-chat/model:
+    parameters: [{$ref: "#/components/parameters/SpaceId"}]
+    get:
+      tags: [goals]
+      operationId: getGoalsChatModel
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [goals]
+      operationId: setGoalsChatModel
+      requestBody: {$ref: "#/components/requestBodies/ChatModel"}
+      responses:
+        "200": {$ref: "#/components/responses/ChatModels"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /handoffs:
+    get:
+      tags: [goals]
+      operationId: listHandoffs
+      parameters:
+        - {name: chat_id, in: query, schema: {type: string}}
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string, enum: [pending, accepted, declined]}}
+      responses:
+        "200": {description: Handoff offers, content: {application/json: {schema: {$ref: "#/components/schemas/HandoffList"}}}}
+    post:
+      tags: [goals]
+      operationId: createHandoff
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HandoffCreate"}}}}
+      responses:
+        "201": {description: Pending handoff offer posted to the chat, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /handoffs/{handoff_id}:
+    parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [goals]
+      operationId: getHandoff
+      responses:
+        "200": {description: Handoff offer, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /handoffs/{handoff_id}/accept:
+    parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: acceptHandoff
+      responses:
+        "202": {description: Handoff accepted and delegated issue queued, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /handoffs/{handoff_id}/decline:
+    parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: declineHandoff
+      responses:
+        "200": {description: Handoff declined with no issue created, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /goals:
     get:
       tags: [goals]
@@ -1930,7 +1990,7 @@ components:
         extra: {type: string, examples: ["+22"]}
         output: {type: string}
         exit_code: {type: integer, description: Exit code when supplied by the engine for a failed command}
-        card: {type: string, enum: [goal_proposal, permission, review, goal_result, cost, agent_form, question, sources, budget]}
+        card: {type: string, enum: [goal_proposal, permission, review, goal_result, cost, agent_form, question, sources, budget, handoff]}
         ref: {type: string}
     Message:
       type: object
@@ -2084,6 +2144,7 @@ components:
         goal_id: {type: string}
         key: {type: string}
         agent_id: {type: string}
+        model_id: {type: [string, "null"], description: "Optional model id selected for this issue"}
         kind: {type: string, enum: [edit, review, read]}
         title: {type: string}
         brief: {type: string}
@@ -2499,3 +2560,45 @@ components:
         spend:
           allOf: [{$ref: "#/components/schemas/Spend"}]
           readOnly: true
+    Handoff:
+      type: object
+      required: [id, chat_id, chat_kind, chat_external_id, engine_id, engine_name, title, brief, state, created_at]
+      properties:
+        id: {type: string}
+        chat_id: {type: string}
+        chat_kind: {type: string, enum: [session, goals, agent]}
+        chat_external_id: {type: string}
+        space_id: {type: string}
+        from_agent_id: {type: string}
+        from_engine_id: {type: string}
+        engine_id: {type: string}
+        engine_name: {type: string}
+        model_id: {type: [string, "null"]}
+        title: {type: string}
+        brief: {type: string}
+        state: {type: string, enum: [pending, accepted, declined]}
+        goal_id: {type: [string, "null"]}
+        issue_id: {type: [string, "null"]}
+        issue_status: {type: [string, "null"]}
+        summary: {type: [string, "null"]}
+        reason: {type: [string, "null"]}
+        created_at: {type: string, format: date-time}
+        resolved_at: {type: [string, "null"], format: date-time}
+    HandoffList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Handoff"}
+    HandoffCreate:
+      type: object
+      required: [chat_kind, chat_id, engine_id, title, brief]
+      properties:
+        chat_kind: {type: string, enum: [session, goals, agent]}
+        chat_id: {type: string, description: "Session id, space id (for goals), or agent id (for agent)"}
+        space_id: {type: [string, "null"]}
+        engine_id: {type: string, description: "Target engine id, key, or name"}
+        model_id: {type: [string, "null"]}
+        title: {type: string, maxLength: 200}
+        brief: {type: string, maxLength: 8000}
