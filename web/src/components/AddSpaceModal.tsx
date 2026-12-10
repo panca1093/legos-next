@@ -1,9 +1,41 @@
 import { useEffect, useRef, useState } from 'react';
-import { FolderGit2, Plus, X } from 'lucide-react';
-import { Field } from 'virtual:legos-design-system';
+import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
 import { readUsdLimit } from './BudgetEditor';
 import { attachRepository, errorText, type Client, type Schema } from '../lib/client';
 import type { Tree } from './WorkspaceSidebar';
+
+type Listing = { path: string; parent: string | null; is_repo: boolean; entries: { name: string; is_repo: boolean }[] };
+
+function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPick: (path: string) => void }) {
+  const [listing, setListing] = useState<Listing>();
+  const [error, setError] = useState('');
+  async function open(path: string) {
+    try {
+      const { data } = await api.request<Listing>(`/fs/dirs?path=${encodeURIComponent(path)}`);
+      setListing(data);
+      setError('');
+    } catch (error) { setError(errorText(error)); }
+  }
+  useEffect(() => { void open(start); }, []);
+  return <div className="folder-picker">
+    <div className="folder-picker-head">
+      <IconButton icon="arrowLeft" label="Parent folder" size="sm" onClick={() => listing?.parent && void open(listing.parent)} />
+      <span className="folder-picker-path" title={listing?.path}>{listing?.path}</span>
+      {listing?.is_repo && <Button size="sm" variant="accent" onClick={() => onPick(listing.path)}>Use this repository</Button>}
+    </div>
+    {error && <p role="alert" className="form-error">{error}</p>}
+    <ul className="folder-picker-list">
+      {listing?.entries.map((entry) => <li key={entry.name}>
+        <button type="button" onClick={() => listing && void open(`${listing.path}/${entry.name}`)}>
+          <Icon name={entry.is_repo ? 'branch' : 'folder'} size={14} />
+          <span>{entry.name}</span>
+          {entry.is_repo && <span className="folder-picker-tag">repo</span>}
+        </button>
+      </li>)}
+      {listing && !listing.entries.length && <li className="folder-picker-empty">No sub-folders</li>}
+    </ul>
+  </div>;
+}
 
 export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onSaved }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; defaultSpaceId?: string;
@@ -21,6 +53,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [created, setCreated] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -54,26 +87,31 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
     finally { setSaving(false); }
   }
 
+  const browse = <FieldBrowse browsing={browsing} onToggle={() => setBrowsing(!browsing)} />;
+  const picker = browsing && <FolderPicker api={api} start={repoPath} onPick={(path) => { setRepoPath(path); setBrowsing(false); }} />;
+  const repoField = (required: boolean) => <>
+    <Field mono label={required ? 'Repository path on the daemon' : 'Repository path (optional)'} value={repoPath} placeholder="~/projects/my-repo"
+      trailing={browse} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoPath(event.target.value)} />
+    {picker}
+  </>;
+
   return <dialog ref={dialog} className="workspace-dialog" onCancel={(event) => {
     event.preventDefault();
     if (!saving) onClose();
   }} aria-labelledby="workspace-dialog-title">
     <form onSubmit={submit}>
       <header className="workspace-dialog-header">
-        <h2 id="workspace-dialog-title">{mode === 'space' ? 'Create workspace space' : 'Connect git repository'}</h2>
-        <button type="button" className="icon-button" aria-label="Close modal" disabled={saving} onClick={onClose}><X size={16} /></button>
+        <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace space' : 'Connect git repository'}</h2>
+        <IconButton icon="x" label="Close modal" onClick={() => { if (!saving) onClose(); }} />
       </header>
       <div className="workspace-dialog-fields">
-        <div className="creation-mode" role="group" aria-label="Creation mode">
-          <button type="button" aria-pressed={mode === 'space'} disabled={saving || !!created} onClick={() => setMode('space')}>
-            <Plus size={14} aria-hidden /> New Space
-          </button>
-          <button type="button" aria-pressed={mode === 'repo'} disabled={saving || !!created || !trees.length}
-            onClick={() => setMode('repo')}><FolderGit2 size={14} aria-hidden /> Add Repo to Space</button>
-        </div>
+        <Segmented label="Creation mode" value={mode} onChange={(value: string) => { if (!saving && !created && (value === 'space' || trees.length)) setMode(value as 'space' | 'repo'); }}
+          options={[{ value: 'space', label: 'New Space', icon: 'plus' }, { value: 'repo', label: 'Add Repo to Space', icon: 'branch' }]} />
         {mode === 'space' ? <>
-          <label>Space name<input value={spaceName} maxLength={64} required readOnly={!!created}
-            onChange={(event) => setSpaceName(event.target.value)} /></label>
+          <fieldset disabled={!!created || saving}>
+            <Field label="Space name" value={spaceName} maxLength={64}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSpaceName(event.target.value)} />
+          </fieldset>
           <fieldset disabled={!!created || saving}>
             <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
@@ -85,27 +123,25 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         </> : <label>Target space<select value={spaceId} required onChange={(event) => setSpaceId(event.target.value)}>
           {trees.map(({ space }) => <option key={space?.id} value={space?.id}>{space?.name}</option>)}
         </select></label>}
-        {mode === 'space' && !created && <label>Repository path (optional)
-          <input className="font-mono" value={repoPath} placeholder="~/projects/my-repo" onChange={(event) => setRepoPath(event.target.value)} />
-        </label>}
+        {mode === 'space' && !created && repoField(false)}
         {(mode === 'repo' || created) && <fieldset className="repository-fields">
-          <div className="repository-heading"><FolderGit2 size={14} aria-hidden /> Repository configuration</div>
-          <label>Repository name (optional)
-            <input value={repoName} maxLength={128} onChange={(event) => setRepoName(event.target.value)} />
-          </label>
-          <label>Repository path on the daemon
-            <input className="font-mono" value={repoPath} required placeholder="~/projects/my-repo"
-              onChange={(event) => setRepoPath(event.target.value)} />
-          </label>
+          <div className="repository-heading"><Icon name="branch" size={14} /> Repository configuration</div>
+          <Field label="Repository name (optional)" value={repoName} maxLength={128}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoName(event.target.value)} />
+          {repoField(true)}
         </fieldset>}
         {error && <p role="alert" className="form-error">{error}</p>}
       </div>
       <footer className="workspace-dialog-footer">
-        <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" className="primary-button" disabled={saving || ((mode === 'repo' || !!created) && !repoPath.trim())}>
-          <Plus size={14} aria-hidden />{mode === 'repo' || created ? 'Connect repository' : 'Create space'}
-        </button>
+        <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+        <Button type="submit" variant="primary" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoPath.trim())}>
+          {mode === 'repo' || created ? 'Connect repository' : 'Create space'}
+        </Button>
       </footer>
     </form>
   </dialog>;
+}
+
+function FieldBrowse({ browsing, onToggle }: { browsing: boolean; onToggle: () => void }) {
+  return <Button size="sm" variant="ghost" icon="folder" onClick={onToggle}>{browsing ? 'Close' : 'Browse'}</Button>;
 }

@@ -114,6 +114,12 @@ try {
   assert.equal(await page.getByRole('tab', { name: 'Existing branch' }).getAttribute('aria-selected'), 'true');
   await shot('new-session-form-existing-branch');
   step('"+" on a branch row opens a session on that existing branch');
+
+  await page.getByRole('button', { name: 'Add space or repository' }).click();
+  await page.getByRole('button', { name: 'Browse' }).click();
+  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
+  await shot('add-space-folder-picker');
+  step('the add-space dialog browses the daemon machine for a repository');
 } catch (error) {
   failed = true;
   console.error(error);

@@ -4826,6 +4826,28 @@ mod pairing_request;
 mod terminal;
 
 #[tokio::test]
+async fn fs_dirs_lists_subdirectories_and_flags_repos() {
+    let env = server().await;
+    let root = tempfile::tempdir().expect("root");
+    fs::create_dir_all(root.path().join("alpha/.git")).unwrap();
+    fs::create_dir_all(root.path().join("beta")).unwrap();
+    fs::create_dir_all(root.path().join(".hidden")).unwrap();
+    fs::write(root.path().join("file.txt"), "x").unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let url = format!("/fs/dirs?path={}", path.display());
+    let listing = env.call(Method::GET, &url, None, 200).await;
+    assert_eq!(
+        listing["entries"],
+        json!([{"name":"alpha","is_repo":true},{"name":"beta","is_repo":false}])
+    );
+    assert_eq!(listing["is_repo"], false);
+    env.call(Method::GET, "/fs/dirs?path=relative", None, 400)
+        .await;
+    env.call(Method::GET, &format!("{url}/missing"), None, 400)
+        .await;
+}
+
+#[tokio::test]
 async fn existing_session_mode_keeps_the_branch_and_rejects_unusable_ones() {
     let env = server().await;
     let repo_dir = tempfile::tempdir().expect("repo dir");

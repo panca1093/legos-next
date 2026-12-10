@@ -32,6 +32,7 @@ pub fn routes(route: &mut Router) {
     route.get("/spaces/{id}/sources", sources);
     route.post("/spaces/{id}/sources", attach_source);
     route.delete("/sources/{id}", detach_source);
+    route.get("/fs/dirs", list_dirs);
     route.get("/sources/{id}/branches", branches);
 }
 
@@ -783,6 +784,43 @@ async fn attach_source(
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(json_response(StatusCode::CREATED, data))
+}
+
+async fn list_dirs(req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let home =
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| Error::invalid("HOME is not set"))?);
+    let path = match super::query(&req, "path").filter(|path| !path.trim().is_empty()) {
+        None => home,
+        Some(path) => match path.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None if path == "~" => home,
+            None => PathBuf::from(path),
+        },
+    };
+    if !path.is_absolute() {
+        return Err(Error::invalid("The path must be absolute"));
+    }
+    let path = path
+        .canonicalize()
+        .map_err(|_| Error::invalid("Directory does not exist"))?;
+    let mut entries = Vec::new();
+    let mut read = tokio::fs::read_dir(&path)
+        .await
+        .map_err(|_| Error::invalid("Directory cannot be read"))?;
+    while let Ok(Some(entry)) = read.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !entry.metadata().await.is_ok_and(|meta| meta.is_dir()) {
+            continue;
+        }
+        let repo = entry.path().join(".git").exists();
+        entries.push(json!({"name":name,"is_repo":repo}));
+    }
+    entries.sort_by_key(|entry| entry["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(json_response(
+        StatusCode::OK,
+        json!({"path":path,"parent":path.parent(),"is_repo":path.join(".git").exists(),"entries":entries}),
+    ))
 }
 
 async fn detach_source(

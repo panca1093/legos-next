@@ -593,6 +593,35 @@ paths:
       responses:
         "204": {description: Detached}
         "409": {$ref: "#/components/responses/Problem"}
+  /fs/dirs:
+    get:
+      tags: [spaces]
+      operationId: listDirectories
+      summary: Sub-directories of a directory on the daemon's machine, for choosing a repository
+      parameters:
+        - {name: path, in: query, schema: {type: string}, description: "Absolute path or ~/…; defaults to the daemon user's home"}
+      responses:
+        "200":
+          description: Visible sub-directories, folders that hold a .git entry flagged as repositories
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, is_repo, entries]
+                properties:
+                  path: {type: string}
+                  parent: {type: [string, "null"]}
+                  is_repo: {type: boolean}
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, is_repo]
+                      properties:
+                        name: {type: string}
+                        is_repo: {type: boolean}
+        "400": {$ref: "#/components/responses/Problem"}
+        "401": {$ref: "#/components/responses/Problem"}
   /sources/{source_id}/branches:
     parameters: [{$ref: "#/components/parameters/SourceId"}]
     get:
