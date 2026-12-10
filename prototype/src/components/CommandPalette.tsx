@@ -219,11 +219,11 @@ export function CommandPalette({
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/50 pt-24 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] pt-8 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
@@ -235,14 +235,14 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to Home, Add space, Org & A2A, MCP, skills, sessions, or files…"
-            className="w-full bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+            className="w-full bg-transparent text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
           />
-          <span className="font-mono text-[11px] text-[var(--ink-muted)]">ESC</span>
+          <span className="font-mono text-label text-[var(--ink-muted)]">ESC</span>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2">
           {items.length === 0 ? (
-            <div className="px-4 py-8 text-center text-sm text-[var(--ink-muted)]">
+            <div className="px-4 py-8 text-center text-body text-[var(--ink-muted)]">
               No matches for "{query}"
             </div>
           ) : (
@@ -258,7 +258,7 @@ export function CommandPalette({
                     item.action();
                     onClose();
                   }}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
+                  className={`flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left transition-colors ${
                     selected
                       ? 'bg-[var(--accent-soft)] text-[var(--ink)]'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'
@@ -270,14 +270,14 @@ export function CommandPalette({
                     }`}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium text-[var(--ink)]">
+                    <div className="truncate text-body font-medium text-[var(--ink)]">
                       {item.title}
                     </div>
-                    <div className="truncate text-xs text-[var(--ink-muted)]">
+                    <div className="truncate text-label text-[var(--ink-muted)]">
                       {item.subtitle}
                     </div>
                   </div>
-                  <span className="text-[11px] text-[var(--ink-muted)]">
+                  <span className="text-label text-[var(--ink-muted)]">
                     {item.category}
                   </span>
                 </button>

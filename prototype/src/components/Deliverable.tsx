@@ -27,8 +27,8 @@ const TITLE: Record<SpaceGoal['type'], string> = {
   data: 'Result',
 };
 
-const card = 'rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)]';
-const body = 'text-[14px] leading-6 text-[var(--ink-secondary)]';
+const card = 'rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]';
+const body = 'text-body leading-6 text-[var(--ink-secondary)]';
 
 /* ---------- views, one per goal type ---------- */
 
@@ -55,15 +55,15 @@ function ChangesView({ goal }: { goal: SpaceGoal }) {
     <div className="space-y-4">
       <div className={`${card} divide-y divide-[var(--border-subtle)]`}>
         {files.map(([f, n]) => (
-          <div key={f} className="flex items-center gap-2 px-3 py-1.5 font-mono text-xs text-[var(--ink-secondary)]">
+          <div key={f} className="flex items-center gap-2 px-3 py-2 font-mono text-label text-[var(--ink-secondary)]">
             <FileCode2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="min-w-0 flex-1 truncate">{repo}/{f}</span>
             <span className="text-[var(--ok)]">{n}</span>
           </div>
         ))}
       </div>
-      <div className={`${card} overflow-hidden font-mono text-[12px] leading-5`}>
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs text-[var(--ink)]">
+      <div className={`${card} overflow-hidden font-mono text-body-sm leading-5`}>
+        <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label text-[var(--ink)]">
           {repo}/internal/{slug}.go
         </div>
         {lines.map(([n, sign, code], i) => (
@@ -85,15 +85,15 @@ function DraftView({ goal, space, agents }: { goal: SpaceGoal; space: WorkspaceS
   const iris = agents.find((a) => a.id === 'iris') ?? agents[0];
   return (
     <article className={`${card} space-y-3 p-6`}>
-      <h3 className="font-display text-lg font-semibold text-[var(--ink)]">{goal.title}</h3>
+      <h3 className="font-display text-title font-semibold text-[var(--ink)]">{goal.title}</h3>
       <p className={body}>
         For <b className="font-semibold text-[var(--ink)]">on-call engineers</b> in {space.name}. Use this when the alert fires or a customer reports the problem after 2 hours.
       </p>
-      <h4 className="pt-1 text-sm font-semibold text-[var(--ink)]">1. Detect</h4>
+      <h4 className="pt-1 text-body font-semibold text-[var(--ink)]">1. Detect</h4>
       <p className={body}>
         Open the dashboard. Above 2% failures for 10 minutes is an incident; below that, handle it per case.
       </p>
-      <h4 className="pt-1 text-sm font-semibold text-[var(--ink)]">2. Act</h4>
+      <h4 className="pt-1 text-body font-semibold text-[var(--ink)]">2. Act</h4>
       <ol className={`${body} list-decimal space-y-1 pl-5`}>
         <li>
           Check the partner status page. If it is degraded,{' '}
@@ -102,13 +102,13 @@ function DraftView({ goal, space, agents }: { goal: SpaceGoal; space: WorkspaceS
         </li>
         <li>Retry once per item. Never retry an item in an unknown state; escalate it.</li>
       </ol>
-      <div className="flex gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-[13px] leading-5 text-[var(--ink-secondary)]">
+      <div className="flex gap-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body leading-5 text-[var(--ink-secondary)]">
         <AgentIcon agent={iris} size="xs" showTooltip={false} />
         <span>
           <b className="font-semibold text-[var(--ink)]">Iris:</b> Step 2.2 is the one people get wrong, so I moved it up from the appendix.
         </span>
       </div>
-      <h4 className="pt-1 text-sm font-semibold text-[var(--ink)]">3. Escalate</h4>
+      <h4 className="pt-1 text-body font-semibold text-[var(--ink)]">3. Escalate</h4>
       <p className={body}>
         Owner: on-call → partner contact → head of the team after 60 minutes.{' '}
         <ins className="border-b border-[var(--ok)] bg-[var(--ok-soft)] no-underline">Post updates every 30 minutes.</ins>
@@ -127,8 +127,8 @@ function FindingsView() {
   return (
     <div className="space-y-4">
       <div className={`${card} overflow-hidden`}>
-        <table className="w-full text-left text-[13px]">
-          <thead className="bg-[var(--surface-subtle)] text-xs text-[var(--ink-muted)]">
+        <table className="w-full text-left text-body">
+          <thead className="bg-[var(--surface-subtle)] text-label text-[var(--ink-muted)]">
             <tr>
               <th className="px-3 py-2 font-medium">Partner</th>
               <th className="px-3 py-2 font-medium">Finding</th>
@@ -142,7 +142,7 @@ function FindingsView() {
                 <td className="px-3 py-2 text-[var(--ink-secondary)]">
                   {b}
                   {srcs.map((n) => (
-                    <span key={n} className="ml-1 rounded bg-[var(--accent-soft)] px-1 font-mono text-[10px] font-semibold text-[var(--accent)]">{n}</span>
+                    <span key={n} className="ml-1 rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-label font-semibold text-[var(--accent)]">{n}</span>
                   ))}
                 </td>
                 <td className={`px-3 py-2 ${c === 'Unknown' ? 'font-medium text-[var(--warn)]' : 'text-[var(--ink-secondary)]'}`}>{c}</td>
@@ -151,14 +151,14 @@ function FindingsView() {
           </tbody>
         </table>
       </div>
-      <div className="flex gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-[13px] leading-5 text-[var(--ink-secondary)]">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
+      <div className="flex gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body leading-5 text-[var(--ink-secondary)]">
+        <AlertTriangle className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
         <span>Bank Jago is not on the list I found and the contract does not mention it. I did not guess; ask their contact.</span>
       </div>
-      <ol className="space-y-1 text-xs text-[var(--ink-secondary)]">
+      <ol className="space-y-1 text-label text-[var(--ink-secondary)]">
         {['Partner contract §7.2 (space docs)', 'Partner API documentation', 'Central bank participant list'].map((s, i) => (
           <li key={s} className="flex gap-2">
-            <span className="rounded bg-[var(--accent-soft)] px-1 font-mono text-[10px] font-semibold text-[var(--accent)]">{i + 1}</span>
+            <span className="rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-label font-semibold text-[var(--accent)]">{i + 1}</span>
             {s}
           </li>
         ))}
@@ -178,10 +178,10 @@ function OptionsView() {
         {options.map(([name, tag, rows]) => (
           <div key={name} className={`${card} space-y-3 p-4 ${tag ? 'ring-1 ring-[var(--accent)]' : ''}`}>
             <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="text-sm font-semibold text-[var(--ink)]">{name}</span>
-              {tag ? <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-[var(--accent)]">{tag}</span> : null}
+              <span className="text-body font-semibold text-[var(--ink)]">{name}</span>
+              {tag ? <span className="font-mono text-overline font-semibold uppercase tracking-wide text-[var(--accent)]">{tag}</span> : null}
             </div>
-            <dl className="space-y-1.5 text-[13px]">
+            <dl className="space-y-2 text-body">
               {rows.map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3">
                   <dt className="text-[var(--ink-muted)]">{k}</dt>
@@ -214,20 +214,20 @@ function ActionsView({ goal, onToggle }: { goal: SpaceGoal; onToggle: (key: stri
         return (
           <label key={k} className="flex cursor-pointer gap-3 px-4 py-3">
             {done ? (
-              <span className={`mt-0.5 ${on ? 'text-[var(--ok)]' : 'text-[var(--ink-muted)]'}`} aria-label={on ? 'Ran' : 'Skipped'}>
+              <span className={`mt-1 ${on ? 'text-[var(--ok)]' : 'text-[var(--ink-muted)]'}`} aria-label={on ? 'Ran' : 'Skipped'}>
                 {on ? <Check className="h-4 w-4" /> : '–'}
               </span>
             ) : (
-              <input type="checkbox" checked={on} onChange={() => onToggle(k)} aria-label={it.title} className="mt-1 accent-teal-600" />
+              <input type="checkbox" checked={on} onChange={() => onToggle(k)} aria-label={it.title} className="mt-1 accent-[var(--accent-bright)]" />
             )}
             <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ink)]">
+              <div className="flex items-center gap-2 text-body font-semibold text-[var(--ink)]">
                 <span className="text-[var(--ink-muted)]">{it.icon}</span>
                 {it.title}
-                {done ? <span className="ml-auto font-mono text-[11px] font-normal text-[var(--ink-muted)]">{on ? 'ran' : 'skipped'}</span> : null}
+                {done ? <span className="ml-auto font-mono text-label font-normal text-[var(--ink-muted)]">{on ? 'ran' : 'skipped'}</span> : null}
               </div>
-              {it.detail ? <div className="font-mono text-[11.5px] text-[var(--ink-muted)]">{it.detail}</div> : null}
-              {it.preview ? <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5 text-[12.5px] leading-5 text-[var(--ink)]">{it.preview}</div> : null}
+              {it.detail ? <div className="font-mono text-label text-[var(--ink-muted)]">{it.detail}</div> : null}
+              {it.preview ? <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body-sm leading-5 text-[var(--ink)]">{it.preview}</div> : null}
             </div>
           </label>
         );
@@ -242,7 +242,7 @@ function ResultView() {
   const total = rows.reduce((s, r) => s + r[1], 0);
   return (
     <div className="space-y-4">
-      <pre className={`${card} overflow-x-auto p-3 font-mono text-[12px] leading-5 text-[var(--ink)]`}>
+      <pre className={`${card} overflow-x-auto p-3 font-mono text-body-sm leading-5 text-[var(--ink)]`}>
 {`SELECT p.name AS partner, SUM(le.amount) AS total, COUNT(*) AS items
 FROM ledger_entries le JOIN partners p ON p.id = le.partner_id
 WHERE le.posted_at >= '2026-11-01' AND le.posted_at < '2026-12-01'
@@ -250,18 +250,18 @@ GROUP BY 1 ORDER BY 2 DESC;  -- read-only replica · 12.8 s`}
       </pre>
       <div className={`${card} space-y-2 p-4`} role="img" aria-label="Total by partner, bar chart">
         {rows.map(([name, v]) => (
-          <div key={name} className="grid grid-cols-[88px_1fr_80px] items-center gap-3 text-xs">
+          <div key={name} className="grid grid-cols-[88px_1fr_80px] items-center gap-3 text-label">
             <span className="text-[var(--ink-secondary)]">{name}</span>
-            <span className="h-2.5 overflow-hidden rounded bg-[var(--surface-hover)]">
-              <span className="block h-full rounded bg-[var(--accent-bright)]" style={{ width: `${(v / max) * 100}%` }} />
+            <span className="h-2.5 overflow-hidden rounded-ds-xs bg-[var(--surface-hover)]">
+              <span className="block h-full rounded-ds-xs bg-[var(--accent-bright)]" style={{ width: `${(v / max) * 100}%` }} />
             </span>
             <span className="text-right font-mono tabular-nums text-[var(--ink)]">{v.toFixed(1)} m</span>
           </div>
         ))}
       </div>
       <div className={`${card} overflow-hidden`}>
-        <table className="w-full text-[13px]">
-          <thead className="bg-[var(--surface-subtle)] text-xs text-[var(--ink-muted)]">
+        <table className="w-full text-body">
+          <thead className="bg-[var(--surface-subtle)] text-label text-[var(--ink-muted)]">
             <tr>
               <th className="px-3 py-2 text-left font-medium">Partner</th>
               <th className="px-3 py-2 text-right font-medium">Total</th>
@@ -284,7 +284,7 @@ GROUP BY 1 ORDER BY 2 DESC;  -- read-only replica · 12.8 s`}
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-[var(--ink-muted)]">Matches the close report to the unit.</p>
+      <p className="text-label text-[var(--ink-muted)]">Matches the close report to the unit.</p>
     </div>
   );
 }
@@ -299,17 +299,17 @@ export function DeliverableTab({ space, goal, agents, question, onAnswer, onTogg
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <span className="text-[var(--ink-muted)]">
             <GoalTypeIcon type={goal.type} className="h-4 w-4" />
           </span>
-          <h2 className="font-display truncate text-[15px] font-semibold text-[var(--ink)]">
+          <h2 className="font-display truncate text-body font-semibold text-[var(--ink)]">
             {TITLE[goal.type]} · {goal.title}
           </h2>
         </div>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-3 text-label">
           {live ? (
-            <span className="flex items-center gap-1.5 text-[var(--ink-muted)]">
+            <span className="flex items-center gap-2 text-[var(--ink-muted)]">
               <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
               {worker.name} is working · updates live
             </span>
@@ -331,7 +331,7 @@ export function DeliverableTab({ space, goal, agents, question, onAnswer, onTogg
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <div className={`@container mx-auto max-w-3xl ${live ? 'opacity-70' : ''}`}>
           {goal.status === 'proposed' || goal.status === 'discarded' ? (
-            <div className={`${card} p-6 text-sm text-[var(--ink-muted)]`}>
+            <div className={`${card} p-6 text-body text-[var(--ink-muted)]`}>
               The {DELIVERABLE_LABEL[goal.type]} appears here once {worker.name} starts. {TYPE_NAME[goal.type]} goals end with an accept step you control.
             </div>
           ) : goal.type === 'code' ? (
@@ -352,7 +352,7 @@ export function DeliverableTab({ space, goal, agents, question, onAnswer, onTogg
 
       {question && !question.answeredId ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-6 py-3">
-          <span className="mr-1 text-xs font-medium text-[var(--warn)]">Waiting on you</span>
+          <span className="mr-1 text-label font-medium text-[var(--warn)]">Waiting on you</span>
           {question.options.map((o) => (
             <button
               key={o.id}
@@ -360,8 +360,8 @@ export function DeliverableTab({ space, goal, agents, question, onAnswer, onTogg
               onClick={() => onAnswer(question.id, o.id)}
               className={
                 o.recommended
-                  ? 'rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400'
-                  : 'rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)]'
+                  ? 'rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]'
+                  : 'rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)]'
               }
             >
               {o.label}

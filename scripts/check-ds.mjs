@@ -21,15 +21,15 @@ const PALETTE = /-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|gr
 const RAW = /#[0-9a-f]{3,8}\b|\d+(\.\d+)?(px|rem)\b|\b(rgb|rgba|hsl|hsla|oklch)\(/i;
 
 const classRules = [
-  [/^-?(p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y)-(.+)$/,
+  [/^-?(px|py|pt|pr|pb|pl|ps|pe|p|mx|my|mt|mr|mb|ml|ms|me|m|gap-x|gap-y|gap|space-x|space-y)-([\d.]+|px|auto|\[.*\])$/,
     (m) => !SPACE.has(m[2]) && !m[2].startsWith('[var(') && `spacing ${m[0]}: use the space scale 1 2 3 4 5 6 8 (4-32px)`],
   [/^text-(xs|sm|base|lg|\d?xl|\[\d.*\])$/, (m) => `type ${m[0]}: use text-display|title|heading|body|body-sm|label|overline|mono|mono-sm`],
   [/^rounded(-[trbl]{1,2}|-[se]{1,2})?(?:-(.+))?$/, (m) => !['full', 'none'].includes(m[2]) && !(m[2] ?? '').startsWith('ds-') && `radius ${m[0]}: use rounded-ds-xs|sm|md|lg|pill`],
   [/^shadow(?:-(sm|md|lg|xl|2xl|inner))?$/, (m) => `shadow ${m[0]}: use shadow-[var(--shadow-frame)] or shadow-[var(--shadow-pop)]`],
   [/^font-(thin|extralight|light|bold|extrabold|black)$/, (m) => `weight ${m[0]}: the type scale uses normal, medium and semibold`],
-  [/^[a-z-]+$/, (m) => PALETTE.test(m[0]) && `colour ${m[0]}: use a token, e.g. bg-[var(--accent)]`],
+  [/^[a-z0-9/-]+$/, (m) => PALETTE.test(m[0]) && `colour ${m[0]}: use a token, e.g. bg-[var(--accent)]`],
   [/^[a-z0-9-]+-\[var\((--[a-z0-9-]+)\)\]$/, (m) => !defined.has(m[1]) && `token ${m[0]}: ${m[1]} is not a design-system token`],
-  [/^[a-z0-9-]+-\[(.*)\]$/, (m) => RAW.test(m[1]) && `raw value ${m[0]}: use a token`],
+  [/^(text|bg|border(?:-[xytrbl])?|ring|outline|fill|stroke|shadow|rounded(?:-[a-z]+)?|-?[pm][xytrblse]?|gap(?:-[xy])?|space-[xy]|leading|tracking|font|from|via|to)-\[(.*)\]$/, (m) => RAW.test(m[2]) && `raw value ${m[0]}: use a token (sizes such as w-, h-, max-w- and grid-cols- may stay literal)`],
 ];
 
 const FILLED = /\bbg-\[var\(--(primary|accent|danger)\)\]/;
@@ -76,14 +76,14 @@ const CSS_RULES = [
   [/^(?!--).*$/, (v) => /#[0-9a-f]{3,8}\b|\b(rgb|rgba|hsl|hsla)\(/i.test(v) && 'colour: use a token var(--...)'],
 ];
 for (const file of css) {
-  readFileSync(file, 'utf8').split('\n').forEach((text, i) => {
-    for (const [, prop, value] of text.matchAll(/(?:^|[{;\s])([a-z-]+)\s*:\s*([^;{}]+)/g)) {
-      for (const [pattern, check] of CSS_RULES) {
-        const message = pattern.test(prop) && check(value.trim());
-        if (message) { at(file, i + 1, `${prop}: ${value.trim()}  ${message}`); break; }
-      }
+  const text = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+  for (const m of text.matchAll(/(?<=[{;]\s*)([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+    const [, prop, value] = m;
+    for (const [pattern, check] of CSS_RULES) {
+      const message = pattern.test(prop) && check(value.trim());
+      if (message) { at(file, text.slice(0, m.index).split('\n').length, `${prop}: ${value.trim().replace(/\s+/g, ' ')}  ${message}`); break; }
     }
-  });
+  }
 }
 
 if (problems.length) {

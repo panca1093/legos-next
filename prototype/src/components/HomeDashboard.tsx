@@ -177,10 +177,10 @@ export function HomeDashboard({
 
   const spendBarGradient =
     spendRatio >= 90
-      ? 'from-rose-600 to-rose-400'
+      ? 'from-[var(--danger)] to-[var(--danger)]'
       : spendRatio >= 75
-        ? 'from-amber-600 to-amber-400'
-        : 'from-teal-700 to-teal-500';
+        ? 'from-[var(--warn)] to-[var(--warn)]'
+        : 'from-[var(--accent)] to-[var(--accent)]';
 
   const adjustCap = (delta: number) => {
     const next = Math.min(2000, Math.max(150, settings.monthlySpendLimitUsd + delta));
@@ -193,10 +193,10 @@ export function HomeDashboard({
         {/* Compact Top Greeting Header */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
               Good morning, Panca
             </h1>
-            <p className="text-xs text-[var(--ink-secondary)]">
+            <p className="text-label text-[var(--ink-secondary)]">
               Universal control plane for distributed workflows — build alongside autonomous agents.
             </p>
           </div>
@@ -205,7 +205,7 @@ export function HomeDashboard({
             <button
               type="button"
               onClick={() => onOpenAddSpace()}
-              className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
+              className="flex items-center gap-2 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               Add space
@@ -213,7 +213,7 @@ export function HomeDashboard({
             <button
               type="button"
               onClick={() => onNewSession()}
-              className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+              className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
             >
               <Plus className="h-3.5 w-3.5" />
               New session
@@ -224,18 +224,18 @@ export function HomeDashboard({
         {/* Balanced 12-Col Bento Grid (activates at lg: so laptop widths stay compact) */}
         {/* Row 1: spend and the four headline tiles */}
         <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 lg:col-span-5 xl:col-span-4">
+          <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4 lg:col-span-5 xl:col-span-4">
               {/* Capacity Headline + Daemon Location */}
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">
                     Monthly capacity
                   </div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5">
-                    <span className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)] tabular-nums">
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="font-display text-display font-semibold tracking-tight text-[var(--ink)] tabular-nums">
                       {remainingTokensK}k
                     </span>
-                    <span className="text-xs text-[var(--ink-muted)]">
+                    <span className="text-label text-[var(--ink-muted)]">
                       tokens left
                     </span>
                   </div>
@@ -243,7 +243,7 @@ export function HomeDashboard({
               </div>
 
               {/* Integrated Interactive Spend Hard-Stop Bar */}
-              <div className="mt-3.5 space-y-1.5">
+              <div className="mt-4 space-y-2">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-hatch-track">
                   <div
                     className={`h-full rounded-full bg-gradient-to-r ${spendBarGradient} transition-all duration-200`}
@@ -251,7 +251,7 @@ export function HomeDashboard({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex items-center justify-between gap-2 text-label">
                   <span className="font-mono text-[var(--ink)] tabular-nums">
                     <span className="font-semibold">${totalSpentUsd.toFixed(2)}</span>
                     <span className="text-[var(--ink-muted)]">
@@ -263,7 +263,7 @@ export function HomeDashboard({
                     type="button"
                     onClick={() => setCapEditorOpen((v) => !v)}
                     aria-expanded={capEditorOpen}
-                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1 rounded-ds-sm px-2 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                       capEditorOpen
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'text-[var(--accent)] hover:bg-[var(--surface-subtle)]'
@@ -276,7 +276,7 @@ export function HomeDashboard({
 
                 {/* Inline Interactive Cap Editor Drawer */}
                 {capEditorOpen ? (
-                  <div className="mt-2 space-y-2.5 rounded-xl bg-[var(--surface-subtle)] p-2.5">
+                  <div className="mt-2 space-y-3 rounded-ds-md bg-[var(--surface-subtle)] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1">
                         {CAP_PRESETS.map((preset) => {
@@ -286,7 +286,7 @@ export function HomeDashboard({
                               key={preset}
                               type="button"
                               onClick={() => onUpdateSpendLimit(preset)}
-                              className={`rounded-md px-2 py-1 font-mono text-[11px] font-medium tabular-nums transition-colors ${
+                              className={`rounded-ds-sm px-2 py-1 font-mono text-label font-medium tabular-nums transition-colors ${
                                 active
                                   ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -302,7 +302,7 @@ export function HomeDashboard({
                           type="button"
                           onClick={() => adjustCap(-50)}
                           aria-label="Decrease monthly cap by 50 dollars"
-                          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                          className="flex h-6 w-6 items-center justify-center rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
@@ -310,7 +310,7 @@ export function HomeDashboard({
                           type="button"
                           onClick={() => adjustCap(50)}
                           aria-label="Increase monthly cap by 50 dollars"
-                          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
+                          className="flex h-6 w-6 items-center justify-center rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
@@ -325,10 +325,10 @@ export function HomeDashboard({
                       value={Math.min(1500, settings.monthlySpendLimitUsd)}
                       onChange={(e) => onUpdateSpendLimit(Number(e.target.value))}
                       aria-label="Monthly spend hard-stop limit"
-                      className="h-1.5 w-full cursor-pointer accent-teal-600"
+                      className="h-1.5 w-full cursor-pointer accent-[var(--accent-bright)]"
                     />
 
-                    <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                    <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
                       <span>Hard-stop pauses agents at 100%</span>
                       <button
                         type="button"
@@ -348,17 +348,17 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => onNavigateView('metrics')}
-                className="flex flex-col justify-between rounded-2xl bg-gradient-to-br from-teal-700 to-teal-500 p-3.5 text-left text-white transition-transform duration-150 hover:-translate-y-0.5"
+                className="flex flex-col justify-between rounded-ds-lg bg-gradient-to-br from-[var(--accent)] to-[var(--accent)] p-4 text-left text-[var(--on-accent)] transition-transform duration-150 hover:-translate-y-0.5"
               >
-                <div className="flex items-center justify-between text-[11px] text-teal-50">
+                <div className="flex items-center justify-between text-label text-[var(--on-deep)]">
                   <span>Goals Met</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </div>
-                <div className="mt-2.5">
-                  <div className="font-display text-2xl font-semibold leading-none tabular-nums">
+                <div className="mt-3">
+                  <div className="font-display text-display font-semibold leading-none tabular-nums">
                     {healthzState.merged ? 20 : 19}
                   </div>
-                  <div className="mt-1 text-[11px] text-teal-100 tabular-nums">
+                  <div className="mt-1 text-label text-[var(--on-deep)] tabular-nums">
                     +24% · 128 jobs
                   </div>
                 </div>
@@ -372,13 +372,13 @@ export function HomeDashboard({
                     ? onJumpToApproval
                     : () => onNavigateView('sessions')
                 }
-                className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
+                className={`flex flex-col justify-between rounded-ds-lg border p-4 text-left transition-colors ${
                   needsApproval
                     ? 'border-[var(--warn-border)] bg-[var(--warn-soft)] hover:brightness-95'
                     : 'border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
                   <span
                     className={
                       needsApproval ? 'font-medium text-[var(--warn)]' : ''
@@ -394,15 +394,15 @@ export function HomeDashboard({
                     }`}
                   />
                 </div>
-                <div className="mt-2.5">
+                <div className="mt-3">
                   <div
-                    className={`font-display text-2xl font-semibold leading-none tabular-nums ${
+                    className={`font-display text-display font-semibold leading-none tabular-nums ${
                       needsApproval ? 'text-[var(--warn)]' : 'text-[var(--ink)]'
                     }`}
                   >
                     {needsApproval ? 1 : 0}
                   </div>
-                  <div className="mt-1 truncate text-[11px] text-[var(--ink-secondary)]">
+                  <div className="mt-1 truncate text-label text-[var(--ink-secondary)]">
                     {needsApproval ? 'Kai · review now' : 'Zero blockers'}
                   </div>
                 </div>
@@ -412,17 +412,17 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => onNavigateView('agents')}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)]"
+                className="flex flex-col justify-between rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
               >
-                <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
                   <span>A2A Handoffs</span>
                   <Network className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                 </div>
-                <div className="mt-2.5">
-                  <div className="font-display text-2xl font-semibold leading-none text-[var(--ink)] tabular-nums">
+                <div className="mt-3">
+                  <div className="font-display text-display font-semibold leading-none text-[var(--ink)] tabular-nums">
                     {60 + a2aPackets.length}
                   </div>
-                  <div className="mt-1 text-[11px] text-[var(--ok)] tabular-nums">
+                  <div className="mt-1 text-label text-[var(--ok)] tabular-nums">
                     100% org-routed
                   </div>
                 </div>
@@ -432,9 +432,9 @@ export function HomeDashboard({
               <button
                 type="button"
                 onClick={() => onNavigateView('agents')}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)]"
+                className="flex flex-col justify-between rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
               >
-                <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
                   <span>Active Agents</span>
                   <div className="flex items-center -space-x-1">
                     {agents.slice(0, 4).map((ag) => (
@@ -447,11 +447,11 @@ export function HomeDashboard({
                     ))}
                   </div>
                 </div>
-                <div className="mt-2.5">
-                  <div className="font-display text-2xl font-semibold leading-none text-[var(--ink)] tabular-nums">
+                <div className="mt-3">
+                  <div className="font-display text-display font-semibold leading-none text-[var(--ink)] tabular-nums">
                     {agents.length}
                   </div>
-                  <div className="mt-1 text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                  <div className="mt-1 text-label text-[var(--ink-secondary)] tabular-nums">
                     {spaces.reduce((sum, s) => sum + s.repos.length, 0)} repos ·
                     worktrees
                   </div>
@@ -464,33 +464,33 @@ export function HomeDashboard({
         {/* Row 2: throughput and agents beside spaces and tools */}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-7 xl:col-span-8">
-            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+            <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                <div className="flex items-baseline gap-3">
+                  <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                     Agent Throughput
                   </h2>
                   {activeBarData ? (
-                    <span className="font-mono text-[11px] text-[var(--accent)] tabular-nums">
+                    <span className="font-mono text-label text-[var(--accent)] tabular-nums">
                       {activeBarData.label} ·{' '}
                       {activeBarData.autonomous + activeBarData.review} jobs ·{' '}
                       {activeBarData.tokens} · {activeBarData.cost}
                     </span>
                   ) : (
-                    <span className="text-[11px] text-[var(--ink-muted)]">
+                    <span className="text-label text-[var(--ink-muted)]">
                       Click or hover a month to inspect
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <div className="hidden sm:flex items-center gap-2.5 text-[11px] text-[var(--ink-muted)]">
-                    <span className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-xs bg-hatch-teal" />
+                  <div className="hidden sm:flex items-center gap-3 text-label text-[var(--ink-muted)]">
+                    <span className="flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-ds-xs bg-hatch-teal" />
                       A2A Review
                     </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-xs bg-slate-900 dark:bg-slate-200" />
+                    <span className="flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-ds-xs bg-[var(--primary)]" />
                       Autonomous
                     </span>
                   </div>
@@ -498,7 +498,7 @@ export function HomeDashboard({
                   <div
                     role="tablist"
                     aria-label="Chart metric"
-                    className="flex items-center rounded-lg bg-[var(--surface-subtle)] p-0.5"
+                    className="flex items-center rounded-ds-md bg-[var(--surface-subtle)] p-1"
                   >
                     {(['jobs', 'tokens'] as const).map((m) => (
                       <button
@@ -507,7 +507,7 @@ export function HomeDashboard({
                         role="tab"
                         aria-selected={chartMode === m}
                         onClick={() => setChartMode(m)}
-                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                        className={`rounded-ds-sm px-2 py-1 text-label font-medium capitalize transition-colors ${
                           chartMode === m
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -520,8 +520,8 @@ export function HomeDashboard({
                 </div>
               </div>
 
-              <div className="mt-3.5 grid grid-cols-[26px_1fr] gap-2">
-                <div className="flex h-32 flex-col justify-between text-right font-mono text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+              <div className="mt-4 grid grid-cols-[26px_1fr] gap-2">
+                <div className="flex h-32 flex-col justify-between text-right font-mono text-label text-[var(--ink-muted)] tabular-nums">
                   {chartMode === 'jobs' ? (
                     <>
                       <span>50</span>
@@ -566,14 +566,14 @@ export function HomeDashboard({
                         className="relative flex h-full flex-1 flex-col items-center justify-end gap-1 focus:outline-none"
                       >
                         <div
-                          className="w-full max-w-8 rounded-sm bg-hatch-teal transition-opacity"
+                          className="w-full max-w-8 rounded-ds-xs bg-hatch-teal transition-opacity"
                           style={{
                             height: `${revPct}%`,
                             opacity: activeBarLabel && !isFocused ? 0.45 : 1,
                           }}
                         />
                         <div
-                          className="w-full max-w-8 rounded-sm bg-slate-900 transition-opacity dark:bg-slate-200"
+                          className="w-full max-w-8 rounded-ds-xs bg-[var(--primary)] transition-opacity dark:bg-[var(--primary)]"
                           style={{
                             height: `${autoPct}%`,
                             opacity: activeBarLabel && !isFocused ? 0.45 : 1,
@@ -584,7 +584,7 @@ export function HomeDashboard({
                   })}
                 </div>
                 <div />
-                <div className="flex justify-between px-2 text-center text-[10.5px] text-[var(--ink-muted)]">
+                <div className="flex justify-between px-2 text-center text-label text-[var(--ink-muted)]">
                   {HOME_CHART_SERIES.map((bar) => (
                     <span
                       key={bar.label}
@@ -604,21 +604,21 @@ export function HomeDashboard({
             <MetricsView agents={agents} embedded />
           </div>
           <div className="space-y-4 lg:col-span-5 xl:col-span-4">
-            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+            <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
               <div>
-                <div className="mb-2 flex items-center justify-between text-xs">
+                <div className="mb-2 flex items-center justify-between text-label">
                   <span className="font-medium text-[var(--ink)]">
                     Spaces{' '}
                     <span className="font-normal text-[var(--ink-muted)]">
                       · {spaces.length}
                     </span>
                   </span>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-3">
                     {spaceFilterId ? (
                       <button
                         type="button"
                         onClick={() => setSpaceFilterId(null)}
-                        className="text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                        className="text-label font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
                       >
                         Clear filter
                       </button>
@@ -626,7 +626,7 @@ export function HomeDashboard({
                     <button
                       type="button"
                       onClick={() => onOpenAddSpace('payments')}
-                      className="text-[11px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap"
+                      className="text-label font-medium text-[var(--accent)] hover:underline whitespace-nowrap"
                     >
                       + Connect repo
                     </button>
@@ -647,7 +647,7 @@ export function HomeDashboard({
                     return (
                       <div
                         key={sp.id}
-                        className={`group -mx-2 flex items-center justify-between gap-2 rounded-lg px-2 py-2 transition-colors ${
+                        className={`group -mx-2 flex items-center justify-between gap-2 rounded-ds-md px-2 py-2 transition-colors ${
                           isFiltered
                             ? 'bg-[var(--accent-soft)]'
                             : 'hover:bg-[var(--surface-subtle)]'
@@ -666,21 +666,21 @@ export function HomeDashboard({
                               ? `Clear ${sp.name} filter`
                               : `Filter activity by ${sp.name}`
                           }
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
                           <span
-                            className="font-display flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold text-white"
+                            className="font-display flex h-6 w-6 shrink-0 items-center justify-center rounded-ds-sm text-label font-semibold text-[var(--on-accent)]"
                             style={{ backgroundColor: sp.color }}
                           >
                             {sp.icon}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-semibold text-[var(--ink)]">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-label font-semibold text-[var(--ink)]">
                                 {sp.name}
                               </span>
                               <span
-                                className={`text-[10.5px] font-medium ${
+                                className={`text-label font-medium ${
                                   sp.active
                                     ? 'text-[var(--ok)]'
                                     : 'text-[var(--ink-muted)]'
@@ -689,7 +689,7 @@ export function HomeDashboard({
                                 {sp.active ? 'Active' : 'Idle'}
                               </span>
                             </div>
-                            <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                            <div className="text-label text-[var(--ink-muted)] tabular-nums">
                               {sp.repos.length}{' '}
                               {sp.repos.length === 1 ? 'repo' : 'repos'} ·{' '}
                               {spaceSessionCount} chats
@@ -700,7 +700,7 @@ export function HomeDashboard({
                         {/* Spend mini-bar + quick interactive actions */}
                         <div className="flex items-center gap-2 shrink-0">
                           <div className="hidden sm:flex flex-col items-end gap-1">
-                            <span className="font-mono text-[11px] font-medium text-[var(--ink)] tabular-nums">
+                            <span className="font-mono text-label font-medium text-[var(--ink)] tabular-nums">
                               ${sp.spentUsd.toFixed(0)}
                               <span className="font-normal text-[var(--ink-muted)]">
                                 /${sp.budgetLimitUsd}
@@ -708,13 +708,13 @@ export function HomeDashboard({
                             </span>
                             <div className="h-1 w-12 overflow-hidden rounded-full bg-[var(--border-subtle)]">
                               <div
-                                className="h-full rounded-full bg-teal-600 dark:bg-teal-400"
+                                className="h-full rounded-full bg-[var(--accent-bright)] dark:bg-[var(--accent-bright)]"
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-0.5">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() =>
@@ -726,7 +726,7 @@ export function HomeDashboard({
                               }
                               title={`New session in ${sp.name}`}
                               aria-label={`New session in ${sp.name}`}
-                              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--accent)]"
+                              className="flex h-6 w-6 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--accent)]"
                             >
                               <Plus className="h-3.5 w-3.5" />
                             </button>
@@ -735,7 +735,7 @@ export function HomeDashboard({
                               onClick={() => openSpaceLatestSession(sp)}
                               title={`Open ${sp.name} in workbench`}
                               aria-label={`Open ${sp.name} in workbench`}
-                              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+                              className="flex h-6 w-6 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--ink)]"
                             >
                               <ArrowUpRight className="h-3.5 w-3.5" />
                             </button>
@@ -748,19 +748,19 @@ export function HomeDashboard({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+            <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
               <div className="flex items-center justify-between gap-2">
                 <div
                   role="tablist"
                   aria-label="MCP servers and plugin skills"
-                  className="flex items-center rounded-lg bg-[var(--surface-subtle)] p-0.5"
+                  className="flex items-center rounded-ds-md bg-[var(--surface-subtle)] p-1"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={dockTab === 'mcp'}
                     onClick={() => setDockTab('mcp')}
-                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                    className={`flex items-center gap-2 rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                       dockTab === 'mcp'
                         ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -768,7 +768,7 @@ export function HomeDashboard({
                   >
                     <Plug className="h-3 w-3 text-[var(--accent)]" />
                     MCP
-                    <span className="font-mono text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
                       {connectedMcpCount}/{mcpServers.length}
                     </span>
                   </button>
@@ -777,7 +777,7 @@ export function HomeDashboard({
                     role="tab"
                     aria-selected={dockTab === 'skills'}
                     onClick={() => setDockTab('skills')}
-                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                    className={`flex items-center gap-2 rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                       dockTab === 'skills'
                         ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -785,7 +785,7 @@ export function HomeDashboard({
                   >
                     <Sparkles className="h-3 w-3 text-[var(--accent)]" />
                     Skills
-                    <span className="font-mono text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
                       {activeSkillsCount}/{skills.length}
                     </span>
                   </button>
@@ -796,7 +796,7 @@ export function HomeDashboard({
                   onClick={() =>
                     onNavigateView('settings', dockTab === 'mcp' ? 'mcp' : 'skills')
                   }
-                  className="text-[11px] font-medium text-[var(--accent)] hover:underline whitespace-nowrap"
+                  className="text-label font-medium text-[var(--accent)] hover:underline whitespace-nowrap"
                 >
                   Manage →
                 </button>
@@ -809,18 +809,18 @@ export function HomeDashboard({
                     return (
                       <div
                         key={srv.id}
-                        className="flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0"
+                        className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium text-[var(--ink)]">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-label font-medium text-[var(--ink)]">
                               {srv.name}
                             </span>
-                            <span className="font-mono text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                            <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
                               {isOn ? `${srv.latencyMs}ms` : 'Paused'}
                             </span>
                           </div>
-                          <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                          <div className="truncate text-label text-[var(--ink-muted)]">
                             {srv.tools.slice(0, 3).join(' · ')}
                           </div>
                         </div>
@@ -833,12 +833,12 @@ export function HomeDashboard({
                           onClick={() => onToggleMcp(srv.id)}
                           className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
                             srv.enabled
-                              ? 'bg-teal-600 dark:bg-teal-500'
-                              : 'bg-slate-300 dark:bg-slate-700'
+                              ? 'bg-[var(--accent-bright)] dark:bg-[var(--accent)]'
+                              : 'bg-[var(--line-strong)] dark:bg-slate-700'
                           }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                            className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--on-accent)] shadow-xs transition-transform ${
                               srv.enabled ? 'translate-x-4' : 'translate-x-0.5'
                             }`}
                           />
@@ -852,18 +852,18 @@ export function HomeDashboard({
                   {skills.map((sk) => (
                     <div
                       key={sk.id}
-                      className="flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0"
+                      className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium text-[var(--ink)]">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-label font-medium text-[var(--ink)]">
                             {sk.name}
                           </span>
-                          <span className="font-mono text-[10.5px] text-[var(--ink-muted)]">
+                          <span className="font-mono text-label text-[var(--ink-muted)]">
                             {sk.trigger}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                        <div className="mt-1 flex items-center gap-2 text-label text-[var(--ink-muted)]">
                           <span>{sk.category}</span>
                           {sk.assignedAgentIds.length > 0 ? (
                             <>
@@ -891,12 +891,12 @@ export function HomeDashboard({
                         onClick={() => onToggleSkill(sk.id)}
                         className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
                           sk.enabled
-                            ? 'bg-teal-600 dark:bg-teal-500'
-                            : 'bg-slate-300 dark:bg-slate-700'
+                            ? 'bg-[var(--accent-bright)] dark:bg-[var(--accent)]'
+                            : 'bg-[var(--line-strong)] dark:bg-slate-700'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--on-accent)] shadow-xs transition-transform ${
                             sk.enabled ? 'translate-x-4' : 'translate-x-0.5'
                           }`}
                         />
@@ -910,17 +910,17 @@ export function HomeDashboard({
         </div>
 
         {/* Row 3: recent activity across every space */}
-            <section className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+            <section className="overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                  <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                     Recent Agent Activities
                   </h2>
                   {activeSpaceFilter ? (
                     <button
                       type="button"
                       onClick={() => setSpaceFilterId(null)}
-                      className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:brightness-95"
+                      className="inline-flex items-center gap-1 rounded-ds-sm bg-[var(--accent-soft)] px-2 py-1 text-label font-medium text-[var(--accent)] hover:brightness-95"
                     >
                       {activeSpaceFilter.name}
                       <X className="h-3 w-3" />
@@ -929,21 +929,21 @@ export function HomeDashboard({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1">
+                  <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1">
                     <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search runs, spaces…"
-                      className="w-36 bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                      className="w-36 bg-transparent text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                     />
                   </div>
 
                   <div
                     role="tablist"
                     aria-label="Filter activities"
-                    className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5"
+                    className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1"
                   >
                     {(
                       ['all', 'Needs approval', 'In Progress', 'Completed'] as const
@@ -954,7 +954,7 @@ export function HomeDashboard({
                         role="tab"
                         aria-selected={statusFilter === st}
                         onClick={() => setStatusFilter(st)}
-                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        className={`rounded-ds-sm px-2 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                           statusFilter === st
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -968,17 +968,17 @@ export function HomeDashboard({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
+                <table className="w-full border-collapse text-left text-label">
                   <thead>
-                    <tr className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--ink-muted)]">
+                    <tr className="border-b border-[var(--border-subtle)] text-label text-[var(--ink-muted)]">
                       <th className="w-9 px-4 py-2 font-medium">
                         <span className="sr-only">Select</span>
                       </th>
-                      <th className="px-2.5 py-2 font-medium">Run ID</th>
-                      <th className="px-2.5 py-2 font-medium">Activity</th>
-                      <th className="px-2.5 py-2 font-medium">Owner</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Cost</th>
-                      <th className="px-2.5 py-2 font-medium">Status</th>
+                      <th className="px-3 py-2 font-medium">Run ID</th>
+                      <th className="px-3 py-2 font-medium">Activity</th>
+                      <th className="px-3 py-2 font-medium">Owner</th>
+                      <th className="px-3 py-2 text-right font-medium">Cost</th>
+                      <th className="px-3 py-2 font-medium">Status</th>
                       <th className="px-4 py-2 text-right font-medium">Time</th>
                     </tr>
                   </thead>
@@ -987,7 +987,7 @@ export function HomeDashboard({
                       <tr>
                         <td
                           colSpan={7}
-                          className="px-4 py-7 text-center text-xs text-[var(--ink-muted)]"
+                          className="px-4 py-8 text-center text-label text-[var(--ink-muted)]"
                         >
                           No matching agent runs found.
                           {spaceFilterId ? (
@@ -1017,7 +1017,7 @@ export function HomeDashboard({
                             className="cursor-pointer transition-colors hover:bg-[var(--surface-subtle)]"
                           >
                             <td
-                              className="px-4 py-2.5"
+                              className="px-4 py-3"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <input
@@ -1025,36 +1025,36 @@ export function HomeDashboard({
                                 checked={checked}
                                 onChange={() => toggleRow(act.id)}
                                 aria-label={`Select ${act.runCode}`}
-                                className="h-3.5 w-3.5 accent-teal-600"
+                                className="h-3.5 w-3.5 accent-[var(--accent-bright)]"
                               />
                             </td>
-                            <td className="px-2.5 py-2.5 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                            <td className="px-3 py-3 font-mono text-label text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
                               {act.runCode}
                             </td>
-                            <td className="px-2.5 py-2.5">
+                            <td className="px-3 py-3">
                               <div className="font-medium text-[var(--ink)]">
                                 {act.title}
                               </div>
-                              <div className="flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
+                              <div className="flex items-center gap-1 text-label text-[var(--ink-muted)]">
                                 <FolderGit2 className="h-3 w-3" />
                                 {act.spaceName}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
+                            <td className="px-3 py-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
                                 <AgentIcon agent={ag} size="xs" />
                                 <span className="text-[var(--ink-secondary)]">
                                   {ag.name}
                                 </span>
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-right font-mono text-[var(--ink)] tabular-nums whitespace-nowrap">
+                            <td className="px-3 py-3 text-right font-mono text-[var(--ink)] tabular-nums whitespace-nowrap">
                               {act.costUsd}{' '}
-                              <span className="text-[11px] text-[var(--ink-muted)]">
+                              <span className="text-label text-[var(--ink-muted)]">
                                 ({act.tokens})
                               </span>
                             </td>
-                            <td className="px-2.5 py-2.5 whitespace-nowrap">
+                            <td className="px-3 py-3 whitespace-nowrap">
                               <span
                                 className={`font-medium ${
                                   act.status === 'Completed'
@@ -1069,7 +1069,7 @@ export function HomeDashboard({
                                 {act.status}
                               </span>
                             </td>
-                            <td className="px-4 py-2.5 text-right font-mono text-[11px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                            <td className="px-4 py-3 text-right font-mono text-label text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
                               {act.date}
                             </td>
                           </tr>

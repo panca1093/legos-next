@@ -35,7 +35,7 @@ export function ChatTerminalToggle({ value, onChange }: { value: SessionView; on
     { id: 'terminal' as const, label: 'Terminal', Icon: SquareTerminal },
   ];
   return (
-    <div role="group" aria-label="Session view" className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5">
+    <div role="group" aria-label="Session view" className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
       {opts.map(({ id, label, Icon }) => (
         <button
           key={id}
@@ -43,7 +43,7 @@ export function ChatTerminalToggle({ value, onChange }: { value: SessionView; on
           aria-pressed={value === id}
           onClick={() => onChange(id)}
           title={`Show as ${label.toLowerCase()}`}
-          className={`flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+          className={`flex h-6 items-center gap-1 rounded-ds-sm px-2 text-label font-medium transition-colors ${
             value === id
               ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -112,12 +112,12 @@ export function SessionTerminal({ session, healthzLog, agentName, toggle }: Sess
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <h2 className="font-display truncate text-[15px] font-semibold text-[var(--ink)]">{session.title}</h2>
+        <h2 className="font-display truncate text-body font-semibold text-[var(--ink)]">{session.title}</h2>
         {toggle}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-[var(--surface)] px-5 py-4 font-mono text-[12px] leading-[19px] whitespace-pre-wrap text-[var(--ink)]">
+      <div className="min-h-0 flex-1 overflow-auto bg-[var(--surface)] px-5 py-4 font-mono text-body-sm leading-[var(--type-mono-line)] whitespace-pre-wrap text-[var(--ink)]">
         <Lines lines={lines} />
-        <div ref={endRef} className="mt-1 inline-block h-3.5 w-[7px] animate-pulse bg-[var(--ink)] align-middle" />
+        <div ref={endRef} className="mt-1 inline-block h-3.5 w-2 animate-pulse bg-[var(--ink)] align-middle" />
       </div>
     </div>
   );

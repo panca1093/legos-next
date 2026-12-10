@@ -25,7 +25,7 @@ function tokenizeLine(line: string, lang: CodeFile['lang']): { text: string; col
 
   const out: { text: string; color: string }[] = [];
   const regex =
-    /(\/\/.*$)|(`[^`]*`|"[^"]*")|\b(package|import|func|return|if|else|nil|type|interface|struct|const|var|module|go|require)\b|\b(error|err|string|int|Context|HandlerFunc|ResponseWriter|Request|Pinger)\b/g;
+    /(\/\/.*$)|(\x60[^\x60]*\x60|"[^"]*")|\b(package|import|func|return|if|else|nil|type|interface|struct|const|var|module|go|require)\b|\b(error|err|string|int|Context|HandlerFunc|ResponseWriter|Request|Pinger)\b/g;
 
   let last = 0;
   let match: RegExpExecArray | null;
@@ -119,7 +119,7 @@ export function CodeViewer({
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
       {/* File toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3 text-label">
         <div className="flex min-w-0 items-center gap-2 text-[var(--ink-muted)]">
           <span className="font-mono text-[var(--ink)]">
             payments-api / {file.path}
@@ -141,7 +141,7 @@ export function CodeViewer({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--ink-muted)]">
+          <span className="flex items-center gap-1 font-mono text-label text-[var(--ink-muted)]">
             <GitBranch className="h-3.5 w-3.5" />
             {branch}
           </span>
@@ -150,14 +150,14 @@ export function CodeViewer({
             <div
               role="tablist"
               aria-label="File view mode"
-              className="flex items-center rounded-lg bg-[var(--surface-subtle)] p-0.5 border border-[var(--border-subtle)]"
+              className="flex items-center rounded-ds-md bg-[var(--surface-subtle)] p-1 border border-[var(--border-subtle)]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={effectiveMode === 'source'}
                 onClick={() => setMode('source')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                   effectiveMode === 'source'
                     ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -170,7 +170,7 @@ export function CodeViewer({
                 role="tab"
                 aria-selected={effectiveMode === 'diff'}
                 onClick={() => setMode('diff')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                   effectiveMode === 'diff'
                     ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -184,7 +184,7 @@ export function CodeViewer({
           <button
             type="button"
             onClick={handleCopy}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
+            className="flex items-center gap-2 rounded-ds-sm border border-[var(--border-subtle)] px-3 py-1 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
           >
             {copied ? (
               <>
@@ -202,7 +202,7 @@ export function CodeViewer({
       </div>
 
       {/* Code viewport */}
-      <div className="min-h-0 flex-1 overflow-auto py-3 font-mono text-[13px] leading-6">
+      <div className="min-h-0 flex-1 overflow-auto py-3 font-mono text-body leading-6">
         {effectiveMode === 'source' ? (
           <div>
             {file.lines.map((line, index) => {
@@ -225,11 +225,11 @@ export function CodeViewer({
                     }`}
                   >
                     <span
-                      className={`w-[3px] shrink-0 ${
-                        isAdded ? 'bg-teal-500' : 'bg-transparent'
+                      className={`w-1 shrink-0 ${
+                        isAdded ? 'bg-[var(--accent)]' : 'bg-transparent'
                       }`}
                     />
-                    <span className="tabular-nums w-12 shrink-0 select-none pr-4 text-right text-xs leading-6 text-[var(--ink-muted)]">
+                    <span className="tabular-nums w-12 shrink-0 select-none pr-4 text-right text-label leading-6 text-[var(--ink-muted)]">
                       {lineNum}
                     </span>
                     <span className="min-w-0 flex-1 whitespace-pre pr-6">
@@ -242,12 +242,12 @@ export function CodeViewer({
                   </div>
 
                   {hasNoteHere && file.reviewNote ? (
-                    <div className="mx-12 my-2 rounded-lg border border-[var(--warn-border)] bg-[var(--warn-soft)] p-3.5 font-sans">
+                    <div className="mx-8 my-2 rounded-ds-md border border-[var(--warn-border)] bg-[var(--warn-soft)] p-4 font-sans">
                       <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5">
-                          <MessageSquareWarning className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warn)]" />
+                        <div className="flex items-start gap-3">
+                          <MessageSquareWarning className="mt-1 h-4 w-4 shrink-0 text-[var(--warn)]" />
                           <div>
-                            <div className="flex items-center gap-2 text-xs">
+                            <div className="flex items-center gap-2 text-label">
                               <span className="font-semibold text-[var(--ink)]">
                                 {reviewAuthor?.name || 'Iris'}
                               </span>
@@ -255,7 +255,7 @@ export function CodeViewer({
                                 Review note on line {lineNum}
                               </span>
                             </div>
-                            <p className="mt-1 text-[13px] leading-5 text-[var(--ink-secondary)]">
+                            <p className="mt-1 text-body leading-5 text-[var(--ink-secondary)]">
                               {file.reviewNote.text}
                             </p>
                           </div>
@@ -267,7 +267,7 @@ export function CodeViewer({
                               onAskKaiFix();
                               onJumpToChat();
                             }}
-                            className="rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-600 whitespace-nowrap dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                            className="rounded-ds-sm bg-[var(--accent)] px-3 py-2 text-label font-medium text-[var(--on-accent)] hover:bg-[var(--accent-bright)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                           >
                             Ask Kai to fix
                           </button>
@@ -292,10 +292,10 @@ export function CodeViewer({
                       : ''
                 }`}
               >
-                <span className="tabular-nums w-10 shrink-0 select-none pr-2 text-right text-xs leading-6 text-[var(--ink-muted)]">
+                <span className="tabular-nums w-10 shrink-0 select-none pr-2 text-right text-label leading-6 text-[var(--ink-muted)]">
                   {row.oldNum}
                 </span>
-                <span className="tabular-nums w-10 shrink-0 select-none pr-3 text-right text-xs leading-6 text-[var(--ink-muted)]">
+                <span className="tabular-nums w-10 shrink-0 select-none pr-3 text-right text-label leading-6 text-[var(--ink-muted)]">
                   {row.newNum}
                 </span>
                 <span
@@ -319,7 +319,7 @@ export function CodeViewer({
       </div>
 
       {/* Quiet editor meta strip */}
-      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-1.5 text-xs text-[var(--ink-muted)]">
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-2 text-label text-[var(--ink-muted)]">
         <div className="flex items-center gap-3 font-mono tabular-nums">
           <span>Ln {selectedLine}</span>
           <span aria-hidden="true">·</span>
