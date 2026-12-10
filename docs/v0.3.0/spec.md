@@ -11,11 +11,18 @@
 - A grid of engine tiles, icon and name only (D32). Engines whose platform is unsupported are not shown.
 - Choosing a tile opens the detail panel below the grid (§2). Once the panel reaches *Signed in* it shows the agent's figure, a **Name your agent** field prefilled with a suggestion (Rhea), and the model dropdown, which starts on **Default** and lists the engine's ACP-advertised models.
 - **Connect →** is enabled only in *Signed in* with a non-empty name.
+- The figure is the agent's character: one of the four lineup characters (Mechanic, Planner, Flyer, Maker) from `design/agent-lineup`, rendered by its `lineup.py`. The orchestrator starts as Planner. The wizard shows the character and offers no choice; it is changed in the agent's settings.
 
 **Ready**
 
-- The agent's figure waving, heading "{Name} is ready.", line "Your orchestrator. It plans the work with you and runs it.", the engine and model as small metadata, button **Start chatting →**.
-- Finishing creates or reuses the engine's implicit agent (`POST /engines/{id}/agent`) with the chosen name and model and opens its standing chat, which shows the name and the figure.
+- The agent's character, animated, heading "{Name} is ready.", line "Your orchestrator. It plans the work with you and runs it.", the engine and model as small metadata, button **Start chatting →**.
+- Finishing creates or reuses the engine's implicit agent (`POST /engines/{id}/agent`) with the chosen name and model and opens its standing chat, which shows the name and the character.
+
+**Agent characters**
+
+- Every agent, the implicit one and custom ones, has a character. It replaces the role icon and the initial-letter avatar wherever an agent is shown.
+- The Hire and Edit agent drawer has a **Character** choice of the four; a new agent gets the next one in turn.
+- Large and single figures play the character's loop (5.4 s); repeated or small ones (each chat message, lists, 16–28 px icons) show the still. Under reduced motion every figure is still.
 
 **Acceptance**
 

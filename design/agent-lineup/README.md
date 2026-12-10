@@ -13,7 +13,7 @@ This is a standalone 2.5D character animation concept for Legos Studio. The supp
 
 - View `preview.png` for the lineup and `legos-studio-agent-lineup.gif` for the 5.4-second loop.
 - `icons/` holds one 512 × 512 transparent bust icon and one animated WebP loop per agent (`codex.png`, `claude-code.png`, `antigravity.png`, `pi.png`) and `sheet.png`, which shows them at 128, 64 and 32 px.
-- The two reference photos supplied with the packet are not in the repo.
+- The two reference photos (official LEGO product images) stay outside the repo, which is public; ask the owner for them.
 - Edit `source/lineup.py` for poses, accessories, outfits, and timing. Its `CAST` table defines the lineup. `source/base.py` handles projection, shading, and geometry.
 - This packet contains the standalone artwork. If the next request is to integrate it into Legos Studio, check the repo's `AGENTS.md` and confirm where the characters belong in the UI before coding.
 
