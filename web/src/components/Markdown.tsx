@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { highlightedCode } from './CodeEditor';
 
 const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) => {
   if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
@@ -19,9 +20,10 @@ export function Markdown({ text }: { text: string }) {
     const line = lines[i];
     if (line.startsWith('```')) {
       const body: string[] = [];
+      const lang = line.slice(3).trim().toLowerCase();
       for (i++; i < lines.length && !lines[i].startsWith('```'); i++) body.push(lines[i]);
       i++;
-      blocks.push(<pre key={blocks.length}><code>{body.join('\n')}</code></pre>);
+      blocks.push(<figure className="md-code" key={blocks.length}>{lang && <figcaption>{lang}</figcaption>}<pre><code>{highlightedCode(body.join('\n'), lang)}</code></pre></figure>);
     } else if (startsTable(i)) {
       const head = cells(line);
       const rows: string[][] = [];

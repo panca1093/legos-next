@@ -9,8 +9,8 @@ import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { standardSQL } from '@codemirror/legacy-modes/mode/sql';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
-import { tags } from '@lezer/highlight';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { highlightTree, tagHighlighter, tags } from '@lezer/highlight';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AgentMark, Button } from 'virtual:legos-design-system';
 
@@ -26,6 +26,27 @@ const languages: Record<string, [string, StreamParser<unknown>?]> = {
 
 export function languageName(extension: string) {
   return languages[extension.toLowerCase()]?.[0] || 'Plain text';
+}
+
+const inlineHighlighter = tagHighlighter([
+  { tag: tags.keyword, class: 'tok-kw' },
+  { tag: [tags.string, tags.regexp], class: 'tok-str' },
+  { tag: [tags.typeName, tags.function(tags.variableName), tags.number, tags.bool], class: 'tok-fn' },
+  { tag: tags.comment, class: 'tok-cm' },
+]);
+
+export function highlightedCode(code: string, language: string): ReactNode[] {
+  const parser = languages[language.toLowerCase()]?.[1];
+  if (!parser) return [code];
+  const out: ReactNode[] = [];
+  let at = 0;
+  highlightTree(StreamLanguage.define(parser).parser.parse(code), inlineHighlighter, (from, to, cls) => {
+    if (from > at) out.push(code.slice(at, from));
+    out.push(<span className={cls} key={from}>{code.slice(from, to)}</span>);
+    at = to;
+  });
+  if (at < code.length) out.push(code.slice(at));
+  return out;
 }
 
 const highlighting = syntaxHighlighting(HighlightStyle.define([
