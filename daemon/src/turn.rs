@@ -463,8 +463,22 @@ async fn compose(
         let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
         prompt.push_str(&format!("Space: {}\n", field(&space, "name")));
         let sources = store::list(&mut db, "source", Some(chat.space())).await?;
+        let session_cwd = if chat.kind == Kind::Session {
+            Some(cwd(daemon, chat, field(agent, "id")).await?)
+        } else {
+            None
+        };
+        if let Some(dir) = &session_cwd {
+            // Engines otherwise `cd` to the main clone path listed below.
+            prompt.push_str(&format!(
+                "Your working directory is the session worktree {}. Run commands there and do not cd out of it.\n",
+                dir.display()
+            ));
+        }
         for source in sources {
-            let path = if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
+            let path = if session_cwd.is_some() && chat.data["source_id"] == source["id"] {
+                ""
+            } else if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
                 field(&source, "path")
             } else {
                 ""
