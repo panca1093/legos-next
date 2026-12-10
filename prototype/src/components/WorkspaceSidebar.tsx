@@ -319,7 +319,7 @@ export function WorkspaceSidebar({
     <aside
       aria-label="Spaces and worktrees"
       style={{ width }}
-      className="flex h-full shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)]"
+      className="flex h-full shrink-0 flex-col bg-[var(--surface-subtle)]"
     >
       {/* Orca-clean Search & Quick Actions Header */}
       <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] p-3">

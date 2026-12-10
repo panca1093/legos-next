@@ -12,14 +12,13 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  RotateCcw,
   ShieldCheck,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { Composer, ComposerChip } from './Composer';
-import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
+import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
 import type {
@@ -330,20 +329,6 @@ export function ChatThread({
   const goalDone =
     healthzState.reviewDone &&
     (healthzState.noteState === 'skip' || healthzState.fixDone);
-
-  const goalStatusText = healthzState.merged
-    ? 'Goal met · merged'
-    : goalDone
-      ? 'Ready to merge'
-      : healthzState.approval === 'pending'
-        ? 'Waiting on your approval'
-        : healthzState.approval === 'denied'
-          ? 'Paused by you'
-          : healthzState.started
-            ? 'Goal in progress'
-            : healthzState.proposal
-              ? 'Goal proposed'
-              : 'No active goal';
 
   const participants = isHealthz
     ? (healthzState.started ? ['rhea', 'kai', 'iris'] : ['rhea']).map(agentById)
@@ -1213,63 +1198,16 @@ export function ChatThread({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
-      {/* Thread header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <h2 className="font-display truncate text-body font-semibold text-[var(--ink)]">
-            {isHealthz && !healthzState.proposal ? 'New chat' : session.title}
-          </h2>
-          <span className="text-[var(--border-strong)]" aria-hidden="true">
-            /
-          </span>
-          <span
-            className={`text-label font-medium whitespace-nowrap ${
-              isHealthz
-                ? healthzState.merged
-                  ? 'text-[var(--ok)]'
-                  : healthzState.approval === 'pending'
-                    ? 'text-[var(--warn)]'
-                    : 'text-[var(--accent)]'
-                : session.goalActive
-                  ? 'text-[var(--accent)]'
-                  : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            {isHealthz
-              ? goalStatusText
-              : session.goalActive
-                ? `Goal · ${session.goalTitle}`
-                : session.goalTitle
-                  ? `Goal finished · ${session.goalTitle}`
-                  : 'Exploration · no goal'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isHealthz ? (
-            <button
-              type="button"
-              onClick={onResetHealthz}
-              title="Replay goal workflow from scratch"
-              aria-label="Replay goal workflow from scratch"
-              className="flex h-7 w-7 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-          {headerExtra}
-          <div className="flex items-center gap-1" aria-label="Active participants">
-            {participants.map((p) => (
-              <AgentIcon key={p.id} agent={p} size="sm" />
-            ))}
-          </div>
-          <ChatSettingsButton prefs={prefs} onChange={onChangePrefs} />
-        </div>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
+      <ChatCorner
+        agents={participants.map((p) => ({ agent: p, working: typing?.agentId === p.id }))}
+        extra={headerExtra}
+        prefs={prefs}
+        onChange={onChangePrefs}
+      />
 
       {/* Scrollable message stream */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-12">
         <div className="mx-auto space-y-6" style={chatSurfaceStyle(prefs)}>
           {isHealthz
             ? healthzLog.map(renderHealthzEntry)
@@ -1342,7 +1280,7 @@ export function ChatThread({
       </div>
 
       {/* Composer dock */}
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--surface)] px-6 py-4">
+      <div className="bg-[var(--surface)] px-6 pb-4">
         <div className="relative mx-auto space-y-3" style={chatSurfaceStyle(prefs)}>
           {/* Quick suggestions */}
           {suggestions.length > 0 ? (
@@ -1352,7 +1290,7 @@ export function ChatThread({
                   key={sg.label}
                   type="button"
                   onClick={sg.onClick}
-                  className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  className="rounded-ds-pill border border-[var(--border-subtle)] px-3 py-1 text-label text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                 >
                   {sg.label}
                 </button>

@@ -1515,12 +1515,12 @@ export default function App() {
             {/* Unified Full-Width Top Workbench Header: [Legos | Left Toggle | Prev/Next] | [Tabs +] | [Tight Inspector Icons | Right Toggle] */}
             <header
               aria-label="Workbench bar"
-              className="relative flex h-11 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]"
+              className="relative flex h-11 shrink-0 items-center bg-[var(--surface-subtle)]"
             >
               {/* Left Header Cluster: Legos | Show/Hide Left Bar | Prev/Next */}
               <div
                 style={sidebarOpen ? { width: layout.sidebar } : undefined}
-                className="flex h-full shrink-0 items-center justify-between gap-2 border-r border-[var(--border-subtle)] px-3"
+                className="flex h-full shrink-0 items-center justify-between gap-2 px-3"
               >
                 <div className="flex items-center gap-2">
                   <span className="font-display text-body font-semibold tracking-tight text-[var(--ink)]">

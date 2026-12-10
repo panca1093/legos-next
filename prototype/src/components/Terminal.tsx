@@ -35,22 +35,22 @@ export function ChatTerminalToggle({ value, onChange }: { value: SessionView; on
     { id: 'terminal' as const, label: 'Terminal', Icon: SquareTerminal },
   ];
   return (
-    <div role="group" aria-label="Session view" className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
+    <div role="group" aria-label="Session view" className="flex items-center gap-1">
       {opts.map(({ id, label, Icon }) => (
         <button
           key={id}
           type="button"
           aria-pressed={value === id}
+          aria-label={`Show as ${label.toLowerCase()}`}
           onClick={() => onChange(id)}
           title={`Show as ${label.toLowerCase()}`}
-          className={`flex h-6 items-center gap-1 rounded-ds-sm px-2 text-label font-medium transition-colors ${
+          className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
             value === id
-              ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
-              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              ? 'bg-[var(--surface-hover)] text-[var(--ink)]'
+              : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
           }`}
         >
-          <Icon className="h-3 w-3" />
-          {label}
+          <Icon className="h-3.5 w-3.5" />
         </button>
       ))}
     </div>

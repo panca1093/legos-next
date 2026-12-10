@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ChevronRight, FileText, FolderGit2, Loader2, Sparkles } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { Composer, ComposerChip } from './Composer';
-import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
+import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { EventRow, ToolStepList } from './ChatThread';
 import { GoalTypeIcon } from './GoalTypeIcon';
@@ -60,7 +60,6 @@ export function GoalsChat({
   }, [chat.entries.length, chat.typing]);
 
   const goals = Object.values(chat.goals);
-  const running = goals.filter((g) => g.status === 'running').length;
   const needsYou = chat.entries.some((e) => e.kind === 'question' && !e.answeredId);
   const workers = Array.from(new Set(goals.filter((g) => g.status !== 'discarded').map((g) => g.agentId)));
   const waitingProposal = goals.some((g) => g.status === 'proposed');
@@ -70,12 +69,6 @@ export function GoalsChat({
     onSend(draft);
     setDraft('');
   };
-
-  const statusText = needsYou
-    ? { text: 'Waiting on you', cls: 'text-[var(--warn)]' }
-    : running > 0
-      ? { text: `${running} ${running === 1 ? 'goal' : 'goals'} running`, cls: 'text-[var(--accent)]' }
-      : { text: goals.length ? 'Nothing running' : 'No goals yet', cls: 'text-[var(--ink-muted)]' };
 
   const bubble = (key: string, agentId: string, time: string | undefined, children: ReactNode) => (
     <div key={key} id={`goal-q-${key}`} className="animate-msg-rise flex items-start gap-3">
@@ -213,24 +206,14 @@ export function GoalsChat({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <h2 className="font-display truncate text-body font-semibold text-[var(--ink)]">{space.name} · goals</h2>
-          <span className="text-[var(--border-strong)]" aria-hidden="true">/</span>
-          <span className={`whitespace-nowrap text-label font-medium ${statusText.cls}`}>{statusText.text}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1" aria-label="Active participants">
-            {['rhea', ...workers].map((id) => (
-              <AgentIcon key={id} agent={agentById(id)} size="sm" />
-            ))}
-          </div>
-          <ChatSettingsButton prefs={prefs} onChange={onChangePrefs} />
-        </div>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ChatCorner
+        agents={['rhea', ...workers].map((id) => ({ agent: agentById(id), working: id === 'rhea' ? chat.typing : goals.some((g) => g.agentId === id && g.status === 'running') }))}
+        prefs={prefs}
+        onChange={onChangePrefs}
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-12">
         <div className="mx-auto space-y-6" style={chatSurfaceStyle(prefs)}>
           {chat.entries.map((e) => {
             if (e.kind === 'user') {
@@ -363,7 +346,7 @@ export function GoalsChat({
         </div>
       </div>
 
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--surface)] px-6 py-4">
+      <div className="bg-[var(--surface)] px-6 pb-4">
         <div className="relative mx-auto space-y-3" style={chatSurfaceStyle(prefs)}>
           {!needsYou && !waitingProposal && !chat.typing ? (
             <div className="flex flex-wrap gap-2">
