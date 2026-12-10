@@ -54,7 +54,7 @@ export function chatSurfaceStyle(prefs: ChatPrefs): CSSProperties {
 export function ChatCorner({ agents, extra, prefs, onChange }: { agents: { agent: AgentProfile; working: boolean }[]; extra?: ReactNode; prefs: ChatPrefs; onChange: (p: ChatPrefs) => void }) {
   return (
     <div className="pointer-events-none absolute right-4 top-3 z-10">
-      <div className="pointer-events-auto flex items-center gap-2 rounded-ds-pill bg-[var(--surface)] py-1 pl-2 pr-1 shadow-[var(--shadow-frame)]">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-ds-pill bg-[var(--surface-subtle)] py-1 pl-2 pr-1">
         <div className="flex items-center gap-2" aria-label="Agents in this chat">
           {agents.map(({ agent, working }) => (
             <AgentIcon key={agent.id} agent={agent} size="sm" working={working} />

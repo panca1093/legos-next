@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -110,13 +110,22 @@
 
   var ROLES = { planner: "compass", builder: "terminal", reviewer: "shield", writer: "feather", researcher: "globe" };
   function AgentMark(p) {
-    return h("span", { className: cx("lx-agent", p.size && "lx-agent-" + p.size, p.active && "lx-agent-active", p.className), title: p.name + (p.engine ? " · " + p.engine : "") },
-      p.character
-        ? h(AgentCharacter, { src: p.character.src, anim: p.character.anim, still: p.size !== "lg", className: "lx-agent-glyph lx-agent-char" })
-        : h("span", { className: "lx-agent-glyph" }, h(Icon, { name: ROLES[p.role] || "agents", size: p.size === "sm" ? 11 : p.size === "lg" ? 17 : 13, stroke: 2 })),
+    var glyph = p.character
+      ? h(AgentCharacter, { src: p.character.src, anim: p.character.anim, still: p.size !== "lg", className: "lx-agent-glyph lx-agent-char" })
+      : h("span", { className: "lx-agent-glyph" }, h(Icon, { name: ROLES[p.role] || "agents", size: p.size === "sm" ? 11 : p.size === "lg" ? 17 : 13, stroke: 2 }));
+    return h("span", { className: cx("lx-agent", p.size && "lx-agent-" + p.size, p.active && "lx-agent-active", p.className), title: p.name + (p.engine ? " · " + p.engine : "") + (p.working ? " · working" : "") },
+      p.working ? h("span", { className: "lx-agent-working" }, glyph) : glyph,
       !p.iconOnly && h("span", { style: { display: "flex", flexDirection: "column", minWidth: 0 } },
         h("span", { className: "lx-agent-name" }, p.name),
         p.engine && p.size === "lg" && h("span", { className: "lx-agent-meta" }, p.engine)));
+  }
+
+  function ChatCorner(p) {
+    return h("div", { className: cx("lx-chat-corner", p.className), style: p.style },
+      h("span", { className: "lx-row", style: { gap: 8 }, "aria-label": "Agents in this chat" },
+        (p.agents || []).map(function (a) { return h(AgentMark, Object.assign({ key: a.name, size: "sm", iconOnly: true }, a)); })),
+      p.extra,
+      p.onSettings !== null && h(IconButton, { icon: "settings", label: "Conversation settings", onClick: p.onSettings }));
   }
 
   function Field(p) {
@@ -299,5 +308,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();

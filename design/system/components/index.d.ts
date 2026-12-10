@@ -8,7 +8,8 @@ export interface IconButtonProps { icon: IconName; label: string; pressed?: bool
 export interface StatusProps { state: RunState; compact?: boolean; children?: React.ReactNode }
 export interface Character { src: string; anim?: string }
 export interface AgentCharacterProps { src: string; anim?: string; size?: "sm"|"md"|"lg"; still?: boolean; alt?: string }
-export interface AgentMarkProps { name: string; role?: Role; engine?: string; character?: Character; size?: "sm"|"md"|"lg"; active?: boolean; iconOnly?: boolean }
+export interface AgentMarkProps { name: string; role?: Role; engine?: string; character?: Character; size?: "sm"|"md"|"lg"; active?: boolean; working?: boolean; iconOnly?: boolean }
+export interface ChatCornerProps { agents: AgentMarkProps[]; extra?: React.ReactNode; onSettings?: (() => void) | null }
 export interface FieldProps { label?: string; value?: string; defaultValue?: string; onChange?: (e: any) => void; placeholder?: string; hint?: string; error?: string; icon?: IconName; mono?: boolean; trailing?: React.ReactNode }
 export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string }
 export interface TypeTagProps { type: "code"|"doc"|"research"|"decision"|"ops"|"data"; iconOnly?: boolean }
