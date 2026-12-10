@@ -112,30 +112,57 @@ fn stop_node(mut child: Child) {
     }
 }
 
-fn entry() -> Result<keyring::Entry, keyring::Error> {
-    keyring::Entry::new(SERVICE, "paired-node")
+fn pairing_file() -> Result<PathBuf, String> {
+    Ok(data_dir()
+        .ok_or("HOME is not set")?
+        .join("app-pairing.json"))
+}
+
+fn write_pairing(value: &str) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = pairing_file()?;
+    std::fs::create_dir_all(path.parent().ok_or("no data dir")?).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    file.write_all(value.as_bytes())
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, &path).map_err(|e| e.to_string())
+}
+
+// Releases before 0.2.4 kept the pairing in the keychain; move it to the file once.
+fn take_keychain_pairing() -> Option<String> {
+    let entry = keyring::Entry::new(SERVICE, "paired-node").ok()?;
+    let value = entry.get_password().ok()?;
+    write_pairing(&value).ok()?;
+    let _ = entry.delete_credential();
+    Some(value)
 }
 
 #[tauri::command]
 async fn load_pairing() -> Result<Option<String>, String> {
-    match entry().and_then(|entry| entry.get_password()) {
+    match std::fs::read_to_string(pairing_file()?) {
         Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(take_keychain_pairing()),
         Err(error) => Err(error.to_string()),
     }
 }
 
 #[tauri::command]
 async fn save_pairing(value: String) -> Result<(), String> {
-    entry()
-        .and_then(|entry| entry.set_password(&value))
-        .map_err(|error| error.to_string())
+    write_pairing(&value)
 }
 
 #[tauri::command]
 async fn clear_pairing() -> Result<(), String> {
-    match entry().and_then(|entry| entry.delete_credential()) {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+    match std::fs::remove_file(pairing_file()?) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -219,4 +246,32 @@ fn main() {
                 stop_node(child);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn pairing_round_trips_through_a_private_file() {
+        let dir = std::env::temp_dir().join(format!("legos-pairing-{}", std::process::id()));
+        // SAFETY: the only test in this crate that reads STUDIO_DATA.
+        unsafe { std::env::set_var("STUDIO_DATA", &dir) };
+        use tauri::async_runtime::block_on as block;
+        block(save_pairing(r#"{"nodes":[]}"#.into())).unwrap();
+        let mode = std::fs::metadata(dir.join("app-pairing.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(
+            block(load_pairing()).unwrap().as_deref(),
+            Some(r#"{"nodes":[]}"#)
+        );
+        block(clear_pairing()).unwrap();
+        assert!(!dir.join("app-pairing.json").exists());
+        block(clear_pairing()).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
