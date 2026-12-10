@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "Legos Studio.app" (Apple Silicon) with the studio daemon as sidecar, then dist/legos-studio-aarch64-apple-darwin.{dmg,app.tar.gz} and their .sha256. STUDIO_BIN overrides the daemon binary path.
+# Builds "Legos Studio.app" (Apple Silicon) with the studio daemon as sidecar, then dist/legos-studio-aarch64-apple-darwin.{dmg,app.tar.gz} and their .sha256, plus the tarball's updater .sig when TAURI_SIGNING_PRIVATE_KEY is set. STUDIO_BIN overrides the daemon binary path.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=aarch64-apple-darwin
@@ -32,6 +32,11 @@ ln -s /Applications "$STAGE/Applications"
 rm -f "$OUT/$DMG"
 hdiutil create -volname "Legos Studio" -srcfolder "$STAGE" -ov -format UDZO "$OUT/$DMG"
 COPYFILE_DISABLE=1 tar -czf "$OUT/$TAR" -C "$(dirname "$APP")" "$APP_NAME"
+# The in-app updater only accepts a tarball signed by the key whose public half is in tauri.conf.json.
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  (cd "$ROOT/web" && npm run tauri -- signer sign "$OUT/$TAR")
+  echo "$OUT/$TAR.sig"
+fi
 for f in "$DMG" "$TAR"; do
   (cd "$OUT" && shasum -a 256 "$f" > "$f.sha256")
   echo "$OUT/$f"

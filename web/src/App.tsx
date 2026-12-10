@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { AgentsView } from './components/AgentsView';
 import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
@@ -206,6 +207,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [update, setUpdate] = useState<{ version: string; installing?: boolean }>();
   const phone = usePhone();
   const [left, setLeft] = useState(true);
   const [pairTick, setPairTick] = useState(0);
@@ -253,6 +255,11 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
   if (active && active !== terminalTab.key) lastNonTerminal.current = active;
+
+  useEffect(() => {
+    // A failed check (offline, GitHub down) stays silent; the next launch checks again.
+    if (isTauri()) invoke<string | null>('check_update').then((version) => { if (version) setUpdate({ version }); }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (terminalAccess && !terminalAvailable) {
@@ -886,6 +893,11 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
                 onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
             </>}
             <div className="conversation">
+              {update && <div role="status" className="update-banner"><span>Legos Studio {update.version} is available.</span>
+                <button className="primary-button" disabled={update.installing} onClick={() => {
+                  setUpdate({ ...update, installing: true });
+                  invoke('install_update').catch((cause) => { setError(errorText(cause)); setUpdate({ version: update.version }); });
+                }}>{update.installing ? 'Updating…' : 'Update and restart'}</button></div>}
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
               {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents}
                 target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />}

@@ -7,7 +7,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_updater::UpdaterExt;
 
 const SERVICE: &str = "com.legos.studio";
 const NODE: &str = "127.0.0.1:7420";
@@ -147,9 +148,40 @@ async fn read_local_token() -> Result<String, String> {
         .map_err(|error| format!("cannot read local.token: {error}"))
 }
 
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    let update = app.updater().map_err(|e| e.to_string())?.check().await;
+    Ok(update
+        .map_err(|e| e.to_string())?
+        .map(|update| update.version))
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let Some(update) = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(());
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    // The node runs from the old bundle; stop it so the restarted app starts the new one.
+    if let Some(child) = app.state::<Node>().0.lock().unwrap().take() {
+        stop_node(child);
+    }
+    app.restart();
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Node(Mutex::new(None)))
         .setup(|app| {
             let window = app.get_webview_window("main").ok_or("no main window")?;
@@ -174,7 +206,9 @@ fn main() {
             load_pairing,
             save_pairing,
             clear_pairing,
-            read_local_token
+            read_local_token,
+            check_update,
+            install_update
         ])
         .build(tauri::generate_context!())
         .expect("could not start Legos Studio")
