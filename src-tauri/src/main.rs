@@ -155,10 +155,16 @@ fn main() {
             let window = app.get_webview_window("main").ok_or("no main window")?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                *handle.state::<Node>().0.lock().unwrap() = start_node();
+                let child = start_node();
+                let started = child.is_some();
+                *handle.state::<Node>().0.lock().unwrap() = child;
                 let deadline = Instant::now() + Duration::from_secs(30);
                 while !healthy() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(200));
+                }
+                // The hidden page already ran its first load against a node that was not up yet.
+                if started {
+                    let _ = window.reload();
                 }
                 let _ = window.show();
             });
