@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowUp, Bot, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Target, X } from 'lucide-react';
 import { AgentFigure } from './AgentFigure';
 import { BTN, FOCUS } from './OnboardingV3';
 
@@ -252,7 +252,6 @@ function Indent({ children }: { children: ReactNode }) {
   return <div className="animate-msg-rise pl-10">{children}</div>;
 }
 
-const CARD = 'rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-4';
 const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
 function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
@@ -287,8 +286,33 @@ function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskO
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-1">
-      <div className="text-label text-[var(--muted)]">{title}</div>
+      <div className="text-label text-[var(--ink-2)]">{title}</div>
       {children}
+    </div>
+  );
+}
+
+function StatusChip({ status, done, other }: { status: Status; done: string; other: string }) {
+  if (status === 'open' || status === 'revising') {
+    return <span className="inline-flex shrink-0 items-center gap-1.5 text-label text-[var(--warn)]"><AlertCircle className="h-3.5 w-3.5" /> Needs you</span>;
+  }
+  return status === 'accepted'
+    ? <span className="inline-flex shrink-0 items-center gap-1.5 text-label text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> {done}</span>
+    : <span className="shrink-0 text-label text-[var(--muted)]">{other}</span>;
+}
+
+// Mirrors the design system's GoalCard/ApprovalCard: head, body, grey foot; warn border while it waits on you.
+function DecisionCard({ icon, title, status, chip, foot, children }: { icon: ReactNode; title: string; status: Status; chip: ReactNode; foot?: ReactNode; children: ReactNode }) {
+  const needs = status === 'open' || status === 'revising';
+  return (
+    <div className={`overflow-hidden rounded-ds-md border bg-[var(--surface)] ${needs ? 'border-[var(--warn)]' : 'border-[var(--line)]'} ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
+      <div className={`flex items-center gap-2 border-b px-3 py-2.5 ${needs ? 'border-transparent bg-[var(--warn-tint)]' : 'border-[var(--line)]'}`}>
+        <span className="flex shrink-0 text-[var(--muted)]">{icon}</span>
+        <span className="min-w-0 flex-1 text-heading text-[var(--ink)]">{title}</span>
+        {chip}
+      </div>
+      <div className="flex flex-col gap-2.5 p-3">{children}</div>
+      {needs && foot ? <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--surface-2)] px-3 py-2.5">{foot}</div> : null}
     </div>
   );
 }
@@ -306,76 +330,69 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
   const [reason, setReason] = useState('');
   const [path, setPath] = useState('');
   const open = status === 'open' || status === 'revising';
+  const foot = status === 'revising' ? (
+    <form className="flex w-full flex-col gap-2" onSubmit={(ev) => { ev.preventDefault(); if (reason.trim()) onReason(reason.trim()); }}>
+      <label className="block">
+        <span className="mb-1.5 block text-label text-[var(--ink-2)]">What should change?</span>
+        <input autoFocus value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="Leave the migration for a second goal" className={FIELD} />
+      </label>
+      <div className="flex gap-2">
+        <button type="submit" className={BTN.accent} disabled={!reason.trim()}>Send</button>
+        <button type="button" className={BTN.ghost} onClick={onCancelRevise}>Cancel</button>
+      </div>
+    </form>
+  ) : (
+    <>
+      <button type="button" className={BTN.accent} disabled={p.needsRepo && !repo} onClick={onAccept}><Check className="h-3.5 w-3.5" /> Accept</button>
+      <button type="button" className={BTN.quiet} onClick={onRevise}>Revise</button>
+      {p.needsRepo && !repo ? <span className="text-body-sm text-[var(--muted)]">Choose the repo to accept.</span> : null}
+    </>
+  );
   return (
-    <div className={`${CARD} space-y-3 ${status === 'revised' ? 'opacity-60' : ''}`}>
-      <div className="text-label text-[var(--accent)]">Proposed goal</div>
-      <div className="text-title text-[var(--ink)]">{p.title}</div>
-      <Section title="Outcome"><p className="text-body text-[var(--ink-2)]">{p.outcome}</p></Section>
+    <DecisionCard icon={<Target className="h-4 w-4" />} title={p.title} status={status} chip={<StatusChip status={status} done="Accepted" other="Revised below" />} foot={foot}>
+      <p className="text-body text-[var(--ink-2)]">{p.outcome}</p>
       <Section title="Scope">
         <ul className="list-disc space-y-0.5 pl-5 text-body text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
       </Section>
       <Section title="Done when">
-        {p.done.map((d) => (
-          <div key={d} className="flex items-center gap-2.5 text-body text-[var(--ink-2)]">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-ds-pill bg-[var(--line-strong)]" aria-hidden="true" />
-            {d}
-          </div>
-        ))}
+        <ul className="space-y-0.5">
+          {p.done.map((d) => (
+            <li key={d} className="flex items-center gap-2 py-0.5 text-body text-[var(--ink)]">
+              <span className="h-4 w-4 shrink-0 rounded-ds-xs border border-[var(--line-strong)]" aria-hidden="true" />
+              {d}
+            </li>
+          ))}
+        </ul>
       </Section>
 
       {p.needsRepo ? (
-        <div className="space-y-2 border-t border-[var(--line)] pt-3">
-          <Section title="Repo">
-            {repo ? (
-              <div className="flex items-center gap-2">
-                <FolderGit2 className="h-4 w-4 text-[var(--muted)]" />
-                <span className="font-mono text-mono text-[var(--ink)]">{repo}</span>
-                {open ? <button type="button" className={BTN.link} onClick={() => onRepo('')}>Change</button> : null}
+        <Section title="Repo">
+          {repo ? (
+            <div className="flex items-center gap-2">
+              <FolderGit2 className="h-4 w-4 text-[var(--muted)]" />
+              <span className="font-mono text-mono text-[var(--ink)]">{repo}</span>
+              {open ? <button type="button" className={BTN.link} onClick={() => onRepo('')}>Change</button> : null}
+            </div>
+          ) : client === 'app' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-body text-[var(--ink-2)]">This goal changes code. Which folder is the repo?</p>
+              <button type="button" className={BTN.quiet} onClick={() => onRepo('~/code/billing-service')}>
+                <FolderOpen className="h-3.5 w-3.5" /> Choose folder
+              </button>
+            </div>
+          ) : (
+            <form className="space-y-1.5" onSubmit={(ev) => { ev.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
+              <p className="text-body text-[var(--ink-2)]">This goal changes code. Where is the repo?</p>
+              <div className="flex gap-2">
+                <input aria-label="Repo path" value={path} onChange={(ev) => setPath(ev.target.value)} placeholder="~/code/billing-service" className={`${FIELD} font-mono`} />
+                <button type="submit" className={BTN.quiet} disabled={!path.trim()}>Use path</button>
               </div>
-            ) : client === 'app' ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="text-body text-[var(--ink-2)]">This goal changes code. Which folder is the repo?</p>
-                <button type="button" className={BTN.quiet} onClick={() => onRepo('~/code/billing-service')}>
-                  <FolderOpen className="h-3.5 w-3.5" /> Choose folder
-                </button>
-              </div>
-            ) : (
-              <form className="space-y-1.5" onSubmit={(ev) => { ev.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
-                <p className="text-body text-[var(--ink-2)]">This goal changes code. Where is the repo?</p>
-                <div className="flex gap-2">
-                  <input aria-label="Repo path" value={path} onChange={(ev) => setPath(ev.target.value)} placeholder="~/code/billing-service" className={`${FIELD} font-mono`} />
-                  <button type="submit" className={BTN.quiet} disabled={!path.trim()}>Use path</button>
-                </div>
-                <p className="text-label font-normal text-[var(--muted)]">A folder on the machine the daemon runs on.</p>
-              </form>
-            )}
-          </Section>
-        </div>
+              <p className="text-label font-normal text-[var(--muted)]">A folder on the machine the daemon runs on.</p>
+            </form>
+          )}
+        </Section>
       ) : null}
-
-      {status === 'revising' ? (
-        <form className="space-y-2 border-t border-[var(--line)] pt-3" onSubmit={(ev) => { ev.preventDefault(); if (reason.trim()) onReason(reason.trim()); }}>
-          <label className="block">
-            <span className="mb-1.5 block text-label text-[var(--ink-2)]">What should change?</span>
-            <input autoFocus value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="Leave the migration for a second goal" className={FIELD} />
-          </label>
-          <div className="flex gap-2">
-            <button type="submit" className={BTN.accent} disabled={!reason.trim()}>Send</button>
-            <button type="button" className={BTN.ghost} onClick={onCancelRevise}>Cancel</button>
-          </div>
-        </form>
-      ) : status === 'open' ? (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button type="button" className={BTN.accent} disabled={p.needsRepo && !repo} onClick={onAccept}>Accept</button>
-          <button type="button" className={BTN.quiet} onClick={onRevise}>Revise</button>
-          {p.needsRepo && !repo ? <span className="text-body-sm text-[var(--muted)]">Choose the repo to accept.</span> : null}
-        </div>
-      ) : (
-        <div className="flex items-center gap-1.5 text-body-sm text-[var(--muted)]">
-          {status === 'accepted' ? <><Check className="h-3.5 w-3.5 text-[var(--ok)]" /> Accepted</> : 'Revised below'}
-        </div>
-      )}
-    </div>
+    </DecisionCard>
   );
 }
 
@@ -387,9 +404,17 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
     ['Model', 'Default'],
   ];
   return (
-    <div className={`${CARD} space-y-3`}>
-      <div className="flex items-center gap-2 text-label text-[var(--accent)]"><Bot className="h-3.5 w-3.5" /> Suggested agent</div>
-      <p className="text-body text-[var(--ink-2)]">A separate reviewer would catch problems before the pull request reaches you. Add one?</p>
+    <DecisionCard
+      icon={<AgentFigure mood="still" size="sm" />}
+      title="Add a reviewer agent"
+      status={status}
+      chip={<StatusChip status={status} done="Added" other="Not added" />}
+      foot={<>
+        <button type="button" className={BTN.accent} onClick={onAccept}><Check className="h-3.5 w-3.5" /> Accept</button>
+        <button type="button" className={BTN.quiet} onClick={onDecline}>Not now</button>
+      </>}
+    >
+      <p className="text-body text-[var(--ink-2)]">A separate reviewer would catch problems before the pull request reaches you.</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
@@ -398,16 +423,6 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
           </div>
         ))}
       </dl>
-      {status === 'open' ? (
-        <div className="flex gap-2 pt-1">
-          <button type="button" className={BTN.accent} onClick={onAccept}>Accept</button>
-          <button type="button" className={BTN.quiet} onClick={onDecline}>Not now</button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-1.5 text-body-sm text-[var(--muted)]">
-          {status === 'accepted' ? <><Check className="h-3.5 w-3.5 text-[var(--ok)]" /> Reviewer agent added</> : 'Not added'}
-        </div>
-      )}
-    </div>
+    </DecisionCard>
   );
 }
