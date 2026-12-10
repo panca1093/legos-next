@@ -1148,7 +1148,7 @@ export default function App() {
   };
 
   // The goal accepted in the opening chat keeps running in the studio: its space, its Goals chat and the worker.
-  const carryOpeningChat = (r: OpeningResult) => {
+  const carryOpeningChat = (r: NonNullable<OpeningResult['goal']>) => {
     const spaceId = `${r.space}-${Date.now().toString(36)}`;
     const repoName = r.repo ? r.repo.split('/').pop() || r.space : '';
     const repo = repoName
@@ -2204,7 +2204,7 @@ export default function App() {
             localStorage.setItem(ONBOARDED_KEY, 'true');
             setOnboardingV3(false);
             setOnboarding(false);
-            if (result) carryOpeningChat(result);
+            if (result?.goal) carryOpeningChat(result.goal);
           }}
         />
       ) : onboarding ? (

@@ -7,12 +7,10 @@ import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
 export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent' | 'approval' | 'done';
-/** What the opening chat created, handed to the studio on exit. */
+/** What the opening chat hands to the studio on exit: the goal it started, and whether to run the studio tour. */
 export interface OpeningResult {
-  title: string;
-  space: string;
-  repo: string;
-  reviewer: boolean;
+  goal?: { title: string; space: string; repo: string; reviewer: boolean };
+  tour?: boolean;
 }
 
 interface Proposal {
@@ -156,7 +154,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
     setEntries((l) => [...l, e({ kind: 'user', text: user })]);
     later(then, next);
   };
-  const exit = () => onExit(goal ? { title: goal.p.title, space: goal.p.space, repo: goal.repo, reviewer } : undefined);
+  const exit = () => onExit(goal ? { goal: { title: goal.p.title, space: goal.p.space, repo: goal.repo, reviewer } } : undefined);
 
   const propose = (p: Proposal) => [e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p, status: 'open', repo: '' })];
   const task = (text: string) => {
