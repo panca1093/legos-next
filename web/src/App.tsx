@@ -200,7 +200,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
   const packetSeqRef = useRef(0);
-  const [view, setView] = useState<View>('sessions');
+  const [view, setView] = useState<View>('home');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');

@@ -2,7 +2,7 @@
 @import "./tokens.css";
 
 /* the prototype renders 44/280/320, not the 56/244/288 in tokens.json; layout follows the prototype */
-:root { --header-height: calc(var(--control-md) + var(--space-3)); --rail-width: 44px; --sidebar-width: 280px; --inspector-width: 320px; }
+:root { --header-height: calc(var(--control-md) + var(--space-3)); --rail-width: 52px; --sidebar-width: 280px; --inspector-width: 320px; }
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -88,10 +88,14 @@ code { font-family: var(--font-mono); }
 .workbench-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .workbench-body nav { position: relative; width: var(--rail-width); }
 .rail-drag { display: none; }
-.mac-app .workbench-body nav { padding-top: calc(var(--header-height) + var(--space-2)); }
+.mac-app .workbench-body nav { padding-top: calc(var(--header-height) + var(--space-2)); border-right-width: 0; background: var(--surface-2); }
+.mac-app .workbench-body nav::after { content: ""; position: absolute; top: var(--header-height); right: 0; bottom: 0; width: 1px; background: var(--line); }
+.home-drag { display: none; }
+.mac-app .home-drag { display: block; position: fixed; z-index: 1; top: 0; left: var(--rail-width); right: 0; height: var(--header-height); background: var(--canvas); }
+.mac-app .home-dashboard { padding-top: calc(var(--header-height) + var(--space-5)); }
 .mac-app .rail-drag { display: block; position: absolute; inset: 0 0 auto; height: var(--header-height); }
 .mac-app .sidebar-cluster { padding-left: calc(80px - var(--rail-width)); }
-.workbench-body nav .icon-button { height: var(--control-md); min-width: var(--control-md); }
+.workbench-body nav .icon-button { height: var(--control-lg); min-width: var(--control-lg); }
 .workbench-body nav [aria-current="page"] { color: var(--accent); background: var(--accent-tint); }
 .account-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-pill); color: var(--accent); background: var(--accent-tint); font-size: 10px; font-weight: 600; }
 .header-cluster {

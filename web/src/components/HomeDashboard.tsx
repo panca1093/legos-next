@@ -207,6 +207,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
   const activeSkills = data?.skills?.filter((item) => item.enabled).length;
 
   return <section className="home-dashboard" aria-label="Home dashboard">
+    <div className="home-drag" data-tauri-drag-region />
     <div className="home-content">
       <header className="home-header">
         <div className="home-header-title">

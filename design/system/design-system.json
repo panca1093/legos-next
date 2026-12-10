@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-10T21:45:00+07:00",
+    "at": "2026-12-10T22:05:00+07:00",
     "via": "Claude Code",
-    "note": "App is edge to edge, no outer frame; macOS traffic lights sit over the workbench header; Prototype preview rebuilt"
+    "note": "App is edge to edge, no outer frame; macOS traffic lights sit over the workbench header; rail 52px with house icon; Prototype preview rebuilt"
   },
   "layout": "files",
   "libraries": [
