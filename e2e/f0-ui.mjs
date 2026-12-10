@@ -112,8 +112,8 @@ try {
   assert.equal(await page.getByText('Welcome to', { exact: false }).count() > 0, true, 'text streamed before the approval card');
   await page.screenshot({ path: join(shots, 'f0-ui-permission.png') });
   await page.getByRole('button', { name: 'Allow once' }).first().click();
-  await page.locator('.permission-result').waitFor();
   await page.getByText('the F0 test space.').waitFor();
+  assert.equal(await page.locator('.permission-card').count(), 0, 'the answered approval leaves no card or "Legos" message');
   step('repo card → worktree modes → new worktree session → approval card → allow once → reply completes');
 
   const reopen = async () => {
@@ -123,11 +123,11 @@ try {
     await expand.or(row).first().waitFor();
     if (await expand.count()) await expand.click();
     await row.click();
-    await page.locator('.permission-result').waitFor();
+    await page.getByText('the F0 test space.').waitFor();
   };
   await page.reload();
   await reopen();
-  assert.equal(await page.locator('.permission-result').count(), 1, 'history is not duplicated after reload');
+  assert.equal(await page.getByText('the F0 test space.').count(), 1, 'history is not duplicated after reload');
   step('reload keeps history exactly once');
 
   await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));

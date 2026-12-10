@@ -64,11 +64,6 @@ export function PermissionCard({ value, agents = [], onAnswer }: {
   const command = (value.tool_call?.rawInput as { command?: unknown } | undefined)?.command;
   const name = agents.find((agent) => agent.id === value.agent_id)?.name || 'the agent';
   const action = value.tool_call?.kind === 'execute' ? 'run a command' : title || 'continue';
-  const chosen = value.options?.find((option) => option.optionId === value.selected_option_id);
-  if (value.state === 'resolved') {
-    const rejected = chosen ? chosen.kind?.startsWith('reject') : value.outcome !== 'selected';
-    return <p className="permission-result" data-rejected={rejected}>{chosen?.name || value.outcome?.replaceAll('_', ' ')}</p>;
-  }
   return <ApprovalCard title={`Allow ${name} to ${action}?`} aside={<Countdown until={value.expires_at} />}
     actions={value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember).map((option) =>
       <button className={option.kind === 'allow_once' ? 'primary-button' : option.kind?.startsWith('reject') ? 'ghost-button' : 'secondary-button'}
@@ -197,11 +192,14 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     }}>
       <div className="chat-column" style={chatSurfaceStyle(prefs)}>
         {messages.map((message) => {
-          const sender = agents.find((agent) => agent.id === message.author.agent_id);
-          const who = message.author.kind === 'user' ? 'You' : message.author.kind === 'system' ? 'Legos' : sender?.name || 'Agent';
+          const ask = message.author.kind === 'system' && message.parts.every((part) => part.type === 'card' && part.card === 'permission')
+            ? permissions.find((value) => value.id === message.parts[0]?.ref) : undefined;
+          if (message.author.kind === 'system' && message.parts.length && message.parts.every((part) => part.type === 'card' && part.card === 'permission') && ask?.state !== 'pending') return null;
+          const sender = agents.find((agent) => agent.id === (ask?.agent_id ?? message.author.agent_id));
+          const who = message.author.kind === 'user' ? 'You' : ask || message.author.kind !== 'system' ? sender?.name || 'Agent' : 'Legos';
           const time = message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}</time>;
           const user = message.author.kind === 'user';
-          const system = message.author.kind === 'system';
+          const system = message.author.kind === 'system' && !ask;
           return <article className={`message ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} key={message.id}>
             {sender && <AgentIcon agent={sender} size="md" showTooltip={false} />}
             <div className="message-body">
