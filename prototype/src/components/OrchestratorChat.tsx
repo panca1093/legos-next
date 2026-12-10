@@ -565,7 +565,7 @@ function ResultCard({ p, reviewer }: { p: Proposal; reviewer: boolean }) {
       <div className="flex flex-wrap items-center gap-3 text-body-sm text-[var(--muted)]">
         <span>{p.needsRepo ? `${WORKTREE(p)} → main` : `space ${p.space}`}</span>
         {reviewer ? <span>Reviewed by Iris</span> : null}
-        <a className={`${BTN.link} whitespace-nowrap`} href="#" onClick={(ev) => ev.preventDefault()}>{p.needsRepo ? 'Open on GitHub' : 'Open the draft'} <ExternalLink className="h-3.5 w-3.5" /></a>
+        <a className={`${BTN.link} inline-flex items-center gap-1 whitespace-nowrap`} href="#" onClick={(ev) => ev.preventDefault()}>{p.needsRepo ? 'Open on GitHub' : 'Open the draft'} <ExternalLink className="h-3.5 w-3.5" /></a>
       </div>
     </DecisionCard>
   );

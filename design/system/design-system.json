@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-10T21:30:00+07:00",
+    "at": "2026-12-10T23:10:00+07:00",
     "via": "Claude Code",
-    "note": "ChatCorner replaces the chat header; AgentMark working ring; shell regions share surface-2 with no dividing line"
+    "note": "QuickReplies: next options above the composer in every chat; opening chat continues after accept"
   },
   "layout": "files",
   "libraries": [
