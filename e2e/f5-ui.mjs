@@ -76,7 +76,7 @@ const nowSec = Math.floor(Date.now() / 1000);
 const unixIn = (secs) => nowSec + secs;
 
 // Node A (Local): codex reports two windows via `codex app-server` (5h 54% + weekly 39%, Pro);
-// claude has no supported non-prompt usage reader ("not reported").
+// claude finds no login under the sandboxed HOME, so it stays "not reported".
 const dirA = join(dir, 'node-a');
 mkdirSync(join(dirA, 'home'), { recursive: true });
 mkdirSync(join(dirA, 'bin'), { recursive: true });

@@ -24,6 +24,10 @@ use crate::{
 const REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const HTTP_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const AGY_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
+const AGY_MIN_VERSION: (u32, u32, u32) = (1, 1, 11);
+const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const MAX_RPC_LINES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -219,11 +223,12 @@ async fn refresh_engines(daemon: &Daemon, emit_events: bool) -> Result<Vec<Usage
 }
 
 async fn poll_many(engines: &[acp::Engine]) -> Vec<(String, PollResult)> {
-    let mut results = Vec::with_capacity(engines.len());
-    for engine in engines {
-        results.push((engine.id(), poll_engine(engine).await));
-    }
-    results
+    futures_util::future::join_all(
+        engines
+            .iter()
+            .map(|engine| async move { (engine.id(), poll_engine(engine).await) }),
+    )
+    .await
 }
 
 /// Insert cold-start poll results only for engines still absent from the cache,
@@ -452,14 +457,14 @@ pub(crate) fn parse_codex_rate_limits(result: &Value) -> PollResult {
     PollResult::Ok { plan, windows }
 }
 
-fn resolve_codex_binary(engine: &acp::Engine) -> OsString {
+fn resolve_binary(engine: &acp::Engine, name: &str) -> OsString {
     if let Some(parent) = Path::new(&engine.command).parent() {
-        let sibling = parent.join("codex");
+        let sibling = parent.join(name);
         if sibling.is_file() {
             return sibling.into_os_string();
         }
     }
-    OsString::from("codex")
+    OsString::from(name)
 }
 
 async fn read_rpc_response(
@@ -546,10 +551,284 @@ async fn poll_codex_app_server(binary: &std::ffi::OsStr) -> PollResult {
     }
 }
 
+/// One probe per engine key; an engine without a probe is "not reported", never estimated.
 async fn poll_engine(engine: &acp::Engine) -> PollResult {
     match engine.key.as_str() {
-        "codex" => poll_codex_app_server(&resolve_codex_binary(engine)).await,
+        "codex" => poll_codex_app_server(&resolve_binary(engine, "codex")).await,
+        "claude" => poll_claude_oauth().await,
+        "antigravity" => poll_agy_usage(&resolve_binary(engine, "agy")).await,
         _ => PollResult::Unavailable,
+    }
+}
+
+fn utc_secs(raw: &str) -> Option<String> {
+    let parsed = DateTime::parse_from_rfc3339(raw.trim()).ok()?;
+    Some(
+        parsed
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(SecondsFormat::Secs, true),
+    )
+}
+
+fn claude_window(name: &str, raw: Option<&Value>) -> Option<UsageWindow> {
+    let raw = raw?;
+    let percent = raw
+        .get("utilization")
+        .or_else(|| raw.get("used_percentage"))
+        .and_then(Value::as_f64)
+        .filter(|p| p.is_finite())?
+        .clamp(0.0, 100.0);
+    Some(UsageWindow {
+        window: name.to_owned(),
+        percent,
+        resets_at: raw
+            .get("resets_at")
+            .and_then(Value::as_str)
+            .and_then(utc_secs),
+    })
+}
+
+pub(crate) fn parse_claude_usage(body: &Value, plan: Option<String>) -> PollResult {
+    let windows: Vec<UsageWindow> = [
+        claude_window("5h", body.get("five_hour")),
+        claude_window("weekly", body.get("seven_day")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if windows.is_empty() {
+        return PollResult::Unavailable;
+    }
+    PollResult::Ok { plan, windows }
+}
+
+struct ClaudeCredentials {
+    token: String,
+    plan: Option<String>,
+    expired: bool,
+}
+
+fn parse_claude_credentials(raw: &str, now_ms: i64) -> Option<ClaudeCredentials> {
+    let oauth = serde_json::from_str::<Value>(raw.trim())
+        .ok()?
+        .get("claudeAiOauth")?
+        .clone();
+    let token = oauth.get("accessToken")?.as_str()?.trim().to_owned();
+    if token.is_empty() {
+        return None;
+    }
+    Some(ClaudeCredentials {
+        token,
+        plan: oauth
+            .get("subscriptionType")
+            .and_then(Value::as_str)
+            .and_then(format_plan_type),
+        expired: oauth
+            .get("expiresAt")
+            .and_then(Value::as_i64)
+            .is_some_and(|at| at <= now_ms),
+    })
+}
+
+/// Same sources Claude Code itself writes: the macOS keychain item, then `.credentials.json`.
+async fn read_claude_credentials() -> Option<ClaudeCredentials> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    if cfg!(target_os = "macos") {
+        // Claude Code files the item under the macOS account name; an item with account "unknown" holds only MCP tokens.
+        let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
+        for account in [user.as_deref(), None] {
+            let mut cmd = Command::new("security");
+            cmd.args(["find-generic-password", "-s", "Claude Code-credentials"]);
+            if let Some(account) = account {
+                cmd.args(["-a", account]);
+            }
+            cmd.arg("-w")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            if let Ok(Ok(out)) = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await
+                && out.status.success()
+                && let Some(found) =
+                    parse_claude_credentials(&String::from_utf8_lossy(&out.stdout), now_ms)
+            {
+                return Some(found);
+            }
+        }
+    }
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")))?;
+    let raw = tokio::fs::read_to_string(dir.join(".credentials.json"))
+        .await
+        .ok()?;
+    parse_claude_credentials(&raw, now_ms)
+}
+
+/// The access token is read per poll, sent only to Anthropic and never logged or stored.
+async fn poll_claude_oauth() -> PollResult {
+    let Some(creds) = read_claude_credentials().await else {
+        return PollResult::Unavailable;
+    };
+    if creds.expired {
+        return PollResult::Failed;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(HTTP_PROBE_TIMEOUT)
+        .build()
+    else {
+        return PollResult::Failed;
+    };
+    let response = client
+        .get(CLAUDE_USAGE_URL)
+        .bearer_auth(&creds.token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("user-agent", "claude-code/2.1.0")
+        .send()
+        .await;
+    let Ok(response) = response else {
+        return PollResult::Failed;
+    };
+    if !response.status().is_success() {
+        return PollResult::Failed;
+    }
+    match response.json::<Value>().await {
+        Ok(body) => parse_claude_usage(&body, creds.plan),
+        Err(_) => PollResult::Failed,
+    }
+}
+
+fn parse_version(raw: &str) -> Option<(u32, u32, u32)> {
+    let token = raw
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut parts = token
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|part| part.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+fn agy_window(raw: &str) -> Option<&'static str> {
+    match raw {
+        "5h" => Some("5h"),
+        "weekly" => Some("weekly"),
+        _ => None,
+    }
+}
+
+/// Orca's reader: `agy -p /usage` answers from the CLI itself, with no credentials read by us.
+pub(crate) fn parse_agy_usage(stdout: &str) -> PollResult {
+    for line in stdout.lines().map(str::trim).filter(|l| l.starts_with('{')) {
+        let Ok(frame) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if frame.get("status").and_then(Value::as_str) != Some("SUCCESS")
+            || frame.pointer("/command/name").and_then(Value::as_str) != Some("usage")
+        {
+            continue;
+        }
+        let Some(groups) = frame
+            .pointer("/command/data/groups")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let named = |g: &&Value| {
+            g.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.to_ascii_lowercase().starts_with("gemini"))
+        };
+        let preferred: Vec<&Value> = groups.iter().filter(named).collect();
+        let chosen: Vec<&Value> = if preferred.is_empty() {
+            groups.iter().collect()
+        } else {
+            preferred
+        };
+        let mut windows: Vec<UsageWindow> = Vec::new();
+        for bucket in chosen
+            .iter()
+            .filter_map(|g| g.get("buckets").and_then(Value::as_array))
+            .flatten()
+        {
+            if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let Some(name) = bucket
+                .get("window")
+                .and_then(Value::as_str)
+                .and_then(agy_window)
+            else {
+                continue;
+            };
+            let Some(remaining) = bucket
+                .get("remaining_fraction")
+                .and_then(Value::as_f64)
+                .filter(|f| f.is_finite())
+            else {
+                continue;
+            };
+            let percent = ((1.0 - remaining) * 100.0).round().clamp(0.0, 100.0);
+            let resets_at = bucket
+                .get("reset_time")
+                .and_then(Value::as_str)
+                .and_then(utc_secs);
+            match windows.iter_mut().find(|w| w.window == name) {
+                Some(existing) if existing.percent >= percent => {}
+                Some(existing) => {
+                    existing.percent = percent;
+                    existing.resets_at = resets_at;
+                }
+                None => windows.push(UsageWindow {
+                    window: name.to_owned(),
+                    percent,
+                    resets_at,
+                }),
+            }
+        }
+        if !windows.is_empty() {
+            windows.sort_by_key(|w| w.window != "5h");
+            return PollResult::Ok {
+                plan: None,
+                windows,
+            };
+        }
+    }
+    PollResult::Failed
+}
+
+async fn agy_output(binary: &std::ffi::OsStr, args: &[&str], limit: Duration) -> Option<String> {
+    let mut cmd = Command::new(binary);
+    cmd.args(args)
+        .current_dir(std::env::temp_dir())
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
+    let out = tokio::time::timeout(limit, cmd.output()).await.ok()?.ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn poll_agy_usage(binary: &std::ffi::OsStr) -> PollResult {
+    let Some(version) = agy_output(binary, &["--version"], PROBE_TIMEOUT).await else {
+        return PollResult::Unavailable;
+    };
+    // Older agy answers `/usage` as a prompt and would spend quota.
+    if parse_version(&version).is_none_or(|v| v < AGY_MIN_VERSION) {
+        return PollResult::Unavailable;
+    }
+    let args = [
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--print-timeout",
+        "20s",
+    ];
+    match agy_output(binary, &args, AGY_PROBE_TIMEOUT).await {
+        Some(stdout) => parse_agy_usage(&stdout),
+        None => PollResult::Failed,
     }
 }
 
@@ -573,6 +852,86 @@ mod tests {
                 resets_at: Some("2026-12-12T10:00:00Z".into()),
             },
         ]
+    }
+
+    #[test]
+    fn claude_usage_maps_both_windows_and_clamps() {
+        let body = json!({
+            "five_hour": { "utilization": 12.5, "resets_at": "2026-12-10T15:00:00.123456+00:00" },
+            "seven_day": { "utilization": 140.0, "resets_at": null }
+        });
+        let PollResult::Ok { plan, windows } = parse_claude_usage(&body, Some("Max".into())) else {
+            panic!("expected ok");
+        };
+        assert_eq!(plan.as_deref(), Some("Max"));
+        assert_eq!(windows[0].window, "5h");
+        assert_eq!(windows[0].percent, 12.5);
+        assert_eq!(
+            windows[0].resets_at.as_deref(),
+            Some("2026-12-10T15:00:00Z")
+        );
+        assert_eq!(windows[1].window, "weekly");
+        assert_eq!(windows[1].percent, 100.0);
+        assert_eq!(windows[1].resets_at, None);
+        assert_eq!(
+            parse_claude_usage(&json!({}), None),
+            PollResult::Unavailable
+        );
+    }
+
+    #[test]
+    fn claude_credentials_read_token_plan_and_expiry() {
+        let raw =
+            r#"{"claudeAiOauth":{"accessToken":"tok","subscriptionType":"max","expiresAt":1000}}"#;
+        let fresh = parse_claude_credentials(raw, 999).unwrap();
+        assert_eq!(fresh.token, "tok");
+        assert_eq!(fresh.plan.as_deref(), Some("Max"));
+        assert!(!fresh.expired);
+        assert!(parse_claude_credentials(raw, 1000).unwrap().expired);
+        assert!(parse_claude_credentials(r#"{"claudeAiOauth":{}}"#, 0).is_none());
+        assert!(parse_claude_credentials("not json", 0).is_none());
+    }
+
+    #[test]
+    fn agy_usage_prefers_gemini_group_and_takes_the_most_used_bucket() {
+        let frame = json!({
+            "status": "SUCCESS",
+            "command": { "name": "usage", "data": { "groups": [
+                { "name": "Gemini Models", "buckets": [
+                    { "window": "weekly", "remaining_fraction": 0.4, "reset_time": "2026-12-14T07:02:58Z" },
+                    { "window": "5h", "remaining_fraction": 1.0, "reset_time": "2026-12-10T20:50:24Z" }
+                ]},
+                { "name": "Claude and GPT models", "buckets": [
+                    { "window": "weekly", "remaining_fraction": 0.1 }
+                ]}
+            ]}}
+        });
+        let out = format!("noise\n{frame}\n");
+        let PollResult::Ok { plan, windows } = parse_agy_usage(&out) else {
+            panic!("expected ok");
+        };
+        assert_eq!(plan, None);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].window, "5h");
+        assert_eq!(windows[0].percent, 0.0);
+        assert_eq!(windows[1].window, "weekly");
+        assert_eq!(windows[1].percent, 60.0);
+        assert_eq!(
+            windows[1].resets_at.as_deref(),
+            Some("2026-12-14T07:02:58Z")
+        );
+        assert_eq!(
+            parse_agy_usage("{\"status\":\"ERROR\"}"),
+            PollResult::Failed
+        );
+    }
+
+    #[test]
+    fn agy_version_guard_parses_semver() {
+        assert_eq!(parse_version("1.5.28\n"), Some((1, 5, 28)));
+        assert_eq!(parse_version("agy version 1.1.10"), Some((1, 1, 10)));
+        assert!(parse_version("1.1.10").unwrap() < AGY_MIN_VERSION);
+        assert_eq!(parse_version("unknown"), None);
     }
 
     #[test]
@@ -746,19 +1105,15 @@ done
             }
         );
 
-        let claude_engine = acp::Engine {
-            key: "claude".into(),
-            name: "Claude Code".into(),
-            command: dir
-                .path()
-                .join("claude-agent-acp")
-                .to_string_lossy()
-                .into_owned(),
+        let unprobed_engine = acp::Engine {
+            key: "pi".into(),
+            name: "Pi".into(),
+            command: dir.path().join("pi-acp").to_string_lossy().into_owned(),
             args: vec![],
             custom: false,
             read_only: None,
         };
-        assert_eq!(poll_engine(&claude_engine).await, PollResult::Unavailable);
+        assert_eq!(poll_engine(&unprobed_engine).await, PollResult::Unavailable);
     }
 
     #[tokio::test]
