@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertCircle, ArrowUp, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Target, X } from 'lucide-react';
-import { AgentFigure } from './AgentFigure';
+import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
 import { BTN, FOCUS } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
@@ -135,7 +135,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
     <div role="main" aria-label="Orchestrator chat" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
       <div className="flex h-full flex-col overflow-hidden rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-frame)]">
         <header className="flex items-center gap-3 border-b border-[var(--line)] px-6 py-3">
-          <AgentFigure mood="idle" size="sm" />
+          <AgentFigure size="sm" />
           <h1 className="text-title">{name}</h1>
           <span className="text-body-sm text-[var(--muted)]">Orchestrator</span>
           <span className="font-mono text-mono-sm text-[var(--muted)]">{meta}</span>
@@ -194,7 +194,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
             })}
             {typing ? (
               <div className="flex items-center gap-3 text-body-sm text-[var(--muted)]">
-                <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure mood="work" size="sm" /></span>
+                <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure size="sm" /></span>
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" /> {name} is working…
               </div>
             ) : null}
@@ -236,7 +236,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
 function Said({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="animate-msg-rise flex items-start gap-3">
-      <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure mood="still" size="sm" /></span>
+      <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure size="sm" /></span>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center justify-between text-label">
           <span className="font-semibold text-[var(--ink)]">{name}</span>
@@ -403,9 +403,11 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
     ['Engine', meta.split(' · ')[0]],
     ['Model', 'Default'],
   ];
+  const rhea = useContext(FigureOutfitContext);
+  const iris = FIGURE_OUTFITS.find((f) => f.id !== rhea)!.id;
   return (
     <DecisionCard
-      icon={<AgentFigure mood="still" size="sm" />}
+      icon={<AgentFigure outfit={iris} size="sm" />}
       title="Add a reviewer agent"
       status={status}
       chip={<StatusChip status={status} done="Added" other="Not added" />}
