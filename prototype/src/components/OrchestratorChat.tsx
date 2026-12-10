@@ -132,7 +132,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   const [goal, setGoal] = useState<{ p: Proposal; repo: string } | null>(() => (INITIAL_STAGE[start] ? { p: CODE, repo: '~/code/billing-service' } : null));
   const [reviewer, setReviewer] = useState(start === 'approval' || start === 'done');
   // Questions already answered are not offered again; options that start new work stay.
-  const [asked, setAsked] = useState<Set<string>>(() => new Set(start === 'about' ? ['about'] : []));
+  const [asked, setAsked] = useState<Set<string>>(() => new Set(start === 'about' ? ['about'] : ['greeting', 'task'].includes(start) ? [] : ['task']));
   const markAsked = (key: string) => setAsked((s) => new Set(s).add(key));
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -159,15 +159,21 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   const exit = () => onExit(goal ? { title: goal.p.title, space: goal.p.space, repo: goal.repo, reviewer } : undefined);
 
   const propose = (p: Proposal) => [e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p, status: 'open', repo: '' })];
-  const task = (text: string) => reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
-  const interview = () => reply('Interview me and propose a plan', () => [e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' })], 'interview');
+  const task = (text: string) => {
+    markAsked('task');
+    reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
+  };
+  const interview = () => {
+    markAsked('interview');
+    reply('Interview me and propose a plan', () => [e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' })], 'interview');
+  };
   const about = () => {
     markAsked('about');
     reply('What can Legos do?', () => [aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })]);
   };
   const planAnother = () =>
     reply('Plan another goal', () => [
-      e({ kind: 'agent', text: goal ? `Sure. ${goal.p.title} keeps running in ${goal.p.space}. What's the next one?` : 'Sure. What is the next one?' }),
+      e({ kind: 'agent', text: `${goal ? `Sure. ${goal.p.title} keeps running in ${goal.p.space}.` : 'Sure.'} What's the next one? Type it below${['interview', 'about'].some((k) => !asked.has(k)) ? ', or pick another way to start' : ''}.` }),
       e({ kind: 'choices', status: 'open', taskOpen: false }),
     ]);
 
@@ -276,9 +282,9 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
                 );
               }
               if (x.kind === 'choices') {
-                return x.status === 'open' ? (
+                return x.status === 'open' && ['interview', 'task', 'about'].some((k) => !asked.has(k)) ? (
                   <Indent key={x.id}>
-                    <Choices taskOpen={x.taskOpen} showAbout={!asked.has('about')} onTaskOpen={() => update(x.id, { taskOpen: true })} onInterview={interview} onTask={task} onAbout={about} />
+                    <Choices taskOpen={x.taskOpen} hide={asked} onTaskOpen={() => update(x.id, { taskOpen: true })} onInterview={interview} onTask={task} onAbout={about} />
                   </Indent>
                 ) : null;
               }
@@ -360,7 +366,7 @@ function Indent({ children }: { children: ReactNode }) {
 
 const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
-function Choices({ taskOpen, showAbout, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; showAbout: boolean; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
+function Choices({ taskOpen, hide, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; hide: Set<string>; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
   const [text, setText] = useState('');
   const row = `flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:bg-[var(--surface-3)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
   const item = (icon: ReactNode, title: string, note: string, onClick: () => void, expanded?: boolean) => (
@@ -374,8 +380,8 @@ function Choices({ taskOpen, showAbout, onTaskOpen, onInterview, onTask, onAbout
   );
   return (
     <div role="group" aria-label="How to start" className="divide-y divide-[var(--line)] overflow-hidden rounded-ds-md border border-[var(--line)]">
-      {item(<ListChecks className="h-4 w-4" />, 'Interview me and propose a plan', 'A few questions about the goal, limits and what done looks like.', onInterview)}
-      <div>
+      {hide.has('interview') ? null : item(<ListChecks className="h-4 w-4" />, 'Interview me and propose a plan', 'A few questions about the goal, limits and what done looks like.', onInterview)}
+      {hide.has('task') ? null : <div>
         {item(<MessageSquareText className="h-4 w-4" />, 'I have a task in mind', 'Say it in your words. I ask only what is missing.', onTaskOpen, taskOpen)}
         {taskOpen ? (
           <div className="space-y-2 px-4 pb-4 pl-11">
@@ -383,8 +389,8 @@ function Choices({ taskOpen, showAbout, onTaskOpen, onInterview, onTask, onAbout
             <button type="button" className={BTN.accent} disabled={!text.trim()} onClick={() => onTask(text.trim())}>Send task</button>
           </div>
         ) : null}
-      </div>
-      {showAbout ? item(<HelpCircle className="h-4 w-4" />, 'What can Legos do?', 'A short overview with one example.', onAbout) : null}
+      </div>}
+      {!hide.has('about') ? item(<HelpCircle className="h-4 w-4" />, 'What can Legos do?', 'A short overview with one example.', onAbout) : null}
     </div>
   );
 }
