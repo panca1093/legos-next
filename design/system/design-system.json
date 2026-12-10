@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-10T11:15:00+07:00",
+    "at": "2026-12-10T11:42:00+07:00",
     "via": "Claude Code",
-    "note": "Agent characters (AgentCharacter, Agents assets, AgentMark character), Composer with context row and model/access slots, GoalCard needs"
+    "note": "Prototype preview rebuilt from prototype/: v0.3.0 onboarding, agent characters, shared Composer"
   },
   "layout": "files",
   "libraries": [
