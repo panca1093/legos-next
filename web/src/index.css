@@ -89,14 +89,13 @@ code { font-family: var(--font-mono); }
 .workbench-body nav { position: relative; width: var(--rail-width); }
 .rail-drag { display: none; }
 .mac-app .workbench-body nav { padding-top: calc(var(--header-height) + var(--space-2)); border-right-width: 0; background: var(--surface-2); }
-.mac-app .workbench-body nav::after { content: ""; position: absolute; top: var(--header-height); right: 0; bottom: 0; width: 1px; background: var(--line); }
 .view-drag { display: none; }
 .mac-app .view-drag { display: block; position: fixed; z-index: 1; top: 0; left: var(--rail-width); right: 0; height: var(--header-height); }
 .mac-app .workbench-body:has(.home-dashboard) .view-drag { background: var(--canvas); }
 .mac-app .workbench-body > :is(main, section) { padding-top: calc(var(--header-height) + var(--space-2)); }
 .mac-app .home-dashboard { padding-top: calc(var(--header-height) + var(--space-5)); }
 .mac-app .rail-drag { display: block; position: absolute; inset: 0 0 auto; height: var(--header-height); }
-.mac-app .sidebar-cluster { padding-left: calc(var(--space-8) * 2 + var(--space-4) - var(--rail-width)); }
+.mac-app .sidebar-cluster { padding-left: calc(var(--space-8) * 2 + var(--space-4) + var(--space-3) - var(--rail-width)); }
 .workbench-body nav .icon-button { height: var(--control-lg); min-width: var(--control-lg); }
 .workbench-body nav [aria-current="page"] { color: var(--accent); background: var(--accent-tint); }
 .account-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-pill); color: var(--accent); background: var(--accent-tint); font-size: 10px; font-weight: 600; }
@@ -391,7 +390,8 @@ code { font-family: var(--font-mono); }
   transition: background-color 150ms ease, color 150ms ease;
 }
 .status-button:hover { background: var(--surface-3); color: var(--ink); }
-.status-usage-chip { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.status-usage-chip { display: inline-flex; align-items: center; gap: var(--space-1); font-variant-numeric: tabular-nums; }
+.status-usage-na { color: var(--muted); }
 .status-bar .status-needs { color: var(--warn); font-weight: 500; }
 .status-bar .status-needs:hover { background: var(--warn-tint); color: var(--warn); }
 .status-dot {

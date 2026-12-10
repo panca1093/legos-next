@@ -64,9 +64,9 @@ export function StatusBar({ needsCount, onOpenNeeds, daemonHost, onChangeDaemon,
         <button type="button" onClick={() => setUsageOpen((v) => !v)} aria-expanded={usageOpen} title="Subscription usage" className={btn}>
           <span>Used</span>
           {USAGE.map((u) => (
-            <span key={u.name} className="flex items-center gap-0.5 tabular-nums">
+            <span key={u.name} className="flex items-center gap-1 tabular-nums">
               <span className={u.color} aria-hidden="true">{u.mark}</span>
-              {u.pct}%
+              {u.name} {u.pct}%
             </span>
           ))}
         </button>

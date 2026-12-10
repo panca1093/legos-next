@@ -304,7 +304,7 @@ export function StatusBar({
       setExpanded(null);
       return;
     }
-    if (expanded && usage.some((item) => item.engine_id === expanded)) return;
+    if (expanded === '' || (expanded && usage.some((item) => item.engine_id === expanded))) return;
     const preferred = usage.find((item) => item.state !== 'unavailable') || usage[0];
     setExpanded(preferred?.engine_id || null);
   }, [usage, expanded]);
@@ -341,13 +341,13 @@ export function StatusBar({
           ) : (
             usage.map((item) => {
               const { mark, tone } = engineMark(item.engine_id);
-              const pct = item.state !== 'unavailable' && typeof item.percent === 'number'
-                ? `${Math.round(item.percent)}%`
-                : '—';
+              const reported = item.state !== 'unavailable' && typeof item.percent === 'number';
+              const name = engineLabel(item.engine_id, engines);
               return (
-                <span key={item.engine_id} className="status-usage-chip">
+                <span key={item.engine_id} className="status-usage-chip" title={reported ? name : `${name}: usage not reported`}>
                   <span className={tone} aria-hidden="true">{mark}</span>
-                  <span>{pct}</span>
+                  <span>{name}</span>
+                  <span className={reported ? undefined : 'status-usage-na'}>{reported ? `${Math.round(item.percent!)}%` : 'n/a'}</span>
                 </span>
               );
             })
@@ -399,7 +399,7 @@ export function StatusBar({
                   <button
                     type="button"
                     aria-expanded={isOpen}
-                    onClick={() => setExpanded(isOpen ? null : id)}
+                    onClick={() => setExpanded(isOpen ? '' : id)}
                     className="usage-row"
                   >
                     <span className={`usage-mark ${tone}`} aria-hidden="true">{mark}</span>
