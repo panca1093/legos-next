@@ -131,6 +131,9 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   const [stage, setStage] = useState<Stage>(INITIAL_STAGE[start] ?? 'none');
   const [goal, setGoal] = useState<{ p: Proposal; repo: string } | null>(() => (INITIAL_STAGE[start] ? { p: CODE, repo: '~/code/billing-service' } : null));
   const [reviewer, setReviewer] = useState(start === 'approval' || start === 'done');
+  // Questions already answered are not offered again; options that start new work stay.
+  const [asked, setAsked] = useState<Set<string>>(() => new Set(start === 'about' ? ['about'] : []));
+  const markAsked = (key: string) => setAsked((s) => new Set(s).add(key));
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -158,8 +161,15 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   const propose = (p: Proposal) => [e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p, status: 'open', repo: '' })];
   const task = (text: string) => reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
   const interview = () => reply('Interview me and propose a plan', () => [e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' })], 'interview');
-  const about = () => reply('What can Legos do?', () => [aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })]);
-  const planAnother = () => reply('Plan another goal', () => [e({ kind: 'agent', text: 'Sure. Where do you want to start?' }), e({ kind: 'choices', status: 'open', taskOpen: false })]);
+  const about = () => {
+    markAsked('about');
+    reply('What can Legos do?', () => [aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })]);
+  };
+  const planAnother = () =>
+    reply('Plan another goal', () => [
+      e({ kind: 'agent', text: goal ? `Sure. ${goal.p.title} keeps running in ${goal.p.space}. What's the next one?` : 'Sure. What is the next one?' }),
+      e({ kind: 'choices', status: 'open', taskOpen: false }),
+    ]);
 
   const accept = (x: Extract<Entry, { kind: 'proposal' }>) => {
     if (x.status !== 'open') return;
@@ -192,7 +202,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
 
   // Every turn that ends a step offers what can come next: shortcuts for typing, never a way around Accept, never a copy of a card's buttons.
   const nexts = (): { label: string; onClick: () => void }[] => {
-    const say = (label: string, text: string, keep: Stage) => ({ label, onClick: () => reply(label, () => [e({ kind: 'agent', text })], keep) });
+    const say = (label: string, text: string, keep: Stage) => ({ label, onClick: () => { markAsked(label); reply(label, () => [e({ kind: 'agent', text })], keep); } });
     const approval = openApproval();
     switch (stage) {
       case 'interview':
@@ -226,6 +236,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
         return [];
     }
   };
+  const offered = () => nexts().filter((o) => !asked.has(o.label));
 
   const send = () => {
     const text = draft.trim();
@@ -267,7 +278,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
               if (x.kind === 'choices') {
                 return x.status === 'open' ? (
                   <Indent key={x.id}>
-                    <Choices taskOpen={x.taskOpen} onTaskOpen={() => update(x.id, { taskOpen: true })} onInterview={interview} onTask={task} onAbout={about} />
+                    <Choices taskOpen={x.taskOpen} showAbout={!asked.has('about')} onTaskOpen={() => update(x.id, { taskOpen: true })} onInterview={interview} onTask={task} onAbout={about} />
                   </Indent>
                 ) : null;
               }
@@ -310,7 +321,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
 
         <div className="px-6 pb-5 pt-2">
           <div className="mx-auto max-w-chat space-y-3">
-            {typing ? null : <QuickReplies options={nexts()} />}
+            {typing ? null : <QuickReplies options={offered()} />}
             <Composer
               value={draft}
               onChange={setDraft}
@@ -349,7 +360,7 @@ function Indent({ children }: { children: ReactNode }) {
 
 const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
-function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
+function Choices({ taskOpen, showAbout, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; showAbout: boolean; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
   const [text, setText] = useState('');
   const row = `flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:bg-[var(--surface-3)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
   const item = (icon: ReactNode, title: string, note: string, onClick: () => void, expanded?: boolean) => (
@@ -373,7 +384,7 @@ function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskO
           </div>
         ) : null}
       </div>
-      {item(<HelpCircle className="h-4 w-4" />, 'What can Legos do?', 'A short overview with one example.', onAbout)}
+      {showAbout ? item(<HelpCircle className="h-4 w-4" />, 'What can Legos do?', 'A short overview with one example.', onAbout) : null}
     </div>
   );
 }
