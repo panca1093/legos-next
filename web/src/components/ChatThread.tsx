@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, FolderGit2, FolderOpen, GitBranch, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, Paperclip, Square, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -9,6 +9,26 @@ import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 import { HandoffCard } from './HandoffCard';
 import { Markdown } from './Markdown';
+
+type Part = Message['parts'][number];
+
+function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
+  const [open, setOpen] = useState(live);
+  const seconds = parts.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0) / 1000;
+  const label = live ? `Working · ${parts.length} ${parts.length === 1 ? 'step' : 'steps'}` : seconds >= 60 ? `Worked for ${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `Worked for ${Math.max(1, Math.round(seconds))}s`;
+  return <div className="tool-group">
+    <button type="button" className="tool-group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {label}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+    </button>
+    {open && <div className="tool-group-rows">
+      {parts.map((part, index) => <div className="tool-step" key={part.tool_call_id || index} title={part.title}>
+        <span className="tool-step-kind">{part.kind}</span>
+        <span className="tool-step-title">{part.title}</span>
+        {part.duration_ms !== undefined && <span className="tool-step-time">{(part.duration_ms / 1000).toFixed(1)}s</span>}
+      </div>)}
+    </div>}
+  </div>;
+}
 
 function Countdown({ until }: { until?: string }) {
   const [now, setNow] = useState(Date.now());
@@ -173,13 +193,18 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 {time}
               </header>
               {message.parts.map((part, index) => {
+                if (part.type === 'tool') {
+                  if (message.parts[index - 1]?.type === 'tool') return null;
+                  const run = [];
+                  for (let i = index; message.parts[i]?.type === 'tool'; i++) run.push(message.parts[i]);
+                  return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index >= message.parts.length - run.length} />;
+                }
                 if (part.type === 'text') return user ? <p className="message-text" key={index}>{part.text}</p> : <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <p className="tool-row" key={index}>
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
                 </p>;
                 if (part.type === 'thought') return <details key={index}><summary>Thoughts</summary><p className="message-text">{part.text}</p></details>;
-                if (part.type === 'tool') return <p className="tool-row" key={index}>{part.title || part.kind} <span>{part.status?.replaceAll('_', ' ')}</span></p>;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
