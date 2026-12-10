@@ -7,7 +7,8 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && npm run lint:ds",
+    "lint:ds": "node ../scripts/check-ds.mjs src",
     "tokens": "node scripts/build-tokens.mjs",
     "ds-preview": "vite build && node scripts/build-ds-preview.mjs"
   },

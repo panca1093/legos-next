@@ -58,6 +58,24 @@ From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
 - Checks before a PR: `npm run lint`, type check, `npm run build`, and the Tauri build when the shell changes.
 
+### Design-system enforcement (`web/` and `prototype/`)
+
+`npm run lint` runs `scripts/check-ds.mjs`, which fails on anything below. Fix the code, never the checker; a real gap goes to the design system first (Design changes).
+
+- **Components:** every design-system component is imported from `virtual:legos-design-system` in `web/` (Button, IconButton, Field, Segmented, Composer, ApprovalCard, GoalCard, Status, AgentMark, Meter, ...). A filled `<button>` is `Button`; a text `<input>` is `Field`. A raw element with no matching component carries `data-ds-raw="<reason>"`.
+- **Use only these:**
+
+| | Allowed | Replace |
+|---|---|---|
+| Type | `text-display` `title` `heading` `body` `body-sm` `label` `overline` `mono` `mono-sm`; CSS `var(--type-<style>-size)` | `text-xs` `text-[11px]` `[11.5px]` → `label` · `text-[12px]` `[12.5px]` → `body-sm` · `text-sm` `[13px]` `[13.5px]` `[14px]` → `body` · `text-[10px]` `[10.5px]` → `overline` when uppercase, else `label` · `text-base` `lg` → `title` · `xl` and up → `display` · monospace: `mono` (12px), `mono-sm` (11px) |
+| Spacing | `0 1 2 3 4 5 6 8 px auto` (4-32px); CSS `var(--space-<n>)`, `0`, `1px` | half steps round up: `0.5`→`1`, `1.5`→`2`, `2.5`→`3`, `3.5`→`4`; `7` and above → `8` |
+| Radius | `rounded-ds-xs` `sm` `md` `lg` `pill`, `rounded-full`; CSS `var(--ds-radius-<size>)` | `rounded` `rounded-sm` → `ds-xs` · `rounded-md` → `ds-sm` · `rounded-lg` `xl` → `ds-md` · `rounded-2xl` and up → `ds-lg` |
+| Colour | `[var(--token)]` with a token or alias defined in `tokens.css` / `index.css` | `teal-500` `700` → `--accent` · `teal-600` `400` → `--accent-bright` · `teal-950` → `--deep` · `slate-900` `800` → `--primary` · `slate-950` → `--on-accent` · `white` → the `--on-*` of its background |
+| Shadow | `shadow-[var(--shadow-frame)]`, `shadow-[var(--shadow-pop)]`, `shadow-none` | `shadow-sm` → frame · `shadow-md` and up → pop |
+| Weight | `font-normal` `medium` `semibold` | `font-bold` → `semibold` |
+
+No hex, `rgb()` or pixel literal in a class or in `index.css` outside these rules. The same screen in `prototype/` and `web/` takes the same replacement, so the two stay identical.
+
 ## Design changes (`prototype/`, `design/`)
 
 The design system is the one standard; every new look goes into it, not only into a screen.

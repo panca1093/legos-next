@@ -1,4 +1,4 @@
-// Generates src/tokens.css from design/tokens.json (the Legos Studio Design System tokens).
+// Generates prototype/src/tokens.css and web/src/tokens.css from design/tokens.json (the Legos Studio Design System tokens).
 // Run: npm run tokens
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -41,5 +41,5 @@ const css = [
   '',
 ].join('\n');
 
-writeFileSync(new URL('../src/tokens.css', import.meta.url), css);
+for (const out of ['../src/tokens.css', '../../web/src/tokens.css']) writeFileSync(new URL(out, import.meta.url), css);
 console.log(`tokens.css written: ${themed.length} themed tokens, ${scalars.length} scalars`);

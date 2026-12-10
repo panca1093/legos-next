@@ -20,6 +20,19 @@ declare module 'virtual:legos-design-system' {
   export const Meter: Component<import('../../design/system/components').MeterProps>;
   export const Segmented: Component<import('../../design/system/components').SegmentedProps>;
   export const Status: Component<import('../../design/system/components').StatusProps>;
+  export const AgentCharacter: Component<import('../../design/system/components').AgentCharacterProps>;
+  export const ApprovalCard: Component<import('../../design/system/components').ApprovalCardProps>;
+  export const Checklist: Component<import('../../design/system/components').ChecklistProps>;
+  export const Composer: Component<import('../../design/system/components').ComposerProps>;
+  export const ComposerChip: Component<import('../../design/system/components').ComposerChipProps>;
+  export const GoalCard: Component<import('../../design/system/components').GoalCardProps>;
+  export const Kbd: Component<import('../../design/system/components').KbdProps>;
+  export const PromptBar: Component<import('../../design/system/components').PromptBarProps>;
+  export const StatusBar: Component<import('../../design/system/components').StatusBarProps>;
+  export const Stepper: Component<import('../../design/system/components').StepperProps>;
+  export const Timeline: Component<import('../../design/system/components').TimelineProps>;
+  export const TypeTag: Component<import('../../design/system/components').TypeTagProps>;
+  export const UsageList: Component<import('../../design/system/components').UsageListProps>;
 }
 
 declare module 'virtual:legos-design-system.css' {}

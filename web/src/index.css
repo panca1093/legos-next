@@ -21,6 +21,55 @@
   --color-slate-950: var(--on-accent);
 }
 
+/* Design-system type, radii and sizes as utilities: text-body, rounded-ds-md, h-control-lg, max-w-chat. */
+@theme inline {
+  --text-display: var(--type-display-size);
+  --text-display--line-height: var(--type-display-line);
+  --text-display--font-weight: var(--type-display-weight);
+  --text-display--letter-spacing: var(--type-display-tracking);
+  --text-title: var(--type-title-size);
+  --text-title--line-height: var(--type-title-line);
+  --text-title--font-weight: var(--type-title-weight);
+  --text-title--letter-spacing: var(--type-title-tracking);
+  --text-heading: var(--type-heading-size);
+  --text-heading--line-height: var(--type-heading-line);
+  --text-heading--font-weight: var(--type-heading-weight);
+  --text-heading--letter-spacing: var(--type-heading-tracking);
+  --text-body: var(--type-body-size);
+  --text-body--line-height: var(--type-body-line);
+  --text-body--font-weight: var(--type-body-weight);
+  --text-body--letter-spacing: var(--type-body-tracking);
+  --text-body-sm: var(--type-body-sm-size);
+  --text-body-sm--line-height: var(--type-body-sm-line);
+  --text-body-sm--font-weight: var(--type-body-sm-weight);
+  --text-body-sm--letter-spacing: var(--type-body-sm-tracking);
+  --text-label: var(--type-label-size);
+  --text-label--line-height: var(--type-label-line);
+  --text-label--font-weight: var(--type-label-weight);
+  --text-label--letter-spacing: var(--type-label-tracking);
+  --text-overline: var(--type-overline-size);
+  --text-overline--line-height: var(--type-overline-line);
+  --text-overline--font-weight: var(--type-overline-weight);
+  --text-overline--letter-spacing: var(--type-overline-tracking);
+  --text-mono: var(--type-mono-size);
+  --text-mono--line-height: var(--type-mono-line);
+  --text-mono--font-weight: var(--type-mono-weight);
+  --text-mono--letter-spacing: var(--type-mono-tracking);
+  --text-mono-sm: var(--type-mono-sm-size);
+  --text-mono-sm--line-height: var(--type-mono-sm-line);
+  --text-mono-sm--font-weight: var(--type-mono-sm-weight);
+  --text-mono-sm--letter-spacing: var(--type-mono-sm-tracking);
+  --radius-ds-xs: var(--ds-radius-radius-xs);
+  --radius-ds-sm: var(--ds-radius-radius-sm);
+  --radius-ds-md: var(--ds-radius-radius-md);
+  --radius-ds-lg: var(--ds-radius-radius-lg);
+  --radius-ds-pill: var(--ds-radius-radius-pill);
+  --spacing-control-sm: var(--control-sm);
+  --spacing-control-md: var(--control-md);
+  --spacing-control-lg: var(--control-lg);
+  --container-chat: var(--chat-measure);
+}
+
 @keyframes msgRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-msg-rise { animation: msgRise 180ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 
