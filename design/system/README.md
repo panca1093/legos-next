@@ -75,7 +75,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 **Density.** A 4px grid (`space-1`…`space-8`). Controls are `control-sm` 26px in headers and rows, `control-md` 32px default, `control-lg` 40px only in onboarding. The goal page content caps at 860px.
 
-**Layout.** One rounded frame (`radius-lg`, `shadow-frame`) on `canvas`: sidebar (`sidebar-width`, 180–360px) · center panes · space panel (`inspector-width`, 220–420px), with a 26px status bar. Every divider is a 7px hit area that shows a 1–2px `accent` line on hover or drag, works with the arrow keys (16px steps), and resets on double-click. Pane tab strips are 36px on `surface-2`; the active tab is `surface` with a 2px `accent` top edge. Chat columns cap at 720px.
+**Layout.** Edge to edge; on the macOS app the traffic lights sit over the workbench header and the rail starts below it: sidebar (`sidebar-width`, 180–360px) · center panes · space panel (`inspector-width`, 220–420px), with a 26px status bar. Every divider is a 7px hit area that shows a 1–2px `accent` line on hover or drag, works with the arrow keys (16px steps), and resets on double-click. Pane tab strips are 36px on `surface-2`; the active tab is `surface` with a 2px `accent` top edge. Chat columns cap at 720px.
 
 **Shape.** `radius-sm` inputs, icon buttons and rows; `radius-md` cards, code and menus; `radius-lg` frame, composer (outer tray and inner card) and dialogs; `radius-pill` buttons, segmented controls and chips.
 

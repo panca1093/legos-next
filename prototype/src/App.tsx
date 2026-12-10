@@ -1375,8 +1375,8 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
-      <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+    <div className="h-screen w-screen text-[var(--ink)]">
+      <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--surface)]">
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail

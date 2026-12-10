@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-10T11:42:00+07:00",
+    "at": "2026-12-10T21:45:00+07:00",
     "via": "Claude Code",
-    "note": "Prototype preview rebuilt from prototype/: v0.3.0 onboarding, agent characters, shared Composer"
+    "note": "App is edge to edge, no outer frame; macOS traffic lights sit over the workbench header; Prototype preview rebuilt"
   },
   "layout": "files",
   "libraries": [

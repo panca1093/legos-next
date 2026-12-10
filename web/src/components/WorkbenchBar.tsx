@@ -49,7 +49,7 @@ export function WorkbenchBar({
   const pickable = agents.filter((agent) => isCustomAgent(agent) || (!seenEngines.has(agent.implicit_engine!) && seenEngines.add(agent.implicit_engine!)));
 
   return (
-    <header className="workbench-header" aria-label="Workbench bar">
+    <header className="workbench-header" data-tauri-drag-region aria-label="Workbench bar">
       <div className={`header-cluster sidebar-cluster ${sidebarOpen ? 'is-open' : ''}`}
         style={sidebarOpen ? { width: sidebarWidth } : undefined}>
         <div className="flex items-center gap-2">
@@ -66,7 +66,7 @@ export function WorkbenchBar({
             onClick={() => onNavigate('forward')}><ArrowRight size={14} aria-hidden /></button>
         </div>
       </div>
-      <div className="tabs" role="tablist" aria-label="Open conversations">
+      <div className="tabs" data-tauri-drag-region role="tablist" aria-label="Open conversations">
         {tabs.map((tab) => {
           const selected = tab.key === active;
           const agent = isConversationTab(tab) && agents.find((item) => item.id === tab.agentId);

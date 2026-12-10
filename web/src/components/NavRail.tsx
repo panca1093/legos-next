@@ -31,6 +31,7 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
   </nav>;
   return <nav aria-label="Primary navigation"
     className="flex h-full shrink-0 flex-col items-center justify-between border-r border-[var(--line)] bg-[var(--surface)] py-2 select-none">
+    <div className="rail-drag" data-tauri-drag-region />
     <div className="flex flex-col items-center gap-0.5">
       {items.map(({ label, icon: Icon, view: target }) => {
         const current = target === view;
