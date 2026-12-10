@@ -1,8 +1,9 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertCircle, ArrowUp, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Target, X } from 'lucide-react';
+import { AlertCircle, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, X } from 'lucide-react';
 import { AgentFigure, FigureOutfitContext } from './AgentFigure';
-import { BTN, FOCUS } from './OnboardingV3';
+import { Composer, ComposerChip, ComposerMenu } from './Composer';
+import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
 export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent';
@@ -79,10 +80,18 @@ function afterAccept(p: Proposal): Entry[] {
   return [e({ kind: 'event', text: `Goal created · ${p.title} · space ${p.space}` }), e({ kind: 'agent', text: "Started. I'll report back here and stop when I need you." })];
 }
 
+type Access = 'plan' | 'accept' | 'full';
+const ACCESS: { id: Access; label: string; note: string }[] = [
+  { id: 'plan', label: 'Plan', note: 'Reads and proposes; changes nothing' },
+  { id: 'accept', label: 'Accept edits', note: 'Edits files; asks before commands' },
+  { id: 'full', label: 'Full access', note: 'Edits and runs commands without asking' },
+];
+
 export function OrchestratorChat({ start, client, name, meta, onExit }: { start: ChatState; client: Client; name: string; meta: string; onExit: () => void }) {
   const [entries, setEntries] = useState<Entry[]>(() => seed(start));
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
+  const [access, setAccess] = useState<Access>('accept');
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -202,30 +211,18 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
           </div>
         </div>
 
-        <div className="border-t border-[var(--line)] px-6 py-4">
-          <div className="mx-auto max-w-chat rounded-ds-lg border border-[var(--line-strong)] bg-[var(--surface-2)] p-3 focus-within:border-[var(--accent)] focus-within:bg-[var(--surface)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
-            <label>
-              <span className="sr-only">Message {name}</span>
-              <textarea
-                rows={2}
-                value={draft}
-                onChange={(ev) => setDraft(ev.target.value)}
-                onKeyDown={(ev) => {
-                  if (ev.key === 'Enter' && !ev.shiftKey) {
-                    ev.preventDefault();
-                    send();
-                  }
-                }}
-                placeholder="Describe what you want done, or ask anything"
-                className="w-full resize-none bg-transparent text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
-              />
-            </label>
-            <div className="flex items-center justify-end gap-2">
-              <span className="text-label text-[var(--muted)]">{name}</span>
-              <button type="button" onClick={send} disabled={!draft.trim()} aria-label="Send" className={`flex h-control-md w-control-md items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}>
-                <ArrowUp className="h-4 w-4" />
-              </button>
-            </div>
+        <div className="px-6 pb-5 pt-2">
+          <div className="mx-auto max-w-chat">
+            <Composer
+              value={draft}
+              onChange={setDraft}
+              onSend={send}
+              label={`Message ${name}`}
+              placeholder={`Ask ${name} anything, or describe what you want done`}
+              context={<ComposerChip icon={client === 'app' ? Monitor : Server} label={client === 'app' ? 'This computer' : 'Daemon'} chevron={false} />}
+              model={<ComposerChip icon={Sparkles} label={meta.split(' · ')[0]} detail={meta.split(' · ')[1]} chevron={false} />}
+              access={<ComposerMenu icon={Shield} title="Access level" label={ACCESS.find((a) => a.id === access)!.label} options={ACCESS} value={access} onChange={setAccess} align="right" />}
+            />
           </div>
         </div>
       </div>

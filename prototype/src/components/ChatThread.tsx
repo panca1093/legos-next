@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlertTriangle,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,12 +10,15 @@ import {
   GitBranch,
   GitMerge,
   Loader2,
-  Paperclip,
+  MessageSquare,
+  Plus,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { Composer, ComposerChip } from './Composer';
 import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
@@ -1401,48 +1403,39 @@ export function ChatThread({
             </div>
           ) : null}
 
-          {/* Orca-style minimal icon-only composer */}
-          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 focus-within:border-[var(--accent)] focus-within:bg-[var(--surface)]">
-            <label>
-              <span className="sr-only">Message your agents</span>
-              <textarea
-                ref={textareaRef}
-                rows={2}
-                value={draft}
-                onChange={(e) => onDraftChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSubmit();
-                  }
-                }}
-                placeholder="Ask anything, @ to mention agents, / for commands"
-                className="w-full resize-none bg-transparent text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
-              />
-            </label>
-
-            <div className="relative mt-1.5 flex items-center gap-1 pt-1">
-              {/* Icon-only Sources Popover (scoped to THIS conversation's repo/worktree) */}
+          <Composer
+            value={draft}
+            onChange={onDraftChange}
+            onSend={handleSubmit}
+            textareaRef={textareaRef}
+            label="Message your agents"
+            placeholder="Ask anything, @ to mention agents, / for commands"
+            context={
+              isDirectChat ? (
+                <ComposerChip icon={MessageSquare} label={`Direct · ${agentById(session.leadAgentId).name}`} chevron={false} />
+              ) : session.repoName ? (
+                <>
+                  <ComposerChip icon={FolderGit2} label={session.repoName} chevron={false} />
+                  <ComposerChip icon={GitBranch} label={session.branch || 'main'} chevron={false} />
+                </>
+              ) : (
+                <ComposerChip icon={FolderGit2} label="Research space · no worktree" chevron={false} />
+              )
+            }
+            attach={
               <div className="relative">
-                <button
-                  type="button"
+                <ComposerChip
+                  icon={Plus}
+                  label={enabledSourcesCount}
+                  chevron={false}
+                  aria-expanded={sourcesOpen}
                   onClick={() => {
                     setSourcesOpen((v) => !v);
                     setPolicyOpen(false);
                   }}
                   title={`Attached context (${enabledSourcesCount})`}
                   aria-label={`Attached context (${enabledSourcesCount})`}
-                  className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 transition-colors ${
-                    sourcesOpen
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  <span className="font-mono text-[11px] font-medium tabular-nums">
-                    {enabledSourcesCount}
-                  </span>
-                </button>
+                />
                 {sourcesOpen ? (
                   <div className="absolute bottom-full left-0 z-30 mb-2 w-76 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl">
                     <div className="px-2 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
@@ -1541,27 +1534,31 @@ export function ChatThread({
                   </div>
                 ) : null}
               </div>
-
-              {/* Icon-only Approval Policy Popover */}
-              <div className="relative">
-                <button
-                  type="button"
+            }
+            model={
+              <ComposerChip
+                icon={Sparkles}
+                label={ENGINES[agentById(session.leadAgentId).engine].name}
+                detail={agentById(session.leadAgentId).name}
+                chevron={false}
+                title={`${agentById(session.leadAgentId).name} · ${ENGINES[agentById(session.leadAgentId).engine].name}`}
+              />
+            }
+            access={
+              <div className="relative min-w-0">
+                <ComposerChip
+                  icon={ShieldCheck}
+                  label={policyLabel[policy]}
+                  aria-expanded={policyOpen}
                   onClick={() => {
                     setPolicyOpen((v) => !v);
                     setSourcesOpen(false);
                   }}
                   title={`Guardrail: ${policyLabel[policy]}`}
                   aria-label={`Guardrail: ${policyLabel[policy]}`}
-                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                    policyOpen || policy !== 'ask'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                </button>
+                />
                 {policyOpen ? (
-                  <div className="absolute bottom-full left-0 z-30 mb-2 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl">
+                  <div className="absolute bottom-full right-0 z-30 mb-2 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl">
                     {(
                       [
                         ['ask', 'Ask before commands', 'Pause before running shell commands'],
@@ -1589,67 +1586,8 @@ export function ChatThread({
                   </div>
                 ) : null}
               </div>
-
-              {/* Right side: compact engine/lead indicator + circular send */}
-              <div className="ml-auto flex items-center gap-2">
-                <span
-                  className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-muted)]"
-                  title={`${agentById(session.leadAgentId).name} · ${
-                    ENGINES[agentById(session.leadAgentId).engine].name
-                  }`}
-                >
-                  <AgentIcon
-                    agent={agentById(session.leadAgentId)}
-                    size="xs"
-                    showTooltip={false}
-                  />
-                  <span className="hidden sm:inline font-mono text-[11px]">
-                    {ENGINES[agentById(session.leadAgentId).engine].name}
-                  </span>
-                </span>
-
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={!draft.trim()}
-                  aria-label="Send message"
-                  title="Send message"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white transition-colors hover:bg-slate-800 disabled:opacity-35 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
-                >
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Orca-style subtle workspace / worktree breadcrumb footer */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 font-mono text-[11px] text-[var(--ink-muted)]">
-            {isDirectChat ? (
-              <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
-                <AgentIcon
-                  agent={agentById(session.leadAgentId)}
-                  size="xs"
-                  showTooltip={false}
-                />
-                Direct · {agentById(session.leadAgentId).name}
-              </span>
-            ) : session.repoName ? (
-              <>
-                <span className="inline-flex items-center gap-1">
-                  <FolderGit2 className="h-3 w-3" />
-                  {session.repoName}
-                </span>
-                {session.branch ? (
-                  <span className="inline-flex items-center gap-1 text-[var(--ink-secondary)]">
-                    <GitBranch className="h-3 w-3 text-[var(--accent)]" />
-                    {session.branch}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <span>Research space · no worktree</span>
-            )}
-          </div>
+            }
+          />
         </div>
       </div>
     </div>

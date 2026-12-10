@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowUp, ChevronRight, FolderGit2, Loader2 } from 'lucide-react';
+import { ChevronRight, FileText, FolderGit2, Loader2, Sparkles } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { Composer, ComposerChip } from './Composer';
 import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { EventRow, ToolStepList } from './ChatThread';
@@ -379,49 +380,21 @@ export function GoalsChat({
             </div>
           ) : null}
 
-          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 focus-within:border-[var(--accent)] focus-within:bg-[var(--surface)]">
-            <label>
-              <span className="sr-only">Describe a goal for {space.name}</span>
-              <textarea
-                rows={2}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-                placeholder="Describe a goal. Code, a document, research, anything."
-                className="w-full resize-none bg-transparent text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
-              />
-            </label>
-            <div className="mt-1.5 flex items-center gap-2 pt-1">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                {space.repos.length > 0 ? (
-                  space.repos.map((r) => (
-                    <span key={r.id} className="inline-flex items-center gap-1 rounded-md bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink-muted)] ring-1 ring-[var(--border-subtle)]">
-                      <FolderGit2 className="h-3 w-3" />
-                      {r.name}
-                    </span>
-                  ))
-                ) : (
-                  <span className="font-mono text-[10.5px] text-[var(--ink-muted)]">{space.docCount} docs · {space.linkCount} links</span>
-                )}
-              </div>
-              <AgentIcon agent={agentById('rhea')} size="sm" />
-              <span className="text-xs text-[var(--ink-muted)]">Rhea</span>
-              <button
-                type="button"
-                onClick={submit}
-                disabled={!draft.trim()}
-                aria-label="Send"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white transition-colors hover:bg-slate-800 disabled:bg-[var(--surface-hover)] disabled:text-[var(--ink-muted)] dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
-              >
-                <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
-              </button>
-            </div>
-          </div>
+          <Composer
+            value={draft}
+            onChange={setDraft}
+            onSend={submit}
+            label={`Describe a goal for ${space.name}`}
+            placeholder="Describe a goal. Code, a document, research, anything."
+            context={
+              space.repos.length > 0 ? (
+                space.repos.map((r) => <ComposerChip key={r.id} icon={FolderGit2} label={r.name} chevron={false} />)
+              ) : (
+                <ComposerChip icon={FileText} label={`${space.docCount} docs · ${space.linkCount} links`} chevron={false} />
+              )
+            }
+            model={<ComposerChip icon={Sparkles} label="Rhea" detail="plans the goal" chevron={false} />}
+          />
         </div>
       </div>
     </div>
