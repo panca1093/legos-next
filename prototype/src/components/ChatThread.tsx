@@ -17,7 +17,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Composer, ComposerChip } from './Composer';
+import { Composer, ComposerChip, QuickReplies } from './Composer';
 import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
@@ -1282,21 +1282,7 @@ export function ChatThread({
       {/* Composer dock */}
       <div className="bg-[var(--surface)] px-6 pb-4">
         <div className="relative mx-auto space-y-3" style={chatSurfaceStyle(prefs)}>
-          {/* Quick suggestions */}
-          {suggestions.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {suggestions.map((sg) => (
-                <button
-                  key={sg.label}
-                  type="button"
-                  onClick={sg.onClick}
-                  className="rounded-ds-pill border border-[var(--border-subtle)] px-3 py-1 text-label text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-                >
-                  {sg.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <QuickReplies options={suggestions} />
 
           {/* @mention autocomplete */}
           {showMentionMenu ? (

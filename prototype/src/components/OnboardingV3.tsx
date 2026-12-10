@@ -26,7 +26,7 @@ import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure'
 import type { FigureOutfit } from './AgentFigure';
 import { OnboardingFrame } from './Onboarding';
 import { OrchestratorChat } from './OrchestratorChat';
-import type { ChatState, Client } from './OrchestratorChat';
+import type { ChatState, Client, OpeningResult } from './OrchestratorChat';
 
 export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
 const pill = `inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-ds-pill font-medium transition-colors disabled:cursor-default disabled:opacity-40 ${FOCUS}`;
@@ -114,12 +114,14 @@ const STATES: { id: string; group: string; label: string; engine?: EngineKey; pa
   { id: 'chat-repo', group: 'Opening chat', label: 'Proposal asks for its repo', engine: 'claude', screen: 'chat', chat: 'repo' },
   { id: 'chat-repo-picked', group: 'Opening chat', label: 'Repo folder chosen', engine: 'claude', screen: 'chat', chat: 'repo-picked' },
   { id: 'chat-agent', group: 'Opening chat', label: 'Accepted, suggests an agent', engine: 'claude', screen: 'chat', chat: 'agent' },
+  { id: 'chat-approval', group: 'Opening chat', label: 'Working, asks to run a command', engine: 'claude', screen: 'chat', chat: 'approval' },
+  { id: 'chat-done', group: 'Opening chat', label: 'Done, pull request ready', engine: 'claude', screen: 'chat', chat: 'done' },
 ];
 
 interface OnboardingV3Props {
   dark: boolean;
   onToggleDark: () => void;
-  onFinish: () => void;
+  onFinish: (result?: OpeningResult) => void;
 }
 
 export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props) {
@@ -206,7 +208,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
 
   return (
     <FigureOutfitContext.Provider value={palette}>
-      <OnboardingFrame steps={steps} note="Everything stays on your daemon. Sign-ins stay with each engine, so your terminal uses the same ones." onSkip={onFinish}>
+      <OnboardingFrame steps={steps} note="Everything stays on your daemon. Sign-ins stay with each engine, so your terminal uses the same ones." onSkip={() => onFinish()}>
         <div key={screen} className="animate-msg-rise flex w-full max-w-2xl flex-col gap-5 px-8 pb-10 pt-16">
           {screen === 'agent' ? (
             <>

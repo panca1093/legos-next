@@ -1,12 +1,19 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertCircle, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, X } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, FolderGit2, FolderOpen, GitPullRequest, HelpCircle, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, TerminalSquare, X } from 'lucide-react';
 import { AgentFigure, FigureOutfitContext } from './AgentFigure';
-import { Composer, ComposerChip, ComposerMenu } from './Composer';
+import { Composer, ComposerChip, ComposerMenu, QuickReplies } from './Composer';
 import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
-export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent';
+export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent' | 'approval' | 'done';
+/** What the opening chat created, handed to the studio on exit. */
+export interface OpeningResult {
+  title: string;
+  space: string;
+  repo: string;
+  reviewer: boolean;
+}
 
 interface Proposal {
   title: string;
@@ -21,7 +28,8 @@ type Entry =
   | { id: number; kind: 'agent'; text: ReactNode }
   | { id: number; kind: 'user'; text: string }
   | { id: number; kind: 'choices'; status: Status; taskOpen: boolean }
-  | { id: number; kind: 'replies'; options: string[]; status: Status }
+  | { id: number; kind: 'approval'; status: Status; command: string; where: string }
+  | { id: number; kind: 'result'; p: Proposal; reviewer: boolean }
   | { id: number; kind: 'proposal'; p: Proposal; status: Status; repo: string }
   | { id: number; kind: 'suggest'; status: Status }
   | { id: number; kind: 'event'; text: string };
@@ -61,7 +69,31 @@ function seed(start: ChatState): Entry[] {
   if (start === 'revise') return [...asked, e({ kind: 'proposal', p: CODE, status: 'revising', repo: '' })];
   if (start === 'repo') return [...asked, e({ kind: 'proposal', p: CODE, status: 'open', repo: '' })];
   if (start === 'repo-picked') return [...asked, e({ kind: 'proposal', p: CODE, status: 'open', repo: '~/code/billing-service' })];
-  return [...asked, e({ kind: 'proposal', p: CODE, status: 'accepted', repo: '~/code/billing-service' }), ...afterAccept(CODE), e({ kind: 'suggest', status: 'open' })];
+  const accepted = [...asked, e({ kind: 'proposal', p: CODE, status: 'accepted', repo: '~/code/billing-service' }), ...afterAccept(CODE)];
+  if (start === 'agent') return [...accepted, e({ kind: 'suggest', status: 'open' })];
+  const added = [...accepted, e({ kind: 'suggest', status: 'accepted' }), ...working(CODE)];
+  if (start === 'approval') return added;
+  return [...added.map((x) => (x.kind === 'approval' ? { ...x, status: 'accepted' as Status } : x)), ...finished(CODE, true)];
+}
+
+const WORKTREE = (p: Proposal) => `goal/${p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+
+function working(p: Proposal): Entry[] {
+  if (!p.needsRepo) return [e({ kind: 'event', text: `Drafting in space ${p.space}` })];
+  return [
+    e({ kind: 'event', text: `Working in a fresh worktree · ${WORKTREE(p)}` }),
+    e({ kind: 'agent', text: 'The change and its tests are written. I need to run the test suite.' }),
+    e({ kind: 'approval', status: 'open', command: 'go test ./...', where: WORKTREE(p) }),
+  ];
+}
+
+function finished(p: Proposal, reviewer: boolean): Entry[] {
+  return [
+    ...(p.needsRepo ? [e({ kind: 'event', text: 'go test ./... passed · 3 files changed' })] : []),
+    ...(reviewer ? [e({ kind: 'event', text: `Iris reviewed the ${p.needsRepo ? 'diff' : 'draft'} · no blocking notes` })] : []),
+    e({ kind: 'agent', text: p.needsRepo ? 'Done. The pull request is open for your review on GitHub; Legos never merges.' : 'Done. The draft is ready for you to read before it is published.' }),
+    e({ kind: 'result', p, reviewer }),
+  ];
 }
 
 function aboutEntry(): Entry {
@@ -87,11 +119,18 @@ const ACCESS: { id: Access; label: string; note: string }[] = [
   { id: 'full', label: 'Full access', note: 'Edits and runs commands without asking' },
 ];
 
-export function OrchestratorChat({ start, client, name, meta, onExit }: { start: ChatState; client: Client; name: string; meta: string; onExit: () => void }) {
+type Stage = 'none' | 'interview' | 'started' | 'approval' | 'stopped' | 'done';
+
+const INITIAL_STAGE: Partial<Record<ChatState, Stage>> = { agent: 'started', approval: 'approval', done: 'done' };
+
+export function OrchestratorChat({ start, client, name, meta, onExit }: { start: ChatState; client: Client; name: string; meta: string; onExit: (result?: OpeningResult) => void }) {
   const [entries, setEntries] = useState<Entry[]>(() => seed(start));
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
   const [access, setAccess] = useState<Access>('accept');
+  const [stage, setStage] = useState<Stage>(INITIAL_STAGE[start] ?? 'none');
+  const [goal, setGoal] = useState<{ p: Proposal; repo: string } | null>(() => (INITIAL_STAGE[start] ? { p: CODE, repo: '~/code/billing-service' } : null));
+  const [reviewer, setReviewer] = useState(start === 'approval' || start === 'done');
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -99,38 +138,93 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   }, [entries.length, typing]);
 
   const update = (id: number, patch: Partial<Entry>) => setEntries((l) => l.map((x) => (x.id === id ? ({ ...x, ...patch } as Entry) : x)));
-  const closeOpen = () => setEntries((l) => l.map((x) => ((x.kind === 'choices' || x.kind === 'replies') && x.status === 'open' ? { ...x, status: 'accepted' } : x)));
-  const reply = (user: string, then: () => Entry[]) => {
-    closeOpen();
-    setEntries((l) => [...l, e({ kind: 'user', text: user })]);
+  const closeOpen = () => setEntries((l) => l.map((x) => (x.kind === 'choices' && x.status === 'open' ? { ...x, status: 'accepted' } : x)));
+  const later = (then: () => Entry[], next: Stage, ms = 700) => {
+    setStage('none');
     setTyping(true);
     window.setTimeout(() => {
       setTyping(false);
       setEntries((l) => [...l, ...then()]);
-    }, 700);
+      setStage(next);
+    }, ms);
   };
+  const reply = (user: string, then: () => Entry[], next: Stage = 'none') => {
+    closeOpen();
+    setEntries((l) => [...l, e({ kind: 'user', text: user })]);
+    later(then, next);
+  };
+  const exit = () => onExit(goal ? { title: goal.p.title, space: goal.p.space, repo: goal.repo, reviewer } : undefined);
+
   const propose = (p: Proposal) => [e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p, status: 'open', repo: '' })];
   const task = (text: string) => reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
-  const interview = () =>
-    reply('Interview me and propose a plan', () => [
-      e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' }),
-      e({ kind: 'replies', options: INTERVIEW_REPLIES, status: 'open' }),
-    ]);
+  const interview = () => reply('Interview me and propose a plan', () => [e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' })], 'interview');
   const about = () => reply('What can Legos do?', () => [aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })]);
+  const planAnother = () => reply('Plan another goal', () => [e({ kind: 'agent', text: 'Sure. Where do you want to start?' }), e({ kind: 'choices', status: 'open', taskOpen: false })]);
 
   const accept = (x: Extract<Entry, { kind: 'proposal' }>) => {
     if (x.status !== 'open') return;
     update(x.id, { status: 'accepted' });
+    setGoal({ p: x.p, repo: x.repo });
     setEntries((l) => [...l, ...afterAccept(x.p)]);
-    setTyping(true);
-    window.setTimeout(() => {
-      setTyping(false);
-      setEntries((l) => [...l, e({ kind: 'suggest', status: 'open' })]);
-    }, 900);
+    later(() => [e({ kind: 'suggest', status: 'open' })], 'started', 900);
   };
   const revise = (x: Extract<Entry, { kind: 'proposal' }>, reason: string) => {
     update(x.id, { status: 'revised' });
     reply(reason, () => [e({ kind: 'agent', text: 'Updated.' }), e({ kind: 'proposal', p: { ...x.p, scope: [...x.p.scope, reason] }, status: 'open', repo: x.repo })]);
+  };
+  const decideAgent = (id: number, added: boolean) => {
+    if (!goal) return;
+    update(id, { status: added ? 'accepted' : 'declined' });
+    setReviewer(added);
+    if (goal.p.needsRepo) later(() => working(goal.p), 'approval', 900);
+    else later(() => [...working(goal.p), ...finished(goal.p, added)], 'done', 1200);
+  };
+  const openApproval = () => [...entries].reverse().find((x): x is Extract<Entry, { kind: 'approval' }> => x.kind === 'approval' && x.status === 'open');
+  const allow = (id: number) => {
+    if (!goal) return;
+    update(id, { status: 'accepted' });
+    later(() => finished(goal.p, reviewer), 'done', 1100);
+  };
+  const reject = (id: number) => {
+    update(id, { status: 'declined' });
+    later(() => [e({ kind: 'agent', text: 'Stopped before running anything. Tell me what to run instead.' })], 'stopped');
+  };
+
+  // Every turn that ends a step offers what can come next: shortcuts for typing, never a way around Accept, never a copy of a card's buttons.
+  const nexts = (): { label: string; onClick: () => void }[] => {
+    const say = (label: string, text: string, keep: Stage) => ({ label, onClick: () => reply(label, () => [e({ kind: 'agent', text })], keep) });
+    const approval = openApproval();
+    switch (stage) {
+      case 'interview':
+        return INTERVIEW_REPLIES.map((o, i) => ({ label: o, onClick: () => reply(o, () => propose(i === 0 ? CODE : DOC)) }));
+      case 'started':
+        return [
+          { label: 'Watch it in the studio', onClick: exit },
+          say('What happens next?', goal?.p.needsRepo
+            ? 'I write the change in a fresh worktree and ask before running commands. Then the pull request opens and you review and merge it on GitHub.'
+            : `I draft it in ${goal?.p.space ?? 'the space'} and stop when it is ready for you to read. Nothing is published until you say so.`, 'started'),
+          { label: 'Plan another goal', onClick: planAnother },
+        ];
+      case 'approval':
+        return approval
+          ? [
+              say('Why is this needed?', 'The tests prove a repeated POST returns the first response. Accept edits asks before any command; nothing else runs.', 'approval'),
+            ]
+          : [];
+      case 'stopped':
+        return [
+          { label: 'Run only the handler tests', onClick: () => reply('Run only the handler tests', () => [e({ kind: 'approval', status: 'open', command: 'go test ./handlers/...', where: WORKTREE(goal?.p ?? CODE) })], 'approval') },
+          { label: 'Plan another goal', onClick: planAnother },
+        ];
+      case 'done':
+        return [
+          say('What did this cost?', 'This goal used about 38k tokens, $0.41 of your monthly budget.', 'done'),
+          { label: 'Plan another goal', onClick: planAnother },
+          { label: 'Go to the studio', onClick: exit },
+        ];
+      default:
+        return [];
+    }
   };
 
   const send = () => {
@@ -149,7 +243,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
           <span className="text-body-sm text-[var(--muted)]">Orchestrator</span>
           <span className="font-mono text-mono-sm text-[var(--muted)]">{meta}</span>
           <span className="flex-1" />
-          <button type="button" className={BTN.ghost} onClick={onExit}>Go to studio <X className="h-3.5 w-3.5" /></button>
+          <button type="button" className={BTN.ghost} onClick={exit}>Go to studio <X className="h-3.5 w-3.5" /></button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
@@ -177,17 +271,6 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
                   </Indent>
                 ) : null;
               }
-              if (x.kind === 'replies') {
-                return x.status === 'open' ? (
-                  <Indent key={x.id}>
-                    <div className="flex flex-wrap gap-2" aria-label="Suggested replies">
-                      {x.options.map((o, i) => (
-                        <button key={o} type="button" className={BTN.quiet} onClick={() => reply(o, () => propose(i === 0 ? CODE : DOC))}>{o}</button>
-                      ))}
-                    </div>
-                  </Indent>
-                ) : null;
-              }
               if (x.kind === 'proposal') {
                 return (
                   <Indent key={x.id}>
@@ -195,9 +278,23 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
                   </Indent>
                 );
               }
+              if (x.kind === 'approval') {
+                return (
+                  <Indent key={x.id}>
+                    <ApprovalCard entry={x} name={name} onAllow={() => allow(x.id)} onReject={() => reject(x.id)} />
+                  </Indent>
+                );
+              }
+              if (x.kind === 'result') {
+                return (
+                  <Indent key={x.id}>
+                    <ResultCard p={x.p} reviewer={x.reviewer} />
+                  </Indent>
+                );
+              }
               return (
                 <Indent key={x.id}>
-                  <SuggestCard status={x.status} meta={meta} onAccept={() => update(x.id, { status: 'accepted' })} onDecline={() => update(x.id, { status: 'declined' })} />
+                  <SuggestCard status={x.status} meta={meta} onAccept={() => decideAgent(x.id, true)} onDecline={() => decideAgent(x.id, false)} />
                 </Indent>
               );
             })}
@@ -212,7 +309,8 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
         </div>
 
         <div className="px-6 pb-5 pt-2">
-          <div className="mx-auto max-w-chat">
+          <div className="mx-auto max-w-chat space-y-3">
+            {typing ? null : <QuickReplies options={nexts()} />}
             <Composer
               value={draft}
               onChange={setDraft}
@@ -422,6 +520,53 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
           </div>
         ))}
       </dl>
+    </DecisionCard>
+  );
+}
+
+function ApprovalCard({ entry, name, onAllow, onReject }: { entry: Extract<Entry, { kind: 'approval' }>; name: string; onAllow: () => void; onReject: () => void }) {
+  return (
+    <DecisionCard
+      icon={<TerminalSquare className="h-4 w-4" />}
+      title={`Allow ${name} to run a command?`}
+      status={entry.status}
+      chip={<StatusChip status={entry.status} done="Allowed" other="Rejected" />}
+      foot={<>
+        <button type="button" className={BTN.accent} onClick={onAllow}><Check className="h-3.5 w-3.5" /> Allow once</button>
+        <button type="button" className={BTN.quiet} onClick={onReject}>Reject</button>
+      </>}
+    >
+      <div className="flex items-center justify-between gap-3 rounded-ds-sm bg-[var(--surface-2)] px-3 py-2">
+        <span className="font-mono text-mono text-[var(--ink)]">$ {entry.command}</span>
+        <span className="truncate font-mono text-mono-sm text-[var(--muted)]">{entry.where}</span>
+      </div>
+    </DecisionCard>
+  );
+}
+
+function ResultCard({ p, reviewer }: { p: Proposal; reviewer: boolean }) {
+  return (
+    <DecisionCard
+      icon={p.needsRepo ? <GitPullRequest className="h-4 w-4" /> : <Target className="h-4 w-4" />}
+      title={p.needsRepo ? `Pull request #1 · ${p.title}` : p.title}
+      status="accepted"
+      chip={<StatusChip status="accepted" done={p.needsRepo ? 'Ready for review' : 'Draft ready'} other="" />}
+    >
+      <Section title="Done when">
+        <ul className="space-y-1">
+          {p.done.map((d) => (
+            <li key={d} className="flex items-center gap-2 py-1 text-body text-[var(--ink)]">
+              <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" aria-hidden="true" />
+              {d}
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <div className="flex flex-wrap items-center gap-3 text-body-sm text-[var(--muted)]">
+        <span>{p.needsRepo ? `${WORKTREE(p)} → main` : `space ${p.space}`}</span>
+        {reviewer ? <span>Reviewed by Iris</span> : null}
+        <a className={`${BTN.link} whitespace-nowrap`} href="#" onClick={(ev) => ev.preventDefault()}>{p.needsRepo ? 'Open on GitHub' : 'Open the draft'} <ExternalLink className="h-3.5 w-3.5" /></a>
+      </div>
     </DecisionCard>
   );
 }

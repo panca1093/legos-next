@@ -100,12 +100,17 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 - Typing instead of choosing closes the card and is answered as *I have a task in mind*.
 - **Suggest → accept:** a proposal is a card (title, outcome, scope, what done looks like). Accept creates the goal and its space through the existing goal flow; Revise asks for a reason; nothing is created before Accept.
 - **More agents:** when the agent judges a separate agent would help, it proposes one in a card (purpose, engine, model). Accept creates a custom agent (v0.2.0 D20 layer); declining creates nothing. The agent never delegates to another engine without such an acceptance.
+- **After accept:** the opening chat stays the agent's home chat and the goal reports back in it: an event when work starts (worktree or space), an approval card when a command needs one (per the chat's access level), an event per check and review, and a result card when the goal ends (pull request for code, draft for a document) with its done-when list ticked. Legos never merges.
+- **Next options:** every agent turn that ends a step offers two to four next options as quick replies above the composer (after start: *Watch it in the studio*, *What happens next?*, *Plan another goal*; when done: *What did this cost?*, *Plan another goal*, *Go to the studio*). They are shortcuts for typing: they never accept a proposal or approval on their own and never repeat a card's buttons. *Plan another goal* shows the three opening choices again.
+- **Into the studio:** leaving the opening chat opens the studio on what was created: the goal's space in the sidebar with its Goals chat open, the goal running there, and any agent that was added.
 
 **Acceptance**
 
 - The greeting and card appear within 1 s of opening the chat, with zero tokens recorded.
 - Ten turns of chat without accepting a proposal create no goal, space, issue or agent.
 - Accepting one proposal creates exactly one goal, even if the accept is clicked twice.
+- After a proposal is accepted, the chat shows the goal's progress through to a result card without the user leaving it, and each step-ending turn offers next options.
+- Leaving the chat after accepting opens the studio with that goal's space and Goals chat selected.
 
 ## 6. Repo with the work (D29)
 

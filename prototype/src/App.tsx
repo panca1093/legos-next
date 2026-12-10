@@ -41,6 +41,7 @@ import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
+import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
 import { GoalTypeIcon } from './components/GoalTypeIcon';
 import { GoalsChat } from './components/GoalsChat';
@@ -1146,6 +1147,34 @@ export default function App() {
     openTab(goalsSessionId(spaceId));
   };
 
+  // The goal accepted in the opening chat keeps running in the studio: its space, its Goals chat and the worker.
+  const carryOpeningChat = (r: OpeningResult) => {
+    const spaceId = `${r.space}-${Date.now().toString(36)}`;
+    const repoName = r.repo ? r.repo.split('/').pop() || r.space : '';
+    const repo = repoName
+      ? { id: `repo-${spaceId}`, name: repoName, remoteUrl: `git@github.com:you/${repoName}.git`, defaultBranch: 'main', activeWorktrees: [] as string[], mergedBranches: [] as string[] }
+      : undefined;
+    const newSpace: WorkspaceSpace = {
+      id: spaceId,
+      name: r.space,
+      icon: r.space.charAt(0).toUpperCase(),
+      color: '#0f766e',
+      description: `Created from the opening chat for "${r.title}".`,
+      repos: repo ? [repo] : [],
+      docCount: 0,
+      linkCount: 0,
+      budgetLimitUsd: 100,
+      spentUsd: 0,
+      active: true,
+    };
+    handleAddSpace(newSpace, repo ? { name: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: 'main' } : undefined);
+    setSessions((prev) => [...prev, goalsSessionFor(newSpace)]);
+    setView('sessions');
+    setInspectorOpen(true);
+    openTab(goalsSessionId(spaceId));
+    window.setTimeout(() => goalChats.send(spaceId, r.title, { start: true }), 50);
+  };
+
   const addMemory = (title: string, body: string, scope: string) =>
     setMemories((prev) => [
       {
@@ -2171,10 +2200,11 @@ export default function App() {
         <OnboardingV3
           dark={dark}
           onToggleDark={() => setDark((d) => !d)}
-          onFinish={() => {
+          onFinish={(result) => {
             localStorage.setItem(ONBOARDED_KEY, 'true');
             setOnboardingV3(false);
             setOnboarding(false);
+            if (result) carryOpeningChat(result);
           }}
         />
       ) : onboarding ? (

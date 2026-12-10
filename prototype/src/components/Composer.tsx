@@ -54,6 +54,24 @@ export function ComposerMenu<T extends string>({ icon, label, detail, title, opt
  * The message box: a context row (where the work runs) above a card holding the text, then
  * attach and model on the left, access level and send on the right. Enter sends, Shift+Enter breaks a line.
  */
+export function QuickReplies({ options }: { options: { label: string; onClick: () => void }[] }) {
+  if (!options.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2" aria-label="Suggested replies">
+      {options.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          onClick={o.onClick}
+          className={`rounded-ds-pill border border-[var(--border-subtle)] px-3 py-1 text-label text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] ${FOCUS}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef }: {
   value: string;
   onChange: (v: string) => void;
