@@ -96,7 +96,7 @@ code { font-family: var(--font-mono); }
 .mac-app .workbench-body > :is(main, section) { padding-top: calc(var(--header-height) + var(--space-2)); }
 .mac-app .home-dashboard { padding-top: calc(var(--header-height) + var(--space-5)); }
 .mac-app .rail-drag { display: block; position: absolute; inset: 0 0 auto; height: var(--header-height); }
-.mac-app .sidebar-cluster { padding-left: calc(80px - var(--rail-width)); }
+.mac-app .sidebar-cluster { padding-left: calc(var(--space-8) * 2 + var(--space-4) - var(--rail-width)); }
 .workbench-body nav .icon-button { height: var(--control-lg); min-width: var(--control-lg); }
 .workbench-body nav [aria-current="page"] { color: var(--accent); background: var(--accent-tint); }
 .account-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ds-radius-radius-pill); color: var(--accent); background: var(--accent-tint); font-size: 10px; font-weight: 600; }

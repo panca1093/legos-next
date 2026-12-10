@@ -33,7 +33,7 @@ export function NavRail({
   ];
 
   const button = (active: boolean) =>
-    `relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${
+    `relative flex h-9 w-9 items-center justify-center rounded-ds-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-bright)] ${
       active
         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
         : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -58,7 +58,7 @@ export function NavRail({
               aria-current={active ? 'page' : undefined}
               className={button(active)}
             >
-              <Icon className="h-[18px] w-[18px]" strokeWidth={1.85} />
+              <Icon className="h-4.5 w-4.5" strokeWidth={1.85} />
               {item.badge && item.badge > 0 ? (
                 <span
                   aria-label={`${item.badge} pending approval`}
