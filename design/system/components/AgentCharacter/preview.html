@@ -1,0 +1,16 @@
+<!-- @dsCard group="Identity" height=140 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>AgentCharacter — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  var C = [['Mechanic','/_blob/c0dfc03404fe73350258bc6c7d3a7732','/_blob/762f3657e1a13e95a331345f83069cc6'],['Planner','/_blob/3ebc9f80146a622723e1a24eff01385b','/_blob/39461b248ca3068bd20a130d69e657e6'],['Flyer','/_blob/caee171269d5d81ad9764bc168201733','/_blob/62863a213d0250ecc6fb1cc752634e8a'],['Maker','/_blob/02355ccd9882172962f0d2d0cbb018fb','/_blob/08b873843a82cd962ae5300bc78065fc']];
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'lx-row',style:{gap:20,alignItems:'flex-end'}},
+    C.map(function (c) { return h('div',{key:c[0],className:'lx-col',style:{gap:6,alignItems:'center'}},
+      h('div',{className:'lx-row',style:{gap:8,alignItems:'flex-end'}},h(L.AgentCharacter,{src:c[1],anim:c[2],size:'lg'}),h(L.AgentCharacter,{src:c[1],size:'md'}),h(L.AgentCharacter,{src:c[1],size:'sm'})),
+      h('span',{style:{fontSize:12,color:'var(--ink-2)'}},c[0])); })));
+</script>
+</body>
+</html>

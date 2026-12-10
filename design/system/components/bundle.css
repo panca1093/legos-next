@@ -52,6 +52,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-agent-glyph { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); }
 .lx-agent-sm .lx-agent-glyph { width: 18px; height: 18px; border-radius: var(--radius-xs); }
 .lx-agent-lg .lx-agent-glyph { width: 32px; height: 32px; border-radius: var(--radius-md); }
+.lx-agent-char { object-fit: cover; padding: 0; overflow: hidden; }
 .lx-agent-active .lx-agent-glyph { background: var(--accent-tint); border-color: transparent; color: var(--accent); }
 .lx-agent-name { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; }
 .lx-agent-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); white-space: nowrap; }
@@ -136,13 +137,20 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .tk-kw { color: var(--code-kw); } .tk-str { color: var(--code-str); } .tk-fn { color: var(--code-fn); } .tk-cm { color: var(--code-cm); }
 
 /* Composer */
-.lx-composer { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); padding: 10px 10px 8px 12px; display: flex; flex-direction: column; gap: 8px; }
-.lx-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
-.lx-composer textarea { border: 0; outline: 0; resize: none; background: transparent; min-height: 40px; font-size: 13.5px; line-height: 21px; color: var(--ink); }
+.lx-composer { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-2); padding: 6px; }
+.lx-composer-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 2px 6px; }
+.lx-composer-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); padding: 12px 8px 8px; box-shadow: var(--shadow-frame); display: flex; flex-direction: column; gap: 6px; }
+.lx-composer-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+.lx-composer textarea { border: 0; outline: 0; resize: none; background: transparent; min-height: 40px; padding: 0 4px; font-size: 13.5px; line-height: 21px; color: var(--ink); }
 .lx-composer textarea::placeholder { color: var(--muted); }
-.lx-composer-bar { display: flex; align-items: center; gap: 4px; }
-.lx-composer-ctx { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: var(--radius-pill); background: var(--surface-2); border: 1px solid var(--line); font: 500 11px var(--font-mono); color: var(--ink-2); }
-.lx-send { margin-left: auto; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.lx-composer-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.lx-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; font: inherit; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.lx-chip:hover, .lx-chip[aria-expanded="true"] { background: var(--surface-3); color: var(--ink); }
+.lx-chip svg { flex: none; color: var(--muted); }
+.lx-chip-label, .lx-chip-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lx-chip-detail { color: var(--muted); }
+.lx-chip-icon { width: 28px; padding: 0; justify-content: center; }
+.lx-send { flex: none; margin-left: 4px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .lx-send:disabled { background: var(--surface-3); color: var(--muted); cursor: default; }
 
 /* Stepper */
@@ -193,3 +201,10 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-sb-needs:hover { background: var(--warn-tint); }
 .lx-sb-term:hover { background: var(--surface-3); color: var(--ink); }
 .lx-sb-term[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
+
+/* AgentCharacter: the agent's lineup character, a square bust; plays its loop unless still or reduced motion. */
+.lx-char-wrap { display: contents; }
+.lx-char { display: block; flex: none; border-radius: var(--radius-sm); background: var(--surface-2); object-fit: cover; }
+.lx-char-sm { width: 24px; height: 24px; }
+.lx-char-md { width: 40px; height: 40px; border-radius: var(--radius-md); }
+.lx-char-lg { width: 96px; height: 96px; border-radius: var(--radius-lg); }

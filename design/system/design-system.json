@@ -15,6 +15,70 @@
         "legos-studio-app-icon.png"
       ],
       "tile": "l"
+    },
+    "Agents": {
+      "files": {
+        "mechanic.png": {
+          "blob": "c0dfc03404fe73350258bc6c7d3a7732",
+          "name": "mechanic.png",
+          "size": 55946,
+          "type": "image/png"
+        },
+        "planner.png": {
+          "blob": "3ebc9f80146a622723e1a24eff01385b",
+          "name": "planner.png",
+          "size": 65643,
+          "type": "image/png"
+        },
+        "flyer.png": {
+          "blob": "caee171269d5d81ad9764bc168201733",
+          "name": "flyer.png",
+          "size": 62898,
+          "type": "image/png"
+        },
+        "maker.png": {
+          "blob": "02355ccd9882172962f0d2d0cbb018fb",
+          "name": "maker.png",
+          "size": 54906,
+          "type": "image/png"
+        },
+        "mechanic.webp": {
+          "blob": "762f3657e1a13e95a331345f83069cc6",
+          "name": "mechanic.webp",
+          "size": 395918,
+          "type": "image/webp"
+        },
+        "planner.webp": {
+          "blob": "39461b248ca3068bd20a130d69e657e6",
+          "name": "planner.webp",
+          "size": 433696,
+          "type": "image/webp"
+        },
+        "flyer.webp": {
+          "blob": "62863a213d0250ecc6fb1cc752634e8a",
+          "name": "flyer.webp",
+          "size": 438138,
+          "type": "image/webp"
+        },
+        "maker.webp": {
+          "blob": "08b873843a82cd962ae5300bc78065fc",
+          "name": "maker.webp",
+          "size": 391716,
+          "type": "image/webp"
+        }
+      },
+      "name": "Agents",
+      "order": [
+        "mechanic.png",
+        "planner.png",
+        "flyer.png",
+        "maker.png",
+        "mechanic.webp",
+        "planner.webp",
+        "flyer.webp",
+        "maker.webp"
+      ],
+      "tile": "m"
     }
   },
   "blobs": {},
@@ -27,13 +91,14 @@
     "sections": []
   },
   "groups": [
-    "Logos"
+    "Logos",
+    "Agents"
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-07T13:00:00+07:00",
+    "at": "2026-12-10T11:15:00+07:00",
     "via": "Claude Code",
-    "note": "Match the consolidated prototype: terminal prompt tokens, PromptBar, UsageList, StatusBar, README workspace section, Prototype preview is the real app"
+    "note": "Agent characters (AgentCharacter, Agents assets, AgentMark character), Composer with context row and model/access slots, GoalCard needs"
   },
   "layout": "files",
   "libraries": [

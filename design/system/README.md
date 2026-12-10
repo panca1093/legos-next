@@ -77,7 +77,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 **Layout.** One rounded frame (`radius-lg`, `shadow-frame`) on `canvas`: sidebar (`sidebar-width`, 180–360px) · center panes · space panel (`inspector-width`, 220–420px), with a 26px status bar. Every divider is a 7px hit area that shows a 1–2px `accent` line on hover or drag, works with the arrow keys (16px steps), and resets on double-click. Pane tab strips are 36px on `surface-2`; the active tab is `surface` with a 2px `accent` top edge. Chat columns cap at 720px.
 
-**Shape.** `radius-sm` inputs, icon buttons and rows; `radius-md` cards, code and menus; `radius-lg` frame, composer and dialogs; `radius-pill` buttons, segmented controls and chips.
+**Shape.** `radius-sm` inputs, icon buttons and rows; `radius-md` cards, code and menus; `radius-lg` frame, composer (outer tray and inner card) and dialogs; `radius-pill` buttons, segmented controls and chips.
 
 **Elevation.** Flat. `shadow-pop` only for the command palette, menus and toasts, over `scrim`.
 
@@ -89,7 +89,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 ## Iconography
 
-One in-house stroke set (`Legos.Icon`, 24 grid, 1.8px stroke, round caps), rendered inline so it takes `currentColor`. Idle icons are `muted`, hover `ink`, active `accent`. Agents are identified by role glyph — planner `compass`, builder `terminal`, reviewer `shield`, writer `feather`, researcher `globe` — on a `surface-2` tile, never by letter avatars or per-agent colours. The app mark is the block stack in `assets/Logos`.
+One in-house stroke set (`Legos.Icon`, 24 grid, 1.8px stroke, round caps), rendered inline so it takes `currentColor`. Idle icons are `muted`, hover `ink`, active `accent`. Agents are identified by their **character**, one of the four lineup busts in `assets/Agents` (Mechanic, Planner, Flyer, Maker; see `AgentCharacter`), on a `surface-2` tile, never by letter avatars or per-agent colours. The role glyph — planner `compass`, builder `terminal`, reviewer `shield`, writer `feather`, researcher `globe` — stays as the fallback when an agent has no character. The app mark is the block stack in `assets/Logos`.
 
 ## Intentional additions
 
