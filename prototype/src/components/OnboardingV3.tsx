@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Asterisk,
   Check,
@@ -270,7 +271,10 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
               <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">{agentName} is ready.</h1>
               <p className="text-body text-[var(--ink-2)]">Your orchestrator. It plans the work with you and runs it.</p>
               <p className="font-mono text-mono-sm text-[var(--muted)]">{engine?.name} · {model}</p>
-              <div className="pt-2">
+              <div className="flex items-center gap-2 pt-2">
+                <button type="button" className={BTN.ghost} onClick={() => setScreen('agent')}>
+                  <ArrowLeft className="h-4 w-4" /> Back
+                </button>
                 <button type="button" className={BTN.primary} onClick={() => { setChatStart('greeting'); setScreen('chat'); }}>
                   Start chatting <ArrowRight className="h-4 w-4" />
                 </button>
