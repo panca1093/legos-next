@@ -213,7 +213,7 @@ export function HomeDashboard({
             <button
               type="button"
               onClick={() => onNewSession()}
-              className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+              className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
             >
               <Plus className="h-3.5 w-3.5" />
               New session
@@ -286,9 +286,9 @@ export function HomeDashboard({
                               key={preset}
                               type="button"
                               onClick={() => onUpdateSpendLimit(preset)}
-                              className={`rounded-ds-sm px-2 py-1 font-mono text-label font-medium tabular-nums transition-colors ${
+                              className={`rounded-ds-sm px-2 py-1 font-mono text-mono-sm font-medium tabular-nums transition-colors ${
                                 active
-                                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                               }`}
                             >
@@ -471,7 +471,7 @@ export function HomeDashboard({
                     Agent Throughput
                   </h2>
                   {activeBarData ? (
-                    <span className="font-mono text-label text-[var(--accent)] tabular-nums">
+                    <span className="font-mono text-mono-sm text-[var(--accent)] tabular-nums">
                       {activeBarData.label} ·{' '}
                       {activeBarData.autonomous + activeBarData.review} jobs ·{' '}
                       {activeBarData.tokens} · {activeBarData.cost}
@@ -509,7 +509,7 @@ export function HomeDashboard({
                         onClick={() => setChartMode(m)}
                         className={`rounded-ds-sm px-2 py-1 text-label font-medium capitalize transition-colors ${
                           chartMode === m
-                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         }`}
                       >
@@ -521,7 +521,7 @@ export function HomeDashboard({
               </div>
 
               <div className="mt-4 grid grid-cols-[26px_1fr] gap-2">
-                <div className="flex h-32 flex-col justify-between text-right font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                <div className="flex h-32 flex-col justify-between text-right font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                   {chartMode === 'jobs' ? (
                     <>
                       <span>50</span>
@@ -700,7 +700,7 @@ export function HomeDashboard({
                         {/* Spend mini-bar + quick interactive actions */}
                         <div className="flex items-center gap-2 shrink-0">
                           <div className="hidden sm:flex flex-col items-end gap-1">
-                            <span className="font-mono text-label font-medium text-[var(--ink)] tabular-nums">
+                            <span className="font-mono text-mono-sm font-medium text-[var(--ink)] tabular-nums">
                               ${sp.spentUsd.toFixed(0)}
                               <span className="font-normal text-[var(--ink-muted)]">
                                 /${sp.budgetLimitUsd}
@@ -762,13 +762,13 @@ export function HomeDashboard({
                     onClick={() => setDockTab('mcp')}
                     className={`flex items-center gap-2 rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                       dockTab === 'mcp'
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     <Plug className="h-3 w-3 text-[var(--accent)]" />
                     MCP
-                    <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                       {connectedMcpCount}/{mcpServers.length}
                     </span>
                   </button>
@@ -779,13 +779,13 @@ export function HomeDashboard({
                     onClick={() => setDockTab('skills')}
                     className={`flex items-center gap-2 rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                       dockTab === 'skills'
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     <Sparkles className="h-3 w-3 text-[var(--accent)]" />
                     Skills
-                    <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                       {activeSkillsCount}/{skills.length}
                     </span>
                   </button>
@@ -816,7 +816,7 @@ export function HomeDashboard({
                             <span className="truncate text-label font-medium text-[var(--ink)]">
                               {srv.name}
                             </span>
-                            <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                            <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                               {isOn ? `${srv.latencyMs}ms` : 'Paused'}
                             </span>
                           </div>
@@ -834,11 +834,11 @@ export function HomeDashboard({
                           className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
                             srv.enabled
                               ? 'bg-[var(--accent-bright)] dark:bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)] dark:bg-slate-700'
+                              : 'bg-[var(--line-strong)] dark:bg-[var(--line-strong)]'
                           }`}
                         >
                           <span
-                            className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--on-accent)] shadow-xs transition-transform ${
+                            className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--surface)] shadow-[var(--shadow-frame)] transition-transform ${
                               srv.enabled ? 'translate-x-4' : 'translate-x-0.5'
                             }`}
                           />
@@ -859,7 +859,7 @@ export function HomeDashboard({
                           <span className="truncate text-label font-medium text-[var(--ink)]">
                             {sk.name}
                           </span>
-                          <span className="font-mono text-label text-[var(--ink-muted)]">
+                          <span className="font-mono text-mono-sm text-[var(--ink-muted)]">
                             {sk.trigger}
                           </span>
                         </div>
@@ -892,11 +892,11 @@ export function HomeDashboard({
                         className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
                           sk.enabled
                             ? 'bg-[var(--accent-bright)] dark:bg-[var(--accent)]'
-                            : 'bg-[var(--line-strong)] dark:bg-slate-700'
+                            : 'bg-[var(--line-strong)] dark:bg-[var(--line-strong)]'
                         }`}
                       >
                         <span
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--on-accent)] shadow-xs transition-transform ${
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--surface)] shadow-[var(--shadow-frame)] transition-transform ${
                             sk.enabled ? 'translate-x-4' : 'translate-x-0.5'
                           }`}
                         />
@@ -956,7 +956,7 @@ export function HomeDashboard({
                         onClick={() => setStatusFilter(st)}
                         className={`rounded-ds-sm px-2 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                           statusFilter === st
-                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         }`}
                       >
@@ -1028,7 +1028,7 @@ export function HomeDashboard({
                                 className="h-3.5 w-3.5 accent-[var(--accent-bright)]"
                               />
                             </td>
-                            <td className="px-3 py-3 font-mono text-label text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                            <td className="px-3 py-3 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
                               {act.runCode}
                             </td>
                             <td className="px-3 py-3">
@@ -1069,7 +1069,7 @@ export function HomeDashboard({
                                 {act.status}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-right font-mono text-label text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                            <td className="px-4 py-3 text-right font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
                               {act.date}
                             </td>
                           </tr>

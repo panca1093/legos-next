@@ -165,7 +165,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
               if (x.kind === 'agent') return <Said key={x.id} name={name}>{x.text}</Said>;
               if (x.kind === 'event') {
                 return (
-                  <div key={x.id} className="animate-msg-rise flex items-center gap-2 pl-8 text-body-sm text-[var(--muted)]">
+                  <div key={x.id} className="animate-msg-rise flex items-center gap-2 pl-10 text-body-sm text-[var(--muted)]">
                     <Check className="h-3.5 w-3.5 text-[var(--ok)]" /> {x.text}
                   </div>
                 );
@@ -246,7 +246,7 @@ function Said({ name, children }: { name: string; children: ReactNode }) {
 }
 
 function Indent({ children }: { children: ReactNode }) {
-  return <div className="animate-msg-rise pl-8">{children}</div>;
+  return <div className="animate-msg-rise pl-10">{children}</div>;
 }
 
 const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
@@ -269,7 +269,7 @@ function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskO
       <div>
         {item(<MessageSquareText className="h-4 w-4" />, 'I have a task in mind', 'Say it in your words. I ask only what is missing.', onTaskOpen, taskOpen)}
         {taskOpen ? (
-          <div className="space-y-2 px-4 pb-4 pl-8">
+          <div className="space-y-2 px-4 pb-4 pl-11">
             <textarea autoFocus rows={2} aria-label="Your task" value={text} onChange={(ev) => setText(ev.target.value)} placeholder="Retries charge customers twice. Make them safe." className={`${FIELD} resize-none`} />
             <button type="button" className={BTN.accent} disabled={!text.trim()} onClick={() => onTask(text.trim())}>Send task</button>
           </div>

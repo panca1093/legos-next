@@ -62,7 +62,7 @@ export function NavRail({
               {item.badge && item.badge > 0 ? (
                 <span
                   aria-label={`${item.badge} pending approval`}
-                  className="tabular-nums absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-label font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)] dark:bg-[var(--warn)] dark:text-[var(--on-accent)]"
+                  className="tabular-nums absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-mono-sm font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)] dark:bg-[var(--warn)] dark:text-[var(--on-accent)]"
                 >
                   {item.badge}
                 </span>

@@ -207,7 +207,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   return (
     <FigureOutfitContext.Provider value={palette}>
       <OnboardingFrame steps={steps} note="Everything stays on your daemon. Sign-ins stay with each engine, so your terminal uses the same ones." onSkip={onFinish}>
-        <div key={screen} className="animate-msg-rise flex w-full max-w-2xl flex-col gap-5 px-8 pb-8 pt-8">
+        <div key={screen} className="animate-msg-rise flex w-full max-w-2xl flex-col gap-5 px-8 pb-10 pt-16">
           {screen === 'agent' ? (
             <>
               <p className="text-overline uppercase text-[var(--accent)]">Step 2 of 2</p>

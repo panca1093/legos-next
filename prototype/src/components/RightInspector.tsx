@@ -240,12 +240,12 @@ export function RightInspector({
                 <span className="font-display text-body font-semibold text-[var(--ink)]">
                   payments-api
                 </span>
-                <span className="flex items-center gap-1 font-mono text-label text-[var(--ink-muted)]">
+                <span className="flex items-center gap-1 font-mono text-mono-sm text-[var(--ink-muted)]">
                   <GitBranch className="h-3 w-3 text-[var(--accent)]" />
                   job/kai-healthz
                 </span>
               </div>
-              <div className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+              <div className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                 .factory/wt/kai-healthz · {changedCount} changed
               </div>
             </div>
@@ -302,7 +302,7 @@ export function RightInspector({
                               </span>
                               {f.status !== 'clean' ? (
                                 <span
-                                  className={`font-mono text-label font-semibold ${
+                                  className={`font-mono text-mono-sm font-semibold ${
                                     f.status === 'A'
                                       ? 'text-[var(--ok)]'
                                       : 'text-[var(--warn)]'
@@ -366,7 +366,7 @@ export function RightInspector({
                             <div className="truncate font-medium text-[var(--ink)]">
                               {so.name}
                             </div>
-                            <div className="truncate font-mono text-label text-[var(--ink-muted)]">
+                            <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                               {so.kind} · {so.location}
                             </div>
                           </div>
@@ -478,7 +478,7 @@ export function RightInspector({
                         <div className="truncate text-label font-medium text-[var(--ink)]">
                           {job.title}
                         </div>
-                        <div className="truncate font-mono text-label text-[var(--ink-muted)]">
+                        <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                           {job.wt}
                         </div>
                       </div>
@@ -578,7 +578,7 @@ export function RightInspector({
                           on {eng.name}
                         </span>
                       </span>
-                      <span className="font-mono text-label text-[var(--ink-secondary)] tabular-nums">
+                      <span className="font-mono text-mono-sm text-[var(--ink-secondary)] tabular-nums">
                         {ag.stats.firstToken}
                       </span>
                     </div>
@@ -747,7 +747,7 @@ export function RightInspector({
                             </div>
                           ) : (
                             <>
-                              <div className="font-mono text-label text-[var(--ink-muted)]">
+                              <div className="font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {mm.path}
                               </div>
                               <p className="text-label leading-5 text-[var(--ink-secondary)]">
@@ -825,7 +825,7 @@ export function RightInspector({
                   onClick={() => setHistoryScope(id)}
                   className={`rounded-ds-sm py-1 text-label font-medium transition-colors ${
                     historyScope === id
-                      ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                      ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -878,7 +878,7 @@ export function RightInspector({
                       <span>
                         {ag.name} · {eng.name} · {h.msgs} msgs
                       </span>
-                      <span className="ml-auto font-mono text-label">
+                      <span className="ml-auto font-mono text-mono-sm">
                         {h.ago}
                       </span>
                     </div>

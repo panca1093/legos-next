@@ -209,7 +209,7 @@ export function NewSessionView({
               <button
                 type="submit"
                 aria-label="Start session"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
               >
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -336,7 +336,7 @@ export function NewSessionView({
                       key={br}
                       type="button"
                       onClick={() => setExistingBranch(br)}
-                      className={`rounded-ds-md border px-3 py-2 font-mono text-label transition-colors ${
+                      className={`rounded-ds-md border px-3 py-2 font-mono text-mono transition-colors ${
                         active
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                           : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -348,7 +348,7 @@ export function NewSessionView({
                 })}
               </div>
             ) : (
-              <div className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-label focus-within:border-[var(--accent)]">
+              <div className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono focus-within:border-[var(--accent)]">
                 <span className="text-[var(--ink-muted)]">job/</span>
                 <input
                   type="text"
@@ -408,7 +408,7 @@ export function NewSessionView({
           </span>
           <button
             type="submit"
-            className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+            className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             Start session
             <ArrowRight className="h-3.5 w-3.5" />

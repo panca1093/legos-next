@@ -219,7 +219,7 @@ export function CommandPalette({
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] pt-8 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] pt-24 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -237,7 +237,7 @@ export function CommandPalette({
             placeholder="Jump to Home, Add space, Org & A2A, MCP, skills, sessions, or files…"
             className="w-full bg-transparent text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
           />
-          <span className="font-mono text-label text-[var(--ink-muted)]">ESC</span>
+          <span className="font-mono text-mono-sm text-[var(--ink-muted)]">ESC</span>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2">

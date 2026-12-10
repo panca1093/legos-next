@@ -141,7 +141,7 @@ export function CodeViewer({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 font-mono text-label text-[var(--ink-muted)]">
+          <span className="flex items-center gap-1 font-mono text-mono-sm text-[var(--ink-muted)]">
             <GitBranch className="h-3.5 w-3.5" />
             {branch}
           </span>
@@ -159,7 +159,7 @@ export function CodeViewer({
                 onClick={() => setMode('source')}
                 className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                   effectiveMode === 'source'
-                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -172,7 +172,7 @@ export function CodeViewer({
                 onClick={() => setMode('diff')}
                 className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                   effectiveMode === 'diff'
-                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -242,7 +242,7 @@ export function CodeViewer({
                   </div>
 
                   {hasNoteHere && file.reviewNote ? (
-                    <div className="mx-8 my-2 rounded-ds-md border border-[var(--warn-border)] bg-[var(--warn-soft)] p-4 font-sans">
+                    <div className="mx-12 my-2 rounded-ds-md border border-[var(--warn-border)] bg-[var(--warn-soft)] p-4 font-sans">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-3">
                           <MessageSquareWarning className="mt-1 h-4 w-4 shrink-0 text-[var(--warn)]" />

@@ -117,7 +117,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <Plus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Increase font size</span>
-            <span className="font-mono text-label text-[var(--ink-muted)]">⌘=</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘=</span>
           </button>
           <button
             type="button"
@@ -128,7 +128,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <Minus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Decrease font size</span>
-            <span className="font-mono text-label text-[var(--ink-muted)]">⌘-</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘-</span>
           </button>
           <button
             type="button"
@@ -139,7 +139,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <RotateCcw className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Reset</span>
-            <span className="font-mono text-label text-[var(--ink-muted)]">⌘0</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘0</span>
           </button>
 
           <div className="my-2 h-px bg-[var(--border-subtle)]" />

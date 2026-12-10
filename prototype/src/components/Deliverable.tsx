@@ -55,14 +55,14 @@ function ChangesView({ goal }: { goal: SpaceGoal }) {
     <div className="space-y-4">
       <div className={`${card} divide-y divide-[var(--border-subtle)]`}>
         {files.map(([f, n]) => (
-          <div key={f} className="flex items-center gap-2 px-3 py-2 font-mono text-label text-[var(--ink-secondary)]">
+          <div key={f} className="flex items-center gap-2 px-3 py-2 font-mono text-mono text-[var(--ink-secondary)]">
             <FileCode2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="min-w-0 flex-1 truncate">{repo}/{f}</span>
             <span className="text-[var(--ok)]">{n}</span>
           </div>
         ))}
       </div>
-      <div className={`${card} overflow-hidden font-mono text-body-sm leading-5`}>
+      <div className={`${card} overflow-hidden font-mono text-mono leading-5`}>
         <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label text-[var(--ink)]">
           {repo}/internal/{slug}.go
         </div>
@@ -142,7 +142,7 @@ function FindingsView() {
                 <td className="px-3 py-2 text-[var(--ink-secondary)]">
                   {b}
                   {srcs.map((n) => (
-                    <span key={n} className="ml-1 rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-label font-semibold text-[var(--accent)]">{n}</span>
+                    <span key={n} className="ml-1 rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-mono-sm font-semibold text-[var(--accent)]">{n}</span>
                   ))}
                 </td>
                 <td className={`px-3 py-2 ${c === 'Unknown' ? 'font-medium text-[var(--warn)]' : 'text-[var(--ink-secondary)]'}`}>{c}</td>
@@ -158,7 +158,7 @@ function FindingsView() {
       <ol className="space-y-1 text-label text-[var(--ink-secondary)]">
         {['Partner contract §7.2 (space docs)', 'Partner API documentation', 'Central bank participant list'].map((s, i) => (
           <li key={s} className="flex gap-2">
-            <span className="rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-label font-semibold text-[var(--accent)]">{i + 1}</span>
+            <span className="rounded-ds-xs bg-[var(--accent-soft)] px-1 font-mono text-mono-sm font-semibold text-[var(--accent)]">{i + 1}</span>
             {s}
           </li>
         ))}
@@ -224,9 +224,9 @@ function ActionsView({ goal, onToggle }: { goal: SpaceGoal; onToggle: (key: stri
               <div className="flex items-center gap-2 text-body font-semibold text-[var(--ink)]">
                 <span className="text-[var(--ink-muted)]">{it.icon}</span>
                 {it.title}
-                {done ? <span className="ml-auto font-mono text-label font-normal text-[var(--ink-muted)]">{on ? 'ran' : 'skipped'}</span> : null}
+                {done ? <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)]">{on ? 'ran' : 'skipped'}</span> : null}
               </div>
-              {it.detail ? <div className="font-mono text-label text-[var(--ink-muted)]">{it.detail}</div> : null}
+              {it.detail ? <div className="font-mono text-mono-sm text-[var(--ink-muted)]">{it.detail}</div> : null}
               {it.preview ? <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body-sm leading-5 text-[var(--ink)]">{it.preview}</div> : null}
             </div>
           </label>
@@ -242,7 +242,7 @@ function ResultView() {
   const total = rows.reduce((s, r) => s + r[1], 0);
   return (
     <div className="space-y-4">
-      <pre className={`${card} overflow-x-auto p-3 font-mono text-body-sm leading-5 text-[var(--ink)]`}>
+      <pre className={`${card} overflow-x-auto p-3 font-mono text-mono leading-5 text-[var(--ink)]`}>
 {`SELECT p.name AS partner, SUM(le.amount) AS total, COUNT(*) AS items
 FROM ledger_entries le JOIN partners p ON p.id = le.partner_id
 WHERE le.posted_at >= '2026-11-01' AND le.posted_at < '2026-12-01'

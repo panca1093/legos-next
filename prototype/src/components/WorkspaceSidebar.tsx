@@ -117,7 +117,7 @@ export function WorkspaceSidebar({
         <AgentIcon agent={ag} size="xs" />
         <span className="min-w-0 flex-1 truncate">{s.title}</span>
         {!compact ? (
-          <span className="shrink-0 font-mono text-label text-[var(--ink-muted)] tabular-nums">
+          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
             {s.createdAt}
           </span>
         ) : null}
@@ -215,7 +215,7 @@ export function WorkspaceSidebar({
                 }`}
               />
             )}
-            <span className="min-w-0 truncate font-mono text-label font-medium text-[var(--ink)]">
+            <span className="min-w-0 truncate font-mono text-mono-sm font-medium text-[var(--ink)]">
               {branch}
             </span>
             {isDefault ? (
@@ -230,7 +230,7 @@ export function WorkspaceSidebar({
               Merged
             </span>
           ) : latestTime ? (
-            <span className="shrink-0 font-mono text-label text-[var(--ink-muted)] tabular-nums">
+            <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
               {latestTime}
             </span>
           ) : null}
@@ -288,7 +288,7 @@ export function WorkspaceSidebar({
                 );
               })}
               {branchSessions.length > 3 ? (
-                <span className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                   +{branchSessions.length - 3}
                 </span>
               ) : null}
@@ -331,14 +331,14 @@ export function WorkspaceSidebar({
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="flex-1 text-left">Search</span>
-            <span className="font-mono text-label">⌘K</span>
+            <span className="font-mono text-mono-sm">⌘K</span>
           </button>
           <button
             type="button"
             onClick={() => onNewSession()}
             title="New session"
             aria-label="New session"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-md bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-md bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             <Plus className="h-4 w-4" strokeWidth={2.2} />
           </button>
@@ -381,7 +381,7 @@ export function WorkspaceSidebar({
                           {ag.name}
                         </span>
                         {primaryChat ? (
-                          <span className="shrink-0 font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                             {primaryChat.createdAt}
                           </span>
                         ) : null}
@@ -417,7 +417,7 @@ export function WorkspaceSidebar({
                       >
                         <Home className="h-3 w-3 shrink-0 opacity-70" />
                         <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                        <span className="font-mono text-label tabular-nums">
+                        <span className="font-mono text-mono-sm tabular-nums">
                           {c.createdAt}
                         </span>
                       </button>
@@ -559,10 +559,10 @@ export function WorkspaceSidebar({
                               <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
                             )}
                             <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                            <span className="truncate font-mono text-body-sm">
+                            <span className="truncate font-mono text-mono">
                               {rp.name}
                             </span>
-                            <span className="ml-auto font-mono text-label font-normal text-[var(--ink-muted)] tabular-nums">
+                            <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
                               {repoSessions.length}
                             </span>
                           </button>

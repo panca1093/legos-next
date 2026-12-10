@@ -163,7 +163,7 @@ export function SettingsView({
                   <Icon className="h-3.5 w-3.5" />
                   <span>{t.label}</span>
                   {typeof t.count === 'number' ? (
-                    <span className="font-mono text-label opacity-80 tabular-nums">
+                    <span className="font-mono text-mono-sm opacity-80 tabular-nums">
                       · {t.count}
                     </span>
                   ) : null}
@@ -299,7 +299,7 @@ export function SettingsView({
                         monthlySpendLimitUsd: Number(e.target.value) || 500,
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -319,7 +319,7 @@ export function SettingsView({
                         tokenBudget: Number(e.target.value) || 80000,
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -333,7 +333,7 @@ export function SettingsView({
                     onChange={(e) =>
                       onChangeSettings({ ...settings, daemonHost: e.target.value })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
               </div>
@@ -388,7 +388,7 @@ export function SettingsView({
                     <select
                       value={mcpTransport}
                       onChange={(e) => setMcpTransport(e.target.value as 'stdio' | 'sse')}
-                      className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       <option value="sse">SSE / Streamable HTTP</option>
                       <option value="stdio">Local stdio command</option>
@@ -410,7 +410,7 @@ export function SettingsView({
                         ? 'https://mcp.sentry.dev/sse'
                         : 'npx -y @modelcontextprotocol/server-filesystem ~/code'
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -457,7 +457,7 @@ export function SettingsView({
                           <span className="font-display text-body font-semibold text-[var(--ink)]">
                             {srv.name}
                           </span>
-                          <span className="font-mono text-label uppercase text-[var(--ink-muted)]">
+                          <span className="font-mono text-mono-sm uppercase text-[var(--ink-muted)]">
                             {srv.transport}
                           </span>
                           <span aria-hidden="true" className="text-[var(--border-strong)]">
@@ -482,7 +482,7 @@ export function SettingsView({
                         <p className="text-label text-[var(--ink-secondary)]">
                           {srv.description}
                         </p>
-                        <div className="pt-1 font-mono text-label text-[var(--ink-muted)] truncate">
+                        <div className="pt-1 font-mono text-mono-sm text-[var(--ink-muted)] truncate">
                           {srv.endpoint}
                         </div>
                       </div>

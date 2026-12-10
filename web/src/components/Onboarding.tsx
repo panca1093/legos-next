@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
+import { Button } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   BookOpen,
   Check,
   Copy,
@@ -55,8 +55,6 @@ const SOURCES: { id: SourceKind; label: string; hint: string; icon: ReactNode }[
 
 const field =
   'h-9 w-full rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--type-body-size)] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
-const primary =
-  'inline-flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)]';
 const ghost =
   'inline-flex items-center gap-2 rounded-ds-md px-3 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
 const kicker = 'font-mono text-[length:var(--type-overline-size)] leading-[var(--type-overline-line)] font-semibold uppercase tracking-wider text-[var(--accent)]';
@@ -77,7 +75,7 @@ function Segment<T extends string>({ label, value, onChange, options }: { label:
     <div role="group" aria-label={label} className="inline-flex gap-1 rounded-ds-pill border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
-          className={`rounded-ds-pill px-3 py-1 text-[length:var(--type-label-size)] font-medium transition-colors ${value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
+          className={`rounded-ds-pill px-3 py-1 text-[length:var(--type-label-size)] font-medium transition-colors ${value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
           {o.label}
         </button>
       ))}
@@ -413,7 +411,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           ))}
         </div>
         <div className="flex items-center gap-3 pt-2">
-          <button type="button" className={primary} onClick={() => setStep(1)}>Get started <ArrowRight className="h-4 w-4" /></button>
+          <Button variant="primary" trailing="arrowRight" onClick={() => setStep(1)}>Get started</Button>
           <button type="button" className="text-[length:var(--type-body-size)] text-[var(--accent)] underline underline-offset-2" onClick={() => { setWhere('remote'); setStep(2); }}>I have a pairing code</button>
         </div>
       </>
@@ -649,7 +647,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             <p className="mt-auto text-[length:var(--type-label-size)] leading-[var(--type-body-sm-line)] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
           </aside>
           <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-8 pt-8">
+            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
               {body}
               {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
               {step > 0 && (
@@ -658,9 +656,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                     <button type="button" className={ghost} onClick={() => { if (step === 4) setLeadAgentId(''); setStep(step - 1); }}><ArrowLeft className="h-4 w-4" /> Back</button>
                   )}
                   <span className="flex-1" />
-                  <button type="submit" className={primary} disabled={pending || (step < 5 && !canContinue)}>
-                    {label} {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-                  </button>
+                  <Button type="submit" variant="primary" trailing={pending ? 'spinner' : 'arrowRight'} disabled={pending || (step < 5 && !canContinue)}>{label}</Button>
                 </div>
               )}
             </form>

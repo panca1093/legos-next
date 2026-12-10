@@ -636,7 +636,7 @@ export function AgentsView({
                   value={goalRef}
                   onChange={(e) => setGoalRef(e.target.value)}
                   placeholder="Goal reference…"
-                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
 
                 <div className="flex gap-2">
@@ -650,7 +650,7 @@ export function AgentsView({
                   <button
                     type="submit"
                     disabled={!summary.trim() || fromId === toId}
-                    className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] disabled:opacity-40 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+                    className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 disabled:opacity-40 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                   >
                     <Send className="h-3.5 w-3.5" />
                     Send
@@ -755,7 +755,7 @@ export function AgentsView({
                         <strong className="font-medium text-[var(--ink)]">
                           {eng.name}
                         </strong>{' '}
-                        <span className="font-mono text-label">({eng.cmd})</span>
+                        <span className="font-mono text-mono-sm">({eng.cmd})</span>
                       </div>
                     </div>
                   </div>
@@ -997,7 +997,7 @@ export function AgentsView({
                         <span className="text-label font-semibold text-[var(--ink)]">
                           {ENGINES[eid].name}
                         </span>
-                        <span className="font-mono text-label text-[var(--ink-muted)]">
+                        <span className="font-mono text-mono-sm text-[var(--ink-muted)]">
                           {ENGINES[eid].cmd}
                         </span>
                       </button>

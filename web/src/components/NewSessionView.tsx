@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button } from 'virtual:legos-design-system';
 import { ArrowRight, FolderGit2, GitBranch, MessageSquare } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -110,7 +111,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
     onClose();
   }
 
-  const chip = (on: boolean, mono = false) => `rounded-ds-md border px-3 py-2 text-label transition-colors disabled:opacity-60 ${mono ? 'font-mono' : 'font-medium'} ${on ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'}`;
+  const chip = (on: boolean, mono = false) => `rounded-ds-md border px-3 py-2 text-mono transition-colors disabled:opacity-60 ${mono ? 'font-mono' : 'font-medium'} ${on ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'}`;
   const locked = saving || !!created;
   const agentPicker = (
     <div className="flex flex-wrap gap-2">
@@ -124,7 +125,6 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
     </div>
   );
   const errorLine = error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>;
-  const primary = 'flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] whitespace-nowrap disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]';
   const secondary = 'rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] disabled:opacity-60';
 
   if (quick) return (
@@ -152,7 +152,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
           <div className="flex items-center justify-between px-3 pb-3">
             <span className="text-label text-[var(--ink-muted)]">⌘↵ to start</span>
             <button data-ds-raw="round icon button with aria-label" type="submit" aria-label={created ? 'Retry message' : 'Start session'} disabled={submitDisabled}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:bg-[var(--primary)] disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]">
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]">
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -226,7 +226,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
           <span className="text-label text-[var(--ink-muted)]">Space memory, MCP servers, and approval guardrails attach automatically.</span>
           <div className="flex items-center gap-2">
             <button type="button" className={secondary} disabled={saving} onClick={close}>{created ? 'Open session' : 'Cancel'}</button>
-            <button type="submit" className={primary} disabled={submitDisabled}>{created ? 'Retry message' : 'Start session'}<ArrowRight className="h-3.5 w-3.5" /></button>
+            <Button type="submit" variant="primary" trailing="arrowRight" disabled={submitDisabled}>{created ? 'Retry message' : 'Start session'}</Button>
           </div>
         </div>
       </form>

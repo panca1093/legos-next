@@ -1721,7 +1721,7 @@ export default function App() {
                           onClick={() => setInspectorTab(item.id)}
                           className={`relative flex h-7 w-7 items-center justify-center rounded-ds-sm transition-colors ${
                             isSelected
-                              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-2xs ring-1 ring-[var(--border-subtle)]'
+                              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
                               : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
                           }`}
                         >
@@ -1905,7 +1905,7 @@ export default function App() {
                                   {ag.role}
                                 </div>
                               </div>
-                              <span className="font-mono text-label text-[var(--ink-muted)]">
+                              <span className="font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {eng.name}
                               </span>
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />

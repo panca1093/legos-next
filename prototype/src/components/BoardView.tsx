@@ -57,7 +57,7 @@ export function BoardView({ items, spaces, agents, onOpen, onAnswer }: BoardView
               <div className="flex items-center gap-2 px-1 text-body-sm font-semibold text-[var(--ink)]">
                 <StatusGlyph status={status} />
                 {STATUS_LABEL[status]}
-                <span className="ml-auto font-mono text-label font-normal text-[var(--ink-muted)] tabular-nums">{list.length}</span>
+                <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">{list.length}</span>
               </div>
               <div className="flex flex-1 flex-col gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2">
                 {list.length === 0 ? (

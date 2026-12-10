@@ -77,7 +77,7 @@ function Segment<T extends string>({ label, value, onChange, options }: { label:
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
           className={`rounded-full px-3 py-1 text-label font-medium transition-colors ${
-            value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
           {o.label}
@@ -146,7 +146,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
             ['03', 'You accept', 'Open the PR, publish, record, run, share.'],
           ].map(([n, t, d]) => (
             <div key={n} className="rounded-ds-md border border-[var(--border-subtle)] p-4 text-body leading-5 text-[var(--ink-secondary)]">
-              <div className="font-mono text-label font-semibold text-[var(--accent)]">{n}</div>
+              <div className="font-mono text-mono-sm font-semibold text-[var(--accent)]">{n}</div>
               <div className="mt-1 font-semibold text-[var(--ink)]">{t}</div>
               {d}
             </div>
@@ -189,7 +189,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
             <Server className="h-5 w-5 text-[var(--ink-muted)]" />
             <div className="min-w-0 flex-1">
               <div className="text-body font-semibold text-[var(--ink)]">legos daemon</div>
-              <div className="font-mono text-label text-[var(--ink-muted)]">{probe === 'found' ? '127.0.0.1:7420 · v0.4.2 · ~/.legos' : 'Looking on 127.0.0.1:7420…'}</div>
+              <div className="font-mono text-mono-sm text-[var(--ink-muted)]">{probe === 'found' ? '127.0.0.1:7420 · v0.4.2 · ~/.legos' : 'Looking on 127.0.0.1:7420…'}</div>
             </div>
             {probe === 'found' ? (
               <span className="flex items-center gap-1 text-label font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
@@ -246,7 +246,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
                 <TerminalIcon className="h-4 w-4 text-[var(--ink-muted)]" />
                 <div className="min-w-0 flex-1">
                   <div className="text-body font-semibold text-[var(--ink)]">{e.name}</div>
-                  <div className="font-mono text-label text-[var(--ink-muted)]">{e.cmd} · {e.statusNote}</div>
+                  <div className="font-mono text-mono-sm text-[var(--ink-muted)]">{e.cmd} · {e.statusNote}</div>
                 </div>
                 <span className={`text-label font-medium ${e.healthy ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>{e.healthy ? (e.beta ? 'Beta' : 'Detected') : 'Degraded'}</span>
                 <button
@@ -339,7 +339,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
             <li key={a} className="flex items-center gap-3 px-4 py-3">
               <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" />
               <span className="font-medium text-[var(--ink)]">{a}</span>
-              <span className="ml-auto truncate font-mono text-label text-[var(--ink-muted)]">{b}</span>
+              <span className="ml-auto truncate font-mono text-mono-sm text-[var(--ink-muted)]">{b}</span>
             </li>
           ))}
         </ul>
@@ -367,7 +367,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
       note="Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys."
       onSkip={onSkip}
     >
-          <div key={step} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-8 pt-8">
+          <div key={step} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
             {body}
             {step > 0 ? (
               <div className="flex items-center gap-2 pt-2">
@@ -417,7 +417,7 @@ export function OnboardingFrame({ steps, note, onSkip, children }: { steps: Fram
                   onClick={onClick}
                   aria-current={state === 'current' ? 'step' : undefined}
                   className={`flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left text-body transition-colors disabled:cursor-default ${
-                    state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
+                    state === 'current' ? 'bg-[color-mix(in_srgb,var(--on-deep)_10%,transparent)] text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
                   }`}
                 >
                   <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-label font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>

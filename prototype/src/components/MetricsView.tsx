@@ -149,7 +149,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
 
             <div className="mt-5 grid grid-cols-[36px_1fr] gap-3">
               {/* Y-axis */}
-              <div className="flex h-52 flex-col justify-between text-right font-mono text-label text-[var(--ink-muted)] tabular-nums">
+              <div className="flex h-52 flex-col justify-between text-right font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                 <span>6s</span>
                 <span>4s</span>
                 <span>2s</span>
@@ -177,7 +177,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                       className="relative z-10 flex h-full items-end gap-2 px-2"
                     >
                       {isHover ? (
-                        <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 font-mono text-label text-[var(--ink)] shadow-[var(--shadow-frame)] tabular-nums">
+                        <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 font-mono text-mono-sm text-[var(--ink)] shadow-[var(--shadow-frame)] tabular-nums">
                           p50 {bar.p50.toFixed(1)}s · p95 {bar.p95.toFixed(1)}s
                         </div>
                       ) : null}
@@ -208,7 +208,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                   return (
                     <div key={bar.agentId} className="space-y-1">
                       <div className="font-medium text-[var(--ink)]">{ag.name}</div>
-                      <div className="font-mono text-label text-[var(--ink-muted)] tabular-nums">
+                      <div className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                         {eng.name} · {bar.p95.toFixed(1)}s
                       </div>
                     </div>

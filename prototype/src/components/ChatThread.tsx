@@ -142,7 +142,7 @@ export function ToolStepList({
             : formatWorked(totalSeconds(steps))}
         </span>
         {!anyRunning && !groupOpen && files > 0 ? (
-          <span className="font-mono text-label">
+          <span className="font-mono text-mono-sm">
             · {files} {files === 1 ? 'file' : 'files'}
           </span>
         ) : null}
@@ -169,21 +169,21 @@ export function ToolStepList({
                     <button
                       type="button"
                       onClick={() => onOpenFile(step.filePath!)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-body-sm text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
+                      className="min-w-0 flex-1 truncate text-left font-mono text-mono text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
                     >
                       {step.title}
                     </button>
                   ) : (
-                    <span className="min-w-0 flex-1 truncate font-mono text-body-sm text-[var(--ink)]">
+                    <span className="min-w-0 flex-1 truncate font-mono text-mono text-[var(--ink)]">
                       {step.title}
                     </span>
                   )}
                   {step.extra ? (
-                    <span className="font-mono text-label text-[var(--ok)] tabular-nums">
+                    <span className="font-mono text-mono-sm text-[var(--ok)] tabular-nums">
                       {step.extra}
                     </span>
                   ) : null}
-                  <span className="font-mono text-label tabular-nums">{step.duration}</span>
+                  <span className="font-mono text-mono-sm tabular-nums">{step.duration}</span>
                   {step.output ? (
                     <button
                       type="button"
@@ -200,7 +200,7 @@ export function ToolStepList({
                   ) : null}
                 </div>
                 {step.output && isExpanded ? (
-                  <pre className="my-1 overflow-x-auto rounded-ds-sm bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body-sm leading-5 text-[var(--ink-secondary)]">
+                  <pre className="my-1 overflow-x-auto rounded-ds-sm bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono leading-5 text-[var(--ink-secondary)]">
                     {step.output}
                   </pre>
                 ) : null}
@@ -544,7 +544,7 @@ export function ChatThread({
               <span className="font-medium text-[var(--ink)]">Space context</span>
               {sources.map((so) => (
                 <span key={so.id} className="flex items-center gap-2">
-                  <span className="font-mono text-label text-[var(--accent)]">
+                  <span className="font-mono text-mono-sm text-[var(--accent)]">
                     {so.kind}
                   </span>
                   <span className="text-[var(--ink-secondary)]">{so.name}</span>
@@ -599,7 +599,7 @@ export function ChatThread({
                         <span className="font-semibold text-[var(--ink)]">Kai</span>
                         <span className="text-[var(--ink-secondary)]">Implement and test</span>
                       </div>
-                      <span className="font-mono text-label text-[var(--ink-muted)]">
+                      <span className="font-mono text-mono text-[var(--ink-muted)]">
                         payments-api · worktree
                       </span>
                     </div>
@@ -608,7 +608,7 @@ export function ChatThread({
                         <span className="font-semibold text-[var(--ink)]">Iris</span>
                         <span className="text-[var(--ink-secondary)]">Review the diff</span>
                       </div>
-                      <span className="font-mono text-label text-[var(--ink-muted)]">
+                      <span className="font-mono text-mono text-[var(--ink-muted)]">
                         read only
                       </span>
                     </div>
@@ -705,7 +705,7 @@ export function ChatThread({
                       Allow Kai to run a command?
                     </span>
                   </div>
-                  <span className="font-mono text-label text-[var(--warn)] tabular-nums">
+                  <span className="font-mono text-mono text-[var(--warn)] tabular-nums">
                     Auto-reject in {Math.floor(countdownSec / 60)}:
                     {String(countdownSec % 60).padStart(2, '0')}
                   </span>
@@ -994,7 +994,7 @@ export function ChatThread({
                 ) : null}
 
                 {healthzState.diffOpen ? (
-                  <div className="overflow-x-auto rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] py-2 font-mono text-label leading-5">
+                  <div className="overflow-x-auto rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] py-2 font-mono text-mono leading-5">
                     {DIFF_PREVIEW.map((row) => (
                       <div
                         key={row.n}
@@ -1335,7 +1335,7 @@ export function ChatThread({
             <div className="flex items-center gap-3 text-label text-[var(--ink-muted)]">
               <AgentIcon agent={agentById(typing.agentId)} size="md" />
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span className="font-mono text-body-sm">Working…</span>
+              <span className="font-mono text-mono">Working…</span>
             </div>
           ) : null}
         </div>
@@ -1394,7 +1394,7 @@ export function ChatThread({
                   onClick={() => runSlash(item.cmd)}
                   className="flex w-full flex-col rounded-ds-md px-3 py-2 text-left hover:bg-[var(--surface-hover)]"
                 >
-                  <span className="font-mono text-label font-medium text-[var(--accent)]">
+                  <span className="font-mono text-mono font-medium text-[var(--accent)]">
                     {item.cmd}
                   </span>
                   <span className="text-label text-[var(--ink-muted)]">{item.desc}</span>
@@ -1459,7 +1459,7 @@ export function ChatThread({
                           <div className="truncate text-label font-medium text-[var(--ink)]">
                             {session.repoName}
                           </div>
-                          <div className="truncate font-mono text-label text-[var(--ink-muted)]">
+                          <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                             ~/code/{session.repoName} · {session.branch || 'main'}
                           </div>
                         </div>
@@ -1490,7 +1490,7 @@ export function ChatThread({
                           <div className="truncate text-label font-medium text-[var(--ink)]">
                             {so.name}
                           </div>
-                          <div className="truncate font-mono text-label text-[var(--ink-muted)]">
+                          <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                             {so.location}
                           </div>
                         </div>
@@ -1523,7 +1523,7 @@ export function ChatThread({
                               <div className="truncate text-label font-medium text-[var(--ink)]">
                                 {so.name}
                               </div>
-                              <div className="truncate font-mono text-label text-[var(--ink-muted)]">
+                              <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {so.location}
                               </div>
                             </div>

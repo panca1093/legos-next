@@ -171,7 +171,7 @@ export function AddSpaceModal({
               onClick={() => setMode('space')}
               className={`rounded-ds-md py-2 text-label font-medium transition-colors ${
                 mode === 'space'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -184,7 +184,7 @@ export function AddSpaceModal({
               onClick={() => setMode('repo')}
               className={`rounded-ds-md py-2 text-label font-medium transition-colors ${
                 mode === 'repo'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -306,7 +306,7 @@ export function AddSpaceModal({
                     value={repoName}
                     onChange={(e) => setRepoName(e.target.value)}
                     placeholder="e.g. billing-worker"
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -318,7 +318,7 @@ export function AddSpaceModal({
                       type="text"
                       value={defaultBranch}
                       onChange={(e) => setDefaultBranch(e.target.value)}
-                      className="w-full bg-transparent font-mono text-label text-[var(--ink)] focus:outline-none"
+                      className="w-full bg-transparent font-mono text-mono text-[var(--ink)] focus:outline-none"
                     />
                   </div>
                 </label>
@@ -333,7 +333,7 @@ export function AddSpaceModal({
                   value={remoteUrl}
                   onChange={(e) => setRemoteUrl(e.target.value)}
                   placeholder="git@github.com:panca/billing-worker.git or ~/code/billing-worker"
-                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
 

@@ -166,7 +166,7 @@ export function GoalsChat({
                   <span className="font-semibold text-[var(--ink)]">{agentById(j.agentId).name}</span>
                   <span className="text-[var(--ink-secondary)]">{j.label}</span>
                 </div>
-                <span className="font-mono text-label text-[var(--ink-muted)]">{j.where}</span>
+                <span className="font-mono text-mono text-[var(--ink-muted)]">{j.where}</span>
               </div>
             ))}
           </div>
@@ -248,7 +248,7 @@ export function GoalsChat({
             if (e.kind === 'proposal') {
               const goal = chat.goals[e.goalId];
               return goal ? (
-                <div key={e.id} className="animate-msg-rise pl-8">
+                <div key={e.id} className="animate-msg-rise pl-10">
                   {renderProposal(goal)}
                 </div>
               ) : null;
@@ -279,7 +279,7 @@ export function GoalsChat({
             if (e.kind === 'work') {
               const goal = chat.goals[e.goalId];
               return goal ? (
-                <div key={e.id} className="pl-8">
+                <div key={e.id} className="pl-10">
                   <ToolStepList steps={workSteps(goal)} onOpenFile={() => {}} />
                 </div>
               ) : null;
@@ -287,7 +287,7 @@ export function GoalsChat({
             if (e.kind === 'update') {
               const goal = chat.goals[e.goalId];
               return (
-                <div key={e.id} className="animate-msg-rise pl-8">
+                <div key={e.id} className="animate-msg-rise pl-10">
                   <div className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
                     <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
                       <span className="flex items-center gap-2">
@@ -356,7 +356,7 @@ export function GoalsChat({
             <div className="flex items-center gap-3 text-label text-[var(--ink-muted)]">
               <AgentIcon agent={agentById('rhea')} size="md" />
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span className="font-mono text-body-sm">Working…</span>
+              <span className="font-mono text-mono">Working…</span>
             </div>
           ) : null}
           <div ref={endRef} />

@@ -58,7 +58,7 @@ export function StatusBar({ needsCount, onOpenNeeds, daemonHost, onChangeDaemon,
   return (
     <footer
       aria-label="Status bar"
-      className="flex h-7 shrink-0 items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 font-mono text-label text-[var(--ink-muted)]"
+      className="flex h-7 shrink-0 items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 font-mono text-mono-sm text-[var(--ink-muted)]"
     >
       <div className="relative">
         <button type="button" onClick={() => setUsageOpen((v) => !v)} aria-expanded={usageOpen} title="Subscription usage" className={btn}>
@@ -136,7 +136,7 @@ export function StatusBar({ needsCount, onOpenNeeds, daemonHost, onChangeDaemon,
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-[var(--ink)]">{h.label}</span>
-                <span className="block font-mono text-label text-[var(--ink-muted)]">{h.host}</span>
+                <span className="block font-mono text-mono-sm text-[var(--ink-muted)]">{h.host}</span>
               </span>
               {h.host === daemonHost ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" aria-label="Active" /> : null}
             </button>

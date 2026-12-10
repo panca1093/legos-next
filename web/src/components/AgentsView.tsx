@@ -1065,7 +1065,7 @@ export function AgentsView({
                   aria-label="Goal reference"
                   value={goalId}
                   onChange={(e) => setGoalId(e.target.value)}
-                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   {eligibleGoals.length === 0 ? (
                     <option value="">No active goals available</option>
@@ -1256,7 +1256,7 @@ export function AgentsView({
                         </strong>
                         {eng?.command ? (
                           <span
-                            className="ml-1 font-mono text-label"
+                            className="ml-1 font-mono text-mono"
                             title={eng.command}
                           >
                             ({eng.command.split(/[\\/]/).at(-1) || eng.command})
@@ -1515,7 +1515,7 @@ export function AgentsView({
                         <span className="text-label font-semibold text-[var(--ink)]">
                           {eng.name}
                         </span>
-                        <span className="truncate font-mono text-label text-[var(--ink-muted)]">
+                        <span className="truncate font-mono text-mono text-[var(--ink-muted)]">
                           {eng.status}
                         </span>
                       </button>

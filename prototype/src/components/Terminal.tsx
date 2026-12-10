@@ -45,7 +45,7 @@ export function ChatTerminalToggle({ value, onChange }: { value: SessionView; on
           title={`Show as ${label.toLowerCase()}`}
           className={`flex h-6 items-center gap-1 rounded-ds-sm px-2 text-label font-medium transition-colors ${
             value === id
-              ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]'
+              ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
@@ -115,7 +115,7 @@ export function SessionTerminal({ session, healthzLog, agentName, toggle }: Sess
         <h2 className="font-display truncate text-body font-semibold text-[var(--ink)]">{session.title}</h2>
         {toggle}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-[var(--surface)] px-5 py-4 font-mono text-body-sm leading-[var(--type-mono-line)] whitespace-pre-wrap text-[var(--ink)]">
+      <div className="min-h-0 flex-1 overflow-auto bg-[var(--surface)] px-5 py-4 font-mono text-mono leading-[var(--type-mono-line)] whitespace-pre-wrap text-[var(--ink)]">
         <Lines lines={lines} />
         <div ref={endRef} className="mt-1 inline-block h-3.5 w-2 animate-pulse bg-[var(--ink)] align-middle" />
       </div>

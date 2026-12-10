@@ -353,7 +353,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
         focused ? 'border-[var(--accent)]/45 shadow-[0_0_0_3px_var(--accent-tint)]' : 'border-[var(--line)]'
       }`}
     >
-      <header className="flex h-8 shrink-0 items-center gap-2 px-3 font-mono text-label text-[var(--ink-2)]">
+      <header className="flex h-8 shrink-0 items-center gap-2 px-3 font-mono text-mono-sm text-[var(--ink-2)]">
         {pane.running ? <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" /> : <SquareTerminal className="h-3 w-3 text-[var(--muted)]" />}
         <span className="font-semibold text-[var(--ink)]">{pane.title}</span>
         <select
@@ -389,7 +389,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 cursor-text overflow-auto px-3 pb-3 font-mono text-body-sm leading-[var(--type-mono-line)] whitespace-pre-wrap" onClick={() => inputRef.current?.focus()}>
+      <div className="min-h-0 flex-1 cursor-text overflow-auto px-3 pb-3 font-mono text-mono leading-[var(--type-mono-line)] whitespace-pre-wrap" onClick={() => inputRef.current?.focus()}>
         {pane.lines.map((l, i) => (
           <div key={i} className={`term-line ${TONE[l.tone]}`}>
             {l.p ? <PromptBar p={l.p} /> : null}

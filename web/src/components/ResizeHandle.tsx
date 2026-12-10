@@ -73,7 +73,7 @@ export function ResizeHandle({ orientation, value, min, max, defaultValue, onCha
       onDoubleClick={() => onChange(defaultValue)}
       onKeyDown={onKeyDown}
       className={`group relative z-10 shrink-0 touch-none outline-none ${
-        vertical ? '-mx-1 w-2 cursor-col-resize' : '-my-1 h-2 cursor-row-resize'
+        vertical ? '-mx-1 w-[9px] cursor-col-resize' : '-my-1 h-[9px] cursor-row-resize'
       }`}
     >
       <span

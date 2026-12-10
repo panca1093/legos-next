@@ -496,7 +496,7 @@ export function SettingsView({
                   <Icon className="h-3.5 w-3.5" aria-hidden />
                   <span>{t.label}</span>
                   {typeof t.count === 'number' ? (
-                    <span className="font-mono text-label opacity-80 tabular-nums">
+                    <span className="font-mono text-mono-sm opacity-80 tabular-nums">
                       · {t.count}
                     </span>
                   ) : null}
@@ -661,7 +661,7 @@ export function SettingsView({
                         void patchWorkspace({ monthly_spend_limit_usd: val });
                       }
                     }}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -684,7 +684,7 @@ export function SettingsView({
                         void patchWorkspace({ token_budget: Math.trunc(val) });
                       }
                     }}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -694,7 +694,7 @@ export function SettingsView({
                     type="text"
                     readOnly
                     value={daemonOrigin}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--muted)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--muted)] focus:outline-none"
                   />
                 </label>
               </div>
@@ -754,7 +754,7 @@ export function SettingsView({
                         setMcpTransport(e.target.value as typeof mcpTransport);
                         if (e.target.value === 'stdio') setMcpAuthorization('');
                       }}
-                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       <option value="http">Streamable HTTP</option>
                       <option value="sse">Legacy SSE (HTTP+SSE)</option>
@@ -779,7 +779,7 @@ export function SettingsView({
                           ? 'https://mcp.sentry.dev/sse'
                           : 'npx -y @modelcontextprotocol/server-filesystem ~/code'
                     }
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
@@ -1027,7 +1027,7 @@ export function SettingsView({
                       value={importPath}
                       onChange={(e) => setImportPath(e.target.value)}
                       placeholder="/path/to/my-skill"
-                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </label>
                 ) : (
