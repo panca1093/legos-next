@@ -1,11 +1,10 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Icon, Segmented } from 'virtual:legos-design-system';
+import { Button, Field, Icon, Segmented } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   Check,
   Plug,
-  Plus,
   Shield,
   Sparkles,
   Trash2,
@@ -458,14 +457,14 @@ export function SettingsView({
   return (
     <section
       aria-label="Workspace settings"
-      className="flex-1 overflow-y-auto bg-[var(--canvas)] px-7 py-6"
+      className="flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-6"
     >
       <div className="mx-auto max-w-5xl space-y-6">
         <header className="border-b border-[var(--line)] pb-5">
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
+          <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
             Workspace settings
           </h1>
-          <p className="mt-1 text-sm text-[var(--ink-2)]">
+          <p className="mt-1 text-body text-[var(--ink-2)]">
             Configure execution guardrails, Model Context Protocol (MCP) tool servers, and modular plugin skills.
           </p>
 
@@ -488,7 +487,7 @@ export function SettingsView({
                     setError('');
                     onChangeTab(t.id);
                   }}
-                  className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`flex items-center gap-2 rounded-ds-md border px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
@@ -497,7 +496,7 @@ export function SettingsView({
                   <Icon className="h-3.5 w-3.5" aria-hidden />
                   <span>{t.label}</span>
                   {typeof t.count === 'number' ? (
-                    <span className="font-mono text-[11px] opacity-80 tabular-nums">
+                    <span className="font-mono text-label opacity-80 tabular-nums">
                       · {t.count}
                     </span>
                   ) : null}
@@ -510,7 +509,7 @@ export function SettingsView({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[var(--danger)] bg-[var(--danger-tint)] px-4 py-3 text-xs text-[var(--danger)]"
+            className="rounded-ds-md border border-[var(--danger)] bg-[var(--danger-tint)] px-4 py-3 text-label text-[var(--danger)]"
           >
             {error}
           </div>
@@ -520,7 +519,7 @@ export function SettingsView({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-4 py-2.5 text-xs text-[var(--ink-2)]"
+            className="rounded-ds-md border border-[var(--line-strong)] bg-[var(--surface)] px-4 py-3 text-label text-[var(--ink-2)]"
           >
             {notice}
           </div>
@@ -559,12 +558,12 @@ export function SettingsView({
                 </div>)}
             </section>
 
-            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
+            <section className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
               <div>
-                <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                   Default access level
                 </h2>
-                <p className="text-xs text-[var(--muted)]">
+                <p className="text-label text-[var(--muted)]">
                   Chats that do not set their own level use this. A goal runs at the level of the chat it was started from. Engines that cannot enforce read-only mode still ask before each change.
                 </p>
               </div>
@@ -583,12 +582,12 @@ export function SettingsView({
               </div>
 
               <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
-                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-3.5">
+                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-4">
                   <div>
-                    <div className="text-[13px] font-medium text-[var(--ink)]">
+                    <div className="text-body font-medium text-[var(--ink)]">
                       Auto-save space memory
                     </div>
-                    <div className="text-xs text-[var(--muted)]">
+                    <div className="text-label text-[var(--muted)]">
                       Agents record recurring engineering conventions once a goal completes
                     </div>
                   </div>
@@ -600,12 +599,12 @@ export function SettingsView({
                   />
                 </label>
 
-                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-3.5">
+                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-4">
                   <div>
-                    <div className="text-[13px] font-medium text-[var(--ink)]">
+                    <div className="text-body font-medium text-[var(--ink)]">
                       Clean up git worktrees after PR
                     </div>
-                    <div className="text-xs text-[var(--muted)]">
+                    <div className="text-label text-[var(--muted)]">
                       Prune candidate checkouts automatically once a pull request is opened
                     </div>
                   </div>
@@ -619,17 +618,17 @@ export function SettingsView({
                   />
                 </label>
 
-                <div className="flex items-center justify-between py-3.5">
+                <div className="flex items-center justify-between py-4">
                   <div>
-                    <div className="text-[13px] font-medium text-[var(--ink)]">Studio theme</div>
-                    <div className="text-xs text-[var(--muted)]">
+                    <div className="text-body font-medium text-[var(--ink)]">Studio theme</div>
+                    <div className="text-label text-[var(--muted)]">
                       Currently using {dark ? 'Dark' : 'Light'} mode
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={onToggleDark}
-                    className="rounded-lg border border-[var(--line-strong)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-3)]"
+                    className="rounded-ds-md border border-[var(--line-strong)] px-4 py-2 text-label font-medium text-[var(--ink)] hover:bg-[var(--surface-3)]"
                   >
                     Switch to {dark ? 'Light' : 'Dark'}
                   </button>
@@ -637,16 +636,16 @@ export function SettingsView({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 space-y-4">
-              <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+            <section className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 space-y-4">
+              <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                 Hard-Stop Budgets &amp; Daemon Runtime
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--muted)]">
+                  <span className="text-label font-medium text-[var(--muted)]">
                     Monthly spend hard-stop (USD)
                   </span>
-                  <input
+                  <input data-ds-raw="number"
                     type="number"
                     min={0}
                     max={50000}
@@ -662,15 +661,15 @@ export function SettingsView({
                         void patchWorkspace({ monthly_spend_limit_usd: val });
                       }
                     }}
-                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--muted)]">
+                  <span className="text-label font-medium text-[var(--muted)]">
                     Monthly token budget
                   </span>
-                  <input
+                  <input data-ds-raw="number"
                     type="number"
                     min={0}
                     step={10000}
@@ -685,17 +684,17 @@ export function SettingsView({
                         void patchWorkspace({ token_budget: Math.trunc(val) });
                       }
                     }}
-                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--muted)]">Daemon endpoint</span>
-                  <input
+                  <span className="text-label font-medium text-[var(--muted)]">Daemon endpoint</span>
+                  <input data-ds-raw="readOnly"
                     type="text"
                     readOnly
                     value={daemonOrigin}
-                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--muted)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--muted)] focus:outline-none"
                   />
                 </label>
               </div>
@@ -708,10 +707,10 @@ export function SettingsView({
           <div role="tabpanel" aria-label="MCP Connections" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                   Model Context Protocol (MCP) Servers
                 </h2>
-                <p className="text-xs text-[var(--muted)]">
+                <p className="text-label text-[var(--muted)]">
                   Connect local stdio or remote SSE MCP servers so agents can query databases, telemetry, and issue trackers safely.
                 </p>
               </div>
@@ -730,32 +729,32 @@ export function SettingsView({
             {addingMcp ? (
               <form
                 onSubmit={(e) => void handleCreateMcp(e)}
-                className="rounded-2xl border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
+                className="rounded-ds-lg border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
               >
-                <div className="font-display text-sm font-semibold text-[var(--ink)]">
+                <div className="font-display text-body font-semibold text-[var(--ink)]">
                   Register new MCP connection
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label className="space-y-1 sm:col-span-2">
-                    <span className="text-xs text-[var(--muted)]">Server name</span>
-                    <input
+                    <span className="text-label text-[var(--muted)]">Server name</span>
+                    <input data-ds-raw="required"
                       type="text"
                       required
                       value={mcpName}
                       onChange={(e) => setMcpName(e.target.value)}
                       placeholder="e.g. Sentry Error Tracking"
-                      className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-xs text-[var(--muted)]">Transport</span>
+                    <span className="text-label text-[var(--muted)]">Transport</span>
                     <select
                       value={mcpTransport}
                       onChange={(e) => {
                         setMcpTransport(e.target.value as typeof mcpTransport);
                         if (e.target.value === 'stdio') setMcpAuthorization('');
                       }}
-                      className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       <option value="http">Streamable HTTP</option>
                       <option value="sse">Legacy SSE (HTTP+SSE)</option>
@@ -765,10 +764,10 @@ export function SettingsView({
                 </div>
 
                 <label className="block space-y-1">
-                  <span className="text-xs text-[var(--muted)]">
+                  <span className="text-label text-[var(--muted)]">
                     {mcpTransport === 'stdio' ? 'Shell command' : 'Endpoint URL'}
                   </span>
-                  <input
+                  <input data-ds-raw="required"
                     type="text"
                     required
                     value={mcpEndpoint}
@@ -780,32 +779,23 @@ export function SettingsView({
                           ? 'https://mcp.sentry.dev/sse'
                           : 'npx -y @modelcontextprotocol/server-filesystem ~/code'
                     }
-                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
                 {mcpTransport === 'stdio' ? (
-                  <p className="rounded-lg border border-[var(--warn)] bg-[var(--warn-tint)] px-3 py-2 text-xs text-[var(--warn)]">
+                  <p className="rounded-ds-md border border-[var(--warn)] bg-[var(--warn-tint)] px-3 py-2 text-label text-[var(--warn)]">
                     Local stdio servers run a command on the daemon host. After adding, you must confirm the full command before it can be tested or passed to agents.
                   </p>
                 ) : null}
 
-                <label className="block space-y-1">
-                  <span className="text-xs text-[var(--muted)]">Description</span>
-                  <input
-                    type="text"
-                    value={mcpDesc}
-                    onChange={(e) => setMcpDesc(e.target.value)}
-                    placeholder="What tools or resources does this MCP server provide?"
-                    className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </label>
+                <Field label="Description" value={mcpDesc} onChange={(e) => setMcpDesc(e.target.value)} placeholder="What tools or resources does this MCP server provide?" />
 
                 {mcpTransport !== 'stdio' && (
                   <label className="lx-field">
                     <span className="lx-field-label">Authorization header (optional)</span>
                     <span className="lx-input lx-input-mono">
-                      <input
+                      <input data-ds-raw="password"
                         type="password"
                         autoComplete="new-password"
                         value={mcpAuthorization}
@@ -832,7 +822,7 @@ export function SettingsView({
 
             <div className="space-y-3">
               {mcpServers.length === 0 ? (
-                <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">
+                <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 text-label text-[var(--muted)]">
                   No external MCP servers configured yet. Add an SSE endpoint or a local stdio command above.
                 </div>
               ) : null}
@@ -843,12 +833,12 @@ export function SettingsView({
                 return (
                   <div
                     key={srv.id}
-                    className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5"
+                    className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="font-display text-sm font-semibold text-[var(--ink)]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-display text-body font-semibold text-[var(--ink)]">
                             {srv.name}
                           </span>
                           <span className="font-mono text-[length:var(--type-mono-sm-size)] uppercase text-[var(--muted)]">
@@ -858,7 +848,7 @@ export function SettingsView({
                             ·
                           </span>
                           <span
-                            className={`text-xs font-medium ${
+                            className={`text-label font-medium ${
                               unconfirmed
                                 ? 'text-[var(--warn)]'
                                 : !srv.enabled
@@ -880,7 +870,7 @@ export function SettingsView({
                           </span>
                         </div>
                         {srv.description ? (
-                          <p className="text-xs text-[var(--ink-2)]">{srv.description}</p>
+                          <p className="text-label text-[var(--ink-2)]">{srv.description}</p>
                         ) : null}
                         <div className="pt-1 font-mono text-[length:var(--type-label-size)] text-[var(--muted)] truncate">
                           {srv.endpoint}
@@ -905,7 +895,7 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => void handleToggleMcp(srv)}
-                          className={`rounded-[var(--ds-radius-radius-pill)] border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-ds-pill border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                             srv.enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -919,7 +909,7 @@ export function SettingsView({
                           onClick={() => void handleDeleteMcp(srv)}
                           aria-label={`Remove ${srv.name}`}
                           title={`Remove ${srv.name}`}
-                          className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--danger-tint)] hover:text-[var(--danger)]"
+                          className="rounded-ds-md p-2 text-[var(--muted)] hover:bg-[var(--danger-tint)] hover:text-[var(--danger)]"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden />
                         </button>
@@ -927,9 +917,9 @@ export function SettingsView({
                     </div>
 
                     {unconfirmed ? (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warn)] bg-[var(--warn-tint)] px-3.5 py-2.5">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--warn)]">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-ds-md border border-[var(--warn)] bg-[var(--warn-tint)] px-4 py-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2 text-label font-medium text-[var(--warn)]">
                             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                             <span>Confirmation required before starting local command</span>
                           </div>
@@ -981,37 +971,30 @@ export function SettingsView({
           <div role="tabpanel" aria-label="Plugin Skills" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                   Plugin Skills Registry
                 </h2>
-                <p className="text-xs text-[var(--muted)]">
+                <p className="text-label text-[var(--muted)]">
                   Reusable capability modules that survive engine swaps. Assign skills to specific agents below.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAddingSkill((v) => !v)}
-                className="flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90 whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
-                Install / create skill
-              </button>
+              <Button variant="accent" icon="plus" onClick={() => setAddingSkill((v) => !v)}>Install / create skill</Button>
             </div>
 
             {addingSkill ? (
               <form
                 onSubmit={(e) => void handleCreateSkill(e)}
-                className="rounded-2xl border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
+                className="rounded-ds-lg border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-display text-sm font-semibold text-[var(--ink)]">
+                  <div className="font-display text-body font-semibold text-[var(--ink)]">
                     Install or author a plugin skill
                   </div>
-                  <div className="flex items-center gap-1 rounded-lg bg-[var(--surface-2)] p-1 text-xs">
+                  <div className="flex items-center gap-1 rounded-ds-md bg-[var(--surface-2)] p-1 text-label">
                     <button
                       type="button"
                       onClick={() => setSkillMode('create')}
-                      className={`rounded-md px-2.5 py-1 font-medium ${
+                      className={`rounded-ds-sm px-3 py-1 font-medium ${
                         skillMode === 'create'
                           ? 'bg-[var(--surface)] text-[var(--ink)]'
                           : 'text-[var(--muted)]'
@@ -1022,7 +1005,7 @@ export function SettingsView({
                     <button
                       type="button"
                       onClick={() => setSkillMode('import')}
-                      className={`rounded-md px-2.5 py-1 font-medium ${
+                      className={`rounded-ds-sm px-3 py-1 font-medium ${
                         skillMode === 'import'
                           ? 'bg-[var(--surface)] text-[var(--ink)]'
                           : 'text-[var(--muted)]'
@@ -1035,38 +1018,38 @@ export function SettingsView({
 
                 {skillMode === 'import' ? (
                   <label className="block space-y-1">
-                    <span className="text-xs text-[var(--muted)]">
+                    <span className="text-label text-[var(--muted)]">
                       Absolute folder path containing SKILL.md
                     </span>
-                    <input
+                    <input data-ds-raw="required"
                       type="text"
                       required
                       value={importPath}
                       onChange={(e) => setImportPath(e.target.value)}
                       placeholder="/path/to/my-skill"
-                      className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </label>
                 ) : (
                   <>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <label className="space-y-1 sm:col-span-2">
-                        <span className="text-xs text-[var(--muted)]">Skill name</span>
-                        <input
+                        <span className="text-label text-[var(--muted)]">Skill name</span>
+                        <input data-ds-raw="required"
                           type="text"
                           required
                           value={skillName}
                           onChange={(e) => setSkillName(e.target.value)}
                           placeholder="e.g. Terraform Plan Diff Checker"
-                          className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                          className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                         />
                       </label>
                       <label className="space-y-1">
-                        <span className="text-xs text-[var(--muted)]">Category</span>
+                        <span className="text-label text-[var(--muted)]">Category</span>
                         <select
                           value={skillCategory}
                           onChange={(e) => setSkillCategory(e.target.value)}
-                          className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                          className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                         >
                           {SKILL_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>
@@ -1078,18 +1061,9 @@ export function SettingsView({
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="space-y-1">
-                        <span className="text-xs text-[var(--muted)]">Trigger rule</span>
-                        <input
-                          type="text"
-                          value={skillTrigger}
-                          onChange={(e) => setSkillTrigger(e.target.value)}
-                          placeholder="e.g. When infra/*.tf changes"
-                          className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                        />
-                      </label>
+                      <Field label="Trigger rule" value={skillTrigger} onChange={(e) => setSkillTrigger(e.target.value)} placeholder="e.g. When infra/*.tf changes" />
 
-                      <label className="settings-toggle-row flex cursor-pointer items-center gap-2 pt-5 text-xs text-[var(--ink)]">
+                      <label className="settings-toggle-row flex cursor-pointer items-center gap-2 pt-5 text-label text-[var(--ink)]">
                         <input
                           type="checkbox"
                           checked={skillApproval}
@@ -1100,16 +1074,7 @@ export function SettingsView({
                       </label>
                     </div>
 
-                    <label className="block space-y-1">
-                      <span className="text-xs text-[var(--muted)]">Description</span>
-                      <input
-                        type="text"
-                        value={skillDesc}
-                        onChange={(e) => setSkillDesc(e.target.value)}
-                        placeholder="Instructions and invariants this skill enforces…"
-                        className="w-full rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                      />
-                    </label>
+                    <Field label="Description" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="Instructions and invariants this skill enforces…" />
                   </>
                 )}
 
@@ -1117,22 +1082,17 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => setAddingSkill(false)}
-                    className="rounded-lg px-3 py-1.5 text-xs text-[var(--muted)] hover:text-[var(--ink)]"
+                    className="rounded-ds-md px-3 py-2 text-label text-[var(--muted)] hover:text-[var(--ink)]"
                   >
                     Cancel
                   </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:opacity-90"
-                  >
-                    Install skill
-                  </button>
+                  <Button variant="accent" type="submit">Install skill</Button>
                 </div>
               </form>
             ) : null}
 
             {skills.length === 0 ? (
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 text-xs text-[var(--muted)]">
+              <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 text-label text-[var(--muted)]">
                 No plugin skills installed yet. Create a skill or import a SKILL.md folder above.
               </div>
             ) : null}
@@ -1145,15 +1105,15 @@ export function SettingsView({
                 return (
                   <section
                     key={slug}
-                    className="flex flex-col justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5"
+                    className="flex flex-col justify-between rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-5"
                   >
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <h3 className="font-display text-sm font-semibold text-[var(--ink)]">
+                          <h3 className="font-display text-body font-semibold text-[var(--ink)]">
                             {sk.name}
                           </h3>
-                          <div className="mt-0.5 text-[11px] text-[var(--muted)]">
+                          <div className="mt-1 text-label text-[var(--muted)]">
                             {sk.category || 'General'} · v{sk.version || '1.0.0'} ·{' '}
                             {sk.requires_approval ? 'Asks approval' : 'Auto-runs'}
                           </div>
@@ -1162,7 +1122,7 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => void handleToggleSkill(sk)}
-                          className={`rounded-[var(--ds-radius-radius-pill)] border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-ds-pill border px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                             enabled
                               ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
                               : 'border-[var(--line-strong)] text-[var(--muted)]'
@@ -1172,9 +1132,9 @@ export function SettingsView({
                         </button>
                       </div>
 
-                      <p className="text-xs leading-5 text-[var(--ink-2)]">{sk.description}</p>
+                      <p className="text-label leading-5 text-[var(--ink-2)]">{sk.description}</p>
 
-                      <div className="text-[11px] text-[var(--muted)]">
+                      <div className="text-label text-[var(--muted)]">
                         Trigger:{' '}
                         <span className="font-mono text-[var(--ink-2)]">
                           {sk.trigger || 'On agent invocation'}
@@ -1182,9 +1142,9 @@ export function SettingsView({
                       </div>
                     </div>
 
-                    <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3">
-                      <div className="text-[11px] text-[var(--muted)]">Assigned agents</div>
-                      <div className="flex flex-wrap gap-1.5">
+                    <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-3">
+                      <div className="text-label text-[var(--muted)]">Assigned agents</div>
+                      <div className="flex flex-wrap gap-2">
                         {agents.map((ag) => {
                           const agId = ag.id || '';
                           const assigned = assignedIds.includes(agId);
@@ -1196,7 +1156,7 @@ export function SettingsView({
                               <button
                                 type="button"
                                 onClick={() => void handleToggleSkillAgent(slug, agId)}
-                                className={`flex items-center gap-1 rounded-[var(--ds-radius-radius-pill)] border px-2 py-1 text-[11px] transition-colors ${
+                                className={`flex items-center gap-1 rounded-ds-pill border px-2 py-1 text-label transition-colors ${
                                   assigned
                                     ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--accent)]'
                                     : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -1211,7 +1171,7 @@ export function SettingsView({
                                   onClick={() =>
                                     void handleConfirmAgentSkill(slug, agId, resolved.hash!)
                                   }
-                                  className="rounded-md border border-[var(--warn)] bg-[var(--warn-tint)] px-2 py-1 text-[11px] font-medium text-[var(--warn)] hover:opacity-90"
+                                  className="rounded-ds-sm border border-[var(--warn)] bg-[var(--warn-tint)] px-2 py-1 text-label font-medium text-[var(--warn)] hover:opacity-90"
                                 >
                                   Confirm exec
                                 </button>

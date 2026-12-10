@@ -63,9 +63,9 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
     <div className="sidebar-toolbar">
       <label className="tree-search">
         <Search size={14} aria-hidden />
-        <input ref={searchInput} type="search" aria-label="Filter workspace" placeholder="Search" value={search}
+        <input data-ds-raw="search box needing ref" ref={searchInput} type="search" aria-label="Filter workspace" placeholder="Search" value={search}
           onChange={(event) => setSearch(event.target.value)} />
-        {!search && <kbd className="font-mono text-[10.5px]" aria-hidden>⌘K</kbd>}
+        {!search && <kbd className="font-mono text-overline" aria-hidden>⌘K</kbd>}
       </label>
       <button type="button" className="primary-button sidebar-new" aria-label="New session" disabled={!firstSpace}
         onClick={() => firstSpace && onNew({ spaceId: firstSpace })}><Plus size={16} aria-hidden /></button>

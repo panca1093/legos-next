@@ -46,8 +46,8 @@ export function PairRequestPrompt({ api, items, onResolved, onFailed }: { api: C
   }
 
   return <div className="grid gap-2" role="region" aria-live="polite" aria-label="Pending approvals">
-    <h3 className="text-xs font-semibold text-[var(--ink-2)]">Pending approvals</h3>
-    {error && <p role="alert" className="text-xs text-[var(--danger)]">{error}</p>}
+    <h3 className="text-label font-semibold text-[var(--ink-2)]">Pending approvals</h3>
+    {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
     {!items.length && <p>No devices are waiting</p>}
     {items.map((item) => <ApprovalCard key={item.id} title="Approve new device"
       aside={<span className="permission-agent"><span className="permission-agent-tile"><Smartphone size={12} aria-hidden /></span>{item.device_name}</span>}
@@ -56,7 +56,7 @@ export function PairRequestPrompt({ api, items, onResolved, onFailed }: { api: C
         <button type="button" className="ghost-button" disabled={busy === item.id} onClick={() => void decide(item.id, 'deny')}>Deny</button>
       </>}>
       <code className="permission-command" aria-label={`Code ${item.code.split('').join(' ')}`}><b>Code</b> <span className="pair-code">{item.code}</span></code>
-      <p className="text-xs text-[var(--ink-2)]">Approve only if this code matches the one on the new device.</p>
+      <p className="text-label text-[var(--ink-2)]">Approve only if this code matches the one on the new device.</p>
       <span className="permission-meta">{item.platform} · <Expiry until={item.expires_at} /></span>
     </ApprovalCard>)}
   </div>;

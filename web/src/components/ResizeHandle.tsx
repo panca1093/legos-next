@@ -73,13 +73,13 @@ export function ResizeHandle({ orientation, value, min, max, defaultValue, onCha
       onDoubleClick={() => onChange(defaultValue)}
       onKeyDown={onKeyDown}
       className={`group relative z-10 shrink-0 touch-none outline-none ${
-        vertical ? '-mx-[3px] w-[7px] cursor-col-resize' : '-my-[3px] h-[7px] cursor-row-resize'
+        vertical ? '-mx-1 w-2 cursor-col-resize' : '-my-1 h-2 cursor-row-resize'
       }`}
     >
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute bg-transparent transition-colors group-hover:bg-[var(--accent)] group-focus-visible:bg-[var(--accent)] group-data-[dragging=true]:bg-[var(--accent)] ${
-          vertical ? 'inset-y-0 left-[3px] w-px' : 'inset-x-0 top-[3px] h-px'
+          vertical ? 'inset-y-0 left-1 w-px' : 'inset-x-0 top-1 h-px'
         }`}
       />
     </div>

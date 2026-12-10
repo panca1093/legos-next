@@ -53,7 +53,7 @@ export function WorkbenchBar({
       <div className={`header-cluster sidebar-cluster ${sidebarOpen ? 'is-open' : ''}`}
         style={sidebarOpen ? { width: sidebarWidth } : undefined}>
         <div className="flex items-center gap-2">
-          <span className="phone-hide text-[13.5px] font-semibold tracking-tight">Legos</span>
+          <span className="phone-hide text-body font-semibold tracking-tight">Legos</span>
           <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar"
             aria-expanded={sidebarOpen} title="Toggle sidebar (⌘B)" onClick={onToggleSidebar}>
             <PanelLeft size={14} aria-hidden />

@@ -54,11 +54,11 @@ const SOURCES: { id: SourceKind; label: string; hint: string; icon: ReactNode }[
 ];
 
 const field =
-  'h-9 w-full rounded-[var(--ds-radius-radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--type-body-size)] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
+  'h-9 w-full rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[length:var(--type-body-size)] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
 const primary =
-  'inline-flex items-center gap-1.5 rounded-[var(--ds-radius-radius-md)] bg-[var(--primary)] px-4 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)]';
+  'inline-flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)]';
 const ghost =
-  'inline-flex items-center gap-1.5 rounded-[var(--ds-radius-radius-md)] px-3 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
+  'inline-flex items-center gap-2 rounded-ds-md px-3 py-2 text-[length:var(--type-body-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
 const kicker = 'font-mono text-[length:var(--type-overline-size)] leading-[var(--type-overline-line)] font-semibold uppercase tracking-wider text-[var(--accent)]';
 const heading = 'font-display text-[length:var(--type-display-size)] font-semibold leading-[var(--type-display-line)] tracking-tight outline-none';
 const lead = 'text-[length:var(--type-body-size)] leading-[var(--type-body-line)] text-[var(--ink-secondary)]';
@@ -66,7 +66,7 @@ const lead = 'text-[length:var(--type-body-size)] leading-[var(--type-body-line)
 function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
-      className={`rounded-[var(--ds-radius-radius-lg)] border p-3 text-left transition-colors ${on ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'}`}>
+      className={`rounded-ds-lg border p-3 text-left transition-colors ${on ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'}`}>
       {children}
     </button>
   );
@@ -74,10 +74,10 @@ function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; c
 
 function Segment<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string }[] }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex gap-0.5 rounded-[var(--ds-radius-radius-pill)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5">
+    <div role="group" aria-label={label} className="inline-flex gap-1 rounded-ds-pill border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
-          className={`rounded-[var(--ds-radius-radius-pill)] px-3 py-1 text-[length:var(--type-label-size)] font-medium transition-colors ${value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
+          className={`rounded-ds-pill px-3 py-1 text-[length:var(--type-label-size)] font-medium transition-colors ${value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
           {o.label}
         </button>
       ))}
@@ -86,21 +86,21 @@ function Segment<T extends string>({ label, value, onChange, options }: { label:
 }
 
 function Label({ children }: { children: ReactNode }) {
-  return <div className="mb-1.5 text-[length:var(--type-label-size)] font-medium text-[var(--ink-secondary)]">{children}</div>;
+  return <div className="mb-2 text-[length:var(--type-label-size)] font-medium text-[var(--ink-secondary)]">{children}</div>;
 }
 
 function PrerequisiteNotices({ report, onRecheck, checking }: { report: DoctorReport | null; onRecheck?: () => void; checking?: boolean }) {
   const failures = report?.checks.filter((check) => check.status === 'fail') || [];
   if (!failures.length) return null;
   return (
-    <div role="status" aria-label="Prerequisite checks" className="space-y-1.5 rounded-[var(--ds-radius-radius-lg)] border border-[var(--warn)]/30 bg-[var(--warn-tint)] p-3">
+    <div role="status" aria-label="Prerequisite checks" className="space-y-2 rounded-ds-lg border border-[var(--warn)]/30 bg-[var(--warn-tint)] p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[length:var(--type-label-size)] font-semibold text-[var(--warn)]">
           Prerequisites needing attention
         </span>
         {onRecheck && (
           <button type="button" onClick={onRecheck} disabled={checking}
-            className="inline-flex items-center gap-1 rounded-[var(--ds-radius-radius-sm)] px-2 py-0.5 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:bg-[var(--surface)]/50">
+            className="inline-flex items-center gap-1 rounded-ds-sm px-2 py-1 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:bg-[var(--surface)]/50">
             <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} /> Re-check
           </button>
         )}
@@ -108,7 +108,7 @@ function PrerequisiteNotices({ report, onRecheck, checking }: { report: DoctorRe
       <ul className="space-y-1">
         {failures.map((check) => (
           <li key={check.id} data-doctor-check={check.id} className="flex items-start gap-2 font-mono text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink)]">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
+            <AlertTriangle className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
             <span title={check.message} className="min-w-0 flex-1 break-words">{check.message}</span>
           </li>
         ))}
@@ -399,13 +399,13 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <p className={kicker}>Welcome</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Hand off the work. Keep the decisions.</h1>
         <p className={lead}>Legos runs a small team of agents on your machine or your server. Tell them what done looks like. They plan, do the work, and stop when they need you.</p>
-        <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           {[
             ['01', 'Describe the goal', 'Code, a document, research, a decision, ops or data.'],
             ['02', 'Agents do the jobs', 'In the open. Watch, steer or walk away.'],
             ['03', 'You accept', 'Open the PR, publish, record, run, share.'],
           ].map(([n, t, d]) => (
-            <div key={n} className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3.5 text-[length:var(--type-body-sm-size)] leading-[var(--type-body-sm-line)] text-[var(--ink-secondary)]">
+            <div key={n} className="rounded-ds-lg border border-[var(--border-subtle)] p-4 text-[length:var(--type-body-sm-size)] leading-[var(--type-body-sm-line)] text-[var(--ink-secondary)]">
               <div className="font-mono text-[length:var(--type-mono-sm-size)] font-semibold text-[var(--accent)]">{n}</div>
               <div className="mt-1 font-semibold text-[var(--ink)]">{t}</div>
               {d}
@@ -424,7 +424,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <p className={kicker}>Step 1 of 4</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>What will you hand off?</h1>
         <p className={lead}>Pick any. We&apos;ll suggest examples to match. You can change this later.</p>
-        <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           {GOAL_TYPES.map((t) => (
             <Choice key={t} on={types.includes(t)} onClick={() => setTypes((l) => toggleItem(l, t))}>
               <span className="text-[var(--ink-muted)]"><GoalTypeIcon type={t} size={16} /></span>
@@ -444,7 +444,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <Segment<'local' | 'remote'> label="Daemon location" value={where} onChange={setWhere} options={[{ id: 'local', label: 'This Mac' }, { id: 'remote', label: 'Remote server' }]} />
         <div className="space-y-4">
           {where === 'local' ? (
-            <div className="flex items-center gap-3 rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
+            <div className="flex items-center gap-3 rounded-ds-lg border border-[var(--border-subtle)] p-3">
               <Server className="h-5 w-5 text-[var(--ink-muted)]" />
               <div className="min-w-0 flex-1">
                 <div className="text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">legos daemon</div>
@@ -459,22 +459,22 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                   : <button type="button" onClick={() => setProbeTick((n) => n + 1)} className="inline-flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:underline">Not found · Retry</button>}
             </div>
           ) : (
-            <div><Label>Server address</Label><input className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
+            <div><Label>Server address</Label><input data-ds-raw="aria-label" className={`${field} font-mono`} value={address} onChange={(e) => setAddress(e.target.value)} aria-label="Server address" /></div>
           )}
           {needsCode && <div>
             <Label>Pairing code</Label>
-            <div className="flex gap-1.5">
+            <div className="flex gap-2">
               {code.map((c, i) => (
-                <input key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
+                <input data-ds-raw="ref and onKeyDown" key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
                   aria-label={`Code character ${i + 1}`} onChange={(e) => typeCode(i, e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
-                  className="h-11 w-10 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+                  className="h-11 w-10 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
               ))}
             </div>
-            <p className="mt-1.5 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
+            <p className="mt-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
             <div className="mt-3">
               {approval ? (
-                <div role="status" className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3 text-center">
+                <div role="status" className="rounded-ds-lg border border-[var(--border-subtle)] p-3 text-center">
                   <div className="font-mono text-[length:var(--type-display-size)] font-semibold tracking-widest text-[var(--ink)]" aria-label={`Approval code ${approval.code.split('').join(' ')}`}>{approval.code || '····'}</div>
                   <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-secondary)]">Approve this code on a device that is already paired</p>
                   <button type="button" onClick={() => { approvalAbort.current?.abort(); setApproval(null); }} className="mt-2 text-[length:var(--type-label-size)] font-medium text-[var(--accent)] underline underline-offset-2">Cancel</button>
@@ -495,7 +495,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
           <h1 ref={headingRef} tabIndex={-1} className={heading}>Engines we found</h1>
           {pairing && (
             <button type="button" onClick={() => void refreshEngines(pairing)} disabled={doctorLoading}
-              className="mt-1 inline-flex items-center gap-1.5 rounded-[var(--ds-radius-radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[length:var(--type-label-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+              className="mt-1 inline-flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1 text-[length:var(--type-label-size)] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
               <RefreshCw className={`h-3.5 w-3.5 ${doctorLoading ? 'animate-spin' : ''}`} /> Re-check
             </button>
           )}
@@ -511,7 +511,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             const cmd = (e.command || '').split('/').pop() || e.command || '';
             const note = e.status_note || (e.status === 'ready' ? 'Ready' : '');
             return (
-              <div key={id} className="rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] p-3">
+              <div key={id} className="rounded-ds-lg border border-[var(--border-subtle)] p-3">
                 <div className="flex items-center gap-3">
                   <TerminalIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
                   <div className="min-w-0 flex-1">
@@ -521,24 +521,24 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                   <span className={`shrink-0 text-[length:var(--type-label-size)] font-medium ${e.status === 'ready' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>
                     {e.status === 'ready' ? 'Detected' : e.status === 'degraded' ? 'Degraded' : 'Not installed'}
                   </span>
-                  <button
+                  <button data-ds-raw="switch role"
                     type="button"
                     role="switch"
                     disabled={!selectable}
                     aria-checked={on}
                     aria-label={`Use ${e.name}`}
                     onClick={() => setEnabledEngines((s) => ({ ...s, [id]: !on }))}
-                    className={`relative h-5 w-9 shrink-0 rounded-[var(--ds-radius-radius-pill)] transition-colors ${on ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'}`}
+                    className={`relative h-5 w-9 shrink-0 rounded-ds-pill transition-colors ${on ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'}`}
                   >
                     <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-[var(--surface)] transition-transform ${on ? 'translate-x-4' : 'translate-x-0'}`} />
                   </button>
                 </div>
                 {asksFirst && <p className="mt-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Cannot enforce read-only mode, so it asks before every change. Off by default.</p>}
                 {hint && (
-                  <div className="mt-2 flex items-center justify-between gap-2 rounded-[var(--ds-radius-radius-md)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-ds-md bg-[var(--surface-subtle)] px-3 py-2">
                     <code className="truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-secondary)]">{hint}</code>
                     <button type="button" onClick={() => copyHint(id, hint)} aria-label={`Copy install command for ${e.name}`}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-[var(--ds-radius-radius-sm)] px-2 py-0.5 text-[length:var(--type-label-size)] font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)]">
+                      className="inline-flex shrink-0 items-center gap-1 rounded-ds-sm px-2 py-1 text-[length:var(--type-label-size)] font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)]">
                       {copiedId === id ? <><Check className="h-3 w-3" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
                     </button>
                   </div>
@@ -559,25 +559,25 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
         <p className={kicker}>Step 4 of 4</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Open a space</h1>
         <p className={lead}>A space is a working context: whatever agents may read for one area of work. A repo, docs, links and files, or nothing at all.</p>
-        <div><Label>Space name</Label><input className={field} value={spaceName} maxLength={64} readOnly={!!spaceId} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
+        <div><Label>Space name</Label><input data-ds-raw="readOnly and aria-label" className={field} value={spaceName} maxLength={64} readOnly={!!spaceId} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
         <div>
           <Label>Sources (optional)</Label>
-          <div className="grid gap-2.5 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-4">
             {SOURCES.map((s) => (
               <Choice key={s.id} on={sources.includes(s.id)} onClick={() => setSources((l) => toggleItem(l, s.id))}>
                 <span className="text-[var(--ink-muted)]">{s.icon}</span>
-                <div className="mt-1.5 text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{s.label}</div>
+                <div className="mt-2 text-[length:var(--type-body-sm-size)] font-semibold text-[var(--ink)]">{s.label}</div>
                 <div className="text-[length:var(--type-mono-sm-size)] leading-[var(--type-mono-sm-line)] text-[var(--ink-muted)]">{s.hint}</div>
               </Choice>
             ))}
           </div>
         </div>
-        {sources.includes('repo') && <div><Label>Repository path</Label><input className={`${field} font-mono`} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/projects/my-repo" aria-label="Repository path" /></div>}
-        {sources.includes('docs') && <div><Label>Document path</Label><input className={`${field} font-mono`} value={docPath} onChange={(e) => setDocPath(e.target.value)} placeholder="~/docs/runbook.md" aria-label="Document path" /></div>}
-        {sources.includes('links') && <div><Label>Link URL</Label><input className={`${field} font-mono`} value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://grafana.internal/d/..." aria-label="Link URL" /></div>}
-        {sources.includes('files') && <div><Label>Folder path</Label><input className={`${field} font-mono`} value={folderPath} onChange={(e) => setFolderPath(e.target.value)} placeholder="~/projects/assets" aria-label="Folder path" /></div>}
+        {sources.includes('repo') && <div><Label>Repository path</Label><input data-ds-raw="aria-label" className={`${field} font-mono`} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/projects/my-repo" aria-label="Repository path" /></div>}
+        {sources.includes('docs') && <div><Label>Document path</Label><input data-ds-raw="aria-label" className={`${field} font-mono`} value={docPath} onChange={(e) => setDocPath(e.target.value)} placeholder="~/docs/runbook.md" aria-label="Document path" /></div>}
+        {sources.includes('links') && <div><Label>Link URL</Label><input data-ds-raw="aria-label" className={`${field} font-mono`} value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://grafana.internal/d/..." aria-label="Link URL" /></div>}
+        {sources.includes('files') && <div><Label>Folder path</Label><input data-ds-raw="aria-label" className={`${field} font-mono`} value={folderPath} onChange={(e) => setFolderPath(e.target.value)} placeholder="~/projects/assets" aria-label="Folder path" /></div>}
         <PrerequisiteNotices report={doctor} checking={doctorLoading} onRecheck={pairing ? () => void runDoctor(pairing, withRepo ? repo : undefined) : undefined} />
-        <p className="flex items-start gap-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
+        <p className="flex items-start gap-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]"><ShieldCheck className="mt-1 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
       </>
     );
   } else {
@@ -585,14 +585,14 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
       <>
         <p className={kicker}>Ready</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Your studio is set up.</h1>
-        <ul className="divide-y divide-[var(--border-subtle)] rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] text-[length:var(--type-body-sm-size)]">
+        <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-lg border border-[var(--border-subtle)] text-[length:var(--type-body-sm-size)]">
           {[
             [`Daemon ${where === 'local' ? 'on this Mac' : 'paired'}`, pairing?.origin.replace(/^https?:\/\//, '') || ''],
             [`${enabledUsable.length} ${enabledUsable.length === 1 ? 'engine' : 'engines'}`, enabledUsable.map((e) => e.name).join(' · ') || engineName],
             [`${engineName} leads`, 'first ready engine'],
             [`Space ${spaceName}`, attachedKinds.length ? attachedKinds.join(' · ') : 'empty, for planning'],
           ].map(([a, b]) => (
-            <li key={a} className="flex items-center gap-2.5 px-3.5 py-2.5">
+            <li key={a} className="flex items-center gap-3 px-4 py-3">
               <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" />
               <span className="font-medium text-[var(--ink)]">{a}</span>
               <span className="ml-auto truncate font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink-muted)]">{b}</span>
@@ -617,7 +617,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-[var(--space-2)] text-[var(--ink)]">
-      <div className="flex h-full flex-col overflow-hidden rounded-[var(--ds-radius-radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface)]">
+      <div className="flex h-full flex-col overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-[var(--space-6)] text-[var(--on-deep)] md:flex" aria-label="Setup steps">
             <div className="font-display text-[length:var(--type-heading-size)] font-semibold">Legos Studio</div>
@@ -633,7 +633,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
                       disabled={!clickable}
                       onClick={() => clickable && setStep(target)}
                       aria-current={state === 'current' ? 'step' : undefined}
-                      className={`flex w-full items-center gap-2.5 rounded-[var(--ds-radius-radius-md)] px-2.5 py-1.5 text-left text-[length:var(--type-body-sm-size)] transition-colors disabled:cursor-default ${
+                      className={`flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left text-[length:var(--type-body-sm-size)] transition-colors disabled:cursor-default ${
                         state === 'current' ? 'bg-[var(--on-deep)]/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
                       }`}
                     >
@@ -649,7 +649,7 @@ export function Onboarding({ initial, nodes, onSwitchNode, onAddNode, onFinish }
             <p className="mt-auto text-[length:var(--type-label-size)] leading-[var(--type-body-sm-line)] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
           </aside>
           <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
+            <form key={step} onSubmit={(e) => { e.preventDefault(); if ((step > 0 && canContinue) || step === 5) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-8 pt-8">
               {body}
               {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
               {step > 0 && (
