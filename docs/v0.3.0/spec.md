@@ -4,9 +4,9 @@
 
 ## 1. Onboarding (D26, D36)
 
-**Steps:** Welcome → Connect (node, local pairing) → **Choose your agent** → Ready → the agent's chat. No organization, space or repo step.
+**Steps:** Welcome → Connect (node, local pairing) → **Build your agent** → Ready → the agent's chat. No organization, space or repo step.
 
-**Choose your agent**
+**Build your agent**
 
 - A grid of engine tiles, icon and name only (D32). Engines whose platform is unsupported are not shown.
 - Choosing a tile opens the detail panel below the grid (§2). Once the panel reaches *Signed in* it shows the agent's figure, a **Name your agent** field prefilled with a suggestion (Rhea), and the model dropdown, which starts on **Default** and lists the engine's ACP-advertised models.

@@ -86,19 +86,19 @@ type Screen = 'agent' | 'ready' | 'chat' | 'figures';
 
 /** Every state the prototype can show, reachable from the States menu and from ?onboarding=v0.3&state=<id>. */
 const STATES: { id: string; group: string; label: string; engine?: EngineKey; panel?: Panel; screen: Screen; chat?: ChatState }[] = [
-  { id: 'pick', group: 'Choose your agent', label: 'Nothing chosen', screen: 'agent' },
-  { id: 'prep', group: 'Choose your agent', label: 'Preparing', engine: 'claude', panel: { s: 'preparing', slow: false }, screen: 'agent' },
-  { id: 'prep-slow', group: 'Choose your agent', label: 'Preparing, after 5 s', engine: 'antigravity', panel: { s: 'preparing', slow: true }, screen: 'agent' },
-  { id: 'claude-signin', group: 'Choose your agent', label: 'Claude: open sign-in page', engine: 'claude', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'claude-paste', group: 'Choose your agent', label: 'Claude: paste the code', engine: 'claude', panel: { s: 'signin', step: 'paste' }, screen: 'agent' },
-  { id: 'claude-finishing', group: 'Choose your agent', label: 'Claude: finishing', engine: 'claude', panel: { s: 'signin', step: 'finishing' }, screen: 'agent' },
-  { id: 'codex-code', group: 'Choose your agent', label: 'Codex: device code', engine: 'codex', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'agy-google', group: 'Choose your agent', label: 'Antigravity: Google', engine: 'antigravity', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'signed-in', group: 'Choose your agent', label: 'Signed in', engine: 'claude', panel: { s: 'signed-in' }, screen: 'agent' },
-  { id: 'switch', group: 'Choose your agent', label: 'Use a different account', engine: 'claude', panel: { s: 'switch' }, screen: 'agent' },
+  { id: 'pick', group: 'Build your agent', label: 'Nothing chosen', screen: 'agent' },
+  { id: 'prep', group: 'Build your agent', label: 'Preparing', engine: 'claude', panel: { s: 'preparing', slow: false }, screen: 'agent' },
+  { id: 'prep-slow', group: 'Build your agent', label: 'Preparing, after 5 s', engine: 'antigravity', panel: { s: 'preparing', slow: true }, screen: 'agent' },
+  { id: 'claude-signin', group: 'Build your agent', label: 'Claude: open sign-in page', engine: 'claude', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
+  { id: 'claude-paste', group: 'Build your agent', label: 'Claude: paste the code', engine: 'claude', panel: { s: 'signin', step: 'paste' }, screen: 'agent' },
+  { id: 'claude-finishing', group: 'Build your agent', label: 'Claude: finishing', engine: 'claude', panel: { s: 'signin', step: 'finishing' }, screen: 'agent' },
+  { id: 'codex-code', group: 'Build your agent', label: 'Codex: device code', engine: 'codex', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
+  { id: 'agy-google', group: 'Build your agent', label: 'Antigravity: Google', engine: 'antigravity', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
+  { id: 'signed-in', group: 'Build your agent', label: 'Signed in', engine: 'claude', panel: { s: 'signed-in' }, screen: 'agent' },
+  { id: 'switch', group: 'Build your agent', label: 'Use a different account', engine: 'claude', panel: { s: 'switch' }, screen: 'agent' },
   ...(['offline', 'cancelled', 'expired', 'node'] as Cause[]).map((cause) => ({
     id: `fail-${cause}`,
-    group: 'Choose your agent',
+    group: 'Build your agent',
     label: `Failed: ${{ offline: 'offline', cancelled: 'cancelled', expired: 'code expired', node: 'Node.js missing', disk: 'disk full', rejected: 'code rejected' }[cause]}`,
     engine: (cause === 'node' ? 'codex' : 'claude') as EngineKey,
     panel: { s: 'failed', cause } as Panel,
@@ -203,7 +203,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
     );
   }
 
-  const steps = ['Welcome', 'Connect', 'Choose your agent', 'Ready'].map((label, i) => ({
+  const steps = ['Welcome', 'Connect', 'Build your agent', 'Ready'].map((label, i) => ({
     label,
     state: (i < 2 || (screen === 'ready' && i === 2) ? 'done' : (screen === 'agent' ? 2 : 3) === i ? 'current' : 'todo') as 'done' | 'current' | 'todo',
     onClick: i === 2 && screen === 'ready' ? () => setScreen('agent') : undefined,
@@ -216,8 +216,8 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
           {screen === 'agent' ? (
             <>
               <p className="text-overline uppercase text-[var(--accent)]">Step 2 of 2</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Choose your agent</h1>
-              <p className="text-body text-[var(--ink-2)]">Pick what your agent thinks with. Studio sets it up and signs you in; you can add more agents later.</p>
+              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Build your agent</h1>
+              <p className="text-body text-[var(--ink-2)]">Pick the harness your agent runs on. Studio sets it up and signs you in; you can build more agents later.</p>
               <div role="group" aria-label="Engines" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {ENGINES.map((e) => (
                   <EngineTile key={e.key} engine={e} on={engineKey === e.key} onClick={() => prepare(e.key)} />
