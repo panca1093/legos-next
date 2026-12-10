@@ -1,12 +1,12 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertCircle, Check, ExternalLink, FolderGit2, FolderOpen, GitPullRequest, HelpCircle, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, TerminalSquare, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Compass, ExternalLink, FolderGit2, FolderOpen, GitPullRequest, Lightbulb, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, TerminalSquare, X } from 'lucide-react';
 import { AgentFigure, FigureOutfitContext } from './AgentFigure';
 import { Composer, ComposerChip, ComposerMenu, QuickReplies } from './Composer';
 import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
-export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent' | 'approval' | 'done';
+export type ChatState = 'greeting' | 'task' | 'about' | 'proposal' | 'revise' | 'repo' | 'repo-picked' | 'agent' | 'approval' | 'done' | 'plan' | 'brainstorm' | 'returning';
 /** What the opening chat hands to the studio on exit: the goal it started, and whether to run the studio tour. */
 export interface OpeningResult {
   goal?: { title: string; space: string; repo: string; reviewer: boolean };
@@ -21,24 +21,43 @@ interface Proposal {
   needsRepo: boolean;
   space: string;
 }
+/** A plan is a few ordered goals accepted together; only the first starts. */
+interface Plan {
+  title: string;
+  outcome: string;
+  goals: Proposal[];
+}
 type Status = 'open' | 'revising' | 'accepted' | 'revised' | 'declined';
 type Entry =
   | { id: number; kind: 'agent'; text: ReactNode }
   | { id: number; kind: 'user'; text: string }
+  | { id: number; kind: 'name'; status: Status }
   | { id: number; kind: 'choices'; status: Status; taskOpen: boolean }
+  | { id: number; kind: 'proposal'; p: Proposal; plan?: Plan; status: Status; repo: string }
+  | { id: number; kind: 'suggest'; status: Status }
   | { id: number; kind: 'approval'; status: Status; command: string; where: string }
   | { id: number; kind: 'result'; p: Proposal; reviewer: boolean }
-  | { id: number; kind: 'proposal'; p: Proposal; status: Status; repo: string }
-  | { id: number; kind: 'suggest'; status: Status }
+  | { id: number; kind: 'work' }
   | { id: number; kind: 'event'; text: string };
 
-const GREETING = "Hi. I plan the work with you and run it. Nothing starts until you accept a plan, so ask anything. Where do you want to start?";
+const INTRO = (agent: string) => `Hi, I'm ${agent}. I turn what you want into goals, run them on this machine with other agents when it helps, and stop whenever I need you. Nothing starts until you accept a plan.`;
+const ASK_NAME = 'First, what should I call you?';
+const SIGNED_IN_NAME = 'Panca';
+const greet = (n: string) => `Nice to meet you, ${n}. How do you want to begin?`;
 
 const CODE: Proposal = {
   title: 'Stop duplicate repayments',
   outcome: 'A repeated POST /repayments returns the first response instead of charging twice.',
   scope: ['Idempotency keys on POST /repayments', 'A migration for the key table', 'Tests for retries and races'],
   done: ['A repeated POST returns the first response', 'go test ./... passes', 'A pull request is open for review'],
+  needsRepo: true,
+  space: 'billing-service',
+};
+const ALERT: Proposal = {
+  title: 'Alert when repayment retries spike',
+  outcome: 'On-call hears about a retry storm before customers do.',
+  scope: ['A retry-rate metric on POST /repayments', 'An alert with a runbook link'],
+  done: ['The metric is exported', 'The alert fires in a test', 'A pull request is open for review'],
   needsRepo: true,
   space: 'billing-service',
 };
@@ -50,18 +69,29 @@ const DOC: Proposal = {
   needsRepo: false,
   space: 'payments-ops',
 };
-const INTERVIEW_REPLIES = ['Duplicate repayments stop', 'On-call has a runbook'];
+const PLAN: Plan = {
+  title: 'Make repayments reliable',
+  outcome: 'Retries never charge twice, on-call hears about trouble first, and knows what to do.',
+  goals: [CODE, ALERT, { ...DOC, space: 'billing-service' }],
+};
+const PLAN_OUTCOMES = ['Make repayments reliable', 'Get on-call ready for launch'];
+const PLAN_LIMITS = ['Keep the public API as it is', 'Nothing in particular'];
 
 let nextId = 1;
 type NewEntry = Entry extends infer X ? (X extends Entry ? Omit<X, 'id'> : never) : never;
 const e = (x: NewEntry) => ({ ...x, id: nextId++ }) as Entry;
 
 /** Builds the transcript a deep-linked state starts from. */
-function seed(start: ChatState): Entry[] {
-  const base: Entry[] = [e({ kind: 'agent', text: GREETING })];
-  if (start === 'greeting' || start === 'task') return [...base, e({ kind: 'choices', status: 'open', taskOpen: start === 'task' })];
-  const chosen = [...base, e({ kind: 'choices', status: 'accepted', taskOpen: false })];
-  if (start === 'about') return [...chosen, e({ kind: 'user', text: 'What can Legos do?' }), aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })];
+function seed(start: ChatState, agent: string): Entry[] {
+  const intro = [e({ kind: 'agent', text: INTRO(agent) }), e({ kind: 'agent', text: ASK_NAME })];
+  if (start === 'greeting') return [...intro, e({ kind: 'name', status: 'open' })];
+  if (start === 'returning') return [e({ kind: 'agent', text: `Welcome back, ${SIGNED_IN_NAME}. One goal needs you.` }), e({ kind: 'work' })];
+  const named = [...intro, e({ kind: 'name', status: 'accepted' }), e({ kind: 'user', text: SIGNED_IN_NAME }), e({ kind: 'agent', text: greet(SIGNED_IN_NAME) })];
+  if (start === 'task') return [...named, e({ kind: 'choices', status: 'open', taskOpen: true })];
+  const chosen = [...named, e({ kind: 'choices', status: 'accepted', taskOpen: false })];
+  if (start === 'about') return [...named, e({ kind: 'choices', status: 'open', taskOpen: false })];
+  if (start === 'brainstorm') return [...chosen, e({ kind: 'user', text: 'Brainstorm first' }), e({ kind: 'agent', text: BRAINSTORM_OPEN })];
+  if (start === 'plan') return [...chosen, e({ kind: 'user', text: 'Make repayments reliable' }), e({ kind: 'agent', text: "Here's the plan: three goals in order. Accept starts the first; the others wait for you." }), e({ kind: 'proposal', p: CODE, plan: PLAN, status: 'open', repo: '' })];
   const asked = [...chosen, e({ kind: 'user', text: 'Duplicate repayments keep happening when the client retries.' }), e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." })];
   if (start === 'proposal') return [...chosen, e({ kind: 'user', text: 'Write a runbook for repayment failures.' }), e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p: DOC, status: 'open', repo: '' })];
   if (start === 'revise') return [...asked, e({ kind: 'proposal', p: CODE, status: 'revising', repo: '' })];
@@ -74,6 +104,7 @@ function seed(start: ChatState): Entry[] {
   return [...added.map((x) => (x.kind === 'approval' ? { ...x, status: 'accepted' as Status } : x)), ...finished(CODE, true)];
 }
 
+const BRAINSTORM_OPEN = "Sure, think out loud. I won't propose anything until you ask.";
 const WORKTREE = (p: Proposal) => `goal/${p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
 
 function working(p: Proposal): Entry[] {
@@ -94,20 +125,11 @@ function finished(p: Proposal, reviewer: boolean): Entry[] {
   ];
 }
 
-function aboutEntry(): Entry {
-  return e({
-    kind: 'agent',
-    text: (
-      <>
-        <p>I turn what you want into goals and run them on this machine. A goal can end in a pull request, a document, research with sources, a recorded decision, ops actions or a data answer.</p>
-        <p className="mt-2">For example, “retries charge customers twice” becomes a goal with checks like “a repeated POST returns the first response”, worked in its own branch and ending in a pull request you review on GitHub.</p>
-      </>
-    ),
-  });
-}
-
-function afterAccept(p: Proposal): Entry[] {
-  return [e({ kind: 'event', text: `Goal created · ${p.title} · space ${p.space}` }), e({ kind: 'agent', text: "Started. I'll report back here and stop when I need you." })];
+function afterAccept(p: Proposal, plan?: { title: string; n: number; of: number }): Entry[] {
+  return [
+    e({ kind: 'event', text: plan ? `Goal ${plan.n} of ${plan.of} started · ${p.title} · plan ${plan.title}` : `Goal created · ${p.title} · space ${p.space}` }),
+    e({ kind: 'agent', text: "Started. I'll report back here and stop when I need you." }),
+  ];
 }
 
 type Access = 'plan' | 'accept' | 'full';
@@ -117,29 +139,37 @@ const ACCESS: { id: Access; label: string; note: string }[] = [
   { id: 'full', label: 'Full access', note: 'Edits and runs commands without asking' },
 ];
 
-type Stage = 'none' | 'interview' | 'started' | 'approval' | 'stopped' | 'done';
+type Stage = 'none' | 'name' | 'plan-outcome' | 'plan-limits' | 'brainstorm' | 'started' | 'approval' | 'stopped' | 'done' | 'work';
+const INITIAL_STAGE: Partial<Record<ChatState, Stage>> = { greeting: 'name', agent: 'started', approval: 'approval', done: 'done', brainstorm: 'brainstorm', returning: 'work' };
 
-const INITIAL_STAGE: Partial<Record<ChatState, Stage>> = { agent: 'started', approval: 'approval', done: 'done' };
+interface GoalRun { p: Proposal; repo: string; status: 'running' | 'needs' | 'done' }
+const HAS_RUN: ChatState[] = ['agent', 'approval', 'done', 'returning'];
 
 export function OrchestratorChat({ start, client, name, meta, onExit }: { start: ChatState; client: Client; name: string; meta: string; onExit: (result?: OpeningResult) => void }) {
-  const [entries, setEntries] = useState<Entry[]>(() => seed(start));
+  const [entries, setEntries] = useState<Entry[]>(() => seed(start, name));
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
   const [access, setAccess] = useState<Access>('accept');
   const [stage, setStage] = useState<Stage>(INITIAL_STAGE[start] ?? 'none');
-  const [goal, setGoal] = useState<{ p: Proposal; repo: string } | null>(() => (INITIAL_STAGE[start] ? { p: CODE, repo: '~/code/billing-service' } : null));
-  const [reviewer, setReviewer] = useState(start === 'approval' || start === 'done');
-  // Questions already answered are not offered again; options that start new work stay.
-  const [asked, setAsked] = useState<Set<string>>(() => new Set(start === 'about' ? ['about'] : ['greeting', 'task'].includes(start) ? [] : ['task']));
-  const markAsked = (key: string) => setAsked((s) => new Set(s).add(key));
+  const [userName, setUserName] = useState(start === 'greeting' ? '' : SIGNED_IN_NAME);
+  const [runs, setRuns] = useState<GoalRun[]>(() =>
+    HAS_RUN.includes(start) ? [{ p: CODE, repo: '~/code/billing-service', status: start === 'done' ? 'done' : start === 'agent' ? 'running' : 'needs' }] : []
+  );
+  const [plan, setPlan] = useState<{ plan: Plan; started: number; repo: string } | null>(() => (start === 'returning' ? { plan: PLAN, started: 1, repo: '~/code/billing-service' } : null));
+  const [reviewer, setReviewer] = useState(start === 'approval' || start === 'done' || start === 'returning');
+  const [asked, setAsked] = useState<Set<string>>(() => new Set());
+  const [notes, setNotes] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [entries.length, typing]);
 
+  const current = runs[runs.length - 1];
   const update = (id: number, patch: Partial<Entry>) => setEntries((l) => l.map((x) => (x.id === id ? ({ ...x, ...patch } as Entry) : x)));
   const closeOpen = () => setEntries((l) => l.map((x) => (x.kind === 'choices' && x.status === 'open' ? { ...x, status: 'accepted' } : x)));
+  const setRun = (status: GoalRun['status']) => setRuns((l) => l.map((r, i) => (i === l.length - 1 ? { ...r, status } : r)));
+  const markAsked = (key: string) => setAsked((s) => new Set(s).add(key));
   const later = (then: () => Entry[], next: Stage, ms = 700) => {
     setStage('none');
     setTyping(true);
@@ -154,88 +184,124 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
     setEntries((l) => [...l, e({ kind: 'user', text: user })]);
     later(then, next);
   };
-  const exit = () => onExit(goal ? { goal: { title: goal.p.title, space: goal.p.space, repo: goal.repo, reviewer } } : undefined);
+  const exit = (run?: GoalRun, tour?: boolean) => {
+    const r = run ?? runs[0];
+    onExit({ goal: r ? { title: r.p.title, space: r.p.space, repo: r.repo, reviewer } : undefined, tour });
+  };
 
+  const named = (n: string) => {
+    setUserName(n);
+    setEntries((l) => l.map((x) => (x.kind === 'name' ? { ...x, status: 'accepted' } : x)));
+    reply(n, () => [e({ kind: 'agent', text: greet(n) }), runs.length ? e({ kind: 'work' }) : e({ kind: 'choices', status: 'open', taskOpen: false })]);
+  };
   const propose = (p: Proposal) => [e({ kind: 'agent', text: "Here's what I'd do. Nothing starts until you accept." }), e({ kind: 'proposal', p, status: 'open', repo: '' })];
-  const task = (text: string) => {
-    markAsked('task');
-    reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
-  };
-  const interview = () => {
-    markAsked('interview');
-    reply('Interview me and propose a plan', () => [e({ kind: 'agent', text: 'A few questions, then a plan. First: what should be true when this is done?' })], 'interview');
-  };
-  const about = () => {
-    markAsked('about');
-    reply('What can Legos do?', () => [aboutEntry(), e({ kind: 'choices', status: 'open', taskOpen: false })]);
-  };
-  const planAnother = () =>
-    reply('Plan another goal', () => [
-      e({ kind: 'agent', text: `${goal ? `Sure. ${goal.p.title} keeps running in ${goal.p.space}.` : 'Sure.'} What's the next one? Type it below${['interview', 'about'].some((k) => !asked.has(k)) ? ', or pick another way to start' : ''}.` }),
-      e({ kind: 'choices', status: 'open', taskOpen: false }),
+  const task = (text: string) => reply(text, () => propose({ ...CODE, title: text.length < 60 ? text.replace(/\.$/, '') : CODE.title }));
+  const planWithMe = () => reply('Plan with me', () => [e({ kind: 'agent', text: "What do you want to orchestrate? Tell me the outcome and I'll break it into goals." })], 'plan-outcome');
+  const planOutcome = (text: string) => reply(text, () => [e({ kind: 'agent', text: 'Got it. Anything that must not change while we do this?' })], 'plan-limits');
+  const planLimits = (text: string) =>
+    reply(text, () => [
+      e({ kind: 'agent', text: "Here's the plan: three goals in order. Accept starts the first; the others wait for you." }),
+      e({ kind: 'proposal', p: CODE, plan: PLAN, status: 'open', repo: '' }),
     ]);
+  const brainstorm = () => reply('Brainstorm first', () => [e({ kind: 'agent', text: BRAINSTORM_OPEN })], 'brainstorm');
+  const brainstormSay = (text: string) => {
+    setNotes((l) => [...l, text]);
+    reply(text, () => [e({ kind: 'agent', text: 'Noted. Keep going, or ask me to turn this into a goal when it feels clear.' })], 'brainstorm');
+  };
+  const tour = () => exit(undefined, true);
+  const yourWork = (say: string) => reply(say, () => [e({ kind: 'agent', text: `Sure, ${userName || 'here'}. This is where things stand.` }), e({ kind: 'work' })], 'work');
 
+  const startRun = (p: Proposal, repo: string, planStep?: { title: string; n: number; of: number }) => {
+    setRuns((l) => [...l, { p, repo, status: 'running' }]);
+    setEntries((l) => [...l, ...afterAccept(p, planStep)]);
+  };
   const accept = (x: Extract<Entry, { kind: 'proposal' }>) => {
     if (x.status !== 'open') return;
     update(x.id, { status: 'accepted' });
-    setGoal({ p: x.p, repo: x.repo });
-    setEntries((l) => [...l, ...afterAccept(x.p)]);
+    if (x.plan) setPlan({ plan: x.plan, started: 1, repo: x.repo });
+    startRun(x.p, x.repo, x.plan ? { title: x.plan.title, n: 1, of: x.plan.goals.length } : undefined);
     later(() => [e({ kind: 'suggest', status: 'open' })], 'started', 900);
+  };
+  const continuePlan = () => {
+    if (!plan || plan.started >= plan.plan.goals.length) return;
+    const next = plan.plan.goals[plan.started];
+    setPlan({ ...plan, started: plan.started + 1 });
+    closeOpen();
+    setEntries((l) => [...l, e({ kind: 'user', text: 'Continue plan' })]);
+    startRun(next, next.needsRepo ? plan.repo : '', { title: plan.plan.title, n: plan.started + 1, of: plan.plan.goals.length });
+    if (next.needsRepo) {
+      setRun('needs');
+      later(() => working(next), 'approval', 900);
+    } else {
+      setRun('done');
+      later(() => [...working(next), ...finished(next, reviewer)], 'done', 1200);
+    }
   };
   const revise = (x: Extract<Entry, { kind: 'proposal' }>, reason: string) => {
     update(x.id, { status: 'revised' });
-    reply(reason, () => [e({ kind: 'agent', text: 'Updated.' }), e({ kind: 'proposal', p: { ...x.p, scope: [...x.p.scope, reason] }, status: 'open', repo: x.repo })]);
+    reply(reason, () => [e({ kind: 'agent', text: 'Updated.' }), e({ kind: 'proposal', p: { ...x.p, scope: [...x.p.scope, reason] }, plan: x.plan, status: 'open', repo: x.repo })]);
   };
   const decideAgent = (id: number, added: boolean) => {
-    if (!goal) return;
+    if (!current) return;
     update(id, { status: added ? 'accepted' : 'declined' });
     setReviewer(added);
-    if (goal.p.needsRepo) later(() => working(goal.p), 'approval', 900);
-    else later(() => [...working(goal.p), ...finished(goal.p, added)], 'done', 1200);
+    if (current.p.needsRepo) {
+      setRun('needs');
+      later(() => working(current.p), 'approval', 900);
+    } else {
+      setRun('done');
+      later(() => [...working(current.p), ...finished(current.p, added)], 'done', 1200);
+    }
   };
   const openApproval = () => [...entries].reverse().find((x): x is Extract<Entry, { kind: 'approval' }> => x.kind === 'approval' && x.status === 'open');
   const allow = (id: number) => {
-    if (!goal) return;
+    if (!current) return;
     update(id, { status: 'accepted' });
-    later(() => finished(goal.p, reviewer), 'done', 1100);
+    setRun('done');
+    later(() => finished(current.p, reviewer), 'done', 1100);
   };
   const reject = (id: number) => {
     update(id, { status: 'declined' });
     later(() => [e({ kind: 'agent', text: 'Stopped before running anything. Tell me what to run instead.' })], 'stopped');
   };
+  const planLeft = plan ? plan.plan.goals.length - plan.started : 0;
 
   // Every turn that ends a step offers what can come next: shortcuts for typing, never a way around Accept, never a copy of a card's buttons.
   const nexts = (): { label: string; onClick: () => void }[] => {
     const say = (label: string, text: string, keep: Stage) => ({ label, onClick: () => { markAsked(label); reply(label, () => [e({ kind: 'agent', text })], keep); } });
-    const approval = openApproval();
     switch (stage) {
-      case 'interview':
-        return INTERVIEW_REPLIES.map((o, i) => ({ label: o, onClick: () => reply(o, () => propose(i === 0 ? CODE : DOC)) }));
+      case 'plan-outcome':
+        return PLAN_OUTCOMES.map((o) => ({ label: o, onClick: () => planOutcome(o) }));
+      case 'plan-limits':
+        return PLAN_LIMITS.map((o) => ({ label: o, onClick: () => planLimits(o) }));
+      case 'brainstorm':
+        return [
+          ...(notes.length ? [{ label: 'Propose a goal from this', onClick: () => reply('Propose a goal from this', () => propose({ ...CODE, title: notes[0].length < 60 ? notes[0].replace(/\.$/, '') : CODE.title })) }] : []),
+          { label: 'Plan with me instead', onClick: planWithMe },
+        ];
       case 'started':
         return [
-          { label: 'Watch it in the studio', onClick: exit },
-          say('What happens next?', goal?.p.needsRepo
+          { label: 'Watch it in the studio', onClick: () => exit(current) },
+          say('What happens next?', current?.p.needsRepo
             ? 'I write the change in a fresh worktree and ask before running commands. Then the pull request opens and you review and merge it on GitHub.'
-            : `I draft it in ${goal?.p.space ?? 'the space'} and stop when it is ready for you to read. Nothing is published until you say so.`, 'started'),
-          { label: 'Plan another goal', onClick: planAnother },
+            : `I draft it in ${current?.p.space ?? 'the space'} and stop when it is ready for you to read. Nothing is published until you say so.`, 'started'),
+          { label: 'Your work', onClick: () => yourWork('Your work') },
         ];
       case 'approval':
-        return approval
-          ? [
-              say('Why is this needed?', 'The tests prove a repeated POST returns the first response. Accept edits asks before any command; nothing else runs.', 'approval'),
-            ]
-          : [];
+        return openApproval() ? [say('Why is this needed?', 'The tests prove the change works. Accept edits asks before any command; nothing else runs.', 'approval')] : [];
       case 'stopped':
         return [
-          { label: 'Run only the handler tests', onClick: () => reply('Run only the handler tests', () => [e({ kind: 'approval', status: 'open', command: 'go test ./handlers/...', where: WORKTREE(goal?.p ?? CODE) })], 'approval') },
-          { label: 'Plan another goal', onClick: planAnother },
+          { label: 'Run only the handler tests', onClick: () => reply('Run only the handler tests', () => [e({ kind: 'approval', status: 'open', command: 'go test ./handlers/...', where: WORKTREE(current?.p ?? CODE) })], 'approval') },
+          { label: 'Your work', onClick: () => yourWork('Your work') },
         ];
       case 'done':
         return [
+          ...(planLeft > 0 ? [{ label: 'Continue plan', onClick: continuePlan }] : []),
           say('What did this cost?', 'This goal used about 38k tokens, $0.41 of your monthly budget.', 'done'),
-          { label: 'Plan another goal', onClick: planAnother },
-          { label: 'Go to the studio', onClick: exit },
+          { label: 'Your work', onClick: () => yourWork('Your work') },
         ];
+      case 'work':
+        return [{ label: 'Show me around', onClick: tour }];
       default:
         return [];
     }
@@ -246,7 +312,11 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
     const text = draft.trim();
     if (!text) return;
     setDraft('');
-    task(text);
+    if (stage === 'name') named(text);
+    else if (stage === 'plan-outcome') planOutcome(text);
+    else if (stage === 'plan-limits') planLimits(text);
+    else if (stage === 'brainstorm') brainstormSay(text);
+    else task(text);
   };
 
   return (
@@ -258,7 +328,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
           <span className="text-body-sm text-[var(--muted)]">Orchestrator</span>
           <span className="font-mono text-mono-sm text-[var(--muted)]">{meta}</span>
           <span className="flex-1" />
-          <button type="button" className={BTN.ghost} onClick={exit}>Go to studio <X className="h-3.5 w-3.5" /></button>
+          <button type="button" className={BTN.ghost} onClick={() => exit()}>Go to studio <X className="h-3.5 w-3.5" /></button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
@@ -279,12 +349,34 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
                   </div>
                 );
               }
-              if (x.kind === 'choices') {
-                return x.status === 'open' && ['interview', 'task', 'about'].some((k) => !asked.has(k)) ? (
+              if (x.kind === 'name') {
+                return x.status === 'open' ? (
                   <Indent key={x.id}>
-                    <Choices taskOpen={x.taskOpen} hide={asked} onTaskOpen={() => update(x.id, { taskOpen: true })} onInterview={interview} onTask={task} onAbout={about} />
+                    <NameCard initial={SIGNED_IN_NAME} onDone={named} />
                   </Indent>
                 ) : null;
+              }
+              if (x.kind === 'choices') {
+                return x.status === 'open' ? (
+                  <Indent key={x.id}>
+                    <Choices taskOpen={x.taskOpen} onTaskOpen={() => update(x.id, { taskOpen: true })} onPlan={planWithMe} onTask={task} onBrainstorm={brainstorm} onTour={tour} />
+                  </Indent>
+                ) : null;
+              }
+              if (x.kind === 'work') {
+                return (
+                  <Indent key={x.id}>
+                    <WorkCard
+                      runs={runs}
+                      plan={plan}
+                      needsLabel={openApproval() ? `Allow ${name} to run ${openApproval()!.command}` : start === 'returning' ? `Allow ${name} to run go test ./...` : ''}
+                      onGo={(r) => exit(r)}
+                      onContinue={planLeft > 0 && current?.status === 'done' ? continuePlan : undefined}
+                      onNewTask={() => reply('New task', () => [e({ kind: 'agent', text: 'Tell me the task in your words.' })])}
+                      onPlanNew={planWithMe}
+                    />
+                  </Indent>
+                );
               }
               if (x.kind === 'proposal') {
                 return (
@@ -331,7 +423,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
               onChange={setDraft}
               onSend={send}
               label={`Message ${name}`}
-              placeholder={`Ask ${name} anything, or describe what you want done`}
+              placeholder={stage === 'name' ? 'Your name' : stage === 'brainstorm' ? 'Think out loud…' : `Ask ${name} anything, or describe what you want done`}
               context={<ComposerChip icon={client === 'app' ? Monitor : Server} label={client === 'app' ? 'This computer' : 'Daemon'} chevron={false} />}
               model={<ComposerChip icon={Sparkles} label={meta.split(' · ')[0]} detail={meta.split(' · ')[1]} chevron={false} />}
               access={<ComposerMenu icon={Shield} title="Access level" label={ACCESS.find((a) => a.id === access)!.label} options={ACCESS} value={access} onChange={setAccess} align="right" />}
@@ -364,7 +456,17 @@ function Indent({ children }: { children: ReactNode }) {
 
 const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
-function Choices({ taskOpen, hide, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; hide: Set<string>; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
+function NameCard({ initial, onDone }: { initial: string; onDone: (n: string) => void }) {
+  const [n, setN] = useState(initial);
+  return (
+    <form className="flex max-w-sm gap-2" onSubmit={(ev) => { ev.preventDefault(); if (n.trim()) onDone(n.trim()); }}>
+      <input autoFocus aria-label="What should I call you?" value={n} onChange={(ev) => setN(ev.target.value)} className={FIELD} />
+      <button type="submit" className={BTN.accent} disabled={!n.trim()}>Continue</button>
+    </form>
+  );
+}
+
+function Choices({ taskOpen, onTaskOpen, onPlan, onTask, onBrainstorm, onTour }: { taskOpen: boolean; onTaskOpen: () => void; onPlan: () => void; onTask: (t: string) => void; onBrainstorm: () => void; onTour: () => void }) {
   const [text, setText] = useState('');
   const row = `flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:bg-[var(--surface-3)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
   const item = (icon: ReactNode, title: string, note: string, onClick: () => void, expanded?: boolean) => (
@@ -377,18 +479,69 @@ function Choices({ taskOpen, hide, onTaskOpen, onInterview, onTask, onAbout }: {
     </button>
   );
   return (
-    <div role="group" aria-label="How to start" className="divide-y divide-[var(--line)] overflow-hidden rounded-ds-md border border-[var(--line)]">
-      {hide.has('interview') ? null : item(<ListChecks className="h-4 w-4" />, 'Interview me and propose a plan', 'A few questions about the goal, limits and what done looks like.', onInterview)}
-      {hide.has('task') ? null : <div>
-        {item(<MessageSquareText className="h-4 w-4" />, 'I have a task in mind', 'Say it in your words. I ask only what is missing.', onTaskOpen, taskOpen)}
+    <div role="group" aria-label="How to begin" className="divide-y divide-[var(--line)] overflow-hidden rounded-ds-md border border-[var(--line)]">
+      {item(<ListChecks className="h-4 w-4" />, 'Plan with me', "What do you want to orchestrate? I'll break it into goals.", onPlan)}
+      <div>
+        {item(<MessageSquareText className="h-4 w-4" />, 'Got a task in mind?', 'Tell me, or just brainstorm with me first.', onTaskOpen, taskOpen)}
         {taskOpen ? (
           <div className="space-y-2 px-4 pb-4 pl-11">
             <textarea autoFocus rows={2} aria-label="Your task" value={text} onChange={(ev) => setText(ev.target.value)} placeholder="Retries charge customers twice. Make them safe." className={`${FIELD} resize-none`} />
-            <button type="button" className={BTN.accent} disabled={!text.trim()} onClick={() => onTask(text.trim())}>Send task</button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className={BTN.accent} disabled={!text.trim()} onClick={() => onTask(text.trim())}>Send task</button>
+              <button type="button" className={`${BTN.link} inline-flex items-center gap-1`} onClick={onBrainstorm}><Lightbulb className="h-3.5 w-3.5" /> Brainstorm first</button>
+            </div>
           </div>
         ) : null}
-      </div>}
-      {!hide.has('about') ? item(<HelpCircle className="h-4 w-4" />, 'What can Legos do?', 'A short overview with one example.', onAbout) : null}
+      </div>
+      {item(<Compass className="h-4 w-4" />, 'Show me around', 'A quick tour of the studio.', onTour)}
+    </div>
+  );
+}
+
+function WorkCard({ runs, plan, needsLabel, onGo, onContinue, onNewTask, onPlanNew }: {
+  runs: GoalRun[];
+  plan: { plan: Plan; started: number } | null;
+  needsLabel: string;
+  onGo: (r: GoalRun) => void;
+  onContinue?: () => void;
+  onNewTask: () => void;
+  onPlanNew: () => void;
+}) {
+  const row = 'flex items-center gap-3 px-4 py-3';
+  const go = (r: GoalRun) => (
+    <button type="button" className={`${BTN.link} inline-flex shrink-0 items-center gap-1`} onClick={() => onGo(r)}>Go to studio <ArrowRight className="h-3.5 w-3.5" /></button>
+  );
+  const needs = runs.find((r) => r.status === 'needs');
+  return (
+    <div role="group" aria-label="Your work" className="overflow-hidden rounded-ds-md border border-[var(--line)]">
+      <div className="border-b border-[var(--line)] bg-[var(--surface-2)] px-4 py-2 text-label text-[var(--ink-2)]">Your work</div>
+      <div className="divide-y divide-[var(--line)]">
+        {needs && needsLabel ? (
+          <div className={row}>
+            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--warn)]" />
+            <span className="min-w-0 flex-1 text-body text-[var(--ink)]">{needsLabel}<span className="block text-body-sm text-[var(--muted)]">{needs.p.title}</span></span>
+            {go(needs)}
+          </div>
+        ) : null}
+        {plan ? (
+          <div className={row}>
+            <ListChecks className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+            <span className="min-w-0 flex-1 text-body text-[var(--ink)]">{plan.plan.title}<span className="block text-body-sm text-[var(--muted)]">Plan · {plan.started} of {plan.plan.goals.length} started</span></span>
+            {onContinue ? <button type="button" className={BTN.quiet} onClick={onContinue}>Continue plan</button> : null}
+          </div>
+        ) : null}
+        {runs.filter((r) => r !== needs).map((r) => (
+          <div key={r.p.title} className={row}>
+            {r.status === 'done' ? <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" /> : <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)] motion-reduce:animate-none" />}
+            <span className="min-w-0 flex-1 text-body text-[var(--ink)]">{r.p.title}<span className="block text-body-sm text-[var(--muted)]">{r.status === 'done' ? (r.p.needsRepo ? 'Pull request ready' : 'Draft ready') : 'Running'} · {r.p.space}</span></span>
+            {go(r)}
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2 border-t border-[var(--line)] bg-[var(--surface-2)] px-4 py-3">
+        <button type="button" className={BTN.quiet} onClick={onNewTask}><MessageSquareText className="h-3.5 w-3.5" /> New task</button>
+        <button type="button" className={BTN.quiet} onClick={onPlanNew}><ListChecks className="h-3.5 w-3.5" /> Plan something new</button>
+      </div>
     </div>
   );
 }
@@ -436,7 +589,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
   onReason: (r: string) => void;
   onCancelRevise: () => void;
 }) {
-  const { p, status, repo } = entry;
+  const { p, plan, status, repo } = entry;
   const [reason, setReason] = useState('');
   const [path, setPath] = useState('');
   const open = status === 'open' || status === 'revising';
@@ -453,14 +606,27 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
     </form>
   ) : (
     <>
-      <button type="button" className={BTN.accent} disabled={p.needsRepo && !repo} onClick={onAccept}><Check className="h-3.5 w-3.5" /> Accept</button>
+      <button type="button" className={BTN.accent} disabled={p.needsRepo && !repo} onClick={onAccept}><Check className="h-3.5 w-3.5" /> {plan ? 'Accept plan' : 'Accept'}</button>
       <button type="button" className={BTN.quiet} onClick={onRevise}>Revise</button>
       {p.needsRepo && !repo ? <span className="text-body-sm text-[var(--muted)]">Choose the repo to accept.</span> : null}
     </>
   );
   return (
-    <DecisionCard icon={<Target className="h-4 w-4" />} title={p.title} status={status} chip={<StatusChip status={status} done="Accepted" other="Revised below" />} foot={foot}>
-      <p className="text-body text-[var(--ink-2)]">{p.outcome}</p>
+    <DecisionCard icon={plan ? <ListChecks className="h-4 w-4" /> : <Target className="h-4 w-4" />} title={plan ? `Plan · ${plan.title}` : p.title} status={status} chip={<StatusChip status={status} done="Accepted" other="Revised below" />} foot={foot}>
+      <p className="text-body text-[var(--ink-2)]">{plan ? plan.outcome : p.outcome}</p>
+      {plan ? (
+        <Section title="Goals, in order">
+          <ol className="space-y-2">
+            {plan.goals.map((g, i) => (
+              <li key={g.title} className="flex items-start gap-3">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-mono text-mono-sm text-[var(--ink-2)]">{i + 1}</span>
+                <span className="text-body text-[var(--ink)]">{g.title}<span className="block text-body-sm text-[var(--muted)]">{g.outcome}{i === 0 ? ' · starts on Accept' : ' · waits for you'}</span></span>
+              </li>
+            ))}
+          </ol>
+        </Section>
+      ) : null}
+      {plan ? null : <>
       <Section title="Scope">
         <ul className="list-disc space-y-1 pl-5 text-body text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
       </Section>
@@ -474,6 +640,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
           ))}
         </ul>
       </Section>
+      </>}
 
       {p.needsRepo ? (
         <Section title="Repo">
@@ -485,7 +652,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
             </div>
           ) : client === 'app' ? (
             <div className="flex flex-wrap items-center gap-3">
-              <p className="text-body text-[var(--ink-2)]">This goal changes code. Which folder is the repo?</p>
+              <p className="text-body text-[var(--ink-2)]">{plan ? 'This plan changes code.' : 'This goal changes code.'} Which folder is the repo?</p>
               <button type="button" className={BTN.quiet} onClick={() => onRepo('~/code/billing-service')}>
                 <FolderOpen className="h-3.5 w-3.5" /> Choose folder
               </button>

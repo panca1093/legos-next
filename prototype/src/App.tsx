@@ -41,6 +41,7 @@ import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
+import { Tour, type TourStep } from './components/TourHint';
 import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
 import { GoalTypeIcon } from './components/GoalTypeIcon';
@@ -103,6 +104,15 @@ interface PaneLayout {
 
 const LAYOUT_KEY = 'legos.layout.v1';
 const ONBOARDED_KEY = 'legos.onboarded.v1';
+const TOUR_PARAM = new URLSearchParams(window.location.search).get('tour') === '1';
+
+const TOUR_STEPS: TourStep[] = [
+  { target: 'rail', title: 'Move around', body: 'Home, Sessions, Board and Org live on the rail.' },
+  { target: 'sidebar', title: 'Your agents and spaces', body: 'Your agents are at the top. Below them, each space has its own Goals chat.' },
+  { target: 'needs', title: 'Needs you', body: 'Approvals and questions that wait for you show up here.' },
+  { target: 'composer', title: 'Write to an agent', body: 'Pick the context, model and access level. Enter sends.' },
+  { target: 'home-chat', title: 'Back to Rhea', body: 'Plan with her or give her a task.' },
+];
 const DEFAULT_LAYOUT: PaneLayout = { sidebar: 280, inspector: 320, dock: 220, split: 50 };
 const PANE_LIMITS = {
   sidebar: [220, 420],
@@ -127,11 +137,12 @@ function nowTime(): string {
 
 export default function App() {
   const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
-  const [view, setView] = useState<NavView>('home');
+  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : 'home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true');
+  const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM);
+  const [tour, setTour] = useState(TOUR_PARAM);
   const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3');
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
@@ -1175,6 +1186,13 @@ export default function App() {
     window.setTimeout(() => goalChats.send(spaceId, r.title, { start: true }), 50);
   };
 
+  const startTour = () => {
+    setView('sessions');
+    setInspectorTab('now');
+    setInspectorOpen(true);
+    setTour(true);
+  };
+
   const addMemory = (title: string, body: string, scope: string) =>
     setMemories((prev) => [
       {
@@ -1487,6 +1505,16 @@ export default function App() {
             className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
             <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding (v0.3.0)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccountOpen(false);
+              startTour();
+            }}
+            className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Replay tour
           </button>
           </div>
         </div>
@@ -2196,6 +2224,8 @@ export default function App() {
       />
       </div>
 
+      {tour ? <Tour steps={TOUR_STEPS} onDone={() => setTour(false)} /> : null}
+
       {onboardingV3 ? (
         <OnboardingV3
           dark={dark}
@@ -2205,6 +2235,7 @@ export default function App() {
             setOnboardingV3(false);
             setOnboarding(false);
             if (result?.goal) carryOpeningChat(result.goal);
+            if (result?.tour) startTour();
           }}
         />
       ) : onboarding ? (

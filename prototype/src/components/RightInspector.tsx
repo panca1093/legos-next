@@ -209,6 +209,7 @@ export function RightInspector({
 
   return (
     <aside
+      data-tour="needs"
       aria-label="Workspace inspector"
       style={{ width }}
       className="flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface)]"

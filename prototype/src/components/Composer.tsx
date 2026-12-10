@@ -85,7 +85,7 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   textareaRef?: Ref<HTMLTextAreaElement>;
 }) {
   return (
-    <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
+    <div data-tour="composer" className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
       {context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
       <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
         <label>

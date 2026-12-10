@@ -41,6 +41,7 @@ export function NavRail({
 
   return (
     <nav
+      data-tour="rail"
       aria-label="Primary navigation"
       className="flex h-full w-11 shrink-0 flex-col items-center justify-between bg-[var(--surface-subtle)] py-2 select-none"
     >

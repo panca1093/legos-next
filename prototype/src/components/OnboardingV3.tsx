@@ -106,9 +106,11 @@ const STATES: { id: string; group: string; label: string; engine?: EngineKey; pa
   })),
   { id: 'ready', group: 'Ready', label: 'Named agent is ready', engine: 'claude', panel: { s: 'signed-in' }, screen: 'ready' },
   { id: 'figures', group: 'Agent figure', label: 'Compare outfits', engine: 'claude', panel: { s: 'signed-in' }, screen: 'figures' },
-  { id: 'chat', group: 'Opening chat', label: 'Greeting and choices', engine: 'claude', screen: 'chat', chat: 'greeting' },
-  { id: 'chat-task', group: 'Opening chat', label: 'I have a task in mind', engine: 'claude', screen: 'chat', chat: 'task' },
-  { id: 'chat-about', group: 'Opening chat', label: 'What can Legos do?', engine: 'claude', screen: 'chat', chat: 'about' },
+  { id: 'chat', group: 'Opening chat', label: 'Introduction, asks your name', engine: 'claude', screen: 'chat', chat: 'greeting' },
+  { id: 'chat-about', group: 'Opening chat', label: 'Three ways to begin', engine: 'claude', screen: 'chat', chat: 'about' },
+  { id: 'chat-plan', group: 'Opening chat', label: 'Plan with me: a plan of goals', engine: 'claude', screen: 'chat', chat: 'plan' },
+  { id: 'chat-task', group: 'Opening chat', label: 'Got a task in mind?', engine: 'claude', screen: 'chat', chat: 'task' },
+  { id: 'chat-brainstorm', group: 'Opening chat', label: 'Brainstorm first', engine: 'claude', screen: 'chat', chat: 'brainstorm' },
   { id: 'chat-proposal', group: 'Opening chat', label: 'Proposal, no repo needed', engine: 'claude', screen: 'chat', chat: 'proposal' },
   { id: 'chat-revise', group: 'Opening chat', label: 'Proposal: revise', engine: 'claude', screen: 'chat', chat: 'revise' },
   { id: 'chat-repo', group: 'Opening chat', label: 'Proposal asks for its repo', engine: 'claude', screen: 'chat', chat: 'repo' },
@@ -116,6 +118,7 @@ const STATES: { id: string; group: string; label: string; engine?: EngineKey; pa
   { id: 'chat-agent', group: 'Opening chat', label: 'Accepted, suggests an agent', engine: 'claude', screen: 'chat', chat: 'agent' },
   { id: 'chat-approval', group: 'Opening chat', label: 'Working, asks to run a command', engine: 'claude', screen: 'chat', chat: 'approval' },
   { id: 'chat-done', group: 'Opening chat', label: 'Done, pull request ready', engine: 'claude', screen: 'chat', chat: 'done' },
+  { id: 'chat-returning', group: 'Opening chat', label: 'Returning: your work', engine: 'claude', screen: 'chat', chat: 'returning' },
 ];
 
 interface OnboardingV3Props {
