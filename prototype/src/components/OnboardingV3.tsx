@@ -132,7 +132,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   const [name, setName] = useState('Rhea');
   const agentName = name.trim() || 'Rhea';
   const [client, setClient] = useState<Client>(params.get('client') === 'web' ? 'web' : 'app');
-  const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'mechanic');
+  const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'planner');
   const [chatStart, setChatStart] = useState<ChatState>(initial?.chat ?? 'greeting');
   const [chatKey, setChatKey] = useState(0);
   // Deep-linked states hold still for screenshots; anything the user does starts the mock timers.
@@ -226,8 +226,6 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
                   onModel={setModel}
                   name={name}
                   onName={setName}
-                  character={palette}
-                  onCharacter={setPalette}
                   onAct={act}
                   onRetry={() => prepare(engine.key)}
                 />
@@ -243,7 +241,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
             <>
               <p className="text-overline uppercase text-[var(--accent)]">Prototype</p>
               <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Agent characters</h1>
-              <p className="text-body text-[var(--ink-2)]">Each agent gets one. You pick it when you name the agent.</p>
+              <p className="text-body text-[var(--ink-2)]">Each agent gets one; you change it in the agent's settings.</p>
               <div className="grid grid-cols-2 gap-3">
                 {FIGURE_OUTFITS.map((f) => (
                   <button
@@ -256,7 +254,6 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
                     }`}
                   >
                     <span className="flex items-end gap-4">
-                      <AgentFigure outfit={f.id} size="lg" />
                       <AgentFigure outfit={f.id} size="md" />
                       <AgentFigure outfit={f.id} size="sm" />
                     </span>
@@ -321,7 +318,7 @@ function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-function EnginePanel({ engine, panel, model, onModel, name, onName, character, onCharacter, onAct, onRetry }: { engine: Engine; panel: Panel; model: string; onModel: (m: string) => void; name: string; onName: (n: string) => void; character: FigureOutfit; onCharacter: (c: FigureOutfit) => void; onAct: (p: Panel) => void; onRetry: () => void }) {
+function EnginePanel({ engine, panel, model, onModel, name, onName, onAct, onRetry }: { engine: Engine; panel: Panel; model: string; onModel: (m: string) => void; name: string; onName: (n: string) => void; onAct: (p: Panel) => void; onRetry: () => void }) {
   const spin = <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />;
   let body: ReactNode;
   if (panel.s === 'preparing') {
@@ -344,26 +341,8 @@ function EnginePanel({ engine, panel, model, onModel, name, onName, character, o
             <button type="button" className={BTN.link} onClick={() => onAct({ s: 'switch' })}>Use a different account</button>
           ) : null}
         </Row>
-        <div role="radiogroup" aria-label="Character" className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-4">
-          <span className="mr-2 text-label text-[var(--ink-2)]">Character</span>
-          {FIGURE_OUTFITS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="radio"
-              aria-checked={character === f.id}
-              aria-label={f.label}
-              title={f.label}
-              onClick={() => onCharacter(f.id)}
-              className={`overflow-hidden rounded-ds-md border bg-[var(--surface)] transition-colors ${FOCUS} ${
-                character === f.id ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]' : 'border-[var(--line)] hover:bg-[var(--surface-3)]'
-              }`}
-            >
-              <AgentFigure outfit={f.id} size="md" />
-            </button>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-wrap items-end gap-4">
+        <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-[var(--line)] pt-4">
+          <AgentFigure size="md" />
           <label className="block">
             <span className="mb-1.5 block text-label text-[var(--ink-2)]">Name your agent</span>
             <input

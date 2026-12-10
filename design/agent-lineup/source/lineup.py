@@ -7,7 +7,8 @@ from PIL import Image, ImageDraw, ImageFont
 import base as b
 
 # Supersampling factor: draw K times larger, then average K×K blocks to anti-alias every edge.
-K = 8 if sys.argv[1:2] == ['icons'] else 3
+MODE = sys.argv[1]
+K = {'icons': 8, 'animate': 4}.get(MODE, 3)
 OUT_W, OUT_H = 1384, 548
 W, H = OUT_W * K, OUT_H * K
 b.N = max(W, H)
@@ -312,7 +313,8 @@ def figure(r, a, t):
     gesture = dip(t, start, 1.60)
     ripple = math.sin((t - start) * TAU * 1.75) * gesture
     visible = dip(t, start + .21, 1.08)
-    hover = .275 * visible if name == 'Antigravity' else 0.
+    # A bust icon is cropped tight, so the flyer only bobs there instead of lifting out of frame.
+    hover = .275 * visible * (.3 if MODE == 'animate' else 1) if name == 'Antigravity' else 0.
     step = .043 * visible if name != 'Antigravity' else 0.
     idle = .021 * math.sin(t * TAU / DURATION + a['x'] / 360)
     yaw = b.rz(.16 + .082 * ripple)
@@ -506,22 +508,25 @@ def frame_at(t, scene, depth):
 
 
 ICON_SIZE = 512
+ANIM_SIZE = 256
+ANIM_FPS = 10  # head tilts and blinks are slow; half the frame rate halves the file
 ICON_POSE = 5.0  # every gesture window is closed here, so each agent stands at rest holding its prop
 
 
-def icon(a):
+def icon(a, t=ICON_POSE, box=None, size=ICON_SIZE):
     r = Render(np.zeros((H, W, 3), dtype=np.uint8))
-    figure(r, dict(a, x=OUT_W / 2), ICON_POSE)
+    figure(r, dict(a, x=OUT_W / 2), t)
     cover = np.isfinite(r.depth)
     rgba = np.dstack((np.where(cover[:, :, None], r.pixels, 0), np.uint8(cover) * 255))
-    ys, _ = np.nonzero(cover)
-    top, bottom = ys.min(), ys.max()
-    centre = np.nonzero(cover[top:top + (bottom - top) // 4].any(axis=0))[0].mean()
-    side = int((bottom - top) * .5)
-    pad = int(side * .06)
-    box = (int(centre - side / 2), top - pad, int(centre + side / 2), top - pad + side)
+    if box is None:
+        ys, _ = np.nonzero(cover)
+        top, bottom = ys.min(), ys.max()
+        centre = np.nonzero(cover[top:top + (bottom - top) // 4].any(axis=0))[0].mean()
+        side = int((bottom - top) * .5)
+        pad = int(side * .06)
+        box = (int(centre - side / 2), top - pad, int(centre + side / 2), top - pad + side)
     # Pillow resamples RGBA with premultiplied alpha, so the big-to-small LANCZOS step is the anti-aliasing.
-    return Image.fromarray(rgba, 'RGBA').crop(box).resize((ICON_SIZE, ICON_SIZE), Image.LANCZOS)
+    return Image.fromarray(rgba, 'RGBA').crop(box).resize((size, size), Image.LANCZOS), box
 
 
 def icon_sheet(icons):
@@ -536,17 +541,29 @@ def icon_sheet(icons):
     return sheet
 
 
-scene, depth = (None, None) if sys.argv[1] == 'icons' else make_stage()
-if sys.argv[1] == 'icons':
+def slug(a):
+    return a['name'].lower().replace(' ', '-')
+
+
+scene, depth = (None, None) if MODE in ('icons', 'animate') else make_stage()
+if MODE == 'animate':
+    out = WORK.parent / 'icons'
+    out.mkdir(exist_ok=True)
+    for a in CAST:
+        _, box = icon(a)  # framing from the rest pose keeps every frame on the same crop
+        frames = [icon(a, i / ANIM_FPS, box, ANIM_SIZE)[0] for i in range(round(DURATION * ANIM_FPS))]
+        frames[0].save(out / f'{slug(a)}.webp', save_all=True, append_images=frames[1:],
+                       duration=1000 // ANIM_FPS, loop=0, quality=75, method=4)
+elif MODE == 'icons':
     out = WORK.parent / 'icons'
     out.mkdir(exist_ok=True)
     rendered = []
     for a in CAST:
-        img = icon(a)
-        img.save(out / f"{a['name'].lower().replace(' ', '-')}.png", optimize=True)
+        img, _ = icon(a)
+        img.save(out / f'{slug(a)}.png', optimize=True)
         rendered.append(img)
     icon_sheet(rendered).save(out / 'sheet.png')
-elif sys.argv[1] == 'preview':
+elif MODE == 'preview':
     for index, t in enumerate((0.0, 1.86, 2.85, 3.92)):
         frame_at(t, scene, depth).save(WORK / f'preview-{index}.png')
 else:

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
+import { AgentFigure, FIGURE_OUTFITS } from './AgentFigure';
 import type {
   A2APacket,
   A2APacketType,
@@ -152,6 +153,7 @@ export function AgentsView({
         title: 'QA Automation Engineer',
         reportsTo: 'rhea',
         engine: 'antigravity',
+        character: FIGURE_OUTFITS[agents.length % FIGURE_OUTFITS.length].id,
         color: palette.color,
         fg: palette.fg,
         soul: 'Every change ends with a test that would have caught the bug.',
@@ -330,11 +332,8 @@ export function AgentsView({
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-3">
-                              <span
-                                className="font-display flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold"
-                                style={{ backgroundColor: lead.color, color: lead.fg }}
-                              >
-                                {lead.name[0]}
+                              <span className="flex h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)]">
+                                <AgentFigure outfit={lead.character} still className="h-full w-full" />
                               </span>
                               <div>
                                 <div className="flex items-center gap-2">
@@ -411,14 +410,8 @@ export function AgentsView({
                                       }`}
                                     >
                                       <div className="flex items-start justify-between gap-2">
-                                        <span
-                                          className="font-display flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-semibold"
-                                          style={{
-                                            backgroundColor: rep.color,
-                                            color: rep.fg,
-                                          }}
-                                        >
-                                          {rep.name[0]}
+                                        <span className="flex h-8 w-8 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-2)]">
+                                          <AgentFigure outfit={rep.character} still className="h-full w-full" />
                                         </span>
                                         <span
                                           className={`flex items-center gap-1 text-[11px] font-medium ${rst.tone}`}
@@ -685,11 +678,8 @@ export function AgentsView({
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <span
-                          className="font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-semibold"
-                          style={{ backgroundColor: ag.color, color: ag.fg }}
-                        >
-                          {ag.name[0]}
+                        <span className="flex h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)]">
+                          <AgentFigure outfit={ag.character} className="h-full w-full" />
                         </span>
                         <div>
                           <h2 className="font-display text-base font-semibold text-[var(--ink)]">
@@ -843,6 +833,27 @@ export function AgentsView({
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <div className="space-y-1">
+                <span className="text-xs font-medium text-[var(--ink-muted)]">Character</span>
+                <div role="radiogroup" aria-label="Character" className="flex gap-2">
+                  {FIGURE_OUTFITS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={editing.agent.character === f.id}
+                      aria-label={f.label}
+                      title={f.label}
+                      onClick={() => setEditing({ ...editing, agent: { ...editing.agent, character: f.id } })}
+                      className={`overflow-hidden rounded-lg border bg-[var(--surface-2)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
+                        editing.agent.character === f.id ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <AgentFigure outfit={f.id} size="md" still={editing.agent.character !== f.id} />
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-xs font-medium text-[var(--ink-muted)]">Name</span>

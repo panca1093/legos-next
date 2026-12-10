@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowUpDown } from 'lucide-react';
 import { ENGINES, METRICS_BY_RANGE } from '../data/initialData';
 import type { AgentProfile, MetricsRange } from '../types/studio';
+import { AgentFigure } from './AgentFigure';
 
 interface MetricsViewProps {
   agents: AgentProfile[];
@@ -312,14 +313,8 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                     >
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-2.5">
-                          <span
-                            className="font-display flex h-6 w-6 items-center justify-center rounded text-[10px] font-semibold"
-                            style={{
-                              backgroundColor: row.agent.color,
-                              color: row.agent.fg,
-                            }}
-                          >
-                            {row.agent.name[0]}
+                          <span className="flex h-6 w-6 shrink-0 overflow-hidden rounded bg-[var(--surface-2)]">
+                            <AgentFigure outfit={row.agent.character} still className="h-full w-full" />
                           </span>
                           <span className="font-medium text-[var(--ink)]">
                             {row.agent.name}

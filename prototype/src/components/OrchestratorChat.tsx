@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertCircle, ArrowUp, Check, FolderGit2, FolderOpen, HelpCircle, ListChecks, Loader2, MessageSquareText, Target, X } from 'lucide-react';
-import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
+import { AgentFigure, FigureOutfitContext } from './AgentFigure';
 import { BTN, FOCUS } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
@@ -236,7 +236,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
 function Said({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="animate-msg-rise flex items-start gap-3">
-      <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure size="sm" /></span>
+      <span className="flex w-control-sm shrink-0 justify-center"><AgentFigure size="sm" still /></span>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center justify-between text-label">
           <span className="font-semibold text-[var(--ink)]">{name}</span>
@@ -404,7 +404,7 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
     ['Model', 'Default'],
   ];
   const rhea = useContext(FigureOutfitContext);
-  const iris = FIGURE_OUTFITS.find((f) => f.id !== rhea)!.id;
+  const iris = rhea === 'flyer' ? 'mechanic' : 'flyer';
   return (
     <DecisionCard
       icon={<AgentFigure outfit={iris} size="sm" />}

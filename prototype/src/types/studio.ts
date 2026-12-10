@@ -20,6 +20,9 @@ export interface EngineInfo {
   beta?: boolean;
 }
 
+/** Which lineup character draws the agent (design/agent-lineup). */
+export type FigureOutfit = 'mechanic' | 'planner' | 'flyer' | 'maker';
+
 export interface AgentProfile {
   id: string;
   name: string;
@@ -27,6 +30,7 @@ export interface AgentProfile {
   title: string;
   reportsTo: string | null; // 'human' or agent id
   engine: EngineId;
+  character: FigureOutfit;
   color: string;
   fg: string;
   soul: string;
