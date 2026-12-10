@@ -299,7 +299,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       if (!alive || tabRef.current) return;
       const first = agents.find((agent) => agent.id === preferred) || agents[0];
       const direct = first && agentTab(first);
-      if (direct) { setTabs([direct]); setActive(direct.key); }
+      if (direct) { setTabs([direct]); setActive(direct.key); if (preferred) setView('sessions'); }
     }).catch((error) => { if (alive) setError(errorText(error)); });
     return () => { alive = false; };
   }, [loadWorkspace, preferred]);

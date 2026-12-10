@@ -103,6 +103,7 @@ try {
     if (m) chatAccessPath = m[1];
   });
   await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
 
   const trigger = page.getByRole('button', { name: 'Chat access level' });
   const menu = page.getByRole('menu', { name: 'Chat access level' });

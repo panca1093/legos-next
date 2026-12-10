@@ -93,6 +93,7 @@ try {
     [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
   page = await context.newPage();
   await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByRole('button', { name: 'Goals chat' }).click();
 
   await page.getByRole('textbox', { name: 'Message' }).fill('Propose a hello file goal');

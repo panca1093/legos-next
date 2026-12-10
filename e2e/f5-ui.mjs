@@ -238,7 +238,7 @@ try {
   const usageBtn = statusBar.getByRole('button', { name: /Used/ });
   await usageBtn.waitFor();
   assert.match(await usageBtn.innerText(), /54%/);
-  assert.match(await usageBtn.innerText(), /—/);
+  assert.match(await usageBtn.innerText(), /Claude Code\s+n\/a/);
   await usageBtn.click();
 
   const usageDialog = page.getByRole('dialog', { name: 'Subscription usage' });
@@ -283,6 +283,7 @@ try {
   await hostDialog.getByRole('button', { name: 'Pair node' }).click();
 
   // Workbench should switch cleanly to VPS Jakarta: Kai + VPS Space + 11% usage, no Local data.
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Hello from VPS Jakarta.').first().waitFor();
   await statusBar.getByRole('button', { name: /VPS Jakarta/ }).waitFor();
   assert.equal(await page.getByText('Hello from Local node.').count(), 0, 'Local messages must not leak into VPS view');
@@ -316,6 +317,7 @@ try {
   // 6. Switch back to Local and verify Local state + background message appear, VPS messages gone.
   await hostDialog.getByRole('button', { name: /Local/ }).click();
   await statusBar.getByRole('button', { name: /Local/ }).waitFor();
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Local follow-up reply.').first().waitFor();
   assert.equal(await page.getByText('VPS isolated reply from Kai.').count(), 0, 'VPS messages must not leak back into Local');
   assert.match(await statusBar.getByRole('button', { name: /Used/ }).innerText(), /62%/);
@@ -337,6 +339,7 @@ try {
   await setupBar.getByRole('button', { name: /VPS Staging/ }).click();
   await hostDialog.waitFor();
   await hostDialog.getByRole('button', { name: /Local/ }).click();
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Local follow-up reply.').first().waitFor();
   await statusBar.getByRole('button', { name: /Local/ }).waitFor();
   assert.match(await statusBar.getByRole('button', { name: /Used/ }).innerText(), /62%/);
@@ -359,6 +362,7 @@ try {
   await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));
   await page.reload();
   await page.waitForSelector('html.dark');
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Local follow-up reply.').first().waitFor();
   await statusBar.getByRole('button', { name: /Used/ }).click();
   await usageDialog.waitFor();

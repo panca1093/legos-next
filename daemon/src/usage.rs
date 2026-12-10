@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -630,31 +630,80 @@ fn parse_claude_credentials(raw: &str, now_ms: i64) -> Option<ClaudeCredentials>
     })
 }
 
+static KEYCHAIN_RETRY_AT_MS: AtomicI64 = AtomicI64::new(0);
+const KEYCHAIN_BACKOFF_MS: i64 = 3_600_000;
+
+fn account_home() -> Option<OsString> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: getpwuid_r fills `pwd` and `buf`, both owned here; pw_dir is read only after a successful lookup.
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pwd,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        );
+        if rc != 0 || found.is_null() || pwd.pw_dir.is_null() {
+            return None;
+        }
+        Some(
+            std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr(pwd.pw_dir).to_bytes()).to_owned(),
+        )
+    }
+}
+
+/// The login keychain ignores `HOME`, so only read it when `HOME` is the account's real home (a sandboxed HOME must not reach the real login).
+fn home_is_account_home() -> bool {
+    account_home()
+        .is_some_and(|account| std::env::var_os("HOME").is_some_and(|home| home == account))
+}
+
+async fn read_claude_keychain(now_ms: i64) -> Option<ClaudeCredentials> {
+    if !cfg!(target_os = "macos")
+        || now_ms < KEYCHAIN_RETRY_AT_MS.load(Ordering::Relaxed)
+        || !home_is_account_home()
+    {
+        return None;
+    }
+    // Claude Code files the item under the macOS account name; an item with account "unknown" holds only MCP tokens.
+    let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
+    for account in [user.as_deref(), None] {
+        let mut cmd = Command::new("security");
+        cmd.args(["find-generic-password", "-s", "Claude Code-credentials"]);
+        if let Some(account) = account {
+            cmd.args(["-a", account]);
+        }
+        cmd.arg("-w")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        match tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await {
+            Ok(Ok(out)) if out.status.success() => {
+                if let Some(found) =
+                    parse_claude_credentials(&String::from_utf8_lossy(&out.stdout), now_ms)
+                {
+                    return Some(found);
+                }
+            }
+            Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    // A timeout is usually an access prompt nobody answered; do not raise it again every poll.
+    KEYCHAIN_RETRY_AT_MS.store(now_ms + KEYCHAIN_BACKOFF_MS, Ordering::Relaxed);
+    None
+}
+
 /// Same sources Claude Code itself writes: the macOS keychain item, then `.credentials.json`.
 async fn read_claude_credentials() -> Option<ClaudeCredentials> {
     let now_ms = chrono::Utc::now().timestamp_millis();
-    if cfg!(target_os = "macos") {
-        // Claude Code files the item under the macOS account name; an item with account "unknown" holds only MCP tokens.
-        let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
-        for account in [user.as_deref(), None] {
-            let mut cmd = Command::new("security");
-            cmd.args(["find-generic-password", "-s", "Claude Code-credentials"]);
-            if let Some(account) = account {
-                cmd.args(["-a", account]);
-            }
-            cmd.arg("-w")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
-            if let Ok(Ok(out)) = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await
-                && out.status.success()
-                && let Some(found) =
-                    parse_claude_credentials(&String::from_utf8_lossy(&out.stdout), now_ms)
-            {
-                return Some(found);
-            }
-        }
+    if let Some(found) = read_claude_keychain(now_ms).await {
+        return Some(found);
     }
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(std::path::PathBuf::from)
@@ -924,6 +973,11 @@ mod tests {
             parse_agy_usage("{\"status\":\"ERROR\"}"),
             PollResult::Failed
         );
+    }
+
+    #[test]
+    fn account_home_comes_from_the_password_database() {
+        assert!(account_home().is_some_and(|home| Path::new(&home).is_absolute()));
     }
 
     #[test]
