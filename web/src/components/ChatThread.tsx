@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, Paperclip, Square, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -12,6 +12,28 @@ import { Markdown } from './Markdown';
 
 type Part = Message['parts'][number];
 
+function ToolStep({ part }: { part: Part }) {
+  const title = part.title || '';
+  const expandable = !!part.output || title.length > 72 || title.includes('\n');
+  const [open, setOpen] = useState(false);
+  const row = <>
+    <span className="tool-step-kind">{part.kind}</span>
+    <span className="tool-step-title">{title.split('\n')[0]}</span>
+    {part.extra && <span className="tool-step-extra">{part.extra}</span>}
+    {part.status === 'failed' && <span className="tool-step-failed">failed{part.exit_code ? ` ${part.exit_code}` : ''}</span>}
+    {part.duration_ms !== undefined && <span className="tool-step-time">{(part.duration_ms / 1000).toFixed(1)}s</span>}
+  </>;
+  return <div>
+    {expandable
+      ? <button type="button" className="tool-step" aria-expanded={open} onClick={() => setOpen(!open)}>{row}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}</button>
+      : <div className="tool-step" title={title}>{row}</div>}
+    {open && <>
+      {(title.length > 72 || title.includes('\n')) && <pre className="tool-step-body">{title}</pre>}
+      {part.output && <pre className="tool-step-body">{part.output}</pre>}
+    </>}
+  </div>;
+}
+
 function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
   const [open, setOpen] = useState(live);
   const seconds = parts.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0) / 1000;
@@ -21,11 +43,7 @@ function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
       {label}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
     </button>
     {open && <div className="tool-group-rows">
-      {parts.map((part, index) => <div className="tool-step" key={part.tool_call_id || index} title={part.title}>
-        <span className="tool-step-kind">{part.kind}</span>
-        <span className="tool-step-title">{part.title}</span>
-        {part.duration_ms !== undefined && <span className="tool-step-time">{(part.duration_ms / 1000).toFixed(1)}s</span>}
-      </div>)}
+      {parts.map((part, index) => <ToolStep part={part} key={part.tool_call_id || index} />)}
     </div>}
   </div>;
 }
@@ -204,7 +222,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
                 </p>;
-                if (part.type === 'thought') return <details key={index}><summary>Thoughts</summary><p className="message-text">{part.text}</p></details>;
+                if (part.type === 'thought') return <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><p className="message-text">{part.text}</p></details>;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;

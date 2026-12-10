@@ -28,7 +28,11 @@ symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 chmodSync(join(dir, 'bin'), 0o755);
 const markdown = ['Worktrees', '', '| Worktree | Branch | Verdict |', '|---|---|---|', '| `~/loan-platform` | `feat/LOAN-2844` | **Unused**, merged in PR #490 |', '| `~/.legos/worktrees/wt_01` | `legos/ses_01M9` | Keep, 3 commits ahead |',
   '', '1. **List what exists.** Read the refs.', '   - uncommitted changes', '   - commits not merged into `main`', '2. **Ask you to confirm.** Nothing is deleted before you say yes.', '', '```', 'git worktree list', 'git branch -d feat/LOAN-2844', '```', 'Done looks like this: a table with evidence per row.'].join('\n');
-writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [[{ text: markdown }]] }));
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Rhea: [[
+  { tool: { sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'edit', title: 'payments-api/handlers/health.go', status: 'completed', rawOutput: '+22' } },
+  { tool: { sessionUpdate: 'tool_call', toolCallId: 't2', kind: 'execute', status: 'completed', title: 'cd /Users/me/loan-platform && B=(feat/LOAN-2844 feat/LOAN-2822-impl feat/LOAN-2608 chore/LOAN-2599-uat-scale-and-wiki) && for b in "${B[@]}"; do echo "git branch $b $(git rev-parse $b)" >> $OUT; done; cat $OUT' } },
+  { tool: { sessionUpdate: 'tool_call', toolCallId: 't3', kind: 'execute', status: 'completed', title: 'git status --porcelain' } },
+  { text: markdown }]] }));
 
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
 const remote = join(dir, 'remote.git');
@@ -94,6 +98,8 @@ try {
   assert.equal(await page.locator('.markdown ol').first().getAttribute('start'), '1');
   assert.equal(await page.locator('.markdown pre').count(), 1);
   assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
+  await page.locator('.tool-group-toggle').click();
+  await page.locator('button.tool-step').first().click();
   await shot('markdown-reply');
   step('agent reply renders a table, ordered and bullet lists, a code fence and bold');
 

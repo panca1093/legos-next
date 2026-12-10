@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { highlightedCode } from './CodeEditor';
 
 const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) => {
@@ -11,6 +11,27 @@ const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, ''
 const isSeparator = (line = '') => line.includes('-') && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 const bullet = /^\s*(?:[-*]|\d+\.)\s+/;
 const heading = /^#{1,6}\s/;
+
+function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
+  const [widths, setWidths] = useState<number[]>();
+  const table = useRef<HTMLTableElement>(null);
+  function drag(index: number, event: React.PointerEvent) {
+    event.preventDefault();
+    const start = widths ?? [...(table.current?.querySelectorAll('th') ?? [])].map((th) => th.getBoundingClientRect().width);
+    const from = event.clientX;
+    const move = (e: PointerEvent) => setWidths(start.map((width, i) => i === index ? Math.max(48, width + e.clientX - from) : width));
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  }
+  return <div className="md-table"><table ref={table} style={widths ? { tableLayout: 'fixed', width: widths.reduce((a, b) => a + b, 0) } : undefined}>
+    {widths && <colgroup>{widths.map((width, i) => <col key={i} style={{ width }} />)}</colgroup>}
+    <thead><tr>{head.map((cell, index) => <th key={index}>{inline(cell)}
+      <span className="md-col-resize" role="separator" aria-orientation="vertical" aria-label={`Resize column ${index + 1}`} onPointerDown={(event) => drag(index, event)} onDoubleClick={() => setWidths(undefined)} />
+    </th>)}</tr></thead>
+    <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, index) => <td key={index}>{inline(row[index] || '')}</td>)}</tr>)}</tbody>
+  </table></div>;
+}
 
 export function Markdown({ text }: { text: string }) {
   const lines = text.split('\n');
@@ -29,10 +50,7 @@ export function Markdown({ text }: { text: string }) {
       const rows: string[][] = [];
       const piped = line.trim().startsWith('|');
       for (i += 2; i < lines.length && (piped ? lines[i].trim().startsWith('|') : lines[i].includes('|')); i++) rows.push(cells(lines[i]));
-      blocks.push(<div className="md-table" key={blocks.length}><table>
-        <thead><tr>{head.map((cell, index) => <th key={index}>{inline(cell)}</th>)}</tr></thead>
-        <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, index) => <td key={index}>{inline(row[index] || '')}</td>)}</tr>)}</tbody>
-      </table></div>);
+      blocks.push(<MdTable key={blocks.length} head={head} rows={rows} />);
     } else if (bullet.test(line)) {
       const ordered = /^\s*\d/.test(line);
       const start = ordered ? parseInt(line.trim(), 10) : undefined;
