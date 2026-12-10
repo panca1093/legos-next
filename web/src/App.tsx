@@ -807,6 +807,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             Forget paired node
           </button>
         </div>}
+        {view !== 'sessions' && <div className="view-drag" data-tauri-drag-region />}
         {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
