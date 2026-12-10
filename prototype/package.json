@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "tokens": "node scripts/build-tokens.mjs"
+    "tokens": "node scripts/build-tokens.mjs",
+    "ds-preview": "vite build && node scripts/build-ds-preview.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

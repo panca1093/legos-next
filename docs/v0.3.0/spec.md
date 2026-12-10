@@ -1,6 +1,6 @@
 # SPEC — Legos Studio v0.3.0 · Orchestrator onboarding and managed engines
 
-> Status: v0.1 · 2026-12-10 · Behaviour and acceptance criteria for [adr.md](adr.md) D26–D36; order of work in [plan.md](plan.md). Everything not covered here follows the [v0.2.0 spec](../v0.2.0/07-spec.md). Screens still follow `prototype/` and visuals the design system; the screens this spec changes have no prototype yet (§7.7).
+> Status: v0.1 · 2026-12-10 · Behaviour and acceptance criteria for [adr.md](adr.md) D26–D36; order of work in [plan.md](plan.md). Everything not covered here follows the [v0.2.0 spec](../v0.2.0/07-spec.md). Screens still follow `prototype/` and visuals the design system; the screens this spec changes are in `prototype/` (`?onboarding=v0.3`).
 
 ## 1. Onboarding (D26, D36)
 
@@ -125,4 +125,4 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 4. **Pins.** Exact versions to pin for every engine (npm today: `claude-agent-acp` 0.116.0, `codex-acp` 2.13.0, `pi-acp` 0.0.35; Paperclip pins older ones).
 5. **Wave-1 logins.** Login recipes for Gemini CLI, Kimi Code and GitHub Copilot.
 6. **OpenCode.** Whether `opencode acp` is a supported ACP mode (Paperclip runs OpenCode as a plain CLI); unverified.
-7. **Visual spec for the new screens.** `prototype/` is read-only for agents (AGENTS.md) and `prototype/src/components/Onboarding.tsx` still has the v0.2.0 steps. Who updates the prototype or the design-system artifact for the engine grid, detail panel, Ready screen and opening card, before the onboarding row starts, is the owner's call.
+7. ~~**Visual spec for the new screens.**~~ Resolved 2026-12-10: the owner had the screens built in `prototype/` (`OnboardingV3.tsx`, `OrchestratorChat.tsx`) and the design system updated; screenshots in `prototype/screenshots/v0.3.0/`.

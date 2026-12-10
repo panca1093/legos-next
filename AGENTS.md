@@ -16,7 +16,7 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 | `web/`, `src-tauri/` | The client: React + TypeScript (Vite, Tailwind v4) in a Tauri 2 shell, seeded from `prototype/` |
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |
-| `design/system/` | Copy of the design system artifact. Read-only (design changes go through the artifact) |
+| `design/system/` | Copy of the design system artifact. Changed only together with the artifact (see Design changes) |
 
 ## How to work
 
@@ -57,6 +57,17 @@ From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 - Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
 - Checks before a PR: `npm run lint`, type check, `npm run build`, and the Tauri build when the shell changes.
+
+## Design changes (`prototype/`, `design/`)
+
+The design system is the one standard; every new look goes into it, not only into a screen.
+
+1. **Build it in `prototype/`** with tokens only, reusing what exists (`Composer`, `AgentFigure`, the decision card, `BTN`, menus). A pattern used in two places becomes one component.
+2. **Put it in the design system in the same change.** In the artifact (*Legos Studio Design System*): the component's `README.md` (first sentence is the summary, then props and rules), `preview.html`, its code in `components/bundle.js`, `bundle.css` and `index.d.ts`; images as assets with a group `README.md`; the index `design-system.json` last, with `lastChange`. Mirror every changed file into `design/system/` and commit it.
+3. **Refresh the Prototype card:** `cd prototype && npm run ds-preview` rebuilds `design/system/components/Prototype/preview.html`; publish it to the artifact. Images must be uploaded to the artifact first; the script stops and names any that are missing.
+4. **Generated art is regenerated, never hand-edited:** agent characters come from `design/agent-lineup` (`lineup.py icons`, `lineup.py animate`), then copied to `prototype/src/assets/agents/` and the artifact's Agents group.
+5. **Retake the screenshots** of every changed screen in light and dark (`prototype/screenshots/<version>/`).
+6. **Keep third-party images out of the repo.** Reference photos of other brands' products stay local; the repo is public.
 
 ## Never
 
