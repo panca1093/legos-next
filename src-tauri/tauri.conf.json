@@ -16,5 +16,11 @@
     }
   },
   "bundle": { "active": true, "targets": ["app"], "externalBin": ["binaries/studio"], "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] },
-  "plugins": { "deep-link": { "desktop": { "schemes": ["legos"] } } }
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["legos"] } },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczNjVBOTk4MERFQ0M1RTYKUldUbXhld05tS2xsY3lGNG9KMGhIZlozVk9sOXRhVXV3eFIyd25RemU0amU5V0FlZ0JIK2VoTkIK",
+      "endpoints": ["https://github.com/panca1093/legos-next/releases/latest/download/latest.json"]
+    }
+  }
 }

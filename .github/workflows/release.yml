@@ -104,6 +104,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: scripts/build-app.sh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
       - uses: actions/upload-artifact@v4
         with:
           name: studio-app-aarch64-apple-darwin
@@ -112,6 +115,7 @@ jobs:
             dist/legos-studio-aarch64-apple-darwin.dmg.sha256
             dist/legos-studio-aarch64-apple-darwin.app.tar.gz
             dist/legos-studio-aarch64-apple-darwin.app.tar.gz.sha256
+            dist/legos-studio-aarch64-apple-darwin.app.tar.gz.sig
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -126,6 +130,13 @@ jobs:
           path: dist
           merge-multiple: true
       - run: cat $(ls dist/*.sha256 | sort) > dist/SHA256SUMS
+      - name: Updater manifest
+        run: |
+          tar=legos-studio-aarch64-apple-darwin.app.tar.gz
+          [ -s "dist/$tar.sig" ] || { echo "missing $tar.sig: set the TAURI_SIGNING_PRIVATE_KEY secret" >&2; exit 1; }
+          jq -n --arg v "${GITHUB_REF_NAME#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg sig "$(cat "dist/$tar.sig")" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$tar" \
+            '{version: $v, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > dist/latest.json
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -133,3 +144,4 @@ jobs:
             dist/*.tar.gz
             dist/*.dmg
             dist/SHA256SUMS
+            dist/latest.json
