@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_updater::UpdaterExt;
 
 const SERVICE: &str = "com.legos.studio";
@@ -176,6 +176,11 @@ async fn read_local_token() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn current_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     let update = app.updater().map_err(|e| e.to_string())?.check().await;
     Ok(update
@@ -194,10 +199,26 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     else {
         return Ok(());
     };
+    let mut downloaded: u64 = 0;
+    let mut last_pct: Option<u8> = None;
+    let progress_app = app.clone();
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                if let Some(total) = content_len.filter(|&n| n > 0) {
+                    let pct = ((downloaded.saturating_mul(100)) / total).min(100) as u8;
+                    if last_pct != Some(pct) {
+                        last_pct = Some(pct);
+                        let _ = progress_app.emit("update-progress", pct);
+                    }
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| e.to_string())?;
+    let _ = app.emit("update-restarting", ());
     // The node runs from the old bundle; stop it so the restarted app starts the new one.
     if let Some(child) = app.state::<Node>().0.lock().unwrap().take() {
         stop_node(child);
@@ -234,6 +255,7 @@ fn main() {
             save_pairing,
             clear_pairing,
             read_local_token,
+            current_version,
             check_update,
             install_update
         ])

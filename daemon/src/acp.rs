@@ -12,6 +12,118 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::node::Config;
 
+const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionMetaPolicy {
+    None,
+    ClaudePermissions {
+        read_only_deny: &'static [&'static str],
+        read_write_ask: &'static [&'static str],
+    },
+}
+
+impl SessionMetaPolicy {
+    pub fn build(&self, read_only: bool) -> Option<Value> {
+        match self {
+            Self::None => None,
+            Self::ClaudePermissions {
+                read_only_deny,
+                read_write_ask,
+            } => {
+                let permissions = if read_only {
+                    json!({"deny": read_only_deny})
+                } else {
+                    json!({"ask": read_write_ask})
+                };
+                Some(json!({
+                    "claudeCode": {
+                        "options": {
+                            "allowDangerouslySkipPermissions": false,
+                            "settings": {"permissions": permissions}
+                        }
+                    }
+                }))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegistryEntry {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub command: &'static str,
+    pub args: &'static [&'static str],
+    pub read_only_enforced: bool,
+    pub install_hint: &'static str,
+    pub read_only_env: &'static [(&'static str, &'static str)],
+    pub session_meta: SessionMetaPolicy,
+}
+
+impl RegistryEntry {
+    pub fn to_engine(self) -> Engine {
+        Engine {
+            key: self.key.into(),
+            name: self.name.into(),
+            command: self.command.into(),
+            args: self.args.iter().map(|a| (*a).into()).collect(),
+            read_only: None,
+            custom: false,
+        }
+    }
+}
+
+pub const REGISTRY: &[RegistryEntry] = &[
+    RegistryEntry {
+        key: "claude",
+        name: "Claude Code",
+        command: "claude-agent-acp",
+        args: &[],
+        read_only_enforced: true,
+        install_hint: "npm i -g @agentclientprotocol/claude-agent-acp",
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::ClaudePermissions {
+            read_only_deny: &["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"],
+            read_write_ask: &["Bash", "PowerShell"],
+        },
+    },
+    RegistryEntry {
+        key: "codex",
+        name: "Codex",
+        command: "codex-acp",
+        args: &[],
+        read_only_enforced: true,
+        install_hint: "npm i -g @agentclientprotocol/codex-acp",
+        read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "antigravity",
+        name: "Antigravity",
+        command: "agy",
+        args: &["acp", "--process-per-session"],
+        read_only_enforced: false,
+        install_hint: "install the Antigravity CLI (agy)",
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "pi",
+        name: "Pi",
+        command: "pi-acp",
+        args: &[],
+        read_only_enforced: false,
+        install_hint: "npm i -g pi-acp",
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+];
+
+pub fn registry_entry(key: &str) -> Option<&'static RegistryEntry> {
+    REGISTRY.iter().find(|entry| entry.key == key)
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Engine {
@@ -30,18 +142,23 @@ impl Engine {
     pub fn id(&self) -> String {
         format!("eng_{}", self.key)
     }
+    pub fn registry_entry(&self) -> Option<&'static RegistryEntry> {
+        registry_entry(&self.key)
+    }
     pub fn read_only(&self) -> bool {
         self.read_only
-            .unwrap_or(matches!(self.key.as_str(), "claude" | "codex"))
+            .unwrap_or_else(|| self.registry_entry().is_some_and(|e| e.read_only_enforced))
     }
     pub fn install_hint(&self) -> &'static str {
-        match self.key.as_str() {
-            "claude" => "npm i -g @agentclientprotocol/claude-agent-acp",
-            "codex" => "npm i -g @agentclientprotocol/codex-acp",
-            "antigravity" => "install the Antigravity CLI (agy)",
-            "pi" => "npm i -g pi-acp",
-            _ => "check the executable configured on the daemon host",
-        }
+        self.registry_entry()
+            .map_or(DEFAULT_INSTALL_HINT, |e| e.install_hint)
+    }
+    pub fn read_only_env(&self) -> &'static [(&'static str, &'static str)] {
+        self.registry_entry().map_or(&[], |e| e.read_only_env)
+    }
+    pub fn session_meta(&self, read_only: bool) -> Option<Value> {
+        self.registry_entry()
+            .and_then(|e| e.session_meta.build(read_only))
     }
     pub fn probe_key(&self) -> String {
         crate::http::device::hash(&json!([self.key, self.command, self.args]).to_string())
@@ -49,27 +166,11 @@ impl Engine {
 }
 
 pub fn presets() -> Vec<Engine> {
-    [
-        ("claude", "Claude Code", "claude-agent-acp", &[][..]),
-        ("codex", "Codex", "codex-acp", &[][..]),
-        (
-            "antigravity",
-            "Antigravity",
-            "agy",
-            &["acp", "--process-per-session"][..],
-        ),
-        ("pi", "Pi", "pi-acp", &[][..]),
-    ]
-    .into_iter()
-    .map(|(key, name, command, args)| Engine {
-        key: key.into(),
-        name: name.into(),
-        command: command.into(),
-        args: args.iter().map(|a| (*a).into()).collect(),
-        read_only: None,
-        custom: false,
-    })
-    .collect()
+    REGISTRY
+        .iter()
+        .copied()
+        .map(RegistryEntry::to_engine)
+        .collect()
 }
 
 pub fn engines(config: &Config, custom: Option<&Path>) -> Result<Vec<Engine>> {
@@ -127,8 +228,10 @@ impl Peer {
         let mut cmd = Command::new(&engine.command);
         cmd.args(&engine.args).current_dir(cwd).kill_on_drop(true);
         crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
-        if read_only && engine.key == "codex" {
-            cmd.env("INITIAL_AGENT_MODE", "read-only");
+        if read_only {
+            for (k, v) in engine.read_only_env() {
+                cmd.env(k, v);
+            }
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -287,13 +390,8 @@ impl Peer {
         if self.supports_skill_dirs && !additional_dirs.is_empty() {
             input["additionalDirectories"] = json!(additional_dirs);
         }
-        if engine.key == "claude" {
-            let permissions = if read_only {
-                json!({"deny":["Edit","Write","NotebookEdit","Bash","PowerShell"]})
-            } else {
-                json!({"ask":["Bash","PowerShell"]})
-            };
-            input["_meta"] = json!({"claudeCode":{"options":{"allowDangerouslySkipPermissions":false,"settings":{"permissions":permissions}}}});
+        if let Some(meta) = engine.session_meta(read_only) {
+            input["_meta"] = meta;
         }
         if let Some(id) = resume {
             let mut load = input.clone();
@@ -344,5 +442,95 @@ pub fn outcome(option: Option<&str>) -> Value {
     match option {
         Some(id) => json!({"outcome":{"outcome":"selected","optionId":id}}),
         None => json!({"outcome":{"outcome":"cancelled"}}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_session_meta_and_codex_env_match_legacy_behavior() {
+        let claude = registry_entry("claude").expect("claude entry");
+        assert!(claude.read_only_env.is_empty());
+        assert_eq!(
+            claude.session_meta.build(true),
+            Some(json!({
+                "claudeCode": {
+                    "options": {
+                        "allowDangerouslySkipPermissions": false,
+                        "settings": {
+                            "permissions": {
+                                "deny": ["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
+                            }
+                        }
+                    }
+                }
+            }))
+        );
+        assert_eq!(
+            claude.session_meta.build(false),
+            Some(json!({
+                "claudeCode": {
+                    "options": {
+                        "allowDangerouslySkipPermissions": false,
+                        "settings": {
+                            "permissions": {
+                                "ask": ["Bash", "PowerShell"]
+                            }
+                        }
+                    }
+                }
+            }))
+        );
+
+        let codex = registry_entry("codex").expect("codex entry");
+        assert_eq!(codex.read_only_env, &[("INITIAL_AGENT_MODE", "read-only")]);
+        assert_eq!(codex.session_meta, SessionMetaPolicy::None);
+        assert!(registry_entry("nonexistent").is_none());
+    }
+
+    #[test]
+    fn presets_preserve_builtin_engines_from_registry() {
+        let list = presets();
+        assert_eq!(list.len(), REGISTRY.len());
+        assert_eq!(list[0].id(), "eng_claude");
+        assert!(list[0].read_only());
+        assert_eq!(
+            list[0].install_hint(),
+            "npm i -g @agentclientprotocol/claude-agent-acp"
+        );
+        assert_eq!(list[1].id(), "eng_codex");
+        assert!(list[1].read_only());
+        assert_eq!(
+            list[1].read_only_env(),
+            &[("INITIAL_AGENT_MODE", "read-only")]
+        );
+        assert_eq!(list[2].id(), "eng_antigravity");
+        assert!(!list[2].read_only());
+        assert_eq!(list[2].args, vec!["acp", "--process-per-session"]);
+        assert_eq!(list[3].id(), "eng_pi");
+        assert!(!list[3].read_only());
+    }
+
+    #[test]
+    fn custom_engine_defaults_and_unknown_fields_rejection() {
+        let custom = Engine {
+            key: "custom_eng".into(),
+            name: "Custom".into(),
+            command: "/usr/local/bin/custom-acp".into(),
+            args: vec![],
+            read_only: None,
+            custom: true,
+        };
+        assert!(!custom.read_only());
+        assert_eq!(custom.install_hint(), DEFAULT_INSTALL_HINT);
+        assert!(custom.read_only_env().is_empty());
+        assert_eq!(custom.session_meta(true), None);
+        assert_eq!(custom.session_meta(false), None);
+
+        let bad_json = r#"[{"key":"x","name":"X","command":"/bin/true","unknown_field":1}]"#;
+        let parsed: Result<Vec<Engine>, _> = serde_json::from_str(bad_json);
+        assert!(parsed.is_err());
     }
 }
