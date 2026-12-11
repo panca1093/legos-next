@@ -39,20 +39,7 @@ export const DELIVERABLE_LABEL: Record<GoalType, string> = {
 
 export const OPS_ACTIONS = ['a1', 'a2', 'a3'];
 
-export const goalsSessionId = (spaceId: string) => `goals-${spaceId}`;
 export const deliverableTabId = (spaceId: string, goalId: string) => `deliv:${spaceId}:${goalId}`;
-
-export function goalsSessionFor(space: WorkspaceSpace): SessionRecord {
-  return {
-    id: goalsSessionId(space.id),
-    title: `${space.name} · goals`,
-    spaceId: space.id,
-    leadAgentId: 'rhea',
-    kind: 'goals',
-    createdAt: 'now',
-    messages: [],
-  };
-}
 
 function clock(): string {
   const d = new Date();
@@ -77,25 +64,6 @@ function toTitle(text: string): string {
   const t = text.trim().replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
   const cut = t.length > 64 ? `${t.slice(0, 61).replace(/\s+\S*$/, '')}…` : t;
   return cut.charAt(0).toUpperCase() + cut.slice(1);
-}
-
-export function goalSuggestions(space: WorkspaceSpace): string[] {
-  if (space.id === 'payments') {
-    return [
-      'Add retry with backoff to webhook delivery',
-      'Write a runbook for failed refunds',
-      'Rotate the staging API keys before Friday',
-      'How much did we refund last month, by merchant?',
-    ];
-  }
-  if (space.repos.length === 0) {
-    return [
-      'Compare competitor pricing for our Pro tier',
-      'Write the Q2 launch brief',
-      'Should we launch in Jakarta first or Singapore?',
-    ];
-  }
-  return [`Add a changelog page to ${space.repos[0].name}`, 'Write a post about git worktrees'];
 }
 
 export function guessGoalType(space: WorkspaceSpace, text: string): GoalType {
@@ -730,59 +698,16 @@ export function useGoalChats(deps: Deps) {
     });
   };
 
-  const discardGoal = (spaceId: string, goalId: string) => {
-    if (chatsRef.current[spaceId]?.goals[goalId]?.status !== 'proposed') return;
-    patchGoal(spaceId, goalId, { status: 'discarded' });
-    push(spaceId, rhea('Discarded. Nothing was started.'));
-  };
-
-  const changeType = (spaceId: string, goalId: string, type: GoalType) => {
-    const goal = chatsRef.current[spaceId]?.goals[goalId];
-    const sp = spaceOf(spaceId);
-    if (!goal || !sp || goal.status !== 'proposed' || goal.type === type) return;
-    const replanned = planGoal(sp, goal.title, goal.id, type);
-    update(spaceId, (c) => ({ ...c, goals: { ...c.goals, [goalId]: replanned } }));
-  };
-
-  const changePlan = (spaceId: string, goalId: string) => {
-    const goal = chatsRef.current[spaceId]?.goals[goalId];
-    if (!goal || goal.status !== 'proposed' || goal.planChanged) return;
-    const extras: Record<GoalType, [string, string]> = {
-      code: ['Add a regression test for the failure path too.', 'A regression test covers the failure path'],
-      doc: ['Add a short troubleshooting section.', 'Includes a troubleshooting section'],
-      research: ['Include the strongest counter-argument for each recommendation.', 'Each recommendation has a counter-argument'],
-      decision: ['Also say what would make us switch back.', 'States what would make us switch back'],
-      ops: ['Add a rollback step to every action.', 'Every action has a rollback step'],
-      data: ['Split the result by month too.', 'The result is also split by month'],
-    };
-    const [said, check] = extras[goal.type];
-    patchGoal(spaceId, goalId, { planChanged: true, checks: [goal.checks[0], check, ...goal.checks.slice(1)] });
-    push(spaceId, user(said), rhea('Updated the plan: added a check for that.'));
-  };
-
   const toggleAction = (spaceId: string, goalId: string, key: string) => {
     const goal = chatsRef.current[spaceId]?.goals[goalId];
     if (!goal?.selection || goal.status === 'done') return;
     patchGoal(spaceId, goalId, { selection: { ...goal.selection, [key]: !goal.selection[key] } });
   };
 
-  const status = (spaceId: string) => {
-    const chat = chats[spaceId];
-    if (!chat) return { running: false, needs: false };
-    return {
-      running: Object.values(chat.goals).some((g) => g.status === 'running'),
-      needs: chat.entries.some((e) => e.kind === 'question' && !e.answeredId),
-    };
-  };
-
   return {
     chats,
-    status,
     send,
     startGoal,
-    discardGoal,
-    changePlan,
-    changeType,
     toggleAction,
     answer: (spaceId: string, entryId: string, optionId: string) => resolve(spaceId, entryId, optionId, true),
   };

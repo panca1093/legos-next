@@ -41,15 +41,15 @@ import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
+import { UpdateCard, useAppUpdate } from './components/UpdateCard';
 import { Tour, type TourStep } from './components/TourHint';
 import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
 import { GoalTypeIcon } from './components/GoalTypeIcon';
-import { GoalsChat } from './components/GoalsChat';
 import { ChatTerminalToggle, SessionTerminal } from './components/Terminal';
 import { TerminalWorkspace } from './components/TerminalWorkspace';
 import type { SessionView } from './components/Terminal';
-import { DELIVERABLE_LABEL, deliverableTabId, goalsSessionFor, goalsSessionId, seededSessions, useGoalChats } from './hooks/useGoalChats';
+import { DELIVERABLE_LABEL, deliverableTabId, seededSessions, useGoalChats } from './hooks/useGoalChats';
 import { buildOverview } from './lib/overview';
 import type { OverviewItem } from './lib/overview';
 import { SettingsView } from './components/SettingsView';
@@ -57,6 +57,7 @@ import { StatusBar } from './components/StatusBar';
 import {
   type NewSessionTarget,
   WorkspaceSidebar,
+  sessionRunning,
 } from './components/WorkspaceSidebar';
 import {
   ENGINES,
@@ -108,7 +109,7 @@ const TOUR_PARAM = new URLSearchParams(window.location.search).get('tour') === '
 
 const TOUR_STEPS: TourStep[] = [
   { target: 'rail', title: 'Move around', body: 'Home, Sessions, Board and Org live on the rail.' },
-  { target: 'sidebar', title: 'Your agents and spaces', body: 'Your agents are at the top. Below them, each space has its own Goals chat.' },
+  { target: 'sidebar', title: 'Your agents and spaces', body: 'Your agents are at the top. Below them, each space with its repos, branches and sessions.' },
   { target: 'needs', title: 'Needs you', body: 'Approvals and questions that wait for you show up here.' },
   { target: 'composer', title: 'Write to an agent', body: 'Pick the context, model and access level. Enter sends.' },
   { target: 'home-chat', title: 'Back to Rhea', body: 'Plan with her or give her a task.' },
@@ -137,7 +138,9 @@ function nowTime(): string {
 
 export default function App() {
   const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
-  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : 'home');
+  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home');
+  const update = useAppUpdate();
+  const openWorkerRef = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -166,7 +169,6 @@ export default function App() {
   const [sources, setSources] = useState(INITIAL_SOURCES);
   const [sessions, setSessions] = useState<SessionRecord[]>(() => [
     ...INITIAL_SESSIONS,
-    ...INITIAL_SPACES.map(goalsSessionFor),
     ...seededSessions(INITIAL_SPACES),
   ]);
   const [memories, setMemories] = useState<MemoryItem[]>(INITIAL_MEMORIES);
@@ -308,8 +310,21 @@ export default function App() {
     if (nextSettingsTab) setSettingsTab(nextSettingsTab);
   }, []);
 
+  // Tabs belong to a space; the strip shows the active space's tabs plus the global ones (new, terminal).
+  const scopeOf = useCallback(
+    (tabId: string): string | null => {
+      if (tabId.startsWith('deliv:')) return tabId.split(':')[1];
+      if (tabId.startsWith('file:')) return 'payments';
+      return sessions.find((x) => x.id === tabId)?.spaceId ?? null;
+    },
+    [sessions]
+  );
+  const [tabScope, setTabScope] = useState('payments');
+  const needsSessionIdsRef = useRef<Set<string>>(new Set());
+
   const openTab = useCallback((id: string) => {
     setView('sessions');
+    setSessions((prev) => (prev.some((x) => x.id === id && x.inHistory) ? prev.map((x) => (x.id === id ? { ...x, inHistory: false } : x)) : prev));
     setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveTab(id);
     setTabHistory((prev) => {
@@ -387,20 +402,35 @@ export default function App() {
     [agents, openTab, sessions]
   );
 
+  // Closing a chat tab moves its session to history; opening it from there brings it back to the sidebar.
   const closeTab = useCallback(
     (id: string) => {
+      const s = sessions.find((x) => x.id === id);
+      const live = s && (sessionRunning(s, typing?.agentId ?? null, healthzState.approval === 'pending') || needsSessionIdsRef.current.has(id));
+      if (s && !live) setSessions((prev) => prev.map((x) => (x.id === id ? { ...x, inHistory: true } : x)));
       setOpenTabs((prev) => {
         const next = prev.filter((t) => t !== id);
-        if (next.length === 0) next.push('new');
         if (id === splitTab) setSplitTab(null);
         if (activeTab === id) {
-          setActiveTab(next[next.length - 1]);
+          const scope = scopeOf(id);
+          const pick = [...next].reverse().find((t) => scopeOf(t) === scope) ?? [...next].reverse().find((t) => scopeOf(t) === null);
+          if (!pick) next.push('new');
+          setActiveTab(pick ?? 'new');
         }
         return next;
       });
     },
-    [activeTab, splitTab]
+    [activeTab, splitTab, scopeOf, sessions, typing, healthzState.approval]
   );
+
+  useEffect(() => {
+    const scope = scopeOf(activeTab);
+    if (scope) setTabScope(scope);
+  }, [activeTab, scopeOf]);
+  const visibleTabs = openTabs.filter((t) => {
+    const scope = scopeOf(t);
+    return scope === null || scope === tabScope;
+  });
 
   const openFile = useCallback(
     (path: string) => {
@@ -907,13 +937,6 @@ export default function App() {
     [mcpServers, memories.length, spaces]
   );
 
-  useEffect(() => {
-    setSessions((prev) => {
-      const missing = spaces.filter((sp) => !prev.some((s) => s.kind === 'goals' && s.spaceId === sp.id));
-      return missing.length ? [...prev, ...missing.map(goalsSessionFor)] : prev;
-    });
-  }, [spaces]);
-
   const handleAddSpace = useCallback(
     (
       newSpace: WorkspaceSpace,
@@ -1128,7 +1151,6 @@ export default function App() {
       active: true,
     };
     handleAddSpace(newSpace, hasRepo ? { name: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: 'main' } : undefined);
-    setSessions((prev) => [...prev, goalsSessionFor(newSpace)]);
     handleSaveAgent(
       {
         id: `agent-${Date.now()}`,
@@ -1155,10 +1177,10 @@ export default function App() {
     localStorage.setItem(ONBOARDED_KEY, 'true');
     setOnboarding(false);
     setInspectorOpen(true);
-    openTab(goalsSessionId(spaceId));
+    handleOpenDirectAgent('rhea');
   };
 
-  // The goal accepted in the opening chat keeps running in the studio: its space, its Goals chat and the worker.
+  // The goal accepted in the opening chat keeps running in the studio: its space and its worker session.
   const carryOpeningChat = (r: NonNullable<OpeningResult['goal']>) => {
     const spaceId = `${r.space}-${Date.now().toString(36)}`;
     const repoName = r.repo ? r.repo.split('/').pop() || r.space : '';
@@ -1179,10 +1201,9 @@ export default function App() {
       active: true,
     };
     handleAddSpace(newSpace, repo ? { name: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: 'main' } : undefined);
-    setSessions((prev) => [...prev, goalsSessionFor(newSpace)]);
     setView('sessions');
     setInspectorOpen(true);
-    openTab(goalsSessionId(spaceId));
+    openWorkerRef.current = true;
     window.setTimeout(() => goalChats.send(spaceId, r.title, { start: true }), 50);
   };
 
@@ -1219,17 +1240,19 @@ export default function App() {
     updateSession: (id, fn) => setSessions((prev) => prev.map((s) => (s.id === id ? fn(s) : s))),
     // Show the new worker next to the chat the goal was started from.
     onWorkerStarted: (id) => {
-      if (activeTab.startsWith('goals-')) openBeside(id);
+      if (!openWorkerRef.current) return;
+      openWorkerRef.current = false;
+      openTab(id);
     },
     onSaveMemory: addMemory,
   });
-  const goalStatus = Object.fromEntries(spaces.map((sp) => [sp.id, goalChats.status(sp.id)]));
 
   // One view of every goal, shared by the sidebar, tabs, inspector, footbar and board.
   const overview = buildOverview(spaces, goalChats.chats, healthzState);
   const needs = overview.filter((i) => i.status === 'needs');
   const needsCount = needs.length;
   const needsSessionIds = new Set(needs.flatMap((n) => (n.sessionId ? [n.sessionId] : [])));
+  needsSessionIdsRef.current = needsSessionIds;
   const needsTabIds = new Set(needs.flatMap((n) => [n.tab, ...(n.sessionId ? [n.sessionId] : [])]));
 
   const openOverviewItem = (item: OverviewItem, withDeliverable: boolean) => {
@@ -1284,7 +1307,7 @@ export default function App() {
     const filePath = tabId.startsWith('file:') ? tabId.slice(5) : null;
     const file = filePath ? files.find((f) => f.path === filePath) || files[0] : null;
     const sessionView = sessionViews[tabId] ?? 'chat';
-    const viewToggle = session && session.kind !== 'goals' ? (
+    const viewToggle = session ? (
       <ChatTerminalToggle
         value={sessionView}
         onChange={(v) => setSessionViews((prev) => ({ ...prev, [tabId]: v }))}
@@ -1306,26 +1329,6 @@ export default function App() {
           onAnswer={(entryId, optionId) => goalChats.answer(spaceId, entryId, optionId)}
           onToggleAction={(key) => goalChats.toggleAction(spaceId, goal.id, key)}
           onOpenSession={() => goal.sessionId && openTab(goal.sessionId)}
-        />
-      );
-    }
-    const goalsSpace = session?.kind === 'goals' ? spaces.find((sp) => sp.id === session.spaceId) : undefined;
-    if (session && goalsSpace) {
-      return (
-        <GoalsChat
-          space={goalsSpace}
-          chat={goalChats.chats[goalsSpace.id] ?? { entries: [], goals: {}, typing: false }}
-          agents={agents}
-          prefs={chatPrefs}
-          onChangePrefs={setChatPrefs}
-          onSend={(text) => goalChats.send(goalsSpace.id, text)}
-          onStart={(goalId) => goalChats.startGoal(goalsSpace.id, goalId)}
-          onDiscard={(goalId) => goalChats.discardGoal(goalsSpace.id, goalId)}
-          onChangePlan={(goalId) => goalChats.changePlan(goalsSpace.id, goalId)}
-          onChangeType={(goalId, type) => goalChats.changeType(goalsSpace.id, goalId, type)}
-          onOpenDeliverable={(goalId) => openBeside(deliverableTabId(goalsSpace.id, goalId))}
-          onAnswer={(entryId, optionId) => goalChats.answer(goalsSpace.id, entryId, optionId)}
-          onOpenSession={openTab}
         />
       );
     }
@@ -1635,7 +1638,7 @@ export default function App() {
                 aria-label="Open tabs"
                 className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
               >
-                {openTabs.map((tabId) => {
+                {visibleTabs.map((tabId) => {
                   const isFile = tabId.startsWith('file:');
                   const isNew = tabId === 'new';
                   const isTerm = tabId === 'terminal';
@@ -1689,7 +1692,7 @@ export default function App() {
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
                         ) : null}
                       </button>
-                      {openTabs.length > 1 ? (
+                      {visibleTabs.length > 1 ? (
                         <button
                           type="button"
                           onClick={() => (inSplit ? setSplitTab(null) : openToSide(tabId))}
@@ -2006,7 +2009,6 @@ export default function App() {
                   onOpenAddSpace={(defaultSpaceId) =>
                     setAddSpaceModal({ open: true, defaultSpaceId })
                   }
-                  goalStatus={goalStatus}
                   needs={needs}
                   onOpenSearch={() => setPaletteOpen(true)}
                   needsSessionIds={needsSessionIds}
@@ -2152,6 +2154,7 @@ export default function App() {
 
       {view === 'settings' ? (
         <SettingsView
+          update={update}
           activeTab={settingsTab}
           onChangeTab={setSettingsTab}
           settings={settings}
@@ -2223,6 +2226,9 @@ export default function App() {
         onToggleTerminal={toggleTerminal}
       />
       </div>
+
+      <UpdateCard u={update} />
+
 
       {tour ? <Tour steps={TOUR_STEPS} onDone={() => setTour(false)} /> : null}
 

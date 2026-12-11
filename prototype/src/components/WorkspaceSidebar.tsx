@@ -21,6 +21,10 @@ import type {
   WorkspaceSpace,
 } from '../types/studio';
 
+/** A session that is working right now; it stays in the sidebar even when its tab is closed. */
+export const sessionRunning = (s: SessionRecord, typingAgentId: string | null, healthzWaiting: boolean) =>
+  (s.id === 'healthz' && (!!typingAgentId || healthzWaiting)) || s.id === 'pricing' || (s.id.startsWith('goal-') && !!s.goalActive);
+
 export interface NewSessionTarget {
   spaceId: string;
   repoName?: string;
@@ -40,7 +44,6 @@ interface WorkspaceSidebarProps {
   onOpenDirectAgent: (agentId: string, forceNew?: boolean) => void;
   onNewSession: (target?: NewSessionTarget) => void;
   onOpenAddSpace: (spaceId?: string) => void;
-  goalStatus: Record<string, { running: boolean; needs: boolean }>;
   needs: OverviewItem[];
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
@@ -59,7 +62,6 @@ export function WorkspaceSidebar({
   onOpenDirectAgent,
   onNewSession,
   onOpenAddSpace,
-  goalStatus,
   needs,
   needsSessionIds,
   onOpenSearch,
@@ -83,10 +85,7 @@ export function WorkspaceSidebar({
   const needsApproval = healthzState.approval === 'pending';
   const sessionNeeds = (s: SessionRecord) => needsSessionIds.has(s.id);
 
-  const isSessionRunning = (s: SessionRecord) =>
-    (s.id === 'healthz' && (!!typingAgentId || needsApproval)) ||
-    s.id === 'pricing' ||
-    (s.id.startsWith('goal-') && !!s.goalActive);
+  const isSessionRunning = (s: SessionRecord) => sessionRunning(s, typingAgentId, needsApproval);
 
   const renderSessionRow = (s: SessionRecord, compact = false) => {
     const ag = agentById(s.leadAgentId);
@@ -433,7 +432,7 @@ export function WorkspaceSidebar({
 
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-label font-medium text-[var(--ink-muted)]">
-            Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && s.kind !== 'goals').length}
+            Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && !s.inHistory).length}
           </span>
           <button
             type="button"
@@ -449,11 +448,8 @@ export function WorkspaceSidebar({
         {spaces.map((sp) => {
           const collapsed = !!collapsedSpaces[sp.id];
           const looseSessions = sessions.filter(
-            (s) => s.spaceId === sp.id && !s.repoName && s.kind !== 'goals'
+            (s) => s.spaceId === sp.id && !s.repoName && !s.inHistory
           );
-          const goalsSession = sessions.find((s) => s.kind === 'goals' && s.spaceId === sp.id);
-          const gs = goalStatus[sp.id];
-          const goalsActive = goalsSession ? activeTab === goalsSession.id : false;
           const spaceNeeds = needs.filter((n) => n.spaceId === sp.id).length;
 
           return (
@@ -506,31 +502,10 @@ export function WorkspaceSidebar({
 
               {!collapsed ? (
                 <div className="mt-2 space-y-3 pl-1">
-                  {goalsSession ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSession(goalsSession.id)}
-                      aria-current={goalsActive ? 'page' : undefined}
-                      title={`Goals chat · ${sp.name}: tell Rhea what should be true`}
-                      className={`flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-left text-body-sm transition-colors ${
-                        goalsActive
-                          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <AgentIcon agent={agentById('rhea')} size="xs" showTooltip={false} />
-                      <span className="min-w-0 flex-1 truncate">Goals chat</span>
-                      {gs?.needs ? (
-                        <span aria-label="Waiting on you" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warn)]" />
-                      ) : gs?.running ? (
-                        <Loader2 aria-label="Goal running" className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
-                      ) : null}
-                    </button>
-                  ) : null}
                   {sp.repos.map((rp) => {
                     const repoCollapsed = !!collapsedRepos[rp.id];
                     const repoSessions = sessions.filter(
-                      (s) => s.spaceId === sp.id && s.repoName === rp.name
+                      (s) => s.spaceId === sp.id && s.repoName === rp.name && !s.inHistory
                     );
                     const mainSessions = repoSessions.filter(
                       (s) => s.branch === rp.defaultBranch

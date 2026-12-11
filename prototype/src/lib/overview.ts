@@ -1,4 +1,4 @@
-import { goalsSessionId } from '../hooks/useGoalChats';
+import { deliverableTabId } from '../hooks/useGoalChats';
 import type { GoalChat, GoalEntry, GoalType, HealthzWorkflowState, WorkspaceSpace } from '../types/studio';
 
 type QuestionEntry = Extract<GoalEntry, { kind: 'question' }>;
@@ -24,7 +24,7 @@ export interface OverviewItem {
   status: OverviewStatus;
   /** 1 plan, 2 work, 3 review, 4 accepted */
   stage: number;
-  /** The tab to open first: a goals chat, or the /healthz session. */
+  /** The tab to open first: the goal's session or deliverable, or the /healthz session. */
   tab: string;
   goalId?: string;
   sessionId?: string;
@@ -92,7 +92,7 @@ export function buildOverview(
         agentId: goal.agentId,
         status: q ? 'needs' : goal.status === 'proposed' ? 'planned' : goal.status === 'done' ? 'done' : 'working',
         stage: { proposed: 1, running: 2, review: 3, done: 4, discarded: 0 }[goal.status],
-        tab: goalsSessionId(sp.id),
+        tab: !q && goal.sessionId ? goal.sessionId : deliverableTabId(sp.id, goal.id),
         goalId: goal.id,
         sessionId: goal.sessionId,
         detail: goal.prNumber ? `PR #${goal.prNumber}` : goal.branch,

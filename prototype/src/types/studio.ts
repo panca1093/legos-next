@@ -154,11 +154,13 @@ export interface SessionRecord {
   repoName?: string;
   branch?: string;
   leadAgentId: string;
-  kind: 'healthz' | 'slow' | 'custom' | 'goals';
+  kind: 'healthz' | 'slow' | 'custom';
   createdAt: string;
   messages: CustomChatMessage[];
   goalTitle?: string;
   goalActive?: boolean;
+  /** Its tab was closed: listed in Session history, not in the sidebar, until opened again. */
+  inHistory?: boolean;
 }
 
 export interface CodeFile {
@@ -256,7 +258,7 @@ export interface WorkspaceSettings {
   monthlySpendLimitUsd: number;
 }
 
-/* ---------- Goals chat (one per space, with Rhea) ---------- */
+/* ---------- Goals per space (planned with Rhea, run in their own sessions) ---------- */
 
 export type GoalStatus = 'proposed' | 'running' | 'review' | 'done' | 'discarded';
 

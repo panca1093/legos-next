@@ -102,14 +102,14 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 - Then a fixed card with three entries:
   - *Plan with me* — "What do you want to orchestrate? I'll break it into goals." The agent asks focused questions, then proposes a **plan**: 2–4 ordered goals in one card. Accept creates all of them; the first starts, the rest wait for *Continue plan*.
   - *Got a task in mind?* — "Tell me, or just brainstorm with me first." A task is answered with one goal proposal. *Brainstorm* is free talk: the agent proposes nothing until the user asks (*Propose a goal from this*).
-  - *Show me around* — a short studio tour: a hint per step on the rail, the sidebar (agents, spaces, Goals chat), Needs you and the composer, with *Next* and *Skip*; it can be replayed from the account menu.
+  - *Show me around* — a short studio tour: a hint per step on the rail, the sidebar (agents, spaces and their sessions), Needs you and the composer, with *Next* and *Skip*; it can be replayed from the account menu.
 - Typing instead of choosing closes the card and is answered as a task.
 - **Your work:** once the user has goals, the three entries are replaced by a *Your work* card: what needs the user, plans with their progress (*Continue plan*), running goals, each with *Go to studio* to where it lives, then *New task* and *Plan something new*. Returning to the chat greets the user by name with the same card. *Show me around* stays as a quick reply.
 - **Suggest → accept:** a proposal is a card (title, outcome, scope, what done looks like). Accept creates the goal and its space through the existing goal flow; Revise asks for a reason; nothing is created before Accept.
 - **More agents:** when the agent judges a separate agent would help, it proposes one in a card (purpose, engine, model). Accept creates a custom agent (v0.2.0 D20 layer); declining creates nothing. The agent never delegates to another engine without such an acceptance.
 - **After accept:** the opening chat stays the agent's home chat and the goal reports back in it: an event when work starts (worktree or space), an approval card when a command needs one (per the chat's access level), an event per check and review, and a result card when the goal ends (pull request for code, draft for a document) with its done-when list ticked. Legos never merges.
 - **Next options:** every agent turn that ends a step offers two to four next options as quick replies above the composer (after start: *Watch it in the studio*, *What happens next?*, *Plan another goal*; when done: *What did this cost?*, *Plan another goal*, *Go to the studio*). They are shortcuts for typing: they never accept a proposal or approval on their own and never repeat a card's buttons. *Plan another goal* shows the *Your work* card. A question already answered (*What did this cost?*, *What happens next?*, *Why is this needed?*) is not offered again.
-- **Into the studio:** leaving the opening chat opens the studio on what was created: the goal's space in the sidebar with its Goals chat open, the goal running there, and any agent that was added.
+- **Into the studio:** leaving the opening chat opens the studio on what was created: the goal's space in the sidebar and the goal's own session open, the goal running there, and any agent that was added.
 
 **Acceptance**
 
@@ -120,7 +120,7 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 - Ten turns of chat without accepting a proposal create no goal, space, issue or agent.
 - Accepting one proposal creates exactly one goal, even if the accept is clicked twice.
 - After a proposal is accepted, the chat shows the goal's progress through to a result card without the user leaving it, and each step-ending turn offers next options.
-- Leaving the chat after accepting opens the studio with that goal's space and Goals chat selected.
+- Leaving the chat after accepting opens the studio with that goal's session open in its space.
 
 ## 6. Repo with the work (D29)
 
@@ -131,6 +131,19 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 
 - No repo or path field appears before a proposal needs one.
 - A slow but reachable remote is reported as reachable.
+
+## 8. Sessions: no Goals chat, tabs per space, history (D38)
+
+- The sidebar shows, per space: repos, their branches and sessions, then repo-less sessions. There is no Goals chat row.
+- New goals are planned with the orchestrator in its home chat (§5). A goal's work is discussed in its session; *Go to studio* and the space panel open that session. A goal's open question is answered in the space panel or the goal's deliverable.
+- **Tabs per space:** chat, deliverable and file tabs belong to a space. Opening a session in another space shows that space's tabs only; the new-session and terminal tabs show everywhere. Closing the last tab of a space lands on the new-session tab.
+- **Close moves to history:** closing a session's tab removes the session from the sidebar and lists it in **Session history** (space panel), scoped to this worktree, this space or everything. Opening it there brings it back to the sidebar and opens its tab. A session that is running or waiting on the user stays in the sidebar when its tab closes, and goes to history only once it is done. Nothing is deleted: branch, worktree and PR stay.
+
+**Acceptance**
+
+- No route, tab or sidebar row opens a Goals chat.
+- Switching to a session in another space shows only that space's tabs; switching back restores them.
+- A closed session is in history and not in the sidebar; reopening it shows it in both, with its chat intact.
 
 ## 7. Open questions
 

@@ -5,4 +5,4 @@ The message box: a context row on a `surface-2` tray (where the work runs: machi
 - Props: `value`/`onChange` or uncontrolled `defaultValue`, `onSend(text)`, `placeholder`, `context` chips `{label, icon, menu}`, `onAttach` (`null` hides +), `model` `{label, detail, menu}`, `access` (label), `rows`.
 - `ComposerChip` is the quiet control every slot uses: icon, label, muted detail, a chevron only when it opens a menu. Chips shrink and truncate; the send button never does.
 - Context shows only what is attached to this conversation. Access is the chat's level (Plan, Accept edits, Full access) or its guardrail.
-- One composer for every chat: the orchestrator's, a space's Goals chat and session chats.
+- One composer for every chat: the orchestrator's home chat, agent chats and session chats.

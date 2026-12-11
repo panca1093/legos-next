@@ -109,7 +109,9 @@ export function RightInspector({
   }, [files, fileFilter]);
 
   const historyItems = useMemo(() => {
-    const live = sessions.map((s) => ({
+    // Sessions whose tab was closed, scoped to where the user is now: the same worktree, the same space, or everything.
+    const here = sessions.find((s) => s.id === activeTabId);
+    const live = sessions.filter((s) => s.inHistory).map((s) => ({
       id: s.id,
       openable: true,
       title: s.title,
@@ -126,9 +128,9 @@ export function RightInspector({
       ago: s.createdAt,
       where: s.branch || 'Launch research',
       scope:
-        s.id === 'healthz'
+        here && s.branch && s.branch === here.branch && s.repoName === here.repoName
           ? ('worktree' as const)
-          : s.spaceId === 'payments'
+          : !here || s.spaceId === here.spaceId
             ? ('space' as const)
             : ('all' as const),
     }));
@@ -155,7 +157,7 @@ export function RightInspector({
           item.excerpt.toLowerCase().includes(q) ||
           item.where.toLowerCase().includes(q))
     );
-  }, [healthzState, historyQuery, historyScope, sessions]);
+  }, [activeTabId, healthzState, historyQuery, historyScope, sessions]);
 
   // Goal computations
   const goalDone =
