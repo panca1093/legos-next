@@ -344,7 +344,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
           ))}
         </ul>
         <p className="text-body leading-6 text-[var(--ink-secondary)]">
-          You'll land in {spaceName || 'My first space'}'s goals chat with Rhea. Say what should be true when you're done: {picked || 'anything'}.
+          You'll land in your chat with Rhea. Say what should be true in {spaceName || 'My first space'} when you're done: {picked || 'anything'}.
         </p>
       </>
     );

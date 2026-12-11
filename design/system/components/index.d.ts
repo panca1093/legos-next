@@ -1,5 +1,5 @@
 /* Legos Studio components, exposed as window.Legos. React 18. */
-type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
+type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"archive"|"trash"|"spinner"|"dot"|"apple";
 type RunState = "working"|"needs"|"done"|"failed"|"queued";
 type Role = "planner"|"builder"|"reviewer"|"writer"|"researcher";
 export interface IconProps { name: IconName; size?: number; stroke?: number; label?: string; className?: string }
@@ -22,6 +22,9 @@ export interface GoalCardProps { title: string; needs?: boolean; state?: RunStat
 export interface TimelineProps { items: { text: React.ReactNode; state?: RunState; time?: string }[] }
 export interface DiffViewProps { path: string; lines: { n?: number; t?: "+"|"-"; code?: string; html?: string; note?: { agent: string; role?: Role; text: string } }[] }
 export interface ComposerChipProps { label: React.ReactNode; icon?: IconName; detail?: string; menu?: boolean; title?: string; onClick?: () => void }
+export interface RowMenuItem { label: string; icon?: IconName; onSelect?: () => void; danger?: boolean; disabledReason?: string }
+export interface RowMenuProps { label: string; items: RowMenuItem[] }
+export interface ConfirmDialogProps { title: string; confirm?: string; onConfirm?: () => void; onCancel?: () => void; children?: React.ReactNode }
 export interface UpdateCardProps { latest: string; phase?: "available"|"installing"|"restarting"|"failed"; progress?: number; floating?: boolean; onUpdate?: () => void; onSkip?: (() => void) | null }
 export interface QuickRepliesProps { options: { label: string; onClick?: () => void }[] }
 export interface TourHintProps { title: string; body: string; step: number; total: number; onNext?: () => void; onSkip?: () => void }

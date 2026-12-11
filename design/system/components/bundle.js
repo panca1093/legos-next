@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"UpdateCard"},{"name":"RowMenu"},{"name":"ConfirmDialog"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -60,7 +60,9 @@
     scale: "M12 3v18M7 21h10M5 7h14M5 7l-3 7c0 1.7 1.3 3 3 3s3-1.3 3-3zM19 7l-3 7c0 1.7 1.3 3 3 3s3-1.3 3-3z",
     zap: "M13 2 4 14h7l-1 8 9-12h-7z",
     pr: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v12M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 15V9a3 3 0 0 0-3-3h-4M13 3l-2 3 2 3",
-    send: "M22 2 11 13M22 2l-7 20-4-9-9-4z"
+    send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
+    archive: "M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4",
+    trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"
   };
 
   function Icon(p) {
@@ -240,6 +242,24 @@
   }
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
+  function RowMenu(p) {
+    return h("div", { className: cx("lx-rowmenu", p.className), role: "menu", "aria-label": p.label, style: p.style },
+      (p.items || []).map(function (it) {
+        return h("button", { key: it.label, type: "button", role: "menuitem", disabled: !!it.disabledReason, title: it.disabledReason, className: cx("lx-rowmenu-item", it.danger && "lx-rowmenu-danger"), onClick: it.onSelect },
+          h(Icon, { name: it.icon || "more", size: 14 }),
+          h("span", { className: "lx-rowmenu-text" }, it.label, it.disabledReason && h("span", { className: "lx-rowmenu-reason" }, it.disabledReason)));
+      }));
+  }
+
+  function ConfirmDialog(p) {
+    return h("div", { className: cx("lx-confirm", p.className), role: "alertdialog", "aria-label": p.title, style: p.style },
+      h("div", { className: "lx-confirm-title" }, p.title),
+      h("div", { className: "lx-confirm-body" }, p.children),
+      h("div", { className: "lx-confirm-foot" },
+        h(Button, { variant: "ghost", onClick: p.onCancel }, "Cancel"),
+        h("button", { type: "button", className: "lx-btn lx-confirm-danger", onClick: p.onConfirm }, p.confirm || "Delete")));
+  }
+
   function UpdateCard(p) {
     var phase = p.phase || "available", busy = phase === "installing" || phase === "restarting";
     var title = phase === "failed" ? "Couldn't update to " + p.latest : busy ? "Updating to " + p.latest : "Legos Studio " + p.latest + " is available";
@@ -341,5 +361,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, UpdateCard: UpdateCard, RowMenu: RowMenu, ConfirmDialog: ConfirmDialog, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();

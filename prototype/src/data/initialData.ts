@@ -678,6 +678,7 @@ export const INITIAL_SESSIONS: SessionRecord[] = [
   {
     id: 'rate-limit-redis',
     title: 'Per-merchant burst limiter in Redis',
+    dirty: true,
     spaceId: 'payments',
     repoName: 'payments-api',
     branch: 'job/kai-rate-limit',

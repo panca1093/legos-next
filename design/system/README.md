@@ -34,7 +34,7 @@ Use these words exactly, in the UI and in docs.
 Legos Studio is an agent workspace studio: chat first, with the terminal, diffs and documents one tab away, like an agent IDE.
 
 - **Rail** (52px, flat, same panel as the sidebar; 18px icons in 40px buttons): Home (house icon, the page the app opens on), Sessions (with a needs-you badge), Board, Org. At the bottom only the **account avatar**; its menu holds Settings, MCP & skills, the theme switch and Replay onboarding. There is no Metrics page.
-- **Sidebar** (resizable, ⌘B): search (⌘K), then the agents (one direct chat each, no heading), then **Spaces** as an Orca-style tree: space, its **Goals chat**, then repos and worktrees, each branch card showing the agents working on it. A "+" on a branch opens a **quick new session**.
+- **Sidebar** (resizable, ⌘B): search (⌘K), then the agents (one direct chat each, no heading), then **Spaces** as an Orca-style tree: space, then repos and worktrees, each branch card showing the agents working on it. A "+" on a branch opens a **quick new session**.
 - **Center**: tabbed panes. Chats, worker sessions, deliverables, the board and the **Terminal** are tabs. **Split right** opens a second pane; dividers drag, arrow-key and reset on double-click.
 - **Space panel** (right, resizable): Needs you, In progress, Planned, Done for the space; a goal shows a quiet detail (type, a 3px progress bar, pending question, done-when, agents, budget).
 - **Status bar** (inside the frame): subscription usage (click for `UsageList`), the active daemon (Local or VPS, click to switch), **N need you** and the Terminal toggle. Needs you is shown here only.
@@ -46,7 +46,7 @@ Legos Studio is an agent workspace studio: chat first, with the terminal, diffs 
 **Home.** Three rows: spend cap with four headline tiles (Goals met, Needs approval, A2A handoffs, Active agents); throughput chart and agent performance beside spaces and MCP & skills; recent activity across every space. Only agent performance survives from the old Metrics page.
 
 Two kinds of chat:
-1. **Goals chat (one per space)**: you describe an outcome. Rhea proposes a goal (title, Done when, estimate; **Start**), starts workers, and reports back as one-line events. She stops for approvals and questions inline, then asks the closing question ("Open the PR?") with reply buttons. A code goal ends by **opening a PR**; merging stays on GitHub.
+1. **The orchestrator's home chat**: you describe an outcome. Rhea proposes a goal or a plan of goals (**Accept**), starts workers, and reports back as one-line events, stopping for approvals and questions. Each goal then runs in **its own session**, where you talk about that work. A code goal ends by **opening a PR**; merging stays on GitHub. There is no per-space Goals chat (D38).
 2. **Agent chat (one per agent)**: talk to Kai, Iris, Pip, Nia or Rhea directly. If a talk turns into real work, the agent offers to make it a goal.
 
 Every message names its sender: agent name and role on the left, the time on the right.

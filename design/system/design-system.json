@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-11T15:30:00+07:00",
+    "at": "2026-12-11T16:40:00+07:00",
     "via": "Claude Code",
-    "note": "UpdateCard: the app update as a sticky card beside the content, closable per version, and as a row in Settings"
+    "note": "UpdateCard; RowMenu and ConfirmDialog for archiving and deleting sessions; no per-space Goals chat (D38)"
   },
   "layout": "files",
   "libraries": [
