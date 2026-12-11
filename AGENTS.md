@@ -57,6 +57,7 @@ From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 - Every UI PR includes screenshots of the changed screens next to the prototype's, in light and dark.
 - Accessibility: text contrast 4.5:1 in both themes, keyboard reachable, visible focus.
 - Checks before a PR: `npm run lint`, type check, `npm run build`, and the Tauri build when the shell changes.
+- UI audit before a UI PR (from the repo root): `node scripts/ui-inventory.mjs` (components rebuilt by hand instead of using the design system) and `node scripts/ui-render-diff.mjs` (where `web/` differs from `prototype/`; build `daemon/target/debug/studio` and `daemon/target/fakeengine` first). Fix the differences you caused and paste the output in the PR.
 
 ### Design-system enforcement (`web/` and `prototype/`)
 
