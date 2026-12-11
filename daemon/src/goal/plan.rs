@@ -215,6 +215,35 @@ pub(super) async fn save_plan(db: &mut SqliteConnection, goal: &Value, plan: &Va
     Ok(())
 }
 
+pub(super) async fn apply_edit(
+    db: &mut SqliteConnection,
+    mut goal: Value,
+    input: &Value,
+) -> Result<Value> {
+    if goal["status"] != "proposed" {
+        return Err(Error::conflict("Only a proposed goal can be edited"));
+    }
+    let id = field(&goal, "id").to_owned();
+    let mut merged = input.clone();
+    if merged.get("limits").is_none() {
+        merged["limits"] = goal["limits"].clone();
+    }
+    if merged.get("type").is_none() {
+        merged["type"] = goal["type"].clone();
+    }
+    let plan = normalize(db, field(&goal, "space_id"), &merged).await?;
+    sqlx::query("DELETE FROM entities WHERE kind IN ('issue','check') AND parent=?")
+        .bind(&id)
+        .execute(&mut *db)
+        .await?;
+    save_plan(db, &goal, &plan).await?;
+    for key in ["title", "type", "limits"] {
+        goal[key] = plan[key].clone();
+    }
+    store::save(db, &goal).await?;
+    Ok(goal)
+}
+
 pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {
     let space = scope.chat.space().to_owned();
     let mut db = store::connection().await?;
@@ -226,6 +255,26 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
             "forbidden",
             "only a lead agent can propose goals",
         ));
+    }
+    let goal_id = field(args, "goal_id").trim();
+    if !goal_id.is_empty() {
+        let (goal, _) = store::get(&mut tx, "goal", goal_id).await?;
+        if field(&goal, "space_id") != space
+            || (scope.chat.kind == Kind::Session && field(&goal, "session_id") != scope.chat.id())
+            || (scope.chat.kind == Kind::Goals && !field(&goal, "session_id").is_empty())
+        {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "goal does not belong to this conversation",
+            ));
+        }
+        let goal = apply_edit(&mut tx, goal, args).await?;
+        let data = view(&mut tx, goal.clone()).await?;
+        emit_goal(&mut tx, &goal, "goal.proposed", &data).await?;
+        tx.commit().await?;
+        hub::notify(daemon);
+        return Ok(json!({"goal_id":goal["id"],"status":"proposed"}));
     }
     let plan = normalize(&mut tx, &space, args).await?;
     let latest: Option<String> = sqlx::query_scalar(

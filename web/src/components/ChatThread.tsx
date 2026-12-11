@@ -34,16 +34,49 @@ function ToolStep({ part }: { part: Part }) {
   </div>;
 }
 
+const isWork = (part?: Part) => part?.type === 'tool' || part?.type === 'thought';
+
 function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
   const [open, setOpen] = useState(live);
-  const seconds = parts.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0) / 1000;
-  const label = live ? `Working · ${parts.length} ${parts.length === 1 ? 'step' : 'steps'}` : seconds >= 60 ? `Worked for ${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `Worked for ${Math.max(1, Math.round(seconds))}s`;
+  const [toggled, setToggled] = useState(false);
+  const startedAt = useRef<number | null>(live ? Date.now() : null);
+  const [wallMs, setWallMs] = useState(0);
+  useEffect(() => {
+    if (live) {
+      if (startedAt.current === null) startedAt.current = Date.now();
+    } else {
+      if (startedAt.current !== null) {
+        setWallMs(Date.now() - startedAt.current);
+        startedAt.current = null;
+      }
+      if (!toggled) setOpen(false);
+    }
+  }, [live, toggled]);
+  const tools = parts.filter((part) => part.type === 'tool');
+  const toolMs = parts.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0);
+  const seconds = Math.max(toolMs, wallMs) / 1000;
+  const stepsLabel = `${tools.length} ${tools.length === 1 ? 'step' : 'steps'}`;
+  const label = live
+    ? `Working · ${stepsLabel}`
+    : seconds >= 60
+      ? `Worked for ${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
+      : seconds >= 1
+        ? `Worked for ${Math.round(seconds)}s`
+        : `Worked · ${stepsLabel}`;
   return <div className="tool-group">
-    <button type="button" className="tool-group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="tool-group-toggle" aria-expanded={open} onClick={() => { setToggled(true); setOpen(!open); }}>
       {label}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
     </button>
     {open && <div className="tool-group-rows">
-      {parts.map((part, index) => <ToolStep part={part} key={part.tool_call_id || index} />)}
+      {parts.map((part, index) => {
+        if (part.type === 'tool') return <ToolStep part={part} key={part.tool_call_id || index} />;
+        const text = part.text?.trim();
+        if (!text) return null;
+        return <div className="tool-thought" key={index}>
+          <Brain size={12} aria-hidden />
+          <div className="thought-body"><Markdown text={text} /></div>
+        </div>;
+      })}
     </div>}
   </div>;
 }
@@ -124,6 +157,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const [fileError, setFileError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { folderInput.current?.setAttribute('webkitdirectory', ''); }, []);
   const request = useRef<{ text: string; key: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -209,24 +243,36 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 {time}
               </header>
               {message.parts.map((part, index) => {
-                if (part.type === 'tool') {
-                  if (message.parts[index - 1]?.type === 'tool') return null;
-                  const run = [];
-                  for (let i = index; message.parts[i]?.type === 'tool'; i++) run.push(message.parts[i]);
-                  return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index >= message.parts.length - run.length} />;
+                if (isWork(part)) {
+                  if (isWork(message.parts[index - 1])) return null;
+                  const run: Part[] = [];
+                  for (let i = index; isWork(message.parts[i]); i++) run.push(message.parts[i]);
+                  if (run.some((item) => item.type === 'tool')) {
+                    return <ToolGroup key={index} parts={run} live={message.state === 'streaming' && index + run.length >= message.parts.length} />;
+                  }
+                  const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
+                  return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
                 if (part.type === 'text') return user ? <p className="message-text" key={index}>{part.text}</p> : <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <p className="tool-row" key={index}>
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
                 </p>;
-                if (part.type === 'thought') return <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><p className="message-text">{part.text}</p></details>;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
-                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} />;
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onRevise={(target) => {
+                    const prefix = `Revise "${target.title || target.id}": `;
+                    setDraft((prev) => (!prev.trim() || /^Revise ".*":\s*$/.test(prev) ? prefix : prev));
+                    requestAnimationFrame(() => {
+                      const el = composerRef.current;
+                      if (!el) return;
+                      el.focus();
+                      el.setSelectionRange(el.value.length, el.value.length);
+                    });
+                  }} />;
                 }
                 if (part.type === 'card' && part.card === 'handoff') {
                   return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} />;
@@ -244,7 +290,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     <div className="composer-region">
       <div className="composer-wrap" style={chatSurfaceStyle(prefs)}>
         <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          <textarea data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+          <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
             placeholder="Ask anything, @ to mention agents, / for commands"
             rows={2} maxLength={20_000} onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }

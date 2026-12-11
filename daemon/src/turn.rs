@@ -436,7 +436,7 @@ fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer
     });
 }
 
-async fn compose(
+pub(crate) async fn compose(
     daemon: &Daemon,
     chat: &Chat,
     agent: &Value,
@@ -458,7 +458,31 @@ async fn compose(
     } else if chat.read_only() {
         prompt.push_str("This conversation is read-only.\n");
     }
+    if chat.kind == Kind::Session && agent["can_lead"] == true {
+        prompt.push_str(
+            "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
+        );
+    }
     let mut db = store::connection().await?;
+    if chat.kind == Kind::Session && agent["can_lead"] == true && !chat.space().is_empty() {
+        let open: Vec<Value> = store::list(&mut db, "goal", Some(chat.space()))
+            .await?
+            .into_iter()
+            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
+            .collect();
+        if !open.is_empty() {
+            prompt.push_str(
+                "Open proposed goals in this session (pass `goal_id` to `goal_propose` to revise in place):\n",
+            );
+            for goal in open {
+                prompt.push_str(&format!(
+                    "- {} — {}\n",
+                    field(&goal, "id"),
+                    field(&goal, "title")
+                ));
+            }
+        }
+    }
     if !chat.space().is_empty() {
         let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
         prompt.push_str(&format!("Space: {}\n", field(&space, "name")));

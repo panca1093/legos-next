@@ -180,8 +180,10 @@ fn unavailable() -> Error {
 fn tools(kind: Kind) -> Vec<Value> {
     let ask = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
         "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
-    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it.",
-        "inputSchema":{"type":"object","required":["title","issues"],"properties":{"title":{"type":"string"},
+    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place.",
+        "inputSchema":{"type":"object","required":["title","issues"],"properties":{
+        "goal_id":{"type":"string","description":"Optional id of an existing proposed goal to revise in place instead of creating a new one"},
+        "title":{"type":"string"},
         "type":{"enum":["code","doc","research","decision","ops","data"]},
         "checks":{"type":"array","items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["command","http","review"]},
             "spec":{"type":"object","description":"command: {run (required), timeout_s}; http: {url (required), method, expect_status}; review: {agent}"}}}},
