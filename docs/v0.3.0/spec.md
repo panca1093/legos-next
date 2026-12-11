@@ -132,20 +132,18 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 - No repo or path field appears before a proposal needs one.
 - A slow but reachable remote is reported as reachable.
 
-## 8. Sessions: no Goals chat, archive and delete (D38)
+## 8. Sessions: no Goals chat, tabs per space, history (D38)
 
 - The sidebar shows, per space: repos, their branches and sessions, then repo-less sessions. There is no Goals chat row.
 - New goals are planned with the orchestrator in its home chat (§5). A goal's work is discussed in its session; *Go to studio* and the space panel open that session. A goal's open question is answered in the space panel or the goal's deliverable.
-- Every session row has a **⋯** menu, also on right-click:
-  - **Archive** hides the session under *Archived · n* at the end of its space. Branch, worktree and PR stay; **Restore** brings it back.
-  - **Delete…** asks first ("The chat and its worktree on {branch} are removed from this machine. The branch and any pull request on GitHub stay. This can't be undone."). A session on the default branch has no worktree of its own, so only the chat goes.
-  - Both are disabled, with the reason shown, while the session is running or waiting on the user. Delete is also disabled while its worktree has uncommitted or unpushed changes.
+- **Tabs per space:** chat, deliverable and file tabs belong to a space. Opening a session in another space shows that space's tabs only; the new-session and terminal tabs show everywhere. Closing the last tab of a space lands on the new-session tab.
+- **Close moves to history:** closing a session's tab removes the session from the sidebar and lists it in **Session history** (space panel), scoped to this worktree, this space or everything. Opening it there brings it back to the sidebar and opens its tab. Nothing is deleted: branch, worktree and PR stay.
 
 **Acceptance**
 
 - No route, tab or sidebar row opens a Goals chat.
-- Archiving keeps the branch, worktree and PR; restoring shows the session again in place.
-- Delete never removes a remote branch or PR and is refused for a dirty worktree.
+- Switching to a session in another space shows only that space's tabs; switching back restores them.
+- A closed session is in history and not in the sidebar; reopening it shows it in both, with its chat intact.
 
 ## 7. Open questions
 

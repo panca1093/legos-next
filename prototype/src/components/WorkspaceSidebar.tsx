@@ -1,8 +1,5 @@
 import { useState } from 'react';
 import {
-  Archive,
-  ArchiveRestore,
-  Trash2,
   AlertCircle,
   CheckCircle2,
   ChevronDown,
@@ -15,8 +12,6 @@ import {
   Search,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { RowMenu } from './RowMenu';
-import type { RowMenuItem } from './RowMenu';
 import type { OverviewItem } from '../lib/overview';
 import { ENGINES } from '../data/initialData';
 import type {
@@ -45,9 +40,6 @@ interface WorkspaceSidebarProps {
   onOpenDirectAgent: (agentId: string, forceNew?: boolean) => void;
   onNewSession: (target?: NewSessionTarget) => void;
   onOpenAddSpace: (spaceId?: string) => void;
-  onArchiveSession: (id: string) => void;
-  onRestoreSession: (id: string) => void;
-  onDeleteSession: (id: string) => void;
   needs: OverviewItem[];
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
@@ -66,16 +58,11 @@ export function WorkspaceSidebar({
   onOpenDirectAgent,
   onNewSession,
   onOpenAddSpace,
-  onArchiveSession,
-  onRestoreSession,
-  onDeleteSession,
   needs,
   needsSessionIds,
   onOpenSearch,
 }: WorkspaceSidebarProps) {
   const [collapsedSpaces, setCollapsedSpaces] = useState<Record<string, boolean>>({});
-  const [openArchives, setOpenArchives] = useState<Record<string, boolean>>({});
-  const [menuSignal, setMenuSignal] = useState<{ id: string; n: number }>({ id: '', n: 0 });
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
   // Orca-style branch/worktree card expansion: collapsed shows compact icon-only agent summary strip,
   // expanded shows full conversation list under that branch or worktree.
@@ -99,20 +86,6 @@ export function WorkspaceSidebar({
     s.id === 'pricing' ||
     (s.id.startsWith('goal-') && !!s.goalActive);
 
-  const sessionMenu = (s: SessionRecord): RowMenuItem[] => {
-    const busy = isSessionRunning(s) || sessionNeeds(s) ? 'Stop it first: it is running or waiting on you' : undefined;
-    if (s.archived) {
-      return [
-        { label: 'Restore', icon: ArchiveRestore, onSelect: () => onRestoreSession(s.id) },
-        { label: 'Delete…', icon: Trash2, danger: true, onSelect: () => onDeleteSession(s.id), disabledReason: s.dirty ? `Uncommitted changes in ${s.branch ?? 'its worktree'}` : undefined },
-      ];
-    }
-    return [
-      { label: 'Archive', icon: Archive, onSelect: () => onArchiveSession(s.id), disabledReason: busy },
-      { label: 'Delete…', icon: Trash2, danger: true, onSelect: () => onDeleteSession(s.id), disabledReason: busy ?? (s.dirty ? `Uncommitted changes in ${s.branch ?? 'its worktree'}` : undefined) },
-    ];
-  };
-
   const renderSessionRow = (s: SessionRecord, compact = false) => {
     const ag = agentById(s.leadAgentId);
     const eng = ENGINES[ag.engine];
@@ -121,43 +94,32 @@ export function WorkspaceSidebar({
     const waiting = sessionNeeds(s);
 
     return (
-      <div
+      <button
         key={s.id}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenuSignal({ id: s.id, n: Date.now() });
-        }}
-        className={`group flex items-center gap-1 rounded-ds-md pr-1 transition-colors ${
-          active ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-hover)]'
+        type="button"
+        onClick={() => onOpenSession(s.id)}
+        title={`${s.title} · ${ag.name} (${eng.name})`}
+        className={`group flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-left text-body-sm transition-colors ${
+          active
+            ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+            : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
         }`}
       >
-        <button
-          type="button"
-          onClick={() => onOpenSession(s.id)}
-          title={`${s.title} · ${ag.name} (${eng.name})`}
-          className={`flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left text-body-sm ${
-            active ? 'font-medium text-[var(--accent)]' : s.archived ? 'text-[var(--ink-muted)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
-          }`}
-        >
-          {s.archived ? (
-            <Archive className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
-          ) : waiting ? (
-            <AlertCircle aria-label="Needs you" className="h-3 w-3 shrink-0 text-[var(--warn)]" />
-          ) : running ? (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
-          ) : (
-            <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--ok)] opacity-80" />
-          )}
-          <AgentIcon agent={ag} size="xs" />
-          <span className="min-w-0 flex-1 truncate">{s.title}</span>
-          {!compact ? (
-            <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-              {s.createdAt}
-            </span>
-          ) : null}
-        </button>
-        <RowMenu label={`More for ${s.title}`} items={sessionMenu(s)} openSignal={menuSignal.id === s.id ? menuSignal.n : 0} />
-      </div>
+        {waiting ? (
+          <AlertCircle aria-label="Needs you" className="h-3 w-3 shrink-0 text-[var(--warn)]" />
+        ) : running ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+        ) : (
+          <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--ok)] opacity-80" />
+        )}
+        <AgentIcon agent={ag} size="xs" />
+        <span className="min-w-0 flex-1 truncate">{s.title}</span>
+        {!compact ? (
+          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
+            {s.createdAt}
+          </span>
+        ) : null}
+      </button>
     );
   };
 
@@ -469,7 +431,7 @@ export function WorkspaceSidebar({
 
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-label font-medium text-[var(--ink-muted)]">
-            Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && !s.archived).length}
+            Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && !s.inHistory).length}
           </span>
           <button
             type="button"
@@ -485,9 +447,8 @@ export function WorkspaceSidebar({
         {spaces.map((sp) => {
           const collapsed = !!collapsedSpaces[sp.id];
           const looseSessions = sessions.filter(
-            (s) => s.spaceId === sp.id && !s.repoName && !s.archived
+            (s) => s.spaceId === sp.id && !s.repoName && !s.inHistory
           );
-          const archived = sessions.filter((s) => s.spaceId === sp.id && s.archived);
           const spaceNeeds = needs.filter((n) => n.spaceId === sp.id).length;
 
           return (
@@ -543,7 +504,7 @@ export function WorkspaceSidebar({
                   {sp.repos.map((rp) => {
                     const repoCollapsed = !!collapsedRepos[rp.id];
                     const repoSessions = sessions.filter(
-                      (s) => s.spaceId === sp.id && s.repoName === rp.name && !s.archived
+                      (s) => s.spaceId === sp.id && s.repoName === rp.name && !s.inHistory
                     );
                     const mainSessions = repoSessions.filter(
                       (s) => s.branch === rp.defaultBranch
@@ -649,21 +610,6 @@ export function WorkspaceSidebar({
                   {looseSessions.length > 0 ? (
                     <div className="space-y-1 pl-1">
                       {looseSessions.map((s) => renderSessionRow(s))}
-                    </div>
-                  ) : null}
-
-                  {archived.length > 0 ? (
-                    <div className="pl-1">
-                      <button
-                        type="button"
-                        aria-expanded={!!openArchives[sp.id]}
-                        onClick={() => setOpenArchives((prev) => ({ ...prev, [sp.id]: !prev[sp.id] }))}
-                        className="flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-                      >
-                        {openArchives[sp.id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        Archived · {archived.length}
-                      </button>
-                      {openArchives[sp.id] ? <div className="space-y-1">{archived.map((s) => renderSessionRow(s))}</div> : null}
                     </div>
                   ) : null}
                 </div>

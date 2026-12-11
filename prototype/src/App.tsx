@@ -42,7 +42,6 @@ import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
 import { UpdateCard, useAppUpdate } from './components/UpdateCard';
-import { ConfirmDialog } from './components/ConfirmDialog';
 import { Tour, type TourStep } from './components/TourHint';
 import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
@@ -141,7 +140,6 @@ export default function App() {
   const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home');
   const update = useAppUpdate();
   const openWorkerRef = useRef(false);
-  const [deleting, setDeleting] = useState<SessionRecord | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -311,8 +309,20 @@ export default function App() {
     if (nextSettingsTab) setSettingsTab(nextSettingsTab);
   }, []);
 
+  // Tabs belong to a space; the strip shows the active space's tabs plus the global ones (new, terminal).
+  const scopeOf = useCallback(
+    (tabId: string): string | null => {
+      if (tabId.startsWith('deliv:')) return tabId.split(':')[1];
+      if (tabId.startsWith('file:')) return 'payments';
+      return sessions.find((x) => x.id === tabId)?.spaceId ?? null;
+    },
+    [sessions]
+  );
+  const [tabScope, setTabScope] = useState('payments');
+
   const openTab = useCallback((id: string) => {
     setView('sessions');
+    setSessions((prev) => (prev.some((x) => x.id === id && x.inHistory) ? prev.map((x) => (x.id === id ? { ...x, inHistory: false } : x)) : prev));
     setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveTab(id);
     setTabHistory((prev) => {
@@ -390,20 +400,33 @@ export default function App() {
     [agents, openTab, sessions]
   );
 
+  // Closing a chat tab moves its session to history; opening it from there brings it back to the sidebar.
   const closeTab = useCallback(
     (id: string) => {
+      setSessions((prev) => (prev.some((x) => x.id === id) ? prev.map((x) => (x.id === id ? { ...x, inHistory: true } : x)) : prev));
       setOpenTabs((prev) => {
         const next = prev.filter((t) => t !== id);
-        if (next.length === 0) next.push('new');
         if (id === splitTab) setSplitTab(null);
         if (activeTab === id) {
-          setActiveTab(next[next.length - 1]);
+          const scope = scopeOf(id);
+          const pick = [...next].reverse().find((t) => scopeOf(t) === scope) ?? [...next].reverse().find((t) => scopeOf(t) === null);
+          if (!pick) next.push('new');
+          setActiveTab(pick ?? 'new');
         }
         return next;
       });
     },
-    [activeTab, splitTab]
+    [activeTab, splitTab, scopeOf]
   );
+
+  useEffect(() => {
+    const scope = scopeOf(activeTab);
+    if (scope) setTabScope(scope);
+  }, [activeTab, scopeOf]);
+  const visibleTabs = openTabs.filter((t) => {
+    const scope = scopeOf(t);
+    return scope === null || scope === tabScope;
+  });
 
   const openFile = useCallback(
     (path: string) => {
@@ -1610,7 +1633,7 @@ export default function App() {
                 aria-label="Open tabs"
                 className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
               >
-                {openTabs.map((tabId) => {
+                {visibleTabs.map((tabId) => {
                   const isFile = tabId.startsWith('file:');
                   const isNew = tabId === 'new';
                   const isTerm = tabId === 'terminal';
@@ -1664,7 +1687,7 @@ export default function App() {
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
                         ) : null}
                       </button>
-                      {openTabs.length > 1 ? (
+                      {visibleTabs.length > 1 ? (
                         <button
                           type="button"
                           onClick={() => (inSplit ? setSplitTab(null) : openToSide(tabId))}
@@ -1981,12 +2004,6 @@ export default function App() {
                   onOpenAddSpace={(defaultSpaceId) =>
                     setAddSpaceModal({ open: true, defaultSpaceId })
                   }
-                  onArchiveSession={(id) => {
-                    setSessions((prev) => prev.map((x) => (x.id === id ? { ...x, archived: true } : x)));
-                    closeTab(id);
-                  }}
-                  onRestoreSession={(id) => setSessions((prev) => prev.map((x) => (x.id === id ? { ...x, archived: false } : x)))}
-                  onDeleteSession={(id) => setDeleting(sessions.find((x) => x.id === id) ?? null)}
                   needs={needs}
                   onOpenSearch={() => setPaletteOpen(true)}
                   needsSessionIds={needsSessionIds}
@@ -2207,27 +2224,6 @@ export default function App() {
 
       <UpdateCard u={update} />
 
-      {deleting ? (() => {
-        const worktree = deleting.branch && !spaces.some((sp) => sp.repos.some((r) => r.name === deleting.repoName && r.defaultBranch === deleting.branch)) ? deleting.branch : null;
-        return (
-        <ConfirmDialog
-          title={`Delete "${deleting.title}"?`}
-          confirm="Delete session"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => {
-            const gone = deleting;
-            setSessions((prev) => prev.filter((x) => x.id !== gone.id));
-            closeTab(gone.id);
-            if (worktree && !sessions.some((x) => x.id !== gone.id && x.branch === worktree)) {
-              setSpaces((prev) => prev.map((sp) => ({ ...sp, repos: sp.repos.map((r) => ({ ...r, activeWorktrees: r.activeWorktrees.filter((b) => b !== worktree) })) })));
-            }
-            setDeleting(null);
-          }}
-        >
-          <p>{worktree ? <>The chat and its worktree on <span className="font-mono text-mono">{worktree}</span> are removed from this machine. The branch and any pull request on GitHub stay.</> : 'The chat is removed from this machine; the repo and its files stay.'} This can't be undone.</p>
-        </ConfirmDialog>
-        );
-      })() : null}
 
       {tour ? <Tour steps={TOUR_STEPS} onDone={() => setTour(false)} /> : null}
 

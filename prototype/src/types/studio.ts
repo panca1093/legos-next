@@ -159,10 +159,8 @@ export interface SessionRecord {
   messages: CustomChatMessage[];
   goalTitle?: string;
   goalActive?: boolean;
-  /** Hidden from the sidebar; its branch, worktree and PR stay. */
-  archived?: boolean;
-  /** Its worktree has uncommitted or unpushed changes, so it can't be deleted. */
-  dirty?: boolean;
+  /** Its tab was closed: listed in Session history, not in the sidebar, until opened again. */
+  inHistory?: boolean;
 }
 
 export interface CodeFile {

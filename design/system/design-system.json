@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-11T16:40:00+07:00",
+    "at": "2026-12-11T17:30:00+07:00",
     "via": "Claude Code",
-    "note": "UpdateCard; RowMenu and ConfirmDialog for archiving and deleting sessions; no per-space Goals chat (D38)"
+    "note": "UpdateCard; no per-space Goals chat, tabs per space, closed sessions move to Session history (D38)"
   },
   "layout": "files",
   "libraries": [
