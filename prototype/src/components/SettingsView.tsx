@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { UpdateRow } from './UpdateCard';
+import type { AppUpdate } from './UpdateCard';
 import {
   Check,
   Loader2,
@@ -19,6 +21,7 @@ import type {
 } from '../types/studio';
 
 interface SettingsViewProps {
+  update: AppUpdate;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
   settings: WorkspaceSettings;
@@ -38,6 +41,7 @@ interface SettingsViewProps {
 }
 
 export function SettingsView({
+  update,
   activeTab,
   onChangeTab,
   settings,
@@ -176,6 +180,7 @@ export function SettingsView({
         {/* TAB 1: GENERAL & GUARDRAILS */}
         {activeTab === 'general' ? (
           <div className="space-y-5">
+            <UpdateRow u={update} />
             <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-6 space-y-5">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">

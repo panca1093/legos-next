@@ -79,7 +79,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 **Shape.** `radius-sm` inputs, icon buttons and rows; `radius-md` cards, code and menus; `radius-lg` frame, composer (outer tray and inner card) and dialogs; `radius-pill` buttons, segmented controls and chips.
 
-**Elevation.** Flat. `shadow-pop` only for the command palette, menus and toasts, over `scrim`.
+**Elevation.** Flat. `shadow-pop` only for the command palette, menus, toasts and the floating `UpdateCard`, over `scrim`.
 
 **Motion.** 120–250ms ease-out fades on new chat turns and cards; the spinner is the only looping motion and means “an agent is working right now”. All motion stops under `prefers-reduced-motion`.
 

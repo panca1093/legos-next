@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-11T00:10:00+07:00",
+    "at": "2026-12-11T15:30:00+07:00",
     "via": "Claude Code",
-    "note": "TourHint for the studio tour; opening chat: introduction and name, Plan with me / Got a task in mind? / Show me around, Your work; app is edge to edge, no outer frame, rail 52px with house icon"
+    "note": "UpdateCard: the app update as a sticky card beside the content, closable per version, and as a row in Settings"
   },
   "layout": "files",
   "libraries": [

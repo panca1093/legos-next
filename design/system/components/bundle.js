@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -240,6 +240,23 @@
   }
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
+  function UpdateCard(p) {
+    var phase = p.phase || "available", busy = phase === "installing" || phase === "restarting";
+    var title = phase === "failed" ? "Couldn't update to " + p.latest : busy ? "Updating to " + p.latest : "Legos Studio " + p.latest + " is available";
+    var body = phase === "installing"
+      ? h("div", { className: "lx-update-progress" }, h("span", null, "Downloading " + p.latest + "… " + (p.progress || 0) + "%"), h("span", { className: "lx-update-bar" }, h("span", { style: { width: (p.progress || 0) + "%" } })))
+      : phase === "restarting" ? h("span", null, "Restarting Legos Studio…")
+      : phase === "failed" ? h("span", null, "The download stopped. Check your connection, then try again.")
+      : h("span", null, "Updating restarts the app and its local node. Running work pauses and picks up again after.");
+    return h("aside", { className: cx("lx-update", p.floating && "lx-update-floating", p.className), role: "status", "aria-label": "App update", style: p.style },
+      h(Icon, { name: phase === "failed" ? "alert" : "arrowUp", size: 16, className: phase === "failed" ? "lx-update-icon-failed" : "lx-update-icon" }),
+      h("div", { className: "lx-update-main" },
+        h("div", { className: "lx-update-title" }, title),
+        h("div", { className: "lx-update-body" }, body),
+        !busy && h("div", null, h(Button, { variant: "accent", size: "sm", icon: phase === "failed" ? "refresh" : undefined, onClick: p.onUpdate }, phase === "failed" ? "Retry" : "Update and restart"))),
+      !busy && p.onSkip && h(IconButton, { icon: "x", label: "Skip " + p.latest, onClick: p.onSkip }));
+  }
+
   function QuickReplies(p) {
     if (!p.options || !p.options.length) return null;
     return h("div", { className: cx("lx-replies", p.className), "aria-label": "Suggested replies", style: p.style },
@@ -324,5 +341,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();

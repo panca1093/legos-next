@@ -41,6 +41,7 @@ import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
+import { UpdateCard, useAppUpdate } from './components/UpdateCard';
 import { Tour, type TourStep } from './components/TourHint';
 import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
@@ -137,7 +138,8 @@ function nowTime(): string {
 
 export default function App() {
   const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
-  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : 'home');
+  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home');
+  const update = useAppUpdate();
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -2152,6 +2154,7 @@ export default function App() {
 
       {view === 'settings' ? (
         <SettingsView
+          update={update}
           activeTab={settingsTab}
           onChangeTab={setSettingsTab}
           settings={settings}
@@ -2223,6 +2226,8 @@ export default function App() {
         onToggleTerminal={toggleTerminal}
       />
       </div>
+
+      <UpdateCard u={update} />
 
       {tour ? <Tour steps={TOUR_STEPS} onDone={() => setTour(false)} /> : null}
 
