@@ -137,7 +137,7 @@ The daemon runs the engine's own login command in a hidden PTY (the existing PTY
 - The sidebar shows, per space: repos, their branches and sessions, then repo-less sessions. There is no Goals chat row.
 - New goals are planned with the orchestrator in its home chat (§5). A goal's work is discussed in its session; *Go to studio* and the space panel open that session. A goal's open question is answered in the space panel or the goal's deliverable.
 - **Tabs per space:** chat, deliverable and file tabs belong to a space. Opening a session in another space shows that space's tabs only; the new-session and terminal tabs show everywhere. Closing the last tab of a space lands on the new-session tab.
-- **Close moves to history:** closing a session's tab removes the session from the sidebar and lists it in **Session history** (space panel), scoped to this worktree, this space or everything. Opening it there brings it back to the sidebar and opens its tab. Nothing is deleted: branch, worktree and PR stay.
+- **Close moves to history:** closing a session's tab removes the session from the sidebar and lists it in **Session history** (space panel), scoped to this worktree, this space or everything. Opening it there brings it back to the sidebar and opens its tab. A session that is running or waiting on the user stays in the sidebar when its tab closes, and goes to history only once it is done. Nothing is deleted: branch, worktree and PR stay.
 
 **Acceptance**
 

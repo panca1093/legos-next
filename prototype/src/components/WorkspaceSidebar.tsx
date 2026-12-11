@@ -21,6 +21,10 @@ import type {
   WorkspaceSpace,
 } from '../types/studio';
 
+/** A session that is working right now; it stays in the sidebar even when its tab is closed. */
+export const sessionRunning = (s: SessionRecord, typingAgentId: string | null, healthzWaiting: boolean) =>
+  (s.id === 'healthz' && (!!typingAgentId || healthzWaiting)) || s.id === 'pricing' || (s.id.startsWith('goal-') && !!s.goalActive);
+
 export interface NewSessionTarget {
   spaceId: string;
   repoName?: string;
@@ -81,10 +85,7 @@ export function WorkspaceSidebar({
   const needsApproval = healthzState.approval === 'pending';
   const sessionNeeds = (s: SessionRecord) => needsSessionIds.has(s.id);
 
-  const isSessionRunning = (s: SessionRecord) =>
-    (s.id === 'healthz' && (!!typingAgentId || needsApproval)) ||
-    s.id === 'pricing' ||
-    (s.id.startsWith('goal-') && !!s.goalActive);
+  const isSessionRunning = (s: SessionRecord) => sessionRunning(s, typingAgentId, needsApproval);
 
   const renderSessionRow = (s: SessionRecord, compact = false) => {
     const ag = agentById(s.leadAgentId);

@@ -57,6 +57,7 @@ import { StatusBar } from './components/StatusBar';
 import {
   type NewSessionTarget,
   WorkspaceSidebar,
+  sessionRunning,
 } from './components/WorkspaceSidebar';
 import {
   ENGINES,
@@ -319,6 +320,7 @@ export default function App() {
     [sessions]
   );
   const [tabScope, setTabScope] = useState('payments');
+  const needsSessionIdsRef = useRef<Set<string>>(new Set());
 
   const openTab = useCallback((id: string) => {
     setView('sessions');
@@ -403,7 +405,9 @@ export default function App() {
   // Closing a chat tab moves its session to history; opening it from there brings it back to the sidebar.
   const closeTab = useCallback(
     (id: string) => {
-      setSessions((prev) => (prev.some((x) => x.id === id) ? prev.map((x) => (x.id === id ? { ...x, inHistory: true } : x)) : prev));
+      const s = sessions.find((x) => x.id === id);
+      const live = s && (sessionRunning(s, typing?.agentId ?? null, healthzState.approval === 'pending') || needsSessionIdsRef.current.has(id));
+      if (s && !live) setSessions((prev) => prev.map((x) => (x.id === id ? { ...x, inHistory: true } : x)));
       setOpenTabs((prev) => {
         const next = prev.filter((t) => t !== id);
         if (id === splitTab) setSplitTab(null);
@@ -416,7 +420,7 @@ export default function App() {
         return next;
       });
     },
-    [activeTab, splitTab, scopeOf]
+    [activeTab, splitTab, scopeOf, sessions, typing, healthzState.approval]
   );
 
   useEffect(() => {
@@ -1248,6 +1252,7 @@ export default function App() {
   const needs = overview.filter((i) => i.status === 'needs');
   const needsCount = needs.length;
   const needsSessionIds = new Set(needs.flatMap((n) => (n.sessionId ? [n.sessionId] : [])));
+  needsSessionIdsRef.current = needsSessionIds;
   const needsTabIds = new Set(needs.flatMap((n) => [n.tab, ...(n.sessionId ? [n.sessionId] : [])]));
 
   const openOverviewItem = (item: OverviewItem, withDeliverable: boolean) => {
