@@ -4,14 +4,19 @@
 
 ## 1. Onboarding (D26, D36)
 
-**Steps:** Welcome → Connect (node, local pairing) → **Create your first agent** → Ready → the agent's chat. No organization, space or repo step.
+**Steps:** Welcome → Connect (node, local pairing) → **Create your first agent** → **Connect a model** → Ready → the agent's chat. No organization, space or repo step.
 
 **Create your first agent**
 
-- A grid of engine tiles, icon and name only (D32). Engines whose platform is unsupported are not shown.
-- Choosing a tile opens the detail panel below the grid (§2). Once the panel reaches *Signed in* it shows the agent's figure, a **Name your agent** field prefilled with a suggestion (Rhea), and the model dropdown, which starts on **Default** and lists the engine's ACP-advertised models.
-- **Connect →** is enabled only in *Signed in* with a non-empty name.
-- The figure is the agent's character: one of the four lineup characters (Mechanic, Planner, Flyer, Maker) from `design/agent-lineup`, rendered by its `lineup.py`. The orchestrator starts as Planner. The wizard shows the character and offers no choice; it is changed in the agent's settings.
+- The agent's character (large), "Create your first agent", one line on what it is ("Your orchestrator: it plans the work with you and runs it. You can build more agents later."), and an **Agent name** field prefilled with a suggestion (Rhea). **Next →** needs a non-empty name.
+- The character is one of the four lineup characters (Mechanic, Planner, Flyer, Maker) from `design/agent-lineup`, rendered by its `lineup.py`. The orchestrator starts as Planner. The wizard shows the character and offers no choice; it is changed in the agent's settings.
+
+**Connect a model**
+
+- The agent's character and name on top, "Connect a model", and the harnesses (engines) as tiles: icon, name and what the user signs in with (*Claude subscription*, *ChatGPT subscription*, *Google account*, *Your API keys*). Engines whose platform is unsupported are not shown.
+- Two featured tiles first: Claude Code and Codex. **See all harnesses (n more)** opens every harness, including the ones marked *Coming*. A deep link or a choice outside the featured two opens the full list.
+- Choosing a tile opens the detail panel below (§2). Once it reaches *Signed in* it shows the model dropdown, which starts on **Default** and lists the engine's ACP-advertised models.
+- **Connect →** is enabled only in *Signed in*; **Back** returns to the name.
 
 **Ready**
 
@@ -26,7 +31,7 @@
 
 **Acceptance**
 
-- A fresh install with a signed-in Claude Code reaches the chat in four screens with no typing.
+- A fresh install with a signed-in Claude Code reaches the chat in five screens with no typing.
 - No space, goal or issue exists after onboarding.
 - The word "organization" appears nowhere in the wizard.
 
