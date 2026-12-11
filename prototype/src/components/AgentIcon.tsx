@@ -16,10 +16,10 @@ export function AgentIcon({
 }: AgentIconProps) {
   const boxClass =
     size === 'xs'
-      ? 'h-4 w-4 rounded'
+      ? 'h-4 w-4 rounded-ds-xs'
       : size === 'sm'
-        ? 'h-5 w-5 rounded-md'
-        : 'h-7 w-7 rounded-lg';
+        ? 'h-5 w-5 rounded-ds-sm'
+        : 'h-7 w-7 rounded-ds-md';
 
   return (
     <span

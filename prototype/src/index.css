@@ -7,17 +7,6 @@
   --font-display: "Geist", system-ui, -apple-system, sans-serif;
   --font-sans: "Geist", system-ui, -apple-system, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
-
-  /* The components still use Tailwind palette classes for brand buttons; point them at design-system tokens. */
-  --color-teal-400: color-mix(in oklab, var(--accent), white 18%);
-  --color-teal-500: var(--accent);
-  --color-teal-600: var(--accent-bright);
-  --color-teal-700: var(--accent);
-  --color-teal-800: color-mix(in oklab, var(--accent), black 22%);
-  --color-teal-950: var(--deep);
-  --color-slate-800: color-mix(in oklab, var(--primary), white 16%);
-  --color-slate-900: var(--primary);
-  --color-slate-950: var(--on-accent);
 }
 
 /* Design-system type, radii and sizes as utilities: text-body, rounded-ds-md, h-control-lg, max-w-chat. */
@@ -148,22 +137,22 @@ body,
 }
 
 .bg-hatch-teal {
-  background-color: #0d9488;
+  background-color: var(--accent);
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.22) 0px,
-    rgba(255, 255, 255, 0.22) 3px,
+    color-mix(in srgb, var(--on-accent) 22%, transparent) 0px,
+    color-mix(in srgb, var(--on-accent) 22%, transparent) 3px,
     transparent 3px,
     transparent 7px
   );
 }
 
 .dark .bg-hatch-teal {
-  background-color: #14b8a6;
+  background-color: var(--accent);
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(11, 15, 20, 0.26) 0px,
-    rgba(11, 15, 20, 0.26) 3px,
+    color-mix(in srgb, var(--on-accent) 26%, transparent) 0px,
+    color-mix(in srgb, var(--on-accent) 26%, transparent) 3px,
     transparent 3px,
     transparent 7px
   );

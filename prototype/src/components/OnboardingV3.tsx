@@ -29,7 +29,7 @@ import { OrchestratorChat } from './OrchestratorChat';
 import type { ChatState, Client } from './OrchestratorChat';
 
 export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
-const pill = `inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-ds-pill font-medium transition-colors disabled:cursor-default disabled:opacity-40 ${FOCUS}`;
+const pill = `inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-ds-pill font-medium transition-colors disabled:cursor-default disabled:opacity-40 ${FOCUS}`;
 export const BTN = {
   primary: `${pill} h-control-lg px-5 text-body-sm bg-[var(--primary)] text-[var(--on-primary)] hover:opacity-90`,
   accent: `${pill} h-control-md px-4 text-body-sm bg-[var(--accent)] text-[var(--on-accent)] hover:opacity-90`,
@@ -311,8 +311,8 @@ function EngineTile({ engine, on, onClick }: { engine: Engine; on: boolean; onCl
 
 function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-start gap-2.5">
-      <span className="mt-0.5 shrink-0">{icon}</span>
+    <div className="flex items-start gap-3">
+      <span className="mt-1 shrink-0">{icon}</span>
       <div className="min-w-0 flex-1 space-y-3">{children}</div>
     </div>
   );
@@ -344,7 +344,7 @@ function EnginePanel({ engine, panel, model, onModel, name, onName, onAct, onRet
         <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-[var(--line)] pt-4">
           <AgentFigure size="md" />
           <label className="block">
-            <span className="mb-1.5 block text-label text-[var(--ink-2)]">Name your agent</span>
+            <span className="mb-2 block text-label text-[var(--ink-2)]">Name your agent</span>
             <input
               value={name}
               onChange={(e) => onName(e.target.value)}
@@ -353,7 +353,7 @@ function EnginePanel({ engine, panel, model, onModel, name, onName, onAct, onRet
             />
           </label>
           <div>
-            <div className="mb-1.5 text-label text-[var(--ink-2)]">Model</div>
+            <div className="mb-2 text-label text-[var(--ink-2)]">Model</div>
             <ModelMenu engine={engine} value={model} onChange={onModel} />
           </div>
         </div>
@@ -426,7 +426,7 @@ function SignIn({ engine, step, onAct }: { engine: Engine; step: 'start' | 'past
         open('paste')
       ) : (
         <label className="block">
-          <span className="mb-1.5 block text-label text-[var(--ink-2)]">Paste the code from the sign-in page</span>
+          <span className="mb-2 block text-label text-[var(--ink-2)]">Paste the code from the sign-in page</span>
           <input
             autoFocus
             value={code}
@@ -470,8 +470,8 @@ export function useMenu() {
   return { open, setOpen, rootRef };
 }
 
-export const MENU = 'absolute z-40 rounded-ds-md border border-[var(--line-strong)] bg-[var(--surface)] p-1.5 shadow-[var(--shadow-pop)]';
-export const MENU_ITEM = `flex w-full items-center gap-2.5 rounded-ds-sm px-2.5 py-1.5 text-left text-body-sm text-[var(--ink)] transition-colors hover:bg-[var(--surface-3)] focus:bg-[var(--surface-3)] focus:outline-none`;
+export const MENU = 'absolute z-40 rounded-ds-md border border-[var(--line-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]';
+export const MENU_ITEM = `flex w-full items-center gap-3 rounded-ds-sm px-3 py-2 text-left text-body-sm text-[var(--ink)] transition-colors hover:bg-[var(--surface-3)] focus:bg-[var(--surface-3)] focus:outline-none`;
 
 function ModelMenu({ engine, value, onChange }: { engine: Engine; value: string; onChange: (m: string) => void }) {
   const { open, setOpen, rootRef } = useMenu();
@@ -510,7 +510,7 @@ function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onCl
   const { open, setOpen, rootRef } = useMenu();
   const [picked, setPicked] = useState(current);
   const groups = Array.from(new Set(STATES.map((s) => s.group)));
-  const head = 'px-2.5 pb-1 pt-2 text-overline uppercase text-[var(--muted)]';
+  const head = 'px-3 pb-1 pt-2 text-overline uppercase text-[var(--muted)]';
   return (
     <div ref={rootRef} className="fixed bottom-4 right-4 z-[60]">
       <button
@@ -535,7 +535,7 @@ function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onCl
               ))}
             </div>
           ))}
-          <div className="my-1.5 h-px bg-[var(--line)]" />
+          <div className="my-2 h-px bg-[var(--line)]" />
           <div className={head}>Character</div>
           {FIGURE_OUTFITS.map((f) => (
             <button key={f.id} type="button" role="menuitemradio" aria-checked={palette === f.id} onClick={() => onPalette(f.id)} className={MENU_ITEM}>
@@ -543,7 +543,7 @@ function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onCl
               {palette === f.id ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" /> : null}
             </button>
           ))}
-          <div className="my-1.5 h-px bg-[var(--line)]" />
+          <div className="my-2 h-px bg-[var(--line)]" />
           <div className={head}>Client</div>
           {(['app', 'web'] as Client[]).map((c) => (
             <button key={c} type="button" role="menuitemradio" aria-checked={client === c} onClick={() => onClient(c)} className={MENU_ITEM}>
@@ -551,7 +551,7 @@ function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onCl
               {client === c ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" /> : null}
             </button>
           ))}
-          <div className="my-1.5 h-px bg-[var(--line)]" />
+          <div className="my-2 h-px bg-[var(--line)]" />
           <button type="button" role="menuitem" onClick={onToggleDark} className={MENU_ITEM}>
             {dark ? 'Light theme' : 'Dark theme'}
           </button>

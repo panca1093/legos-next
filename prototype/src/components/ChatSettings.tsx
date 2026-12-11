@@ -78,7 +78,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
   const isDefaultSize = prefs.textSize === DEFAULT_CHAT_PREFS.textSize;
 
   const item =
-    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
+    'flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left text-label text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:hover:bg-transparent';
 
   return (
     <div ref={rootRef} className="relative">
@@ -89,7 +89,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
         aria-haspopup="menu"
         aria-label="Conversation settings"
         title="Conversation settings"
-        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+        className={`flex h-7 w-7 items-center justify-center rounded-ds-sm transition-colors ${
           open
             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
             : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -102,9 +102,9 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
         <div
           role="menu"
           aria-label="Conversation settings"
-          className="absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl"
+          className="absolute right-0 top-full z-40 mt-2 w-64 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]"
         >
-          <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+          <div className="flex items-center justify-between px-3 py-2 text-label font-medium text-[var(--ink-muted)]">
             <span>Text size</span>
             <span className="font-mono tabular-nums">{prefs.textSize} px</span>
           </div>
@@ -117,7 +117,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <Plus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Increase font size</span>
-            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘=</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘=</span>
           </button>
           <button
             type="button"
@@ -128,7 +128,7 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <Minus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Decrease font size</span>
-            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘-</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘-</span>
           </button>
           <button
             type="button"
@@ -139,12 +139,12 @@ export function ChatSettingsButton({ prefs, onChange }: ChatSettingsButtonProps)
           >
             <RotateCcw className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span className="flex-1">Reset</span>
-            <span className="font-mono text-[11px] text-[var(--ink-muted)]">⌘0</span>
+            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘0</span>
           </button>
 
-          <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+          <div className="my-2 h-px bg-[var(--border-subtle)]" />
 
-          <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">Width</div>
+          <div className="px-3 py-2 text-label font-medium text-[var(--ink-muted)]">Width</div>
           {WIDTH_OPTIONS.map((o) => {
             const selected = prefs.width === o.id;
             return (

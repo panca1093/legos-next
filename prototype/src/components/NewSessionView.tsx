@@ -150,7 +150,7 @@ export function NewSessionView({
   };
 
   const agentPicker = (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-2">
       {agents.map((ag) => {
         const active = ag.id === leadAgentId;
         return (
@@ -158,7 +158,7 @@ export function NewSessionView({
             key={ag.id}
             type="button"
             onClick={() => setLeadAgentId(ag.id)}
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`flex items-center gap-2 rounded-ds-md border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
               active
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -177,8 +177,8 @@ export function NewSessionView({
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8">
         <form onSubmit={handleSubmit} className="w-full max-w-xl space-y-4">
           <div>
-            <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--ink)]">New session</h1>
-            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">New session</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-label text-[var(--ink-muted)]">
               <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span className="font-mono text-[var(--ink)]">{initialTarget?.repoName}</span>
               <span>·</span>
@@ -188,11 +188,11 @@ export function NewSessionView({
               </button>
             </p>
           </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-[var(--ink-muted)]">Agent · leads this session and brings in the others when needed</span>
+          <div className="space-y-2">
+            <span className="text-label font-medium text-[var(--ink-muted)]">Agent · leads this session and brings in the others when needed</span>
             {agentPicker}
           </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] focus-within:border-[var(--accent)]">
+          <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] focus-within:border-[var(--accent)]">
             <textarea
               rows={3}
               autoFocus
@@ -202,14 +202,14 @@ export function NewSessionView({
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSubmit(e as unknown as React.FormEvent);
               }}
               placeholder="Describe a goal, bug, or question…"
-              className="w-full resize-none rounded-xl bg-transparent p-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+              className="w-full resize-none rounded-ds-md bg-transparent p-4 text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
             />
-            <div className="flex items-center justify-between px-3 pb-2.5">
-              <span className="text-[11px] text-[var(--ink-muted)]">⌘↵ to start</span>
+            <div className="flex items-center justify-between px-3 pb-3">
+              <span className="text-label text-[var(--ink-muted)]">⌘↵ to start</span>
               <button
                 type="submit"
                 aria-label="Start session"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white transition-colors hover:bg-slate-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
               >
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -225,21 +225,21 @@ export function NewSessionView({
       <form onSubmit={handleSubmit} className="w-full max-w-2xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="space-y-1">
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
               {initialTarget?.branch
                 ? `New session on ${initialTarget.branch}`
                 : initialTarget?.repoName
                   ? `New session in ${initialTarget.repoName}`
                   : 'Start a new session'}
             </h1>
-            <p className="text-sm text-[var(--ink-secondary)]">
+            <p className="text-body text-[var(--ink-secondary)]">
               Attach to an existing branch/worktree or spin up an isolated git worktree so agents never collide.
             </p>
           </div>
           <button
             type="button"
             onClick={onOpenAddSpace}
-            className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+            className="flex items-center gap-1 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             Add space / repo
@@ -248,7 +248,7 @@ export function NewSessionView({
 
         {/* Target Repository / Space */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
+          <div className="text-label font-medium text-[var(--ink-muted)]">
             Repository or space
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -260,22 +260,22 @@ export function NewSessionView({
                   key={item.id}
                   type="button"
                   onClick={() => setSelectedPresetId(item.id)}
-                  className={`flex items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
+                  className={`flex items-start gap-3 rounded-ds-md border p-3 text-left transition-colors ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
                   }`}
                 >
                   <Icon
-                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    className={`mt-1 h-4 w-4 shrink-0 ${
                       active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
                     }`}
                   />
                   <div className="min-w-0">
-                    <div className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                    <div className="truncate text-body font-semibold text-[var(--ink)]">
                       {item.label}
                     </div>
-                    <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                    <div className="mt-1 text-label text-[var(--ink-muted)]">
                       {item.detail}
                     </div>
                   </div>
@@ -287,25 +287,25 @@ export function NewSessionView({
 
         {/* Branch / Worktree Mode */}
         {preset?.repoName ? (
-          <div className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+          <div className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
+              <span className="flex items-center gap-2 text-label font-medium text-[var(--ink)]">
                 <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
                 Branch / worktree
               </span>
               <div
                 role="tablist"
                 aria-label="Worktree mode"
-                className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-0.5"
+                className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={branchMode === 'existing'}
                   onClick={() => setBranchMode('existing')}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                     branchMode === 'existing'
-                      ? 'bg-slate-900 text-white dark:bg-teal-500 dark:text-slate-950'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -316,9 +316,9 @@ export function NewSessionView({
                   role="tab"
                   aria-selected={branchMode === 'new'}
                   onClick={() => setBranchMode('new')}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
                     branchMode === 'new'
-                      ? 'bg-slate-900 text-white dark:bg-teal-500 dark:text-slate-950'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -328,7 +328,7 @@ export function NewSessionView({
             </div>
 
             {branchMode === 'existing' ? (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {availableBranches.map((br) => {
                   const active = existingBranch === br;
                   return (
@@ -336,7 +336,7 @@ export function NewSessionView({
                       key={br}
                       type="button"
                       onClick={() => setExistingBranch(br)}
-                      className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition-colors ${
+                      className={`rounded-ds-md border px-3 py-2 font-mono text-mono transition-colors ${
                         active
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                           : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -348,7 +348,7 @@ export function NewSessionView({
                 })}
               </div>
             ) : (
-              <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-xs focus-within:border-[var(--accent)]">
+              <div className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono focus-within:border-[var(--accent)]">
                 <span className="text-[var(--ink-muted)]">job/</span>
                 <input
                   type="text"
@@ -362,11 +362,11 @@ export function NewSessionView({
         ) : null}
 
         {/* Lead Agent */}
-        <div className="space-y-1.5">
-          <span className="text-xs font-medium text-[var(--ink-muted)]">
+        <div className="space-y-2">
+          <span className="text-label font-medium text-[var(--ink-muted)]">
             Lead agent
           </span>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {agents.map((ag) => {
               const active = ag.id === leadAgentId;
               return (
@@ -374,7 +374,7 @@ export function NewSessionView({
                   key={ag.id}
                   type="button"
                   onClick={() => setLeadAgentId(ag.id)}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`flex items-center gap-2 rounded-ds-md border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -389,8 +389,8 @@ export function NewSessionView({
         </div>
 
         {/* Prompt */}
-        <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-[var(--ink-muted)]">
+        <label className="block space-y-2">
+          <span className="text-label font-medium text-[var(--ink-muted)]">
             What should the team accomplish?
           </span>
           <textarea
@@ -398,17 +398,17 @@ export function NewSessionView({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="Describe a goal, bug, or question…"
-            className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-3.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+            className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
           />
         </label>
 
         <div className="flex items-center justify-between pt-1">
-          <span className="text-xs text-[var(--ink-muted)]">
+          <span className="text-label text-[var(--ink-muted)]">
             Space memory, MCP servers, and approval guardrails attach automatically.
           </span>
           <button
             type="submit"
-            className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+            className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             Start session
             <ArrowRight className="h-3.5 w-3.5" />

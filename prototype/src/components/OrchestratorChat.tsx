@@ -141,7 +141,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
   };
 
   return (
-    <div role="main" aria-label="Orchestrator chat" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
+    <div role="main" aria-label="Orchestrator chat" className="fixed inset-0 z-50 bg-[var(--canvas)] p-3 text-[var(--ink)]">
       <div className="flex h-full flex-col overflow-hidden rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-frame)]">
         <header className="flex items-center gap-3 border-b border-[var(--line)] px-6 py-3">
           <AgentFigure size="sm" />
@@ -249,14 +249,14 @@ function Indent({ children }: { children: ReactNode }) {
   return <div className="animate-msg-rise pl-10">{children}</div>;
 }
 
-const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-1.5 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
+const FIELD = `w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 py-2 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
 function Choices({ taskOpen, onTaskOpen, onInterview, onTask, onAbout }: { taskOpen: boolean; onTaskOpen: () => void; onInterview: () => void; onTask: (t: string) => void; onAbout: () => void }) {
   const [text, setText] = useState('');
   const row = `flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:bg-[var(--surface-3)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
   const item = (icon: ReactNode, title: string, note: string, onClick: () => void, expanded?: boolean) => (
     <button type="button" className={row} onClick={onClick} aria-expanded={expanded}>
-      <span className="mt-0.5 text-[var(--muted)]">{icon}</span>
+      <span className="mt-1 text-[var(--muted)]">{icon}</span>
       <span>
         <span className="block text-heading text-[var(--ink)]">{title}</span>
         <span className="block text-body-sm text-[var(--muted)]">{note}</span>
@@ -291,10 +291,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function StatusChip({ status, done, other }: { status: Status; done: string; other: string }) {
   if (status === 'open' || status === 'revising') {
-    return <span className="inline-flex shrink-0 items-center gap-1.5 text-label text-[var(--warn)]"><AlertCircle className="h-3.5 w-3.5" /> Needs you</span>;
+    return <span className="inline-flex shrink-0 items-center gap-2 text-label text-[var(--warn)]"><AlertCircle className="h-3.5 w-3.5" /> Needs you</span>;
   }
   return status === 'accepted'
-    ? <span className="inline-flex shrink-0 items-center gap-1.5 text-label text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> {done}</span>
+    ? <span className="inline-flex shrink-0 items-center gap-2 text-label text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> {done}</span>
     : <span className="shrink-0 text-label text-[var(--muted)]">{other}</span>;
 }
 
@@ -303,13 +303,13 @@ function DecisionCard({ icon, title, status, chip, foot, children }: { icon: Rea
   const needs = status === 'open' || status === 'revising';
   return (
     <div className={`overflow-hidden rounded-ds-md border bg-[var(--surface)] ${needs ? 'border-[var(--warn)]' : 'border-[var(--line)]'} ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
-      <div className={`flex items-center gap-2 border-b px-3 py-2.5 ${needs ? 'border-transparent bg-[var(--warn-tint)]' : 'border-[var(--line)]'}`}>
+      <div className={`flex items-center gap-2 border-b px-3 py-3 ${needs ? 'border-transparent bg-[var(--warn-tint)]' : 'border-[var(--line)]'}`}>
         <span className="flex shrink-0 text-[var(--muted)]">{icon}</span>
         <span className="min-w-0 flex-1 text-heading text-[var(--ink)]">{title}</span>
         {chip}
       </div>
-      <div className="flex flex-col gap-2.5 p-3">{children}</div>
-      {needs && foot ? <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--surface-2)] px-3 py-2.5">{foot}</div> : null}
+      <div className="flex flex-col gap-3 p-3">{children}</div>
+      {needs && foot ? <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--surface-2)] px-3 py-3">{foot}</div> : null}
     </div>
   );
 }
@@ -330,7 +330,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
   const foot = status === 'revising' ? (
     <form className="flex w-full flex-col gap-2" onSubmit={(ev) => { ev.preventDefault(); if (reason.trim()) onReason(reason.trim()); }}>
       <label className="block">
-        <span className="mb-1.5 block text-label text-[var(--ink-2)]">What should change?</span>
+        <span className="mb-2 block text-label text-[var(--ink-2)]">What should change?</span>
         <input autoFocus value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="Leave the migration for a second goal" className={FIELD} />
       </label>
       <div className="flex gap-2">
@@ -349,12 +349,12 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
     <DecisionCard icon={<Target className="h-4 w-4" />} title={p.title} status={status} chip={<StatusChip status={status} done="Accepted" other="Revised below" />} foot={foot}>
       <p className="text-body text-[var(--ink-2)]">{p.outcome}</p>
       <Section title="Scope">
-        <ul className="list-disc space-y-0.5 pl-5 text-body text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
+        <ul className="list-disc space-y-1 pl-5 text-body text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
       </Section>
       <Section title="Done when">
-        <ul className="space-y-0.5">
+        <ul className="space-y-1">
           {p.done.map((d) => (
-            <li key={d} className="flex items-center gap-2 py-0.5 text-body text-[var(--ink)]">
+            <li key={d} className="flex items-center gap-2 py-1 text-body text-[var(--ink)]">
               <span className="h-4 w-4 shrink-0 rounded-ds-xs border border-[var(--line-strong)]" aria-hidden="true" />
               {d}
             </li>
@@ -378,7 +378,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
               </button>
             </div>
           ) : (
-            <form className="space-y-1.5" onSubmit={(ev) => { ev.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
+            <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
               <p className="text-body text-[var(--ink-2)]">This goal changes code. Where is the repo?</p>
               <div className="flex gap-2">
                 <input aria-label="Repo path" value={path} onChange={(ev) => setPath(ev.target.value)} placeholder="~/code/billing-service" className={`${FIELD} font-mono`} />

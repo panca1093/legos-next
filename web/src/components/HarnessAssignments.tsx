@@ -40,17 +40,17 @@ export function HarnessAssignments({ name, states, blockEnable, onChange }: Prop
   }
 
   return (
-    <div role="group" aria-label={`${name} harnesses`} className="mt-(--space-3) border-t border-[var(--line)] pt-(--space-3)">
-      <div className="mb-(--space-2) text-[length:var(--type-label-size)] font-medium text-[var(--ink-2)]">
+    <div role="group" aria-label={`${name} harnesses`} className="mt-3 border-t border-[var(--line)] pt-3">
+      <div className="mb-2 text-[length:var(--type-label-size)] font-medium text-[var(--ink-2)]">
         Assigned harnesses
       </div>
-      <div className="flex flex-wrap items-center gap-(--space-2)">
+      <div className="flex flex-wrap items-center gap-2">
         {states?.length ? states.map(({ harness, enabled, status }) => {
           const label = NAMES[harness];
           const chip = status === 'off' || status === 'synced' ? undefined : STATUS[status];
           const statusId = `${groupId}-${harness}`;
           return (
-            <div key={harness} className="inline-flex flex-wrap items-center gap-(--space-1)">
+            <div key={harness} className="inline-flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 aria-pressed={enabled}
@@ -58,7 +58,7 @@ export function HarnessAssignments({ name, states, blockEnable, onChange }: Prop
                 aria-disabled={saving || undefined}
                 disabled={status === 'unsupported' || (blockEnable && !enabled)}
                 onClick={() => { if (!saving) void change(harness, !enabled); }}
-                className={`inline-flex min-h-(--control-sm) items-center gap-(--space-1) rounded-[var(--ds-radius-radius-pill)] border px-(--space-2) py-(--space-1) text-[length:var(--type-label-size)] transition-colors disabled:text-[var(--muted)] disabled:opacity-100! ${
+                className={`inline-flex min-h-(--control-sm) items-center gap-1 rounded-ds-pill border px-2 py-1 text-[length:var(--type-label-size)] transition-colors disabled:text-[var(--muted)] disabled:opacity-100! ${
                   enabled
                     ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--ink)]'
                     : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
@@ -68,7 +68,7 @@ export function HarnessAssignments({ name, states, blockEnable, onChange }: Prop
                 {label}
               </button>
               {chip && (
-                <span id={statusId} role="status" className={`inline-flex rounded-[var(--ds-radius-radius-pill)] px-(--space-2) ${chip.fill}`}>
+                <span id={statusId} role="status" className={`inline-flex rounded-ds-pill px-2 ${chip.fill}`}>
                   <Status state={chip.tone}>{chip.label}</Status>
                 </span>
               )}

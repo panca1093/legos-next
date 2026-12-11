@@ -130,20 +130,20 @@ export function AddSpaceModal({
       role="dialog"
       aria-modal="true"
       aria-label="Add space or repository"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSubmit}
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
           <div>
-            <h2 className="font-display text-base font-semibold text-[var(--ink)]">
+            <h2 className="font-display text-title font-semibold text-[var(--ink)]">
               {mode === 'space' ? 'Create workspace space' : 'Connect git repository'}
             </h2>
-            <p className="text-xs text-[var(--ink-muted)]">
+            <p className="text-label text-[var(--ink-muted)]">
               Spaces scope shared memory, repositories, agent access, and monthly spend caps.
             </p>
           </div>
@@ -151,27 +151,27 @@ export function AddSpaceModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+            className="rounded-ds-md p-2 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="max-h-[72vh] space-y-5 overflow-y-auto px-6 py-5 text-sm">
+        <div className="max-h-[72vh] space-y-5 overflow-y-auto px-6 py-5 text-body">
           {/* Mode Switch */}
           <div
             role="tablist"
             aria-label="Creation mode"
-            className="grid grid-cols-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1"
+            className="grid grid-cols-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1"
           >
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'space'}
               onClick={() => setMode('space')}
-              className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-ds-md py-2 text-label font-medium transition-colors ${
                 mode === 'space'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -182,9 +182,9 @@ export function AddSpaceModal({
               role="tab"
               aria-selected={mode === 'repo'}
               onClick={() => setMode('repo')}
-              className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-ds-md py-2 text-label font-medium transition-colors ${
                 mode === 'repo'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
@@ -196,7 +196,7 @@ export function AddSpaceModal({
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Space name
                   </span>
                   <input
@@ -205,12 +205,12 @@ export function AddSpaceModal({
                     value={spaceName}
                     onChange={(e) => setSpaceName(e.target.value)}
                     placeholder="e.g. Billing Core"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Monthly cap (USD)
                   </span>
                   <input
@@ -220,14 +220,14 @@ export function AddSpaceModal({
                     step={10}
                     value={budgetLimit}
                     onChange={(e) => setBudgetLimit(Number(e.target.value) || 100)}
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-sm text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Description
                   </span>
                   <input
@@ -235,12 +235,12 @@ export function AddSpaceModal({
                     value={spaceDesc}
                     onChange={(e) => setSpaceDesc(e.target.value)}
                     placeholder="Scope of repos, docs, and memory"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                <div className="space-y-2">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Emblem color
                   </span>
                   <div className="flex items-center gap-2 pt-1">
@@ -260,25 +260,25 @@ export function AddSpaceModal({
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink)]">
+              <label className="flex cursor-pointer items-center gap-3 text-label font-medium text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={attachRepo}
                   onChange={(e) => setAttachRepo(e.target.checked)}
-                  className="h-4 w-4 accent-teal-600"
+                  className="h-4 w-4 accent-[var(--accent-bright)]"
                 />
                 Connect an initial git repository now
               </label>
             </>
           ) : (
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-[var(--ink-muted)]">
+              <span className="text-label font-medium text-[var(--ink-muted)]">
                 Target space
               </span>
               <select
                 value={targetSpaceId}
                 onChange={(e) => setTargetSpaceId(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
               >
                 {spaces.map((sp) => (
                   <option key={sp.id} value={sp.id}>
@@ -291,41 +291,41 @@ export function AddSpaceModal({
 
           {/* Repo Config Section */}
           {mode === 'repo' || attachRepo ? (
-            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+            <div className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+              <div className="flex items-center gap-2 text-label font-semibold text-[var(--ink)]">
                 <FolderGit2 className="h-4 w-4 text-[var(--accent)]" />
                 Repository configuration
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs text-[var(--ink-muted)]">Repository name</span>
+                  <span className="text-label text-[var(--ink-muted)]">Repository name</span>
                   <input
                     type="text"
                     required={mode === 'repo'}
                     value={repoName}
                     onChange={(e) => setRepoName(e.target.value)}
                     placeholder="e.g. billing-worker"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-xs text-[var(--ink-muted)]">Default branch</span>
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5">
+                  <span className="text-label text-[var(--ink-muted)]">Default branch</span>
+                  <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2">
                     <GitBranch className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                     <input
                       type="text"
                       value={defaultBranch}
                       onChange={(e) => setDefaultBranch(e.target.value)}
-                      className="w-full bg-transparent font-mono text-xs text-[var(--ink)] focus:outline-none"
+                      className="w-full bg-transparent font-mono text-mono text-[var(--ink)] focus:outline-none"
                     />
                   </div>
                 </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-xs text-[var(--ink-muted)]">
+                <span className="text-label text-[var(--ink-muted)]">
                   Git SSH URL or local daemon path
                 </span>
                 <input
@@ -333,11 +333,11 @@ export function AddSpaceModal({
                   value={remoteUrl}
                   onChange={(e) => setRemoteUrl(e.target.value)}
                   placeholder="git@github.com:panca/billing-worker.git or ~/code/billing-worker"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
 
-              <div className="text-[11px] text-[var(--ink-muted)]">
+              <div className="text-label text-[var(--ink-muted)]">
                 Worktree isolation enabled · agents check out branches under <span className="font-mono">.factory/wt/*</span> automatically.
               </div>
             </div>
@@ -346,11 +346,11 @@ export function AddSpaceModal({
           {/* Agent & MCP Access for new Space */}
           {mode === 'space' ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-[var(--ink-muted)]">
+              <div className="space-y-2">
+                <div className="text-label font-medium text-[var(--ink-muted)]">
                   Assigned agents
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {agents.map((ag) => {
                     const active = selectedAgentIds.includes(ag.id);
                     return (
@@ -362,7 +362,7 @@ export function AddSpaceModal({
                             active ? prev.filter((id) => id !== ag.id) : [...prev, ag.id]
                           )
                         }
-                        className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                        className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                             : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
@@ -375,11 +375,11 @@ export function AddSpaceModal({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-[var(--ink-muted)]">
+              <div className="space-y-2">
+                <div className="text-label font-medium text-[var(--ink-muted)]">
                   MCP tools in scope
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {mcpServers.slice(0, 4).map((m) => {
                     const active = selectedMcpIds.includes(m.id);
                     return (
@@ -391,7 +391,7 @@ export function AddSpaceModal({
                             active ? prev.filter((id) => id !== m.id) : [...prev, m.id]
                           )
                         }
-                        className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                        className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                             : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
@@ -407,17 +407,17 @@ export function AddSpaceModal({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 border-t border-[var(--border-subtle)] px-6 py-4">
+        <div className="flex items-center justify-end gap-3 border-t border-[var(--border-subtle)] px-6 py-4">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+            className="rounded-ds-md px-4 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+            className="flex items-center gap-2 rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             <Plus className="h-3.5 w-3.5" />
             {mode === 'space' ? 'Create space' : 'Connect repository'}

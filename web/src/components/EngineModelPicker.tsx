@@ -304,6 +304,7 @@ export function EngineModelPicker({
         <label className="engine-picker-field">
           <span>Title</span>
           <input
+            data-ds-raw="inline picker field"
             type="text"
             className="engine-picker-input"
             value={title}
@@ -315,6 +316,7 @@ export function EngineModelPicker({
         <label className="engine-picker-field">
           <span>Brief</span>
           <textarea
+            data-ds-raw="multiline"
             className="engine-picker-textarea"
             rows={3}
             value={brief}
