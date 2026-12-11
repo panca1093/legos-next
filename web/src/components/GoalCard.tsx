@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { Button } from 'virtual:legos-design-system';
-import { CircleAlert, ExternalLink, Loader2 } from 'lucide-react';
-import { GoalTypeIcon } from './GoalTypeIcon';
+import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
+import { ExternalLink } from 'lucide-react';
 import type { Schema } from '../lib/client';
 import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, type Goal } from '../lib/goals';
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish';
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
-const MARK = { passed: '✓', failed: '✕', running: '…', cancelled: '–', pending: '·' } as const;
+const ROLES = new Set(['planner', 'builder', 'reviewer', 'writer', 'researcher']);
+type DsRole = 'planner' | 'builder' | 'reviewer' | 'writer' | 'researcher';
+type DsRunState = 'working' | 'needs' | 'done' | 'failed' | 'queued';
 
 export function StageBar({ goal }: { goal: Goal }) {
   const label = STAGES[stage(goal)];
@@ -16,7 +17,7 @@ export function StageBar({ goal }: { goal: Goal }) {
   </div>;
 }
 
-/** Renders a goal_proposal or goal_result card from the goal's current state; the card stores only a reference. */
+/** Renders a goal_proposal or goal_result card using the design system's GoalCard. */
 export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
   goal?: Goal; agents: Schema['Agent'][]; result?: boolean; onAction: (id: string, action: GoalAction) => Promise<void>;
   onDiff: (goal: Goal) => void;
@@ -27,55 +28,84 @@ export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
   const id = goal.id;
   const type = goal.type || 'code';
   const act = (action: GoalAction) => { setPending(action); void onAction(id, action).finally(() => setPending(undefined)); };
-  const agent = (agentId?: string) => agents.find((item) => item.id === agentId)?.name || 'Agent';
+  const findAgent = (agentId?: string) => agents.find((item) => item.id === agentId);
+  const toRole = (role?: string): DsRole | undefined => {
+    const lower = role?.toLowerCase();
+    return lower && ROLES.has(lower) ? (lower as DsRole) : undefined;
+  };
   const delivery = goal.delivery;
   const need = needsText(goal);
-  const button = (action: GoalAction, label: string, primary = false) =>
-    <button type="button" className={primary ? 'primary-button' : 'secondary-button'} disabled={Boolean(pending)} onClick={() => act(action)}>
-      {pending === action && <Loader2 size={13} className="animate-spin" aria-hidden />}{label}
-    </button>;
-  return <section className="goal-card" aria-label={goal.title} data-status={goal.status}>
-    <header>
-      <span className="goal-kind"><GoalTypeIcon type={type} />
-        <strong>{result ? 'Result' : goal.status === 'proposed' ? 'Proposed goal' : 'Goal'}</strong><span>· {TYPE_NAME[type]}</span></span>
-    </header>
-    <h3>{goal.title}</h3>
-    <StageBar goal={goal} />
-    {!result && !!goal.checks?.length && <div className="goal-section">
-      <h4>Done when</h4>
-      {goal.checks.map((check) => <p className="goal-check" key={check.id || check.spec?.run as string}>
-        <span data-state={check.state} aria-label={check.state}>{MARK[check.state || 'pending']}</span>
-        {check.title || (check.spec?.run as string) || (check.spec?.url as string) || `${check.kind} check`}
-      </p>)}
-    </div>}
-    {!result && !!goal.issues?.length && <div className="goal-section">
-      <h4>Issues</h4>
-      {goal.issues.map((issue) => <p className="goal-issue" key={issue.id}>
-        <strong>{agent(issue.agent_id)}</strong><span>{issue.title}</span>
-        <small data-status={issue.status}>{issue.status?.replaceAll('_', ' ')}</small>
-      </p>)}
-    </div>}
-    <footer>
-      {goal.status === 'proposed' && <>
-        {button('start', 'Start goal', true)}
-        {onRevise && <button type="button" className="secondary-button" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</button>}
-        {button('decline', 'Discard')}<small>or reply “go”</small></>}
-      {goal.status === 'running' && <>
-        <span className="goal-note"><Loader2 size={13} className="animate-spin" aria-hidden />
-          {goal.phase === 'checking' ? 'Checking' : goal.phase === 'blocked' ? 'Blocked' : 'Working'}</span>
-        {button('cancel', 'Stop')}</>}
-      {goal.status === 'review' && !result && <span className="goal-note">Waiting on you</span>}
-      {goal.status === 'review' && result && <>
-        {button(delivery?.state === 'failed' ? 'publish' : 'accept', delivery?.state === 'failed' ? 'Retry publish' : ACCEPT_LABEL[type], true)}
-        {button('cancel', 'Discard')}</>}
-      {goal.status === 'done' && <span className="goal-note" data-tone="ok">
-        {delivery?.state === 'pr_open' ? <>Done · PR #{delivery.pr_number} opened{delivery.pr_url &&
-          <a href={delivery.pr_url} target="_blank" rel="noreferrer" aria-label={`Open PR #${delivery.pr_number}`}><ExternalLink size={12} aria-hidden /></a>}</>
-          : delivery?.state === 'branch_ready' ? `Branch ready, no remote · ${delivery.branch}` : 'Accepted'}</span>}
-      {result && type === 'code' && delivery?.state !== 'pr_open' && goal.candidate?.worktree_id && goal.candidate?.sha &&
+  const needs = goal.status === 'proposed' || (goal.status === 'review' && Boolean(result)) || goal.phase === 'blocked';
+
+  const statusMeta = (): { state: DsRunState; label: string } => {
+    if (goal.status === 'proposed') return { state: 'needs', label: 'Proposed goal' };
+    if (goal.status === 'running') {
+      if (goal.phase === 'blocked') return { state: 'needs', label: 'Blocked' };
+      return { state: 'working', label: goal.phase === 'checking' ? 'Checking' : 'Working' };
+    }
+    if (goal.status === 'review') return { state: 'needs', label: result ? 'Result · Needs you' : 'Waiting on you' };
+    if (goal.status === 'done') return { state: 'done', label: 'Done' };
+    return { state: 'failed', label: goal.outcome === 'declined' ? 'Discarded' : 'Stopped' };
+  };
+  const { state, label: stateLabel } = statusMeta();
+
+  const checks = !result ? (goal.checks || []).map((check) => ({
+    text: check.title || (check.spec?.run as string) || (check.spec?.url as string) || `${check.kind} check`,
+    state: (check.state === 'passed' ? 'met' : check.state === 'failed' ? 'failed' : check.state === 'running' ? 'running' : 'pending') as 'pending' | 'running' | 'met' | 'failed',
+    by: check.kind,
+  })) : undefined;
+
+  const jobs = !result && goal.issues?.length ? goal.issues.map((issue) => {
+    const member = findAgent(issue.agent_id);
+    return {
+      agent: member?.name || 'Agent',
+      role: toRole(member?.role),
+      task: issue.title || issue.key || '',
+      branch: issue.status?.replaceAll('_', ' ') || 'todo',
+    };
+  }) : undefined;
+
+  const summary = need && (result || goal.status !== 'review')
+    ? `${TYPE_NAME[type]} · ${need}`
+    : `${result ? 'Result' : 'Goal'} · ${TYPE_NAME[type]}`;
+
+  let actions: React.ReactNode = null;
+  if (goal.status === 'proposed') {
+    actions = <>
+      <Button variant="accent" size="sm" icon="play" disabled={Boolean(pending)} onClick={() => act('start')}>Start goal</Button>
+      {onRevise && <Button variant="quiet" size="sm" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</Button>}
+      <Button variant="ghost" size="sm" disabled={Boolean(pending)} onClick={() => act('decline')}>Discard</Button>
+      <span className="lx-muted text-body-sm">or reply “go”</span>
+    </>;
+  } else if (goal.status === 'running') {
+    actions = <Button size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Stop</Button>;
+  } else if (goal.status === 'review' && result) {
+    actions = <>
+      <Button variant="accent" size="sm" icon="check" disabled={Boolean(pending)} onClick={() => act(delivery?.state === 'failed' ? 'publish' : 'accept')}>
+        {delivery?.state === 'failed' ? 'Retry publish' : ACCEPT_LABEL[type]}
+      </Button>
+      <Button variant="ghost" size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Discard</Button>
+      {type === 'code' && delivery?.state !== 'pr_open' && goal.candidate?.worktree_id && goal.candidate?.sha &&
         <Button variant="quiet" size="sm" onClick={() => onDiff(goal)}>Preview diff</Button>}
-      {goal.status === 'discarded' && <span className="goal-note">{goal.outcome === 'declined' ? 'Discarded' : 'Stopped'}</span>}
-    </footer>
-    {need && (result || goal.status !== 'review') && <p className="goal-need" role="status"><CircleAlert size={13} aria-hidden />{need}</p>}
+    </>;
+  } else if (goal.status === 'done') {
+    actions = <span className="goal-note" data-tone="ok">
+      {delivery?.state === 'pr_open' ? <>Done · PR #{delivery.pr_number} opened{delivery.pr_url &&
+        <a href={delivery.pr_url} target="_blank" rel="noreferrer" aria-label={`Open PR #${delivery.pr_number}`}><ExternalLink size={12} aria-hidden /></a>}</>
+        : delivery?.state === 'branch_ready' ? `Branch ready, no remote · ${delivery.branch}` : 'Accepted'}
+    </span>;
+  }
+
+  return <section aria-label={goal.title} data-status={goal.status}>
+    <DSGoalCard
+      title={goal.title || 'Goal'}
+      needs={needs}
+      state={state}
+      stateLabel={stateLabel}
+      summary={summary}
+      checks={checks}
+      jobs={jobs}
+      actions={actions}
+    />
   </section>;
 }
