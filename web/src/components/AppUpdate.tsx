@@ -5,12 +5,15 @@ import { AlertCircle, ArrowDownToLine, CheckCircle2, Loader2 } from 'lucide-reac
 import { Button, UpdateCard } from 'virtual:legos-design-system';
 
 export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'restarting' | 'failed';
+export type UpdateFailureKind = 'check' | 'install';
 
 export interface AppUpdate {
   supported: boolean;
   installed: string;
   latest: string | null;
   phase: UpdatePhase;
+  failedKind: UpdateFailureKind | null;
+  error: string | null;
   progress: number;
   /** The version the user closed the card for; a newer one shows the card again. */
   skipped: string | null;
@@ -29,11 +32,19 @@ function readSkipped(): string | null {
   }
 }
 
+function errorText(cause: unknown): string {
+  if (cause instanceof Error && cause.message) return cause.message;
+  if (typeof cause === 'string' && cause.trim()) return cause.trim();
+  return 'Unknown updater error';
+}
+
 export function useAppUpdate(): AppUpdate {
   const supported = isTauri();
   const [installed, setInstalled] = useState('');
   const [latest, setLatest] = useState<string | null>(null);
   const [phase, setPhase] = useState<UpdatePhase>('current');
+  const [failedKind, setFailedKind] = useState<UpdateFailureKind | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [skipped, setSkipped] = useState<string | null>(readSkipped);
   const phaseRef = useRef(phase);
@@ -53,6 +64,8 @@ export function useAppUpdate(): AppUpdate {
     invoke<string | null>('check_update')
       .then((version) => {
         if (!alive) return;
+        setFailedKind(null);
+        setError(null);
         if (version) {
           setLatest(version);
           setPhase('available');
@@ -70,9 +83,13 @@ export function useAppUpdate(): AppUpdate {
   const check = useCallback(() => {
     if (!supported) return;
     if (phaseRef.current === 'checking' || phaseRef.current === 'installing' || phaseRef.current === 'restarting') return;
+    setFailedKind(null);
+    setError(null);
     setPhase('checking');
     invoke<string | null>('check_update')
       .then((version) => {
+        setFailedKind(null);
+        setError(null);
         if (version) {
           setLatest(version);
           setPhase('available');
@@ -81,7 +98,9 @@ export function useAppUpdate(): AppUpdate {
           setPhase('current');
         }
       })
-      .catch(() => {
+      .catch((cause) => {
+        setFailedKind('check');
+        setError(errorText(cause));
         setPhase('failed');
       });
   }, [supported]);
@@ -91,6 +110,8 @@ export function useAppUpdate(): AppUpdate {
     const target = latestRef.current;
     if (!target || phaseRef.current === 'installing' || phaseRef.current === 'restarting') return;
     setProgress(0);
+    setFailedKind(null);
+    setError(null);
     setPhase('installing');
     if (skipped === target) {
       try {
@@ -111,8 +132,12 @@ export function useAppUpdate(): AppUpdate {
       try {
         await invoke('install_update');
         setLatest(null);
+        setFailedKind(null);
+        setError(null);
         setPhase('current');
-      } catch {
+      } catch (cause) {
+        setFailedKind('install');
+        setError(errorText(cause));
         setPhase('failed');
       } finally {
         unlistenProgress?.();
@@ -132,19 +157,41 @@ export function useAppUpdate(): AppUpdate {
     setSkipped(target);
   }, []);
 
-  return { supported, installed, latest, phase, progress, skipped, check, install, skip };
+  return { supported, installed, latest, phase, failedKind, error, progress, skipped, check, install, skip };
 }
 
 /** Floating card beside the app content; stays across pages until the user updates or closes it for this version. */
 export function AppUpdateCard({ u }: { u: AppUpdate }) {
+  const installFailed = u.phase === 'failed' && u.failedKind === 'install';
   const visible =
     u.supported &&
     Boolean(u.latest) &&
     (u.phase === 'installing' ||
       u.phase === 'restarting' ||
-      ((u.phase === 'available' || u.phase === 'failed') && u.skipped !== u.latest));
+      ((u.phase === 'available' || u.phase === 'checking' || installFailed) && u.skipped !== u.latest));
   if (!visible || !u.latest) return null;
-  const phase = u.phase === 'current' || u.phase === 'checking' ? 'available' : u.phase;
+  const phase = u.phase === 'installing' || u.phase === 'restarting' ? u.phase : installFailed ? 'failed' : 'available';
+  if (installFailed && u.error) {
+    return (
+      <div className="fixed right-4 bottom-10 z-40 flex flex-col gap-2">
+        <UpdateCard
+          floating={false}
+          className="shadow-[var(--shadow-pop)]"
+          latest={u.latest}
+          phase="failed"
+          progress={u.progress}
+          onUpdate={u.install}
+          onSkip={u.skip}
+        />
+        <p
+          role="alert"
+          className="w-[320px] break-words rounded-ds-md border border-[var(--danger)] bg-[var(--surface)] px-4 py-2 text-mono-sm text-[var(--danger)] shadow-[var(--shadow-pop)]"
+        >
+          {u.error}
+        </p>
+      </div>
+    );
+  }
   return (
     <UpdateCard
       floating
@@ -188,12 +235,20 @@ function UpdateDetail({ u }: { u: AppUpdate }) {
     );
   }
   if (u.phase === 'failed') {
+    const isInstall = u.failedKind === 'install' && Boolean(u.latest);
     return (
-      <p className="text-body-sm text-[var(--ink-2)]">
-        {u.latest
-          ? 'The download stopped. Check your connection, then try again.'
-          : "Couldn't reach the update server. Check your connection, then try again."}
-      </p>
+      <div className="space-y-1">
+        <p className="text-body-sm text-[var(--ink-2)]">
+          {isInstall
+            ? 'The update did not finish. Try again or check the error below.'
+            : "Couldn't reach the update server. Check your connection, then try again."}
+        </p>
+        {u.error ? (
+          <p role="alert" className="break-words text-mono-sm text-[var(--danger)]">
+            {u.error}
+          </p>
+        ) : null}
+      </div>
     );
   }
   return null;
@@ -217,7 +272,9 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
   }
 
   const busy = u.phase === 'installing' || u.phase === 'restarting';
-  const failedTitle = u.latest ? `Couldn't update to ${u.latest}` : "Couldn't check for updates";
+  const installFailed = u.phase === 'failed' && u.failedKind === 'install' && Boolean(u.latest);
+  const checkFailed = u.phase === 'failed' && !installFailed;
+  const failedTitle = installFailed ? `Couldn't update to ${u.latest}` : "Couldn't check for updates";
   const busyTitle = u.latest ? `Updating to ${u.latest}` : 'Updating…';
 
   return (
@@ -241,13 +298,13 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
             )}
           </p>
         </div>
-        {busy ? null : u.phase === 'current' || u.phase === 'checking' || (u.phase === 'failed' && !u.latest) ? (
+        {busy ? null : u.phase === 'current' || u.phase === 'checking' || checkFailed ? (
           <Button variant="quiet" disabled={u.phase === 'checking'} onClick={u.check}>
             Check for updates
           </Button>
         ) : (
-          <Button variant="accent" icon={u.phase === 'failed' ? 'refresh' : undefined} onClick={u.install}>
-            {u.phase === 'failed' ? 'Retry' : 'Update and restart'}
+          <Button variant="accent" icon={installFailed ? 'refresh' : undefined} onClick={u.install}>
+            {installFailed ? 'Retry' : 'Update and restart'}
           </Button>
         )}
       </div>

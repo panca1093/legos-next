@@ -14,29 +14,6 @@ use crate::node::Config;
 
 const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
 
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Platform {
-    MacOs,
-    Linux,
-    Windows,
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InstallRecipe {
-    Npm {
-        packages: &'static [&'static str],
-    },
-    Tarball {
-        url_template: &'static str,
-        runtime_env: &'static [(&'static str, &'static str)],
-    },
-    Script {
-        url: &'static str,
-    },
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionMetaPolicy {
     None,
@@ -72,18 +49,14 @@ impl SessionMetaPolicy {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry {
     pub key: &'static str,
     pub name: &'static str,
-    pub icon: &'static str,
     pub command: &'static str,
     pub args: &'static [&'static str],
     pub read_only_enforced: bool,
     pub install_hint: &'static str,
-    pub install: InstallRecipe,
-    pub platforms: &'static [Platform],
     pub read_only_env: &'static [(&'static str, &'static str)],
     pub session_meta: SessionMetaPolicy,
 }
@@ -105,15 +78,10 @@ pub const REGISTRY: &[RegistryEntry] = &[
     RegistryEntry {
         key: "claude",
         name: "Claude Code",
-        icon: "claude",
         command: "claude-agent-acp",
         args: &[],
         read_only_enforced: true,
         install_hint: "npm i -g @agentclientprotocol/claude-agent-acp",
-        install: InstallRecipe::Npm {
-            packages: &["@agentclientprotocol/claude-agent-acp"],
-        },
-        platforms: &[Platform::MacOs, Platform::Linux, Platform::Windows],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::ClaudePermissions {
             read_only_deny: &["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"],
@@ -123,65 +91,37 @@ pub const REGISTRY: &[RegistryEntry] = &[
     RegistryEntry {
         key: "codex",
         name: "Codex",
-        icon: "codex",
         command: "codex-acp",
         args: &[],
         read_only_enforced: true,
         install_hint: "npm i -g @agentclientprotocol/codex-acp",
-        install: InstallRecipe::Npm {
-            packages: &["@agentclientprotocol/codex-acp", "@openai/codex"],
-        },
-        platforms: &[Platform::MacOs, Platform::Linux, Platform::Windows],
         read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
         session_meta: SessionMetaPolicy::None,
     },
     RegistryEntry {
         key: "antigravity",
         name: "Antigravity",
-        icon: "antigravity",
         command: "agy",
         args: &["acp", "--process-per-session"],
         read_only_enforced: false,
         install_hint: "install the Antigravity CLI (agy)",
-        install: InstallRecipe::Tarball {
-            url_template: "https://storage.googleapis.com/antigravity-public/antigravity-cli/{version}/{target}.tar.gz",
-            runtime_env: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
-        },
-        platforms: &[Platform::MacOs, Platform::Linux],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::None,
     },
     RegistryEntry {
         key: "pi",
         name: "Pi",
-        icon: "pi",
         command: "pi-acp",
         args: &[],
         read_only_enforced: false,
         install_hint: "npm i -g pi-acp",
-        install: InstallRecipe::Npm {
-            packages: &["pi-acp"],
-        },
-        platforms: &[Platform::MacOs, Platform::Linux, Platform::Windows],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::None,
     },
 ];
 
-pub fn registry_entry_in<'a>(entries: &'a [RegistryEntry], key: &str) -> Option<&'a RegistryEntry> {
-    entries.iter().find(|entry| entry.key == key)
-}
-
 pub fn registry_entry(key: &str) -> Option<&'static RegistryEntry> {
-    registry_entry_in(REGISTRY, key)
-}
-
-pub fn presets_from(entries: &[RegistryEntry]) -> Vec<Engine> {
-    entries
-        .iter()
-        .copied()
-        .map(RegistryEntry::to_engine)
-        .collect()
+    REGISTRY.iter().find(|entry| entry.key == key)
 }
 
 #[derive(Clone, Deserialize)]
@@ -226,7 +166,11 @@ impl Engine {
 }
 
 pub fn presets() -> Vec<Engine> {
-    presets_from(REGISTRY)
+    REGISTRY
+        .iter()
+        .copied()
+        .map(RegistryEntry::to_engine)
+        .collect()
 }
 
 pub fn engines(config: &Config, custom: Option<&Path>) -> Result<Vec<Engine>> {
@@ -506,23 +450,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_lookup_returns_expected_metadata() {
+    fn claude_session_meta_and_codex_env_match_legacy_behavior() {
         let claude = registry_entry("claude").expect("claude entry");
-        assert_eq!(claude.name, "Claude Code");
-        assert_eq!(claude.icon, "claude");
-        assert_eq!(claude.command, "claude-agent-acp");
-        assert!(claude.args.is_empty());
-        assert!(claude.read_only_enforced);
-        assert_eq!(
-            claude.install_hint,
-            "npm i -g @agentclientprotocol/claude-agent-acp"
-        );
-        assert_eq!(
-            claude.install,
-            InstallRecipe::Npm {
-                packages: &["@agentclientprotocol/claude-agent-acp"],
-            }
-        );
         assert!(claude.read_only_env.is_empty());
         assert_eq!(
             claude.session_meta.build(true),
@@ -556,36 +485,8 @@ mod tests {
         );
 
         let codex = registry_entry("codex").expect("codex entry");
-        assert_eq!(codex.name, "Codex");
-        assert_eq!(codex.icon, "codex");
-        assert_eq!(codex.command, "codex-acp");
-        assert!(codex.args.is_empty());
-        assert!(codex.read_only_enforced);
-        assert_eq!(
-            codex.install_hint,
-            "npm i -g @agentclientprotocol/codex-acp"
-        );
         assert_eq!(codex.read_only_env, &[("INITIAL_AGENT_MODE", "read-only")]);
         assert_eq!(codex.session_meta, SessionMetaPolicy::None);
-
-        let agy = registry_entry("antigravity").expect("antigravity entry");
-        assert_eq!(agy.name, "Antigravity");
-        assert_eq!(agy.icon, "antigravity");
-        assert_eq!(agy.command, "agy");
-        assert_eq!(agy.args, &["acp", "--process-per-session"]);
-        assert!(!agy.read_only_enforced);
-        assert_eq!(agy.install_hint, "install the Antigravity CLI (agy)");
-        assert!(matches!(agy.install, InstallRecipe::Tarball { .. }));
-        assert_eq!(agy.platforms, &[Platform::MacOs, Platform::Linux]);
-
-        let pi = registry_entry("pi").expect("pi entry");
-        assert_eq!(pi.name, "Pi");
-        assert_eq!(pi.icon, "pi");
-        assert_eq!(pi.command, "pi-acp");
-        assert!(pi.args.is_empty());
-        assert!(!pi.read_only_enforced);
-        assert_eq!(pi.install_hint, "npm i -g pi-acp");
-
         assert!(registry_entry("nonexistent").is_none());
     }
 
@@ -593,108 +494,23 @@ mod tests {
     fn presets_preserve_builtin_engines_from_registry() {
         let list = presets();
         assert_eq!(list.len(), REGISTRY.len());
-
-        let summary: Vec<_> = list
-            .iter()
-            .map(|e| {
-                (
-                    e.id(),
-                    e.key.as_str(),
-                    e.name.as_str(),
-                    e.command.as_str(),
-                    e.args.clone(),
-                    e.read_only(),
-                    e.install_hint(),
-                    e.custom,
-                )
-            })
-            .collect();
-
+        assert_eq!(list[0].id(), "eng_claude");
+        assert!(list[0].read_only());
         assert_eq!(
-            summary,
-            vec![
-                (
-                    "eng_claude".into(),
-                    "claude",
-                    "Claude Code",
-                    "claude-agent-acp",
-                    vec![],
-                    true,
-                    "npm i -g @agentclientprotocol/claude-agent-acp",
-                    false,
-                ),
-                (
-                    "eng_codex".into(),
-                    "codex",
-                    "Codex",
-                    "codex-acp",
-                    vec![],
-                    true,
-                    "npm i -g @agentclientprotocol/codex-acp",
-                    false,
-                ),
-                (
-                    "eng_antigravity".into(),
-                    "antigravity",
-                    "Antigravity",
-                    "agy",
-                    vec!["acp".into(), "--process-per-session".into()],
-                    false,
-                    "install the Antigravity CLI (agy)",
-                    false,
-                ),
-                (
-                    "eng_pi".into(),
-                    "pi",
-                    "Pi",
-                    "pi-acp",
-                    vec![],
-                    false,
-                    "npm i -g pi-acp",
-                    false,
-                ),
-            ]
+            list[0].install_hint(),
+            "npm i -g @agentclientprotocol/claude-agent-acp"
         );
-
+        assert_eq!(list[1].id(), "eng_codex");
+        assert!(list[1].read_only());
         assert_eq!(
             list[1].read_only_env(),
             &[("INITIAL_AGENT_MODE", "read-only")]
         );
-        assert!(list[0].session_meta(true).is_some());
-        assert!(list[1].session_meta(true).is_none());
-    }
-
-    #[test]
-    fn adding_registry_entry_requires_only_one_data_entry() {
-        let test_entry = RegistryEntry {
-            key: "gemini",
-            name: "Gemini CLI",
-            icon: "gemini",
-            command: "gemini-acp",
-            args: &["--acp"],
-            read_only_enforced: true,
-            install_hint: "npm i -g @google/gemini-cli",
-            install: InstallRecipe::Script {
-                url: "https://example.invalid/install.sh",
-            },
-            platforms: &[Platform::MacOs, Platform::Linux],
-            read_only_env: &[("GEMINI_READ_ONLY", "1")],
-            session_meta: SessionMetaPolicy::None,
-        };
-        let mut extended = REGISTRY.to_vec();
-        extended.push(test_entry);
-
-        let built = presets_from(&extended);
-        assert_eq!(built.len(), REGISTRY.len() + 1);
-        let gemini = built.last().expect("new engine");
-        assert_eq!(gemini.id(), "eng_gemini");
-        assert_eq!(gemini.command, "gemini-acp");
-        assert_eq!(gemini.args, vec!["--acp"]);
-
-        let looked_up = registry_entry_in(&extended, "gemini").expect("lookup new entry");
-        assert_eq!(looked_up, &test_entry);
-        assert_eq!(looked_up.read_only_env, &[("GEMINI_READ_ONLY", "1")]);
-        assert_eq!(looked_up.session_meta.build(true), None);
+        assert_eq!(list[2].id(), "eng_antigravity");
+        assert!(!list[2].read_only());
+        assert_eq!(list[2].args, vec!["acp", "--process-per-session"]);
+        assert_eq!(list[3].id(), "eng_pi");
+        assert!(!list[3].read_only());
     }
 
     #[test]

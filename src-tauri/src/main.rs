@@ -202,7 +202,6 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     let mut downloaded: u64 = 0;
     let mut last_pct: Option<u8> = None;
     let progress_app = app.clone();
-    let finish_app = app.clone();
     update
         .download_and_install(
             move |chunk_len, content_len| {
@@ -215,12 +214,11 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
                     }
                 }
             },
-            move || {
-                let _ = finish_app.emit("update-restarting", ());
-            },
+            || {},
         )
         .await
         .map_err(|e| e.to_string())?;
+    let _ = app.emit("update-restarting", ());
     // The node runs from the old bundle; stop it so the restarted app starts the new one.
     if let Some(child) = app.state::<Node>().0.lock().unwrap().take() {
         stop_node(child);
