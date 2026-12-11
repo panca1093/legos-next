@@ -17,6 +17,7 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 | `api/openapi.yaml` | The REST contract. Change it in the same PR as the code that implements it |
 | `prototype/` | UI spec with mock data. Read-only |
 | `design/system/` | Copy of the design system artifact. Changed only together with the artifact (see Design changes) |
+| `.agents/skills/verify-legos/` | Project verification skill (`SKILL.md`, isolated harness `scripts/verify-env.mjs`, and `features/` map). Kept in sync with user-facing features |
 
 ## How to work
 
@@ -24,6 +25,7 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
 - The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
+- **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
 - Update your row's status in `docs/v0.3.0/plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
 - Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
