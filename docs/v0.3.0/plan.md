@@ -17,6 +17,7 @@
 | Native window | The macOS app is edge to edge: overlay title bar with the traffic lights inside the workbench header, no outer frame, rail below the lights, drag and double-click zoom on the header (`titleBarStyle: Overlay`, `data-tauri-drag-region`). Browser client is edge to edge too |
 | Subscription usage | One probe per engine key in `daemon/src/usage.rs`, polled concurrently: Codex (`codex app-server`), Claude (Claude Code login from the macOS keychain, then `~/.claude/.credentials.json`, read per poll and sent only to Anthropic's usage endpoint), Antigravity (`agy -p /usage`, `agy` 1.1.11 or newer, no credentials read by Studio). An engine without a probe, or without a login, stays "not reported" |
 | Interactive goal proposals | Session chat lead agents get a prompt rule to propose goals for multi-step / multi-file / PR work (`goal_propose`) and handle small tasks directly; `goal_propose` accepts optional `goal_id` to revise an existing `proposed` goal in place (reusing `edit_goal` logic, returning conflict if not `proposed`); `"go"`/`"start"` starts a single proposed goal or replies with guidance when 2+ proposals exist; `GoalCard` Revise button focuses the chat composer; interleaved tool calls and thinking parts group into one collapsible work block in `ChatThread` |
+| Sidebar branch refresh | `RepositoryTree` refreshes local Git branches on focus, visibility change, and every 5 s while the sidebar is visible, skipping state updates when the branch list is unchanged |
 
 ## 2. What's next, in order
 

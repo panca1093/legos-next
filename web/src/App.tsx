@@ -886,7 +886,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && <>
-              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
+              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions} visible={view === 'sessions'}
                 onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { setSessionTarget(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}

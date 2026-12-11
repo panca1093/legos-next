@@ -136,6 +136,15 @@ try {
   await reopen();
   await page.screenshot({ path: join(shots, 'f0-ui-chat-dark.png') });
   step('dark theme renders the same session');
+
+  const tree = page.getByRole('complementary', { name: 'Workspace tree' });
+  git('branch', 'branch-from-git');
+  await tree.getByRole('button', { name: /^\d+ other branch(?:es)?$/ }).click({ timeout: 12_000 });
+  const externalBranch = tree.getByText('branch-from-git', { exact: true }).first();
+  await externalBranch.waitFor();
+  git('branch', '-d', 'branch-from-git');
+  await externalBranch.waitFor({ state: 'hidden', timeout: 12_000 });
+  step('external Git branch changes update the open sidebar without reloading');
 } catch (error) {
   failed = true;
   console.error(error);

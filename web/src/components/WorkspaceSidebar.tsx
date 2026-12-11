@@ -22,8 +22,8 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   return <Circle size={11} className="text-[var(--muted)]" aria-label="Idle" />;
 }
 
-export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onOpen, onNew, onSpace }: {
-  api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>;
+export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace }: {
+  api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>; visible: boolean;
   onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void;
 }) {
   const [search, setSearch] = useState('');
@@ -121,7 +121,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
               <Target size={14} aria-hidden /><span className="truncate">Goals chat</span>
             </button>
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
-              sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents}
+              sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents} visible={visible}
               active={active} needs={needs} onNew={onNew} renderSession={sessionRow} />)}
             {sessions.map(sessionRow)}
           </div>}
@@ -131,9 +131,18 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
   </aside>;
 }
 
-function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, onNew, renderSession }: {
+function sameBranchCatalog(a?: BranchList, b?: BranchList) {
+  if (!a || !b) return false;
+  if (a.current_branch !== b.current_branch) return false;
+  const itemsA = a.items || [];
+  const itemsB = b.items || [];
+  if (itemsA.length !== itemsB.length) return false;
+  return itemsA.every((item, index) => item.name === itemsB[index]?.name && item.worktree_id === itemsB[index]?.worktree_id);
+}
+
+function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, visible, onNew, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; agents: Schema['Agent'][];
-  active?: string; needs: ReadonlySet<string>; onNew: (target: SessionTarget) => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -144,13 +153,29 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
   const worktreeIds = (repo.worktrees || []).map((worktree) => worktree.id).join(',');
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !visible) return;
     let running = true;
-    api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
-      if (running) { setCatalog(data); setError(''); }
-    }).catch((error) => { if (running) setError(errorText(error)); });
-    return () => { running = false; };
-  }, [api, sourceId, open, worktreeIds]);
+    let pending = false;
+    function refresh() {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
+        if (!running) return;
+        setCatalog((previous) => (sameBranchCatalog(previous, data) ? previous : data));
+        setError('');
+      }).catch((error) => { if (running) setError(errorText(error)); }).finally(() => { pending = false; });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 5_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      running = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [api, sourceId, open, visible, worktreeIds]);
 
   const branches = new Map<string, Session[]>();
   for (const worktree of repo.worktrees || []) {
