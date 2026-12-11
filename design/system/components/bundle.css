@@ -53,6 +53,10 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-agent-sm .lx-agent-glyph { width: 18px; height: 18px; border-radius: var(--radius-xs); }
 .lx-agent-lg .lx-agent-glyph { width: 32px; height: 32px; border-radius: var(--radius-md); }
 .lx-agent-char { object-fit: cover; padding: 0; overflow: hidden; }
+.lx-agent-working { position: relative; display: inline-flex; flex: none; }
+.lx-agent-working::after { content: ""; position: absolute; inset: -3px; border-radius: var(--radius-pill); border: 2px solid var(--accent); border-right-color: transparent; border-bottom-color: transparent; animation: lx-spin 0.9s linear infinite; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .lx-agent-working::after { animation: none; } }
+.lx-chat-corner { position: absolute; top: 12px; right: 16px; z-index: 10; display: inline-flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: var(--radius-pill); background: var(--surface-2); }
 .lx-agent-active .lx-agent-glyph { background: var(--accent-tint); border-color: transparent; color: var(--accent); }
 .lx-agent-name { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; }
 .lx-agent-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); white-space: nowrap; }

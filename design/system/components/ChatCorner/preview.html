@@ -1,0 +1,14 @@
+<!-- @dsCard group="Chat" height=96 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ChatCorner — preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+  var L = window.Legos, h = React.createElement;
+  var rhea = {src:'/_blob/3ebc9f80146a622723e1a24eff01385b'}, kai = {src:'/_blob/c0dfc03404fe73350258bc6c7d3a7732'}, iris = {src:'/_blob/caee171269d5d81ad9764bc168201733'};
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{position:'relative',height:64,background:'var(--surface)',border:'1px solid var(--line)',borderRadius:'var(--radius-md)'}},
+    h(L.ChatCorner,{agents:[{name:'Rhea',character:rhea},{name:'Kai',character:kai,working:true},{name:'Iris',character:iris}],extra:h(L.IconButton,{icon:'terminal',label:'Show as terminal'}),onSettings:function(){}})));
+</script>
+</body>
+</html>

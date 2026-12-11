@@ -22,6 +22,7 @@ declare module 'virtual:legos-design-system' {
   export const Status: Component<import('../../design/system/components').StatusProps>;
   export const AgentCharacter: Component<import('../../design/system/components').AgentCharacterProps>;
   export const ApprovalCard: Component<import('../../design/system/components').ApprovalCardProps>;
+  export const ChatCorner: Component<import('../../design/system/components').ChatCornerProps>;
   export const Checklist: Component<import('../../design/system/components').ChecklistProps>;
   export const Composer: Component<import('../../design/system/components').ComposerProps>;
   export const ComposerChip: Component<import('../../design/system/components').ComposerChipProps>;

@@ -42,7 +42,7 @@ export function NavRail({
   return (
     <nav
       aria-label="Primary navigation"
-      className="flex h-full w-11 shrink-0 flex-col items-center justify-between border-r border-[var(--border-subtle)] bg-[var(--surface)] py-2 select-none"
+      className="flex h-full w-11 shrink-0 flex-col items-center justify-between bg-[var(--surface-subtle)] py-2 select-none"
     >
       <div className="flex flex-col items-center gap-1">
         {navItems.map((item) => {
