@@ -1,18 +1,26 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::node::Config;
 
 const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
+const STDERR_CAP: usize = 8 * 1024;
+
+pub enum IncomingReply {
+    None,
+    Result(Value),
+    Error { code: i32, message: String },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionMetaPolicy {
@@ -214,8 +222,11 @@ pub fn engines(config: &Config, custom: Option<&Path>) -> Result<Vec<Engine>> {
 
 pub struct Peer {
     child: Child,
+    #[cfg(unix)]
+    pgid: Option<i32>,
     input: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
+    stderr: Arc<Mutex<VecDeque<u8>>>,
     next_id: u64,
     pub native_id: String,
     pub models: crate::model::Models,
@@ -223,10 +234,26 @@ pub struct Peer {
     supports_skill_dirs: bool,
 }
 
+#[cfg(unix)]
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.pgid
+            && pgid > 0
+        {
+            // Kill the entire process group so subprocesses spawned by an engine are never orphaned.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
 impl Peer {
     pub fn spawn(engine: &Engine, cwd: &Path, read_only: bool) -> Result<Self> {
         let mut cmd = Command::new(&engine.command);
         cmd.args(&engine.args).current_dir(cwd).kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());
         if read_only {
             for (k, v) in engine.read_only_env() {
@@ -236,21 +263,65 @@ impl Peer {
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("could not start {}", engine.name))?;
+        #[cfg(unix)]
+        let pgid = child.id().and_then(|id| i32::try_from(id).ok());
         let input = child.stdin.take().context("missing engine stdin")?;
         let lines = BufReader::new(child.stdout.take().context("missing engine stdout")?).lines();
+        let stderr = Arc::new(Mutex::new(VecDeque::new()));
+        if let Some(mut err) = child.stderr.take() {
+            let buf = stderr.clone();
+            laravel::task::spawn(async move {
+                let mut chunk = [0u8; 1024];
+                while let Ok(n) = err.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    if let Ok(mut guard) = buf.lock() {
+                        push_ring(&mut guard, &chunk[..n], STDERR_CAP);
+                    }
+                }
+            });
+        }
         Ok(Self {
             child,
+            #[cfg(unix)]
+            pgid,
             input,
             lines,
+            stderr,
             next_id: 0,
             native_id: String::new(),
             models: Default::default(),
             available_commands: Vec::new(),
             supports_skill_dirs: false,
         })
+    }
+
+    pub fn stderr_tail(&self) -> Option<String> {
+        let bytes: Vec<u8> = {
+            let guard = self.stderr.lock().ok()?;
+            if guard.is_empty() {
+                return None;
+            }
+            guard.iter().copied().collect()
+        };
+        let raw = String::from_utf8_lossy(&bytes);
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let redacted = redact_secrets(trimmed);
+        if redacted.len() <= STDERR_CAP {
+            return Some(redacted);
+        }
+        let mut start = redacted.len() - STDERR_CAP;
+        while !redacted.is_char_boundary(start) {
+            start += 1;
+        }
+        Some(redacted[start..].to_owned())
     }
 
     pub fn supports_additional_directories(&self) -> bool {
@@ -275,21 +346,42 @@ impl Peer {
             .await
     }
 
-    pub async fn call<F, Fut>(
+    pub async fn call<F, Fut>(&mut self, method: &str, params: Value, incoming: F) -> Result<Value>
+    where
+        F: FnMut(Value) -> Fut,
+        Fut: Future<Output = Result<IncomingReply>>,
+    {
+        self.call_with_idle_timeout(method, params, None, incoming)
+            .await
+    }
+
+    pub async fn call_with_idle_timeout<F, Fut>(
         &mut self,
         method: &str,
         params: Value,
+        idle_timeout: Option<Duration>,
         mut incoming: F,
     ) -> Result<Value>
     where
         F: FnMut(Value) -> Fut,
-        Fut: Future<Output = Result<Option<Value>>>,
+        Fut: Future<Output = Result<IncomingReply>>,
     {
         self.next_id += 1;
         let id = json!(self.next_id.to_string());
         self.write(json!({"id":id,"method":method,"params":params}))
             .await?;
-        while let Some(line) = self.lines.next_line().await? {
+        loop {
+            let next = match idle_timeout {
+                Some(limit) => tokio::time::timeout(limit, self.lines.next_line())
+                    .await
+                    .map_err(|_| {
+                        anyhow!("engine became inactive for {limit:?} during {method}")
+                    })??,
+                None => self.lines.next_line().await?,
+            };
+            let Some(line) = next else {
+                break;
+            };
             if line.len() > 8 * 1024 * 1024 {
                 bail!("engine ACP frame is too large");
             }
@@ -307,8 +399,11 @@ impl Peer {
                 let result = incoming(frame).await?;
                 if let Some(request_id) = request_id {
                     self.write(match result {
-                        Some(result) => json!({"id":request_id,"result":result}),
-                        None => json!({"id":request_id,"error":{"code":-32601,"message":"Request unsupported by this client"}}),
+                        IncomingReply::Result(result) => json!({"id":request_id,"result":result}),
+                        IncomingReply::Error { code, message } => {
+                            json!({"id":request_id,"error":{"code":code,"message":message}})
+                        }
+                        IncomingReply::None => json!({"id":request_id,"error":{"code":-32601,"message":"Request unsupported by this client"}}),
                     }).await?;
                 }
             } else if frame["id"] == id {
@@ -421,8 +516,127 @@ impl Peer {
     }
 }
 
-pub(crate) async fn setup(frame: Value) -> Result<Option<Value>> {
-    Ok((frame["method"] == "session/request_permission").then(|| reject(&frame["params"])))
+fn push_ring(ring: &mut VecDeque<u8>, data: &[u8], cap: usize) {
+    if data.len() >= cap {
+        ring.clear();
+        ring.extend(&data[data.len() - cap..]);
+        return;
+    }
+    let overflow = ring.len().saturating_add(data.len()).saturating_sub(cap);
+    if overflow > 0 {
+        ring.drain(..overflow);
+    }
+    ring.extend(data);
+}
+
+fn is_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=' | b'~')
+}
+
+fn is_env_value_byte(b: u8) -> bool {
+    !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}')
+}
+
+pub(crate) fn redact_secrets(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &input[i..];
+        let at_word_start =
+            i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+
+        if at_word_start && rest.len() > 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
+            let mut j = i + 7;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len() && is_token_byte(bytes[j]) {
+                j += 1;
+            }
+            if j > start {
+                out.push_str(&input[i..start]);
+                out.push_str("[REDACTED]");
+                i = j;
+                continue;
+            }
+        }
+
+        if at_word_start
+            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-"]
+                .iter()
+                .find(|p| rest.starts_with(**p))
+        {
+            let mut j = i + prefix.len();
+            while j < bytes.len() && is_token_byte(bytes[j]) {
+                j += 1;
+            }
+            if j > i + prefix.len() {
+                out.push_str("[REDACTED]");
+                i = j;
+                continue;
+            }
+        }
+
+        if at_word_start && (bytes[i].is_ascii_uppercase() || bytes[i] == b'_') {
+            let mut k = i;
+            while k < bytes.len()
+                && (bytes[k].is_ascii_uppercase() || bytes[k].is_ascii_digit() || bytes[k] == b'_')
+            {
+                k += 1;
+            }
+            let key = &input[i..k];
+            if k < bytes.len()
+                && bytes[k] == b'='
+                && (key.ends_with("_API_KEY")
+                    || key.ends_with("_TOKEN")
+                    || key == "API_KEY"
+                    || key == "TOKEN")
+            {
+                let mut v = k + 1;
+                let quote = if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
+                    let q = bytes[v];
+                    v += 1;
+                    Some(q)
+                } else {
+                    None
+                };
+                let val_start = v;
+                if let Some(q) = quote {
+                    while v < bytes.len() && bytes[v] != q && bytes[v] != b'\n' {
+                        v += 1;
+                    }
+                    if v < bytes.len() && bytes[v] == q {
+                        v += 1;
+                    }
+                } else {
+                    while v < bytes.len() && is_env_value_byte(bytes[v]) {
+                        v += 1;
+                    }
+                }
+                if v > val_start {
+                    out.push_str(&input[i..=k]);
+                    out.push_str("[REDACTED]");
+                    i = v;
+                    continue;
+                }
+            }
+        }
+
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub(crate) async fn setup(frame: Value) -> Result<IncomingReply> {
+    Ok(if frame["method"] == "session/request_permission" {
+        IncomingReply::Result(reject(&frame["params"]))
+    } else {
+        IncomingReply::None
+    })
 }
 
 pub fn reject(params: &Value) -> Value {
@@ -532,5 +746,206 @@ mod tests {
         let bad_json = r#"[{"key":"x","name":"X","command":"/bin/true","unknown_field":1}]"#;
         let parsed: Result<Vec<Engine>, _> = serde_json::from_str(bad_json);
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn redact_secrets_scrubs_tokens_and_preserves_normal_text() {
+        let input = "Authorization: Bearer eyJhbGci.payload-123_45\n\
+                     openai sk-proj-abc123XYZ\n\
+                     gh ghp_0123456789abcdef and gho_fedcba9876543210\n\
+                     slack xoxb-1234-5678-abcd\n\
+                     OPENAI_API_KEY=secret_val_1 ANTHROPIC_API_KEY=\"quoted-secret\"\n\
+                     GH_TOKEN=ghp_inline_tok\n\
+                     task-manager disk-usage /tmp/foo/bar";
+        let out = redact_secrets(input);
+        assert!(out.contains("Authorization: Bearer [REDACTED]"), "{out}");
+        assert!(out.contains("openai [REDACTED]"), "{out}");
+        assert!(out.contains("gh [REDACTED] and [REDACTED]"), "{out}");
+        assert!(out.contains("slack [REDACTED]"), "{out}");
+        assert!(out.contains("OPENAI_API_KEY=[REDACTED]"), "{out}");
+        assert!(out.contains("ANTHROPIC_API_KEY=[REDACTED]"), "{out}");
+        assert!(out.contains("GH_TOKEN=[REDACTED]"), "{out}");
+        assert!(
+            out.contains("task-manager disk-usage /tmp/foo/bar"),
+            "{out}"
+        );
+        for leaked in [
+            "eyJhbGci",
+            "sk-proj-abc123XYZ",
+            "ghp_0123456789abcdef",
+            "gho_fedcba9876543210",
+            "xoxb-1234-5678-abcd",
+            "secret_val_1",
+            "quoted-secret",
+            "ghp_inline_tok",
+        ] {
+            assert!(!out.contains(leaked), "leaked {leaked} in {out}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn sh_engine(script: &str) -> Engine {
+        Engine {
+            key: "sh_test".into(),
+            name: "ShTest".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            read_only: None,
+            custom: true,
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn peer_stderr_ring_buffer_caps_at_8kib_and_redacts_secrets() {
+        crate::store::in_app(async || {
+            let tmp = tempfile::tempdir().unwrap();
+            // Write > 10 KiB to stderr: a marker prefix, 9 KiB of padding, and secret-bearing tail.
+            let script = "printf 'OLDEST_MARKER ' >&2; \
+                          head -c 9216 /dev/zero | tr '\\0' 'x' >&2; \
+                          printf '\\nERR Bearer tok_abc123 sk-live-9999 OPENAI_API_KEY=s3cr3t\\n' >&2";
+            let peer = Peer::spawn(&sh_engine(script), tmp.path(), false).unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let tail = loop {
+                if let Some(t) = peer.stderr_tail()
+                    && t.contains("ERR Bearer [REDACTED]")
+                {
+                    break t;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for stderr tail: {:?}",
+                    peer.stderr_tail()
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            assert!(
+                tail.len() <= STDERR_CAP,
+                "tail exceeded 8 KiB: {}",
+                tail.len()
+            );
+            assert!(
+                !tail.contains("OLDEST_MARKER"),
+                "oldest bytes should be evicted"
+            );
+            assert!(tail.contains("ERR Bearer [REDACTED] [REDACTED] OPENAI_API_KEY=[REDACTED]"));
+            assert!(!tail.contains("tok_abc123"));
+            assert!(!tail.contains("sk-live-9999"));
+            assert!(!tail.contains("s3cr3t"));
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn peer_call_inactivity_timeout_fires_and_resets_on_frames() {
+        crate::store::in_app(async || {
+            let tmp = tempfile::tempdir().unwrap();
+
+            // 1. Silent peer triggers inactivity timeout promptly.
+            let mut silent =
+                Peer::spawn(&sh_engine("read line; sleep 5"), tmp.path(), false).unwrap();
+            let started = std::time::Instant::now();
+            let err = silent
+                .call_with_idle_timeout(
+                    "session/prompt",
+                    json!({}),
+                    Some(Duration::from_millis(120)),
+                    setup,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("inactive"),
+                "expected inactivity error, got: {err}"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "inactivity timeout took too long: {:?}",
+                started.elapsed()
+            );
+
+            // 2. Peer emitting periodic frames resets the idle timer and succeeds even when total > idle.
+            let chatty_script = r#"read line
+sleep 0.06
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
+sleep 0.06
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
+sleep 0.06
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
+sleep 0.06
+printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
+"#;
+            let mut chatty = Peer::spawn(&sh_engine(chatty_script), tmp.path(), false).unwrap();
+            let res = chatty
+                .call_with_idle_timeout(
+                    "session/prompt",
+                    json!({}),
+                    Some(Duration::from_millis(150)),
+                    setup,
+                )
+                .await
+                .expect("frames should reset inactivity timer");
+            assert_eq!(res["stopReason"], "end_turn");
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn peer_sends_real_jsonrpc_error_for_denied_fs_requests() {
+        crate::store::in_app(async || {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = r#"read req
+printf '{"jsonrpc":"2.0","id":"fs1","method":"fs/read_text_file","params":{"path":"/etc/passwd"}}\n'
+read reply1
+printf '{"jsonrpc":"2.0","id":"fs2","method":"fs/write_text_file","params":{"path":"out.txt","content":"hi"}}\n'
+read reply2
+printf '{"jsonrpc":"2.0","id":"1","result":{"r1":%s,"r2":%s}}\n' "$reply1" "$reply2"
+"#;
+            let mut peer = Peer::spawn(&sh_engine(script), tmp.path(), true).unwrap();
+            let cwd = tmp.path().to_path_buf();
+            let res = peer
+                .call("session/prompt", json!({}), move |frame| {
+                    let cwd = cwd.clone();
+                    async move {
+                        let method = frame["method"].as_str().unwrap_or("");
+                        if matches!(method, "fs/read_text_file" | "fs/write_text_file") {
+                            return Ok(
+                                match crate::turn::file_request(&cwd, method, &frame["params"], true)
+                                    .await
+                                {
+                                    Ok(v) => IncomingReply::Result(v),
+                                    Err(e) => IncomingReply::Error {
+                                        code: -32000,
+                                        message: e.to_string(),
+                                    },
+                                },
+                            );
+                        }
+                        Ok(IncomingReply::None)
+                    }
+                })
+                .await
+                .unwrap();
+
+            assert_eq!(res["r1"]["error"]["code"], -32000, "r1: {res}");
+            assert!(
+                res["r1"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("path outside workspace"),
+                "r1: {res}"
+            );
+            assert_eq!(res["r2"]["error"]["code"], -32000, "r2: {res}");
+            assert!(
+                res["r2"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("write not allowed"),
+                "r2: {res}"
+            );
+        })
+        .await;
     }
 }

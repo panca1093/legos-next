@@ -285,6 +285,7 @@ async fn acquire(
     chat: &Chat,
     reservation: &Reservation,
     cwd: &Path,
+    stats: Option<&Mutex<RunStats>>,
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let engine = &reservation.engine;
     let engine_key = engine.probe_key();
@@ -307,7 +308,17 @@ async fn acquire(
         crate::skills::agent_skills(&mut db, &reservation.agent).await?
     };
     let mut peer = acp::Peer::spawn(engine, cwd, read_only)?;
-    let caps = peer.initialize(cwd, fs_read_only).await?;
+    let caps = match peer.initialize(cwd, fs_read_only).await {
+        Ok(caps) => caps,
+        Err(err) => {
+            if let Some(stats) = stats
+                && let Ok(mut guard) = stats.lock()
+            {
+                guard.stderr_tail = peer.stderr_tail();
+            }
+            return Err(err);
+        }
+    };
     let capability = &caps["agentCapabilities"];
     let allow_http = capability["mcpCapabilities"]["http"] == true;
     let allow_sse = capability["mcpCapabilities"]["sse"] == true;
@@ -353,8 +364,17 @@ async fn acquire(
         None
     };
     let native = saved.as_ref().map(|(id, _)| id.as_str());
-    peer.session(engine, cwd, read_only, servers, &skill_dirs, native)
-        .await?;
+    if let Err(err) = peer
+        .session(engine, cwd, read_only, servers, &skill_dirs, native)
+        .await
+    {
+        if let Some(stats) = stats
+            && let Ok(mut guard) = stats.lock()
+        {
+            guard.stderr_tail = peer.stderr_tail();
+        }
+        return Err(err);
+    }
     let requested = &chat.data["model"];
     if requested["engine_id"] == engine.id()
         && requested["agent_id"] == reservation.agent
@@ -394,7 +414,7 @@ pub async fn configure_model(
 ) -> Result<Value> {
     let daemon = Arc::from(daemon.clone());
     let cwd = cwd(&daemon, chat, &reservation.agent).await?;
-    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd)
+    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None)
         .await
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
@@ -445,23 +465,26 @@ pub(crate) async fn compose(
     trigger: &str,
     resumed: bool,
 ) -> Result<String> {
-    let mut prompt = format!(
-        "Agent: {} ({})\n{}\n",
-        field(agent, "name"),
-        field(agent, "role"),
-        field(agent, "soul")
-    );
-    if ask_mode(chat, engine) {
-        prompt.push_str(
-            "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
-        );
-    } else if chat.read_only() {
-        prompt.push_str("This conversation is read-only.\n");
-    }
-    if chat.kind == Kind::Session && agent["can_lead"] == true {
-        prompt.push_str(
-            "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
-        );
+    let mut prompt = String::new();
+    if !resumed {
+        prompt.push_str(&format!(
+            "Agent: {} ({})\n{}\n",
+            field(agent, "name"),
+            field(agent, "role"),
+            field(agent, "soul")
+        ));
+        if ask_mode(chat, engine) {
+            prompt.push_str(
+                "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
+            );
+        } else if chat.read_only() {
+            prompt.push_str("This conversation is read-only.\n");
+        }
+        if chat.kind == Kind::Session && agent["can_lead"] == true {
+            prompt.push_str(
+                "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
+            );
+        }
     }
     let mut db = store::connection().await?;
     if chat.kind == Kind::Session && agent["can_lead"] == true && !chat.space().is_empty() {
@@ -483,7 +506,7 @@ pub(crate) async fn compose(
             }
         }
     }
-    if !chat.space().is_empty() {
+    if !resumed && !chat.space().is_empty() {
         let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
         prompt.push_str(&format!("Space: {}\n", field(&space, "name")));
         let sources = store::list(&mut db, "source", Some(chat.space())).await?;
@@ -524,7 +547,10 @@ pub(crate) async fn compose(
     )
     .await
     .unwrap_or_default();
-    prompt.push_str(&crate::memory::prompt_block(&notes));
+    let mem = crate::memory::prompt_block(&notes);
+    if !mem.is_empty() {
+        prompt.push_str(&mem);
+    }
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
         for message in history {
@@ -641,6 +667,9 @@ async fn run_turn(
     record["elapsed_ms"] = json!(started.elapsed().as_millis());
     record["ttft_ms"] = json!(stats.ttft_ms);
     record["permission_wait_ms"] = json!(stats.permission_wait_ms);
+    if stop == "failed" {
+        record["stderr_tail"] = json!(stats.stderr_tail);
+    }
     store::save(&mut tx, &record).await?;
     if let (Some(amount), Some(native_id)) = (stats.cumulative_cost, stats.native_id) {
         sqlx::query("UPDATE engine_sessions SET cumulative_cost=? WHERE chat_id=? AND agent_id=? AND engine_key=? AND native_id=?")
@@ -694,6 +723,18 @@ struct RunStats {
     permission_wait_ms: u128,
     baseline_cost: Option<i64>,
     cumulative_cost: Option<i64>,
+    stderr_tail: Option<String>,
+}
+
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(crate) fn turn_idle_timeout() -> Duration {
+    std::env::var("LEGOS_TURN_IDLE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_IDLE_TIMEOUT)
 }
 
 impl RunStats {
@@ -717,7 +758,7 @@ async fn prompt(
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
-        peer = acquire(daemon,chat,reservation,&cwd) => peer?,
+        peer = acquire(daemon,chat,reservation,&cwd,Some(stats)) => peer?,
         _ = cancelled.wait_for(|stop| *stop) => return Ok(TurnOutcome {
             stop_reason: "cancelled".into(),
             usage: None,
@@ -747,6 +788,11 @@ async fn prompt(
     prompt.extend(images);
     let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
     let state = tokio::sync::Mutex::new(msg.clone());
+    let budget_headroom = {
+        let mut db = store::connection().await?;
+        budget::headroom(&mut db, chat.space(), &reservation.agent).await?
+    };
+    let (budget_stop, mut budget_rx) = watch::channel(false);
     {
         let mut stats = stats.lock().map_err(|_| Error::internal())?;
         stats.start = Some(std::time::Instant::now());
@@ -762,20 +808,40 @@ async fn prompt(
         read_only: live.read_only,
         message: &state,
         stats,
+        budget_headroom,
+        budget_stop,
         batch: tokio::sync::Mutex::new(Batch {
             pending: None,
             flushed: std::time::Instant::now(),
         }),
     };
+    let idle_timeout = turn_idle_timeout();
     let result = tokio::select! {
-        reply = tokio::time::timeout(Duration::from_secs(900),live.peer.call("session/prompt",input,|frame| scope.incoming(frame))) => Some(reply),
+        biased;
         _ = reservation.stop.wait_for(|stop| *stop) => None,
+        _ = budget_rx.wait_for(|stop| *stop) => None,
+        reply = tokio::time::timeout(
+            Duration::from_secs(900),
+            live.peer.call_with_idle_timeout("session/prompt", input, Some(idle_timeout), |frame| scope.incoming(frame)),
+        ) => Some(reply),
     };
-    if result.is_some() {
+    let budget_exceeded = *budget_rx.borrow();
+    if result.is_some() || budget_exceeded {
         let mut current = state.lock().await;
         scope.flush(&mut current).await?;
     }
     *msg = state.into_inner();
+    if budget_exceeded {
+        let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
+        if let Ok(mut guard) = stats.lock() {
+            guard.stderr_tail = live.peer.stderr_tail();
+        }
+        return Ok(TurnOutcome {
+            stop_reason: "budget".into(),
+            usage: None,
+            delivered_skills,
+        });
+    }
     let Some(result) = result else {
         let _ = tokio::time::timeout(Duration::from_secs(1), live.peer.cancel()).await;
         return Ok(TurnOutcome {
@@ -784,13 +850,34 @@ async fn prompt(
             delivered_skills,
         });
     };
-    let reply = result??;
+    let reply = match result {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(err)) => {
+            if let Ok(mut guard) = stats.lock() {
+                guard.stderr_tail = live.peer.stderr_tail();
+            }
+            return Err(err);
+        }
+        Err(elapsed) => {
+            if let Ok(mut guard) = stats.lock() {
+                guard.stderr_tail = live.peer.stderr_tail();
+            }
+            return Err(elapsed.into());
+        }
+    };
     let usage = reply.get("usage").filter(|u| !u.is_null()).cloned();
     let amount = stats.lock().map_err(|_| Error::internal())?.cumulative_cost;
     live.cumulative_cost = amount.or(live.cumulative_cost);
+    let stop_reason = field(&reply, "stopReason").to_owned();
+    if stop_reason != "end_turn"
+        && stop_reason != "cancelled"
+        && let Ok(mut guard) = stats.lock()
+    {
+        guard.stderr_tail = live.peer.stderr_tail();
+    }
     keep_peer(daemon, reservation, live);
     Ok(TurnOutcome {
-        stop_reason: field(&reply, "stopReason").to_owned(),
+        stop_reason,
         usage,
         delivered_skills,
     })
@@ -805,6 +892,8 @@ struct FrameScope<'a> {
     read_only: bool,
     message: &'a tokio::sync::Mutex<Value>,
     stats: &'a Mutex<RunStats>,
+    budget_headroom: Option<i64>,
+    budget_stop: watch::Sender<bool>,
     batch: tokio::sync::Mutex<Batch>,
 }
 
@@ -835,7 +924,7 @@ impl FrameScope<'_> {
         Ok(())
     }
 
-    async fn incoming(&self, frame: Value) -> anyhow::Result<Option<Value>> {
+    async fn incoming(&self, frame: Value) -> anyhow::Result<acp::IncomingReply> {
         let params = &frame["params"];
         match field(&frame, "method") {
             "session/request_permission" => {
@@ -850,22 +939,28 @@ impl FrameScope<'_> {
                     .lock()
                     .map_err(|_| Error::internal())?
                     .permission_wait_ms += start.elapsed().as_millis();
-                Ok(Some(answer?))
+                Ok(acp::IncomingReply::Result(answer?))
             }
-            "fs/read_text_file" | "fs/write_text_file" => Ok(file_request(
+            "fs/read_text_file" | "fs/write_text_file" => match file_request(
                 self.cwd,
                 field(&frame, "method"),
                 params,
                 self.read_only || self.chat.read_only(),
             )
             .await
-            .ok()),
+            {
+                Ok(value) => Ok(acp::IncomingReply::Result(value)),
+                Err(error) => Ok(acp::IncomingReply::Error {
+                    code: -32000,
+                    message: error.to_string(),
+                }),
+            },
             "session/update" => {
                 let mut msg = self.message.lock().await;
                 self.update(&params["update"], &mut msg).await?;
-                Ok(None)
+                Ok(acp::IncomingReply::None)
             }
-            _ => Ok(None),
+            _ => Ok(acp::IncomingReply::None),
         }
     }
 
@@ -887,6 +982,11 @@ impl FrameScope<'_> {
                         stats.baseline_cost = None;
                     }
                     stats.cumulative_cost = Some(amount);
+                    if let Some(headroom) = self.budget_headroom
+                        && stats.turn_cost().is_some_and(|turn| turn > headroom)
+                    {
+                        self.budget_stop.send_replace(true);
+                    }
                 }
                 return Ok(());
             }

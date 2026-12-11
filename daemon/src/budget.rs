@@ -276,6 +276,45 @@ pub async fn blocked(
         .next())
 }
 
+/// Remaining USD budget headroom in micro-dollars across workspace, space, and agent caps.
+/// Returns `None` if no dollar cap is active for any of those scopes.
+pub async fn headroom(db: &mut SqliteConnection, space: &str, agent: &str) -> Result<Option<i64>> {
+    let period = obs::local_period(db).await?;
+    let (settings, _) = settings(db).await?;
+    let mut remaining: Option<i64> = None;
+    let mut track = |cap: i64, spent: i64| {
+        let left = (cap - spent).max(0);
+        remaining = Some(remaining.map_or(left, |cur| cur.min(left)));
+    };
+    if let Some(cap) = usd(&settings["monthly_spend_limit_usd"]) {
+        let totals = obs::totals(db, &period.month, Some(&period.end), None, None).await?;
+        track(cap, totals.cost_micros.unwrap_or(0));
+    }
+    for (kind, id) in [("space", space), ("agent", agent)] {
+        if id.is_empty() {
+            continue;
+        }
+        let profile = match store::get(db, kind, id).await {
+            Ok((profile, _)) => profile,
+            Err(error) if error.1 == "not_found" => continue,
+            Err(error) => return Err(error),
+        };
+        if profile["archived"] == true {
+            continue;
+        }
+        if let Some(cap) = usd(&profile["budget_monthly_usd"]) {
+            let (s, a) = if kind == "space" {
+                (Some(id), None)
+            } else {
+                (None, Some(id))
+            };
+            let totals = obs::totals(db, &period.month, Some(&period.end), s, a).await?;
+            track(cap, totals.cost_micros.unwrap_or(0));
+        }
+    }
+    Ok(remaining)
+}
+
 pub async fn reconcile(
     db: &mut SqliteConnection,
     space: Option<&str>,
