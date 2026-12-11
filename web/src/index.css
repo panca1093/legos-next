@@ -690,14 +690,6 @@ code { font-family: var(--font-mono); }
   background: var(--danger-tint);
   color: var(--danger);
 }
-.update-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background: var(--accent-tint);
-}
 .startup { display: grid; place-content: center; flex: 1; min-height: var(--control-lg); color: var(--muted); }
 
 label { display: grid; gap: var(--space-1); font-weight: 550; }

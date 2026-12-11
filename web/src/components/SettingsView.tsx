@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import { HarnessAssignments } from './HarnessAssignments';
+import { UpdateRow, type AppUpdate } from './AppUpdate';
 import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
@@ -20,6 +21,7 @@ type ApprovalPolicy = AccessLevel;
 interface SettingsViewProps {
   api: Client;
   daemonOrigin: string;
+  update: AppUpdate;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
   dark: boolean;
@@ -51,6 +53,7 @@ function slugify(name: string): string {
 export function SettingsView({
   api,
   daemonOrigin,
+  update,
   activeTab,
   onChangeTab,
   dark,
@@ -528,6 +531,7 @@ export function SettingsView({
         {/* TAB 1: GENERAL & GUARDRAILS */}
         {activeTab === 'general' ? (
           <div role="tabpanel" aria-label="General & Guardrails" className="space-y-5">
+            <UpdateRow u={update} />
             {terminalSettings && <section className="terminal-settings" aria-label="Terminal permissions">
               <h2>Terminal</h2>
               <label className="terminal-setting-row">
