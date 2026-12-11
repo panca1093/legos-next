@@ -436,7 +436,7 @@ fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer
     });
 }
 
-async fn compose(
+pub(crate) async fn compose(
     daemon: &Daemon,
     chat: &Chat,
     agent: &Value,
@@ -464,6 +464,25 @@ async fn compose(
         );
     }
     let mut db = store::connection().await?;
+    if chat.kind == Kind::Session && agent["can_lead"] == true && !chat.space().is_empty() {
+        let open: Vec<Value> = store::list(&mut db, "goal", Some(chat.space()))
+            .await?
+            .into_iter()
+            .filter(|goal| goal["status"] == "proposed" && field(goal, "session_id") == chat.id())
+            .collect();
+        if !open.is_empty() {
+            prompt.push_str(
+                "Open proposed goals in this session (pass `goal_id` to `goal_propose` to revise in place):\n",
+            );
+            for goal in open {
+                prompt.push_str(&format!(
+                    "- {} — {}\n",
+                    field(&goal, "id"),
+                    field(&goal, "title")
+                ));
+            }
+        }
+    }
     if !chat.space().is_empty() {
         let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
         prompt.push_str(&format!("Space: {}\n", field(&space, "name")));

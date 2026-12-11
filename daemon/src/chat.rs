@@ -316,22 +316,23 @@ async fn send_to(
     } else {
         None
     };
-    let (started, goal_reply) = if files.is_empty() && answered.is_none() && command.is_none() {
-        match crate::goal::answer_text(&mut tx, &chat, text).await? {
-            Some(crate::goal::AnswerText::Started(id)) => (Some(id), None),
-            Some(crate::goal::AnswerText::Ambiguous(reply)) => (None, Some(reply)),
-            None => (None, None),
-        }
-    } else {
-        (None, None)
-    };
-    let answered = answered.or(started.clone());
-    let handled = answered.is_some() || command.is_some() || goal_reply.is_some();
-    let question = if files.is_empty() && !handled {
+    let question = if files.is_empty() && answered.is_none() && command.is_none() {
         crate::mcp::pending_question(&mut tx, &chat).await?
     } else {
         None
     };
+    let (started, goal_reply) =
+        if files.is_empty() && answered.is_none() && command.is_none() && question.is_none() {
+            match crate::goal::answer_text(&mut tx, &chat, text).await? {
+                Some(crate::goal::AnswerText::Started(id)) => (Some(id), None),
+                Some(crate::goal::AnswerText::Ambiguous(reply)) => (None, Some(reply)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+    let answered = answered.or(started.clone());
+    let handled = answered.is_some() || command.is_some() || goal_reply.is_some();
     if let Some(question) = &question {
         let (agent, _) = store::get(&mut tx, "agent", field(question, "agent_id")).await?;
         targets = vec![agent];

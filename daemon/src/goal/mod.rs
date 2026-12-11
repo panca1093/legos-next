@@ -490,7 +490,7 @@ pub async fn answer_text(
             )))
         }
         n => Ok(Some(AnswerText::Ambiguous(format!(
-            "There are {n} proposed goals — press Accept on the card you want to start."
+            "There are {n} proposed goals — press Start goal on the card you want to start."
         )))),
     }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import type { Schema } from '../lib/client';
@@ -6,9 +6,10 @@ import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, type Goal } from '../lib/goa
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish';
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
-const ROLES = new Set(['planner', 'builder', 'reviewer', 'writer', 'researcher']);
-type DsRole = 'planner' | 'builder' | 'reviewer' | 'writer' | 'researcher';
-type DsRunState = 'working' | 'needs' | 'done' | 'failed' | 'queued';
+type DsGoalCardProps = ComponentProps<typeof DSGoalCard>;
+type DsRole = NonNullable<NonNullable<DsGoalCardProps['jobs']>[number]['role']>;
+type DsRunState = NonNullable<DsGoalCardProps['state']>;
+const ROLES: ReadonlySet<string> = new Set<DsRole>(['planner', 'builder', 'reviewer', 'writer', 'researcher']);
 
 export function StageBar({ goal }: { goal: Goal }) {
   const label = STAGES[stage(goal)];
@@ -55,17 +56,31 @@ export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
     by: check.kind,
   })) : undefined;
 
-  const jobs = !result && goal.issues?.length ? goal.issues.map((issue) => {
+  const ordered = Boolean(goal.issues?.some((issue) => issue.blocked_by?.length));
+  const stepIndex = new Map<string, number>();
+  (goal.issues || []).forEach((issue, index) => {
+    if (issue.key) stepIndex.set(issue.key, index + 1);
+  });
+  const jobs = !result && goal.issues?.length ? goal.issues.map((issue, index) => {
     const member = findAgent(issue.agent_id);
+    const title = issue.title || issue.key || '';
+    const deps = (issue.blocked_by || []).map((key) => {
+      const n = stepIndex.get(key);
+      return n ? `#${n}` : key;
+    });
+    const prefix = ordered ? `${index + 1}. ` : '';
+    const statusTag = goal.status !== 'proposed' && issue.status ? ` · ${issue.status.replaceAll('_', ' ')}` : '';
+    const depTag = deps.length ? ` (after ${deps.join(', ')})` : '';
     return {
       agent: member?.name || 'Agent',
       role: toRole(member?.role),
-      task: issue.title || issue.key || '',
-      branch: issue.status?.replaceAll('_', ' ') || 'todo',
+      task: `${prefix}${title}${depTag}${statusTag}`,
+      branch: delivery?.branch || '',
     };
   }) : undefined;
 
-  const summary = need && (result || goal.status !== 'review')
+  const showNeed = Boolean(need && (result || goal.status !== 'review'));
+  const summary = showNeed
     ? `${TYPE_NAME[type]} · ${need}`
     : `${result ? 'Result' : 'Goal'} · ${TYPE_NAME[type]}`;
 
@@ -97,6 +112,7 @@ export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
   }
 
   return <section aria-label={goal.title} data-status={goal.status}>
+    {showNeed && <p className="sr-only" role="status">{need}</p>}
     <DSGoalCard
       title={goal.title || 'Goal'}
       needs={needs}

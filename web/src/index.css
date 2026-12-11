@@ -884,32 +884,6 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
   white-space: pre-wrap;
 }
 
-.goal-card {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--ds-radius-radius-md);
-  background: var(--surface);
-}
-.goal-card h3 { font-size: var(--type-title-size); font-weight: 650; }
-.goal-card h4 { color: var(--muted); font-size: var(--type-body-sm-size); font-weight: 550; }
-.goal-card header, .goal-kind { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--type-body-sm-size); }
-.goal-kind strong { color: var(--accent); font-weight: 550; }
-.goal-section { display: grid; gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--line); font-size: var(--type-body-size); }
-.goal-check, .goal-issue { display: flex; align-items: center; gap: var(--space-2); color: var(--ink-2); }
-.goal-check > span {
-  display: grid; flex: none; place-items: center; width: var(--space-4); height: var(--space-4);
-  border-radius: var(--ds-radius-radius-pill); background: var(--surface-2); color: var(--muted); font-size: var(--type-label-size); font-weight: 700;
-}
-.goal-check > span[data-state="passed"] { background: var(--ok-tint); color: var(--ok); }
-.goal-check > span[data-state="failed"] { background: var(--danger-tint); color: var(--danger); }
-.goal-issue strong { font-weight: 650; color: var(--ink); }
-.goal-issue small { margin-left: auto; color: var(--muted); font-family: var(--font-mono); font-size: var(--type-mono-sm-size); }
-.goal-issue small[data-status="done"] { color: var(--ok); }
-.goal-issue small[data-status="blocked"] { color: var(--danger); }
-.goal-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.goal-card footer small { color: var(--muted); font-size: var(--type-body-sm-size); }
 .goal-note { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted); font-size: var(--type-body-sm-size); }
 .goal-note[data-tone="ok"] { color: var(--ok); font-weight: 550; }
 .goal-note a { display: inline-flex; color: inherit; }

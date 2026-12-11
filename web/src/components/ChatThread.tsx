@@ -38,13 +38,33 @@ const isWork = (part?: Part) => part?.type === 'tool' || part?.type === 'thought
 
 function ToolGroup({ parts, live }: { parts: Part[]; live: boolean }) {
   const [open, setOpen] = useState(live);
+  const [toggled, setToggled] = useState(false);
+  const startedAt = useRef<number | null>(live ? Date.now() : null);
+  const [wallMs, setWallMs] = useState(0);
+  useEffect(() => {
+    if (live) {
+      if (startedAt.current === null) startedAt.current = Date.now();
+    } else {
+      if (startedAt.current !== null) {
+        setWallMs(Date.now() - startedAt.current);
+        startedAt.current = null;
+      }
+      if (!toggled) setOpen(false);
+    }
+  }, [live, toggled]);
   const tools = parts.filter((part) => part.type === 'tool');
-  const seconds = tools.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0) / 1000;
+  const toolMs = parts.reduce((sum, part) => sum + (part.duration_ms ?? 0), 0);
+  const seconds = Math.max(toolMs, wallMs) / 1000;
+  const stepsLabel = `${tools.length} ${tools.length === 1 ? 'step' : 'steps'}`;
   const label = live
-    ? `Working · ${tools.length} ${tools.length === 1 ? 'step' : 'steps'}`
-    : seconds >= 60 ? `Worked for ${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s` : `Worked for ${Math.max(1, Math.round(seconds))}s`;
+    ? `Working · ${stepsLabel}`
+    : seconds >= 60
+      ? `Worked for ${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
+      : seconds >= 1
+        ? `Worked for ${Math.round(seconds)}s`
+        : `Worked · ${stepsLabel}`;
   return <div className="tool-group">
-    <button type="button" className="tool-group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="tool-group-toggle" aria-expanded={open} onClick={() => { setToggled(true); setOpen(!open); }}>
       {label}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
     </button>
     {open && <div className="tool-group-rows">
@@ -243,7 +263,16 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
                 }
                 if (part.type === 'card' && (part.card === 'goal_proposal' || part.card === 'goal_result')) {
-                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onRevise={() => composerRef.current?.focus()} />;
+                  return <GoalCard key={`${message.id}:${index}`} goal={goals.find((value) => value.id === part.ref)} agents={agents} result={part.card === 'goal_result'} onAction={onGoal} onDiff={onDiff} onRevise={(target) => {
+                    const prefix = `Revise "${target.title || target.id}": `;
+                    setDraft((prev) => (!prev.trim() || /^Revise ".*":\s*$/.test(prev) ? prefix : prev));
+                    requestAnimationFrame(() => {
+                      const el = composerRef.current;
+                      if (!el) return;
+                      el.focus();
+                      el.setSelectionRange(el.value.length, el.value.length);
+                    });
+                  }} />;
                 }
                 if (part.type === 'card' && part.card === 'handoff') {
                   return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} />;
