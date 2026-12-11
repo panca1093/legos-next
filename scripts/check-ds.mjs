@@ -1,16 +1,13 @@
 #!/usr/bin/env node
 // Fails when a package's styles bypass the design-system tokens. Rules: AGENTS.md "UI rules".
 // Usage (from web/ or prototype/): node ../scripts/check-ds.mjs src [--elements]
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { openingTags, walk } from './jsx.mjs';
 
 const root = resolve(process.argv[2] ?? 'src');
 const checkElements = process.argv.includes('--elements');
 
-const walk = (dir) => readdirSync(dir).flatMap((name) => {
-  const path = join(dir, name);
-  return statSync(path).isDirectory() ? walk(path) : [path];
-});
 const all = walk(root);
 const tsx = all.filter((f) => f.endsWith('.tsx'));
 const css = all.filter((f) => f.endsWith('.css') && !f.endsWith('tokens.css'));
@@ -37,17 +34,6 @@ const TEXT_INPUT = new Set(['text', 'search', 'password', 'email', 'url', 'numbe
 
 const problems = [];
 const at = (file, line, message) => problems.push(`${relative(process.cwd(), file)}:${line}  ${message}`);
-
-// An opening tag ends at the first '>' outside braces, so arrows in props don't cut it short.
-function openingTags(text, tag) {
-  const tags = [];
-  for (const m of text.matchAll(new RegExp(`<${tag}\\b`, 'g'))) {
-    let depth = 0, i = m.index;
-    while (++i < text.length && !(text[i] === '>' && depth === 0)) depth += text[i] === '{' ? 1 : text[i] === '}' ? -1 : 0;
-    tags.push({ index: m.index, body: text.slice(m.index, i) });
-  }
-  return tags;
-}
 
 for (const file of tsx) {
   const text = readFileSync(file, 'utf8');
