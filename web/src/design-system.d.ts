@@ -18,6 +18,8 @@ declare module 'virtual:legos-design-system' {
   export const Icon: Component<import('../../design/system/components').IconProps>;
   export const IconButton: Component<import('../../design/system/components').IconButtonProps>;
   export const Meter: Component<import('../../design/system/components').MeterProps>;
+  export const TourHint: Component<import('../../design/system/components').TourHintProps>;
+  export const QuickReplies: Component<import('../../design/system/components').QuickRepliesProps>;
   export const Segmented: Component<import('../../design/system/components').SegmentedProps>;
   export const Status: Component<import('../../design/system/components').StatusProps>;
   export const AgentCharacter: Component<import('../../design/system/components').AgentCharacterProps>;

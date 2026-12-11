@@ -317,6 +317,7 @@ export function WorkspaceSidebar({
 
   return (
     <aside
+      data-tour="sidebar"
       aria-label="Spaces and worktrees"
       style={{ width }}
       className="flex h-full shrink-0 flex-col bg-[var(--surface-subtle)]"
@@ -359,6 +360,7 @@ export function WorkspaceSidebar({
             return (
               <div key={ag.id} className="space-y-1">
                 <div
+                  data-tour={ag.id === 'rhea' ? 'home-chat' : undefined}
                   className={`group flex items-center gap-2 rounded-ds-md px-2 py-2 transition-colors ${
                     isActive
                       ? 'bg-[var(--accent-soft)]'

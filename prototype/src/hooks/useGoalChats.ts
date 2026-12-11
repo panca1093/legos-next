@@ -688,7 +688,7 @@ export function useGoalChats(deps: Deps) {
     });
   };
 
-  const send = (spaceId: string, raw: string) => {
+  const send = (spaceId: string, raw: string, opts?: { start?: boolean }) => {
     const text = raw.trim();
     const sp = spaceOf(spaceId);
     if (!text || !sp) return;
@@ -726,6 +726,7 @@ export function useGoalChats(deps: Deps) {
         goals: { ...c.goals, [goal.id]: goal },
         entries: [...c.entries, rhea(intro[goal.type]), { id: uid('e'), kind: 'proposal', goalId: goal.id }],
       }));
+      if (opts?.start) later(50, () => startGoal(spaceId, goal.id));
     });
   };
 

@@ -22,6 +22,8 @@ export interface GoalCardProps { title: string; needs?: boolean; state?: RunStat
 export interface TimelineProps { items: { text: React.ReactNode; state?: RunState; time?: string }[] }
 export interface DiffViewProps { path: string; lines: { n?: number; t?: "+"|"-"; code?: string; html?: string; note?: { agent: string; role?: Role; text: string } }[] }
 export interface ComposerChipProps { label: React.ReactNode; icon?: IconName; detail?: string; menu?: boolean; title?: string; onClick?: () => void }
+export interface QuickRepliesProps { options: { label: string; onClick?: () => void }[] }
+export interface TourHintProps { title: string; body: string; step: number; total: number; onNext?: () => void; onSkip?: () => void }
 export interface ComposerProps { value?: string; defaultValue?: string; onChange?: (v: string) => void; onSend?: (text: string) => void; placeholder?: string; context?: { label: string; icon?: IconName; menu?: boolean }[]; onAttach?: (() => void) | null; model?: { label: string; detail?: string; menu?: boolean }; access?: string; rows?: number }
 export interface StepperProps { steps: string[]; current: number; horizontal?: boolean; freeNav?: boolean; onSelect?: (i: number) => void }
 export interface PromptBarProps { dir: string; branch: string; modified?: number; prefix?: string }
