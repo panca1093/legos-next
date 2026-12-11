@@ -450,11 +450,16 @@ pub(super) async fn begin(db: &mut SqliteConnection, mut goal: Value) -> Result<
     Ok(goal)
 }
 
+pub enum AnswerText {
+    Started(String),
+    Ambiguous(String),
+}
+
 pub async fn answer_text(
     db: &mut SqliteConnection,
     chat: &Chat,
     text: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<AnswerText>> {
     if !matches!(
         text.trim()
             .trim_end_matches(['.', '!'])
@@ -464,7 +469,7 @@ pub async fn answer_text(
     ) {
         return Ok(None);
     }
-    let mut open = store::list(db, "goal", Some(chat.space()))
+    let mut open: Vec<Value> = store::list(db, "goal", Some(chat.space()))
         .await?
         .into_iter()
         .filter(|goal| {
@@ -474,11 +479,20 @@ pub async fn answer_text(
                     Kind::Goals => field(goal, "session_id").is_empty(),
                     _ => false,
                 }
-        });
-    let (Some(goal), None) = (open.next(), open.next()) else {
-        return Ok(None);
-    };
-    Ok(Some(field(&begin(db, goal).await?, "id").to_owned()))
+        })
+        .collect();
+    match open.len() {
+        0 => Ok(None),
+        1 => {
+            let goal = open.remove(0);
+            Ok(Some(AnswerText::Started(
+                field(&begin(db, goal).await?, "id").to_owned(),
+            )))
+        }
+        n => Ok(Some(AnswerText::Ambiguous(format!(
+            "There are {n} proposed goals — press Accept on the card you want to start."
+        )))),
+    }
 }
 
 pub(crate) fn last_editor(goal: &Value) -> Option<String> {

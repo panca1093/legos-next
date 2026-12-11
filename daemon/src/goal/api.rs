@@ -51,28 +51,9 @@ pub(super) async fn edit_goal(
     let input = http::body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut goal, version) = store::get(&mut tx, "goal", &id).await?;
+    let (goal, version) = store::get(&mut tx, "goal", &id).await?;
     http::assert_etag(req.headers(), version)?;
-    if goal["status"] != "proposed" {
-        return Err(Error::conflict("Only a proposed goal can be edited"));
-    }
-    let mut merged = input.clone();
-    if merged.get("limits").is_none() {
-        merged["limits"] = goal["limits"].clone();
-    }
-    if merged.get("type").is_none() {
-        merged["type"] = goal["type"].clone();
-    }
-    let plan = normalize(&mut tx, field(&goal, "space_id"), &merged).await?;
-    sqlx::query("DELETE FROM entities WHERE kind IN ('issue','check') AND parent=?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    save_plan(&mut tx, &goal, &plan).await?;
-    for key in ["title", "type", "limits"] {
-        goal[key] = plan[key].clone();
-    }
-    store::save(&mut tx, &goal).await?;
+    let goal = apply_edit(&mut tx, goal, &input).await?;
     let (_, version) = store::get(&mut tx, "goal", &id).await?;
     let body = view(&mut tx, goal).await?;
     tx.commit().await?;

@@ -17,9 +17,10 @@ export function StageBar({ goal }: { goal: Goal }) {
 }
 
 /** Renders a goal_proposal or goal_result card from the goal's current state; the card stores only a reference. */
-export function GoalCard({ goal, agents, result, onAction, onDiff }: {
+export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
   goal?: Goal; agents: Schema['Agent'][]; result?: boolean; onAction: (id: string, action: GoalAction) => Promise<void>;
   onDiff: (goal: Goal) => void;
+  onRevise?: (goal: Goal) => void;
 }) {
   const [pending, setPending] = useState<GoalAction>();
   if (!goal?.id || !goal.status || (result && !['review', 'done'].includes(goal.status))) return null;
@@ -56,7 +57,9 @@ export function GoalCard({ goal, agents, result, onAction, onDiff }: {
     </div>}
     <footer>
       {goal.status === 'proposed' && <>
-        {button('start', 'Start goal', true)}{button('decline', 'Discard')}<small>or reply “go”</small></>}
+        {button('start', 'Start goal', true)}
+        {onRevise && <button type="button" className="secondary-button" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</button>}
+        {button('decline', 'Discard')}<small>or reply “go”</small></>}
       {goal.status === 'running' && <>
         <span className="goal-note"><Loader2 size={13} className="animate-spin" aria-hidden />
           {goal.phase === 'checking' ? 'Checking' : goal.phase === 'blocked' ? 'Blocked' : 'Working'}</span>

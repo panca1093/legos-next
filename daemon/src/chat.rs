@@ -316,13 +316,18 @@ async fn send_to(
     } else {
         None
     };
-    let started = if files.is_empty() && answered.is_none() && command.is_none() {
-        crate::goal::answer_text(&mut tx, &chat, text).await?
+    let (started, goal_reply) = if files.is_empty() && answered.is_none() && command.is_none() {
+        match crate::goal::answer_text(&mut tx, &chat, text).await? {
+            Some(crate::goal::AnswerText::Started(id)) => (Some(id), None),
+            Some(crate::goal::AnswerText::Ambiguous(reply)) => (None, Some(reply)),
+            None => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
     let answered = answered.or(started.clone());
-    let question = if files.is_empty() && answered.is_none() && command.is_none() {
+    let handled = answered.is_some() || command.is_some() || goal_reply.is_some();
+    let question = if files.is_empty() && !handled {
         crate::mcp::pending_question(&mut tx, &chat).await?
     } else {
         None
@@ -332,7 +337,7 @@ async fn send_to(
         targets = vec![agent];
     }
     let mut reservations = vec![];
-    if answered.is_none() && command.is_none() {
+    if !handled {
         for agent in &targets {
             let engine = daemon.engine(field(agent, "engine_id"))?;
             match daemon.turns.admit(&mut tx, &chat, agent, engine).await {
@@ -362,12 +367,12 @@ async fn send_to(
     )
     .await?;
     attachments::save(&mut tx, field(&message, "id"), files).await?;
-    if let Some(command) = command {
+    if let Some(reply) = command.or(goal_reply) {
         write_message(
             &mut tx,
             &chat,
             json!({"kind":"system"}),
-            json!([{"type":"text","text":command}]),
+            json!([{"type":"text","text":reply}]),
             "completed",
         )
         .await?;

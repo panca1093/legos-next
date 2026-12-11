@@ -4969,3 +4969,335 @@ async fn existing_session_mode_keeps_the_branch_and_rejects_unusable_ones() {
     );
     run_git(&["rev-parse", "--verify", "refs/heads/busy"]);
 }
+
+#[tokio::test]
+async fn interactive_goal_proposals_and_session_chat_while_running() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Proposal Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let kai = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Kai",
+                "role": "lead",
+                "title": "Lead",
+                "engine_id": "eng_fake",
+                "can_lead": true,
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let kai_id = kai["id"].as_str().unwrap().to_owned();
+    let tess = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Tess",
+                "role": "builder",
+                "title": "Builder",
+                "engine_id": "eng_other",
+                "can_lead": false,
+                "space_ids": [space_id],
+            })),
+            201,
+        )
+        .await;
+    let tess_id = tess["id"].as_str().unwrap().to_owned();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(
+                json!({"title": "Interactive proposals", "mode": "none", "lead_agent_id": kai_id}),
+            ),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap().to_owned();
+
+    // 1. Two goal_propose calls without goal_id leave two proposed goals.
+    let script_dir = set_fake_script(json!({
+        "Kai": [[
+            {"mcp": "goal_propose", "args": {
+                "title": "Goal One",
+                "issues": [{"key": "i1", "agent": "Tess", "kind": "read", "title": "Inspect one"}]
+            }},
+            {"mcp": "goal_propose", "args": {
+                "title": "Goal Two",
+                "issues": [{"key": "i2", "agent": "Tess", "kind": "read", "title": "Inspect two"}]
+            }},
+            {"text": "Proposed two independent goals."}
+        ]]
+    }));
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    env.call(
+        Method::POST,
+        "/engines/eng_other/test",
+        Some(json!({})),
+        200,
+    )
+    .await;
+    let msg_path = format!("/sessions/{session_id}/messages");
+    let send = |key: &str, text: &str| {
+        let env_ref = &*env;
+        let msg_path = msg_path.clone();
+        let key = key.to_owned();
+        let text = text.to_owned();
+        async move {
+            let (status, body, _) = env_ref
+                .call_raw(
+                    Method::POST,
+                    &msg_path,
+                    Some(json!({"text": text})),
+                    &[("Idempotency-Key", &key)],
+                )
+                .await;
+            assert_eq!(status, 202, "POST {msg_path} returned {status}: {body}");
+            body
+        }
+    };
+    send("k-propose-two", "Propose two independent tasks").await;
+    wait_for(
+        || async {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{session_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            msgs["items"].as_array().is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["state"] == "completed"
+                        && m["parts"].as_array().is_some_and(|parts| {
+                            parts.iter().any(|p| {
+                                p["text"]
+                                    .as_str()
+                                    .is_some_and(|t| t.contains("Proposed two independent goals."))
+                            })
+                        })
+                })
+            })
+        },
+        "two proposals turn",
+    )
+    .await;
+
+    let goals = env
+        .call(Method::GET, &format!("/spaces/{space_id}/goals"), None, 200)
+        .await;
+    let items = goals["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "expected 2 proposed goals: {goals}");
+    assert!(items.iter().all(|g| g["status"] == "proposed"));
+    let goal1 = items.iter().find(|g| g["title"] == "Goal One").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let goal2 = items.iter().find(|g| g["title"] == "Goal Two").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. "go" with 2 proposed goals starts nothing and replies with guidance.
+    let go_res = send("k-go-ambiguous", "go").await;
+    assert_eq!(go_res["routed_to"].as_array().unwrap().len(), 0, "{go_res}");
+    assert!(go_res["answered_card"].is_null(), "{go_res}");
+    let goals_after_go = env
+        .call(Method::GET, &format!("/spaces/{space_id}/goals"), None, 200)
+        .await;
+    assert!(
+        goals_after_go["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["status"] == "proposed"),
+        "neither goal should start on ambiguous go: {goals_after_go}"
+    );
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    let last_text = msgs["items"].as_array().unwrap().last().unwrap()["parts"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        last_text.contains("2 proposed goals") && last_text.contains("Accept"),
+        "expected guidance reply, got: {last_text}"
+    );
+
+    // 3. goal_propose with goal_id edits Goal One in place (replaces issues, no new goal, no discard).
+    fs::write(
+        script_dir.path().join("script.json"),
+        json!({
+            "Kai": [[
+                {"mcp": "goal_propose", "args": {
+                    "goal_id": goal1,
+                    "title": "Goal One Revised",
+                    "issues": [
+                        {"key": "step-a", "agent": "Tess", "kind": "read", "title": "First step"},
+                        {"key": "step-b", "agent": "Tess", "kind": "read", "title": "Second step", "blocked_by": ["step-a"]}
+                    ]
+                }},
+                {"text": "Updated Goal One."}
+            ]]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    env.daemon.peers.clear();
+    send("k-revise-g1", "Split Goal One into two ordered steps").await;
+    wait_for(
+        || async {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{session_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            msgs["items"].as_array().is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["state"] == "completed"
+                        && m["parts"].as_array().is_some_and(|parts| {
+                            parts.iter().any(|p| {
+                                p["text"]
+                                    .as_str()
+                                    .is_some_and(|t| t.contains("Updated Goal One."))
+                            })
+                        })
+                })
+            })
+        },
+        "revised proposal turn",
+    )
+    .await;
+
+    let goals_after_edit = env
+        .call(Method::GET, &format!("/spaces/{space_id}/goals"), None, 200)
+        .await;
+    let edit_items = goals_after_edit["items"].as_array().unwrap();
+    assert_eq!(
+        edit_items.len(),
+        2,
+        "edit must not create a new goal: {goals_after_edit}"
+    );
+    assert!(
+        edit_items.iter().all(|g| g["status"] == "proposed"),
+        "edit must not discard any goal: {goals_after_edit}"
+    );
+    let g1 = env
+        .call(Method::GET, &format!("/goals/{goal1}"), None, 200)
+        .await;
+    assert_eq!(g1["title"], "Goal One Revised");
+    let g1_issues = g1["issues"].as_array().unwrap();
+    assert_eq!(g1_issues.len(), 2, "{g1}");
+    assert_eq!(g1_issues[0]["key"], "step-a");
+    assert_eq!(g1_issues[1]["key"], "step-b");
+    assert_eq!(g1_issues[1]["blocked_by"], json!(["step-a"]));
+    assert_eq!(g1_issues[0]["agent_id"], tess_id);
+
+    // 4. Accepting both goals leaves both running; editing a non-proposed goal returns conflict;
+    //    and a user message in the session chat while a goal is running reaches the lead agent.
+    fs::write(
+        script_dir.path().join("script.json"),
+        json!({
+            "Tess": [[
+                {"sleep_ms": 1500},
+                {"mcp": "issue_report", "args": {"status": "done", "summary": "completed"}}
+            ]],
+            "Kai": [[
+                {"mcp": "goal_propose", "args": {
+                    "goal_id": goal1,
+                    "title": "Should Conflict",
+                    "issues": [{"key": "x", "agent": "Tess", "kind": "read", "title": "Nope"}]
+                }},
+                {"text": "Lead heard you while goal is running."}
+            ]]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    env.daemon.peers.clear();
+
+    let s1 = env
+        .call(
+            Method::POST,
+            &format!("/goals/{goal1}/start"),
+            Some(json!({})),
+            202,
+        )
+        .await;
+    let s2 = env
+        .call(
+            Method::POST,
+            &format!("/goals/{goal2}/start"),
+            Some(json!({})),
+            202,
+        )
+        .await;
+    assert_eq!(s1["status"], "running", "{s1}");
+    assert_eq!(s2["status"], "running", "{s2}");
+
+    // Verify user message in session chat while goals are running reaches the lead agent (Kai),
+    // and that Kai's goal_propose(goal_id=goal1) against a running goal is rejected with conflict.
+    let chat_while_running = send(
+        "k-chat-running",
+        "Can you hear me while the goals are running?",
+    )
+    .await;
+    assert_eq!(chat_while_running["routed_to"], json!([kai_id]));
+    wait_for(
+        || async {
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{session_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            msgs["items"].as_array().is_some_and(|items| {
+                items.iter().any(|m| {
+                    m["state"] == "completed"
+                        && m["parts"].as_array().is_some_and(|parts| {
+                            parts.iter().any(|p| {
+                                p["text"].as_str().is_some_and(|t| {
+                                    t.contains("Lead heard you while goal is running.")
+                                        && t.contains("invalid_transition")
+                                        && t.contains("Only a proposed goal can be edited")
+                                })
+                            })
+                        })
+                })
+            })
+        },
+        "lead agent reply while goal running",
+    )
+    .await;
+
+    let g1_after_conflict = env
+        .call(Method::GET, &format!("/goals/{goal1}"), None, 200)
+        .await;
+    assert_eq!(
+        g1_after_conflict["title"], "Goal One Revised",
+        "running goal must not be edited by goal_propose: {g1_after_conflict}"
+    );
+}
