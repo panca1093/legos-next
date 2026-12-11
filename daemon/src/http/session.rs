@@ -412,6 +412,15 @@ async fn update(
         data["title"] = json!(required(&input, "title", 120)?);
         data["derived_title"] = json!(false);
     }
+    if let Some(archived) = input.get("archived") {
+        let archived = archived
+            .as_bool()
+            .ok_or_else(|| Error::invalid("archived must be a boolean"))?;
+        if archived && data["archived"] != true && daemon.turns.busy(&id) {
+            return Err(Error::conflict("Stop the current turn before archiving"));
+        }
+        data["archived"] = json!(archived);
+    }
     data["updated_at"] = json!(store::now());
     store::save(&mut tx, &data).await?;
     hub::emit(

@@ -532,6 +532,15 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
     if (key === active) setActive(next.at(-1)?.key || '');
   }
 
+  async function archiveSession(id: string, archived: boolean) {
+    setError('');
+    try {
+      const { data } = await api.request<Schema['Session']>(`/sessions/${id}`, 'PATCH', { archived });
+      if (data.archived !== archived) throw new Error('This node does not support archiving sessions');
+      await loadWorkspace();
+    } catch (error) { setError(errorText(error)); }
+  }
+
   async function send(text: string, key: string, files: NonNullable<Schema['ChatInput']['attachments']>) {
     if (!conversation) return false;
     setError('');
@@ -602,10 +611,12 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const sessions = trees.flatMap((tree) => [
     ...(tree.loose_sessions || []),
     ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
+    ...(tree.archived_sessions || []),
   ]);
+  const currentSession = conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id) : undefined;
   function openHomeSpace(spaceId: string) {
     setView('sessions');
-    const latest = sessions.filter((session) => session.space_id === spaceId).sort((a, b) =>
+    const latest = sessions.filter((session) => session.space_id === spaceId && !session.archived).sort((a, b) =>
       (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
     if (latest) {
       open(sessionTab(latest));
@@ -617,21 +628,19 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
   const memoryTarget: MemoryScope | undefined = conversation?.kind === 'agent' ? { scope: 'agent', id: conversation.id, label: 'Agent memory' }
     : conversation?.kind === 'goals' ? { scope: 'space', id: conversation.id, label: 'Space memory' }
-    : conversation?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
-      .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
-      .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
+    : currentSession?.space_id ? { scope: 'space', id: currentSession.space_id, label: 'Space memory' } : undefined;
   const sessionHistory = useMemo(() => ({ label: 'Session history', search: new URLSearchParams(
     conversation?.kind === 'session' ? { session_id: conversation.id } : conversation?.kind === 'agent' ? { agent_id: conversation.id } :
       conversation?.kind === 'goals' ? { space_id: conversation.id } : {}
   ).toString() }), [conversation?.kind, conversation?.id]);
   const customAgents = agents.filter(isCustomAgent);
   const activeSpaceId = conversation?.kind === 'goals' ? conversation.id
-    : conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id)?.space_id
+    : conversation?.kind === 'session' ? currentSession?.space_id
       : memoryTarget?.scope === 'space' ? memoryTarget.id : trees[0]?.space?.id;
   const activeAgentId = conversation?.kind === 'goals'
     ? (trees.find((tree) => tree.space?.id === conversation.id)?.space?.lead_agent_id || conversation.agentId)
     : conversation?.kind === 'session'
-      ? (sessions.find((session) => session.id === conversation.id)?.lead_agent_id || conversation.agentId)
+      ? (currentSession?.lead_agent_id || conversation.agentId)
       : conversation?.id;
   const lead = agents.find((agent) => agent.id === activeAgentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
@@ -707,10 +716,9 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const worktrees = trees.flatMap(({ space, repos }) => (repos || []).flatMap(({ source, worktrees }) =>
     (worktrees || []).flatMap((tree) => tree.id && tree.state === 'active' ? [{
       worktree: { id: tree.id, repo: source?.name || 'Repository', branch: tree.branch || undefined, path: tree.path, external: tree.external },
-      spaceId: space?.id, sourceId: source?.id, sessions: tree.sessions,
+      spaceId: space?.id, sourceId: source?.id,
     }] : [])));
-  const activeCheckout = conversation?.kind === 'session'
-    ? worktrees.find(({ sessions }) => sessions?.some(({ id }) => id === conversation.id))?.worktree : undefined;
+  const activeCheckout = worktrees.find(({ worktree }) => worktree.id === currentSession?.worktree_id)?.worktree;
   const choices = !isCodeTab(tab) && conversation?.kind === 'goals'
     ? worktrees.filter(({ spaceId }) => spaceId === conversation.id).map(({ worktree }) => worktree)
     : [];
@@ -886,9 +894,10 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && <>
-              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions}
+              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions} visible={view === 'sessions'}
                 onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { setSessionTarget(target); if (phone) setLeft(false); }}
-                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
+                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
+                onSessionArchive={(id, archived) => void archiveSession(id, archived)} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
                 onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />

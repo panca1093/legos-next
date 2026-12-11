@@ -117,6 +117,7 @@ try {
   step('repo card → worktree modes → new worktree session → approval card → allow once → reply completes');
 
   const reopen = async () => {
+    await page.getByRole('button', { name: 'Sessions & code' }).click();
     const tree = page.getByRole('complementary', { name: 'Workspace tree' });
     const expand = tree.getByRole('button', { name: /^Expand conversations/ }).first();
     const row = tree.getByRole('button', { name: /run the session command/ }).first();
@@ -136,6 +137,42 @@ try {
   await reopen();
   await page.screenshot({ path: join(shots, 'f0-ui-chat-dark.png') });
   step('dark theme renders the same session');
+
+  const tree = page.getByRole('complementary', { name: 'Workspace tree' });
+  const session = tree.getByText('run the session command', { exact: true });
+  await tree.getByRole('button', { name: 'Archive session run the session command' }).click({ timeout: 5_000 });
+  await session.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
+  const archived = tree.getByRole('button', { name: 'Archived sessions' });
+  await archived.waitFor();
+  assert.equal(await session.count(), 0, 'archived session stays out of the open tree after reload');
+  const openArchived = async () => {
+    await archived.click();
+    await session.click();
+    const history = page.getByRole('region', { name: 'run the session command' }).locator('.chat-scroll');
+    await history.getByText('run the session command', { exact: true }).waitFor();
+    await history.getByText('the F0 test space.').waitFor();
+  };
+  await openArchived();
+  await page.screenshot({ path: join(shots, 'f0-ui-archived-sessions-dark.png') });
+  await page.evaluate(() => localStorage.setItem('legos.theme', 'light'));
+  await page.reload();
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
+  await openArchived();
+  await page.screenshot({ path: join(shots, 'f0-ui-archived-sessions-light.png') });
+  await tree.getByRole('button', { name: 'Restore session run the session command' }).click();
+  await archived.waitFor({ state: 'hidden' });
+  await reopen();
+  step('archive hides a session across reload; history is readable and restore returns it');
+
+  git('branch', 'branch-from-git');
+  await tree.getByRole('button', { name: /^\d+ other branch(?:es)?$/ }).click({ timeout: 12_000 });
+  const externalBranch = tree.getByText('branch-from-git', { exact: true }).first();
+  await externalBranch.waitFor();
+  git('branch', '-d', 'branch-from-git');
+  await externalBranch.waitFor({ state: 'hidden', timeout: 12_000 });
+  step('external Git branch changes update the open sidebar without reloading');
 } catch (error) {
   failed = true;
   console.error(error);

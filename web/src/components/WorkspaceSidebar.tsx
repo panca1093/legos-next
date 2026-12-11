@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, Loader2, MessageSquare, Plus, Search, Target } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, Loader2, MessageSquare, Plus, Search, Target } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isCustomAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
@@ -22,15 +22,17 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   return <Circle size={11} className="text-[var(--muted)]" aria-label="Idle" />;
 }
 
-export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onOpen, onNew, onSpace }: {
-  api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>;
+export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace, onSessionArchive }: {
+  api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>; visible: boolean;
   onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void;
+  onSessionArchive: (id: string, archived: boolean) => void;
 }) {
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const filter = search.trim().toLocaleLowerCase();
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [archivesOpen, setArchivesOpen] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -47,11 +49,20 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
     const tab = sessionTab(session);
     if (!tab) return null;
     const agent = agents.find((item) => item.id === session.lead_agent_id);
-    return <button key={tab.key} type="button" className="tree-row" aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-      <SessionStatus waiting={needs.has(tab.id)} busy={session.busy} />
-      {agent ? <AgentIcon agent={agent} size="xs" /> : <MessageSquare size={13} aria-hidden />}
-      <span className="truncate">{tab.label}</span>
-    </button>;
+    const ActionIcon = session.archived ? ArchiveRestore : Archive;
+    const action = session.archived ? 'Restore session' : 'Archive session';
+    return <div key={tab.key} className="space-row">
+      <button type="button" className="tree-row flex-1" aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
+        <SessionStatus waiting={needs.has(tab.id)} busy={session.busy} />
+        {agent ? <AgentIcon agent={agent} size="xs" /> : <MessageSquare size={13} aria-hidden />}
+        <span className="truncate">{tab.label}</span>
+      </button>
+      <button type="button" className="icon-button" data-ds-raw="archive and restore icons are outside the design system icon catalog"
+        title={action} aria-label={`${action} ${tab.label}`}
+        onClick={() => onSessionArchive(tab.id, !session.archived)}>
+        <ActionIcon size={14} aria-hidden />
+      </button>
+    </div>;
   }
 
   const firstSpace = trees[0]?.space?.id;
@@ -90,15 +101,17 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
         <h2>Spaces &amp; repos{count > 0 && ` · ${count}`}</h2>
         <button type="button" className="icon-button" aria-label="Add space or repository" onClick={() => onSpace()}><Plus size={14} aria-hidden /></button>
       </div>
-      {trees.map(({ space, repos, loose_sessions }) => {
+      {trees.map(({ space, repos, loose_sessions, archived_sessions }) => {
         if (!space?.id) return null;
         const id = space.id;
         const whole = matches(space.name);
         const sessions = (loose_sessions || []).filter((session) => whole || matches(session.title));
+        const archived = (archived_sessions || []).filter((session) => whole || matches(session.title));
         const visibleRepos = (repos || []).filter(({ source, worktrees }) => whole || matches(source?.name)
           || worktrees?.some(({ branch, sessions }) => matches(branch || '') || sessions?.some((session) => matches(session.title))));
-        if (!whole && !sessions.length && !visibleRepos.length) return null;
+        if (!whole && !sessions.length && !archived.length && !visibleRepos.length) return null;
         const open = !collapsed[id] || !!filter;
+        const archiveOpen = !!archivesOpen[id] || !!filter;
         const spaceNeeds = (loose_sessions || []).filter((session) => session.id && needs.has(session.id)).length
           + (repos || []).flatMap((repo) => repo.worktrees || []).flatMap((tree) => tree.sessions || [])
             .filter((session) => session.id && needs.has(session.id)).length;
@@ -121,9 +134,18 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
               <Target size={14} aria-hidden /><span className="truncate">Goals chat</span>
             </button>
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
-              sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents}
+              sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents} visible={visible}
               active={active} needs={needs} onNew={onNew} renderSession={sessionRow} />)}
             {sessions.map(sessionRow)}
+            {archived.length > 0 && <>
+              <button type="button" className="tree-row" data-ds-raw="workspace tree disclosure" aria-expanded={archiveOpen}
+                onClick={() => setArchivesOpen((previous) => ({ ...previous, [id]: !previous[id] }))}>
+                {archiveOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+                <Archive size={14} aria-hidden />
+                <span>Archived sessions</span>
+              </button>
+              {archiveOpen && <div className="tree-indent">{archived.map(sessionRow)}</div>}
+            </>}
           </div>}
         </section>;
       })}
@@ -131,9 +153,9 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, onO
   </aside>;
 }
 
-function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, onNew, renderSession }: {
+function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, visible, onNew, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; agents: Schema['Agent'][];
-  active?: string; needs: ReadonlySet<string>; onNew: (target: SessionTarget) => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -144,13 +166,27 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
   const worktreeIds = (repo.worktrees || []).map((worktree) => worktree.id).join(',');
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !visible) return;
     let running = true;
-    api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
-      if (running) { setCatalog(data); setError(''); }
-    }).catch((error) => { if (running) setError(errorText(error)); });
-    return () => { running = false; };
-  }, [api, sourceId, open, worktreeIds]);
+    let pending = false;
+    function refresh() {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
+        if (running) { setCatalog(data); setError(''); }
+      }).catch((error) => { if (running) setError(errorText(error)); }).finally(() => { pending = false; });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 5_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      running = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [api, sourceId, open, visible, worktreeIds]);
 
   const branches = new Map<string, Session[]>();
   for (const worktree of repo.worktrees || []) {

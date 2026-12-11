@@ -2431,6 +2431,7 @@ export interface components {
                 })[];
             }[];
             loose_sessions?: components["schemas"]["SessionSummary"][];
+            archived_sessions?: components["schemas"]["SessionSummary"][];
             other_sources?: components["schemas"]["Source"][];
         };
         SessionSummary: {
@@ -2453,6 +2454,8 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             busy?: boolean;
+            /** @description Whether the session is hidden from the active workspace tree. */
+            archived?: boolean;
         };
         Session: components["schemas"]["SessionSummary"] & {
             space_id?: string;
@@ -5143,6 +5146,8 @@ export interface operations {
                 "application/json": {
                     title?: string;
                     lead_agent_id?: string;
+                    /** @description Hide the session from the active workspace tree while keeping its history. Set false to restore it. */
+                    archived?: boolean;
                 };
             };
         };
@@ -5156,6 +5161,8 @@ export interface operations {
                     "application/json": components["schemas"]["Session"];
                 };
             };
+            400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listMessages: {

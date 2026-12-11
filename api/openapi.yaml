@@ -796,9 +796,11 @@ paths:
       operationId: updateSession
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, properties: {title: {type: string}, lead_agent_id: {type: string}}}}}
+        content: {application/json: {schema: {type: object, properties: {title: {type: string}, lead_agent_id: {type: string}, archived: {type: boolean, description: Hide the session from the active workspace tree while keeping its history. Set false to restore it.}}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/messages:
     parameters: [{$ref: "#/components/parameters/SessionId"}]
     get:
@@ -2045,6 +2047,7 @@ components:
                     - type: object
                       properties: {sessions: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}}
         loose_sessions: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}
+        archived_sessions: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}
         other_sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
 
     SessionSummary:
@@ -2063,6 +2066,7 @@ components:
         messages: {type: integer}
         updated_at: {type: string, format: date-time}
         busy: {type: boolean}
+        archived: {type: boolean, description: Whether the session is hidden from the active workspace tree.}
     Session:
       allOf:
         - {$ref: "#/components/schemas/SessionSummary"}

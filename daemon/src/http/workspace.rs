@@ -918,6 +918,9 @@ async fn tree(
     for session in &mut sessions {
         *session = super::session::summary(&mut tx, &daemon, session.take()).await?;
     }
+    let (archived, sessions): (Vec<_>, Vec<_>) = sessions
+        .into_iter()
+        .partition(|session| session["archived"] == true);
     let mut repos = vec![];
     let mut other = vec![];
     for source in store::list(&mut tx, "source", Some(&id)).await? {
@@ -942,7 +945,7 @@ async fn tree(
         .filter(|session| session["worktree_id"].is_null())
         .collect::<Vec<_>>();
     Ok(snapshot(
-        json!({"space":space,"repos":repos,"other_sources":other,"loose_sessions":loose}),
+        json!({"space":space,"repos":repos,"other_sources":other,"loose_sessions":loose,"archived_sessions":archived}),
         seq,
         None,
     ))
