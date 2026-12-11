@@ -101,7 +101,7 @@ export function WorkspaceSidebar({
         type="button"
         onClick={() => onOpenSession(s.id)}
         title={`${s.title} · ${ag.name} (${eng.name})`}
-        className={`group flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
+        className={`group flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-left text-body-sm transition-colors ${
           active
             ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
             : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -117,7 +117,7 @@ export function WorkspaceSidebar({
         <AgentIcon agent={ag} size="xs" />
         <span className="min-w-0 flex-1 truncate">{s.title}</span>
         {!compact ? (
-          <span className="shrink-0 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
             {s.createdAt}
           </span>
         ) : null}
@@ -152,8 +152,8 @@ export function WorkspaceSidebar({
     // Single-chat default branch (Orca style: branch row + 1 compact chat row underneath)
     if (!useGroupedCard) {
       return (
-        <div key={branch} className="space-y-0.5 px-1">
-          <div className="group flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11.5px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
+        <div key={branch} className="space-y-1 px-1">
+          <div className="group flex items-center gap-2 rounded-ds-sm px-2 py-1 text-label text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
             <GitBranch className="h-3 w-3 shrink-0" />
             <span className="truncate font-mono">{branch}</span>
             {isDefault ? (
@@ -174,13 +174,13 @@ export function WorkspaceSidebar({
               }
               title={`New chat on ${repoName} (${branch})`}
               aria-label={`New chat on ${branch}`}
-              className="ml-auto rounded p-0.5 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
+              className="ml-auto rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
             >
               <Plus className="h-3 w-3" />
             </button>
           </div>
           {branchSessions.length > 0 ? (
-            <div className="space-y-0.5 pl-1">
+            <div className="space-y-1 pl-1">
               {branchSessions.map((s) => renderSessionRow(s))}
             </div>
           ) : null}
@@ -191,18 +191,18 @@ export function WorkspaceSidebar({
     return (
       <div
         key={branch}
-        className={`rounded-xl border transition-colors ${
+        className={`rounded-ds-md border transition-colors ${
           hasActiveSession
             ? 'border-[var(--border-strong)] bg-[var(--surface-subtle)]'
             : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]/60'
         }`}
       >
         {/* Branch / Worktree Header */}
-        <div className="group flex items-center gap-1.5 px-2 py-1.5">
+        <div className="group flex items-center gap-2 px-2 py-2">
           <button
             type="button"
             onClick={() => toggleBranch(brKey)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
             {hasNeeds ? (
               <AlertCircle aria-label="Needs you" className="h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
@@ -215,7 +215,7 @@ export function WorkspaceSidebar({
                 }`}
               />
             )}
-            <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[var(--ink)]">
+            <span className="min-w-0 truncate font-mono text-mono-sm font-medium text-[var(--ink)]">
               {branch}
             </span>
             {isDefault ? (
@@ -226,11 +226,11 @@ export function WorkspaceSidebar({
             ) : null}
           </button>
           {isHealthzBr && healthzState.merged ? (
-            <span className="shrink-0 text-[10px] font-medium text-[var(--ok)]">
+            <span className="shrink-0 text-label font-medium text-[var(--ok)]">
               Merged
             </span>
           ) : latestTime ? (
-            <span className="shrink-0 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+            <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
               {latestTime}
             </span>
           ) : null}
@@ -246,7 +246,7 @@ export function WorkspaceSidebar({
             }
             title={`New chat on ${branch}`}
             aria-label={`New chat on ${branch}`}
-            className="rounded p-0.5 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
+            className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
           >
             <Plus className="h-3 w-3" />
           </button>
@@ -258,9 +258,9 @@ export function WorkspaceSidebar({
             type="button"
             onClick={() => toggleBranch(brKey)}
             title={`Show ${branchSessions.length} chats in ${branch}`}
-            className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-left transition-colors hover:border-[var(--border-strong)]"
+            className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-center justify-between gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-left transition-colors hover:border-[var(--border-strong)]"
           >
-            <div className="flex items-center gap-1.5 overflow-hidden">
+            <div className="flex items-center gap-2 overflow-hidden">
               {branchSessions.slice(0, 3).map((s) => {
                 const ag = agentById(s.leadAgentId);
                 const run = isSessionRunning(s);
@@ -269,7 +269,7 @@ export function WorkspaceSidebar({
                 return (
                   <span
                     key={s.id}
-                    className={`inline-flex items-center gap-1 rounded-md px-1 py-0.5 ${
+                    className={`inline-flex items-center gap-1 rounded-ds-sm px-1 py-1 ${
                       isAct
                         ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/30'
                         : 'bg-[var(--surface-subtle)]'
@@ -288,7 +288,7 @@ export function WorkspaceSidebar({
                 );
               })}
               {branchSessions.length > 3 ? (
-                <span className="font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                   +{branchSessions.length - 3}
                 </span>
               ) : null}
@@ -296,11 +296,11 @@ export function WorkspaceSidebar({
             <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
           </button>
         ) : (
-          <div className="space-y-0.5 px-1.5 pb-1.5">
+          <div className="space-y-1 px-2 pb-2">
             <button
               type="button"
               onClick={() => toggleBranch(brKey)}
-              className="flex w-full items-center justify-between px-1.5 py-0.5 text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              className="flex w-full items-center justify-between px-2 py-1 text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               <span className="tabular-nums">
                 {branchSessions.length}{' '}
@@ -317,28 +317,29 @@ export function WorkspaceSidebar({
 
   return (
     <aside
+      data-tour="sidebar"
       aria-label="Spaces and worktrees"
       style={{ width }}
-      className="flex h-full shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)]"
+      className="flex h-full shrink-0 flex-col bg-[var(--surface-subtle)]"
     >
       {/* Orca-clean Search & Quick Actions Header */}
       <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] p-3">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onOpenSearch}
-            className="flex flex-1 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+            className="flex flex-1 items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="flex-1 text-left">Search</span>
-            <span className="font-mono text-[10.5px]">⌘K</span>
+            <span className="font-mono text-mono-sm">⌘K</span>
           </button>
           <button
             type="button"
             onClick={() => onNewSession()}
             title="New session"
             aria-label="New session"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white transition-colors hover:bg-slate-800 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-md bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             <Plus className="h-4 w-4" strokeWidth={2.2} />
           </button>
@@ -346,7 +347,7 @@ export function WorkspaceSidebar({
       </div>
 
       {/* Direct Agents + Spaces & Repos Tree */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3">
+      <div className="flex-1 overflow-y-auto px-3 py-3">
         {/* Direct agents, listed straight away (no section heading) */}
         <div className="mb-4 space-y-1 border-b border-[var(--border-subtle)] pb-3">
           {agents.map((ag) => {
@@ -357,9 +358,10 @@ export function WorkspaceSidebar({
             const isActive = directChats.some((c) => c.id === activeTab);
 
             return (
-              <div key={ag.id} className="space-y-0.5">
+              <div key={ag.id} className="space-y-1">
                 <div
-                  className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors ${
+                  data-tour={ag.id === 'rhea' ? 'home-chat' : undefined}
+                  className={`group flex items-center gap-2 rounded-ds-md px-2 py-2 transition-colors ${
                     isActive
                       ? 'bg-[var(--accent-soft)]'
                       : 'hover:bg-[var(--surface-hover)]'
@@ -374,19 +376,19 @@ export function WorkspaceSidebar({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className={`truncate text-[12.5px] font-medium ${
+                          className={`truncate text-body-sm font-medium ${
                             isActive ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
                           }`}
                         >
                           {ag.name}
                         </span>
                         {primaryChat ? (
-                          <span className="shrink-0 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                             {primaryChat.createdAt}
                           </span>
                         ) : null}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                      <div className="truncate text-label text-[var(--ink-muted)]">
                         {primaryChat ? primaryChat.title : ag.role}
                       </div>
                     </div>
@@ -396,20 +398,20 @@ export function WorkspaceSidebar({
                     onClick={() => onOpenDirectAgent(ag.id, true)}
                     title={`New direct chat with ${ag.name}`}
                     aria-label={`New direct chat with ${ag.name}`}
-                    className="rounded p-0.5 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface)] hover:text-[var(--accent)] group-hover:opacity-100"
+                    className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface)] hover:text-[var(--accent)] group-hover:opacity-100"
                   >
                     <Plus className="h-3 w-3" />
                   </button>
                 </div>
 
                 {directChats.length > 1 ? (
-                  <div className="space-y-0.5 pl-6">
+                  <div className="space-y-1 pl-6">
                     {directChats.slice(1).map((c) => (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => onOpenSession(c.id)}
-                        className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] transition-colors ${
+                        className={`flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label transition-colors ${
                           activeTab === c.id
                             ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                             : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -417,7 +419,7 @@ export function WorkspaceSidebar({
                       >
                         <Home className="h-3 w-3 shrink-0 opacity-70" />
                         <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                        <span className="font-mono text-[10px] tabular-nums">
+                        <span className="font-mono text-mono-sm tabular-nums">
                           {c.createdAt}
                         </span>
                       </button>
@@ -429,8 +431,8 @@ export function WorkspaceSidebar({
           })}
         </div>
 
-        <div className="mb-2 flex items-center justify-between px-1.5">
-          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+        <div className="mb-2 flex items-center justify-between px-2">
+          <span className="text-label font-medium text-[var(--ink-muted)]">
             Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && s.kind !== 'goals').length}
           </span>
           <button
@@ -438,7 +440,7 @@ export function WorkspaceSidebar({
             onClick={() => onOpenAddSpace()}
             title="Add space or repository"
             aria-label="Add space or repository"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+            className="flex h-6 w-6 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -461,15 +463,15 @@ export function WorkspaceSidebar({
                 <button
                   type="button"
                   onClick={() => toggleSpace(sp.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-[var(--surface-hover)]"
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-ds-sm px-2 py-1 text-left hover:bg-[var(--surface-hover)]"
                 >
                   <span
-                    className="font-display flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-white"
+                    className="font-display flex h-5 w-5 shrink-0 items-center justify-center rounded-ds-xs text-label font-semibold text-[var(--on-accent)]"
                     style={{ backgroundColor: sp.color }}
                   >
                     {sp.icon}
                   </span>
-                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                  <span className="truncate text-body font-semibold text-[var(--ink)]">
                     {sp.name}
                   </span>
                   {collapsed && spaceNeeds > 0 ? (
@@ -496,21 +498,21 @@ export function WorkspaceSidebar({
                       ? `New session in ${sp.name}`
                       : `Add repo to ${sp.name}`
                   }
-                  className="rounded p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
+                  className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
 
               {!collapsed ? (
-                <div className="mt-1.5 space-y-2.5 pl-1">
+                <div className="mt-2 space-y-3 pl-1">
                   {goalsSession ? (
                     <button
                       type="button"
                       onClick={() => onOpenSession(goalsSession.id)}
                       aria-current={goalsActive ? 'page' : undefined}
                       title={`Goals chat · ${sp.name}: tell Rhea what should be true`}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors ${
+                      className={`flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-left text-body-sm transition-colors ${
                         goalsActive
                           ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -545,13 +547,13 @@ export function WorkspaceSidebar({
                     );
 
                     return (
-                      <div key={rp.id} className="space-y-1.5">
+                      <div key={rp.id} className="space-y-2">
                         {/* Repo Header Row */}
                         <div className="group flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => toggleRepo(rp.id)}
-                            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--surface-hover)]"
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label font-semibold text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                           >
                             {repoCollapsed ? (
                               <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
@@ -559,10 +561,10 @@ export function WorkspaceSidebar({
                               <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
                             )}
                             <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                            <span className="truncate font-mono text-[12px]">
+                            <span className="truncate font-mono text-mono">
                               {rp.name}
                             </span>
-                            <span className="ml-auto font-mono text-[10.5px] font-normal text-[var(--ink-muted)] tabular-nums">
+                            <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
                               {repoSessions.length}
                             </span>
                           </button>
@@ -577,14 +579,14 @@ export function WorkspaceSidebar({
                             }
                             title={`New worktree session in ${rp.name}`}
                             aria-label={`New session in ${rp.name}`}
-                            className="rounded p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
+                            className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
                         </div>
 
                         {!repoCollapsed ? (
-                          <div className="space-y-1.5 pl-1.5">
+                          <div className="space-y-2 pl-2">
                             {/* Worktree Branches */}
                             {extraBranches.map((br) =>
                               renderBranchCard({
@@ -613,13 +615,13 @@ export function WorkspaceSidebar({
                             {rp.mergedBranches.map((mb) => (
                               <div
                                 key={mb}
-                                className="flex items-center justify-between gap-1.5 px-2.5 py-0.5 text-[11px] text-[var(--ink-muted)] opacity-65"
+                                className="flex items-center justify-between gap-2 px-3 py-1 text-label text-[var(--ink-muted)] opacity-65"
                               >
-                                <div className="flex min-w-0 items-center gap-1.5">
+                                <div className="flex min-w-0 items-center gap-2">
                                   <GitBranch className="h-3 w-3 shrink-0" />
                                   <span className="truncate font-mono">{mb}</span>
                                 </div>
-                                <span className="shrink-0 text-[10px] text-[var(--ok)]">
+                                <span className="shrink-0 text-label text-[var(--ok)]">
                                   Merged
                                 </span>
                               </div>
@@ -632,7 +634,7 @@ export function WorkspaceSidebar({
 
                   {/* Research / Repo-less Space Chats */}
                   {looseSessions.length > 0 ? (
-                    <div className="space-y-0.5 pl-1">
+                    <div className="space-y-1 pl-1">
                       {looseSessions.map((s) => renderSessionRow(s))}
                     </div>
                   ) : null}

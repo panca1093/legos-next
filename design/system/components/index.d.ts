@@ -8,7 +8,8 @@ export interface IconButtonProps { icon: IconName; label: string; pressed?: bool
 export interface StatusProps { state: RunState; compact?: boolean; children?: React.ReactNode }
 export interface Character { src: string; anim?: string }
 export interface AgentCharacterProps { src: string; anim?: string; size?: "sm"|"md"|"lg"; still?: boolean; alt?: string }
-export interface AgentMarkProps { name: string; role?: Role; engine?: string; character?: Character; size?: "sm"|"md"|"lg"; active?: boolean; iconOnly?: boolean }
+export interface AgentMarkProps { name: string; role?: Role; engine?: string; character?: Character; size?: "sm"|"md"|"lg"; active?: boolean; working?: boolean; iconOnly?: boolean }
+export interface ChatCornerProps { agents: AgentMarkProps[]; extra?: React.ReactNode; onSettings?: (() => void) | null }
 export interface FieldProps { label?: string; value?: string; defaultValue?: string; onChange?: (e: any) => void; placeholder?: string; hint?: string; error?: string; icon?: IconName; mono?: boolean; trailing?: React.ReactNode }
 export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string }
 export interface TypeTagProps { type: "code"|"doc"|"research"|"decision"|"ops"|"data"; iconOnly?: boolean }
@@ -21,6 +22,8 @@ export interface GoalCardProps { title: string; needs?: boolean; state?: RunStat
 export interface TimelineProps { items: { text: React.ReactNode; state?: RunState; time?: string }[] }
 export interface DiffViewProps { path: string; lines: { n?: number; t?: "+"|"-"; code?: string; html?: string; note?: { agent: string; role?: Role; text: string } }[] }
 export interface ComposerChipProps { label: React.ReactNode; icon?: IconName; detail?: string; menu?: boolean; title?: string; onClick?: () => void }
+export interface QuickRepliesProps { options: { label: string; onClick?: () => void }[] }
+export interface TourHintProps { title: string; body: string; step: number; total: number; onNext?: () => void; onSkip?: () => void }
 export interface ComposerProps { value?: string; defaultValue?: string; onChange?: (v: string) => void; onSend?: (text: string) => void; placeholder?: string; context?: { label: string; icon?: IconName; menu?: boolean }[]; onAttach?: (() => void) | null; model?: { label: string; detail?: string; menu?: boolean }; access?: string; rows?: number }
 export interface StepperProps { steps: string[]; current: number; horizontal?: boolean; freeNav?: boolean; onSelect?: (i: number) => void }
 export interface PromptBarProps { dir: string; branch: string; modified?: number; prefix?: string }

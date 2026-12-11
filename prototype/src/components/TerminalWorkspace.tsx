@@ -121,11 +121,11 @@ const ARROW = 'polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%,
 const CAP = 'polygon(9px 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 9px 100%, 0 50%)';
 
 function PromptBar({ p }: { p: Prompt }) {
-  const seg = 'inline-flex h-[19px] items-center whitespace-nowrap pr-3.5 pl-2 text-[11px]';
+  const seg = 'inline-flex h-[var(--type-mono-line)] items-center whitespace-nowrap pr-4 pl-2 text-label';
   const clean = p.mod === 0;
   return (
     <div className="my-1 inline-flex items-center font-mono">
-      <span className={`${seg} -mr-2 bg-[var(--term-os)] pl-3 pr-3.5 text-[var(--term-os-ink)]`} style={{ clipPath: CAP }} aria-hidden="true">
+      <span className={`${seg} -mr-2 bg-[var(--term-os)] pl-3 pr-4 text-[var(--term-os-ink)]`} style={{ clipPath: CAP }} aria-hidden="true">
         <Apple className="h-3 w-3" />
       </span>
       <span className={`${seg} -mr-2 bg-[var(--term-dir)] text-[var(--term-dir-ink)]`} style={{ clipPath: ARROW }}>
@@ -341,7 +341,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
     if (focused) inputRef.current?.focus();
   }, [focused, pane.running]);
 
-  const icon = 'rounded p-1 text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)]';
+  const icon = 'rounded-ds-xs p-1 text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)]';
   return (
     <section
       tabIndex={-1}
@@ -349,18 +349,18 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
       onKeyDown={(e) => {
         if (pane.running && e.ctrlKey && e.key === 'c') onCancel();
       }}
-      className={`term-pane group/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-[var(--surface)] transition-[border-color,box-shadow] duration-200 ${
+      className={`term-pane group/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-ds-md border bg-[var(--surface)] transition-[border-color,box-shadow] duration-200 ${
         focused ? 'border-[var(--accent)]/45 shadow-[0_0_0_3px_var(--accent-tint)]' : 'border-[var(--line)]'
       }`}
     >
-      <header className="flex h-8 shrink-0 items-center gap-2 px-3 font-mono text-[11px] text-[var(--ink-2)]">
+      <header className="flex h-8 shrink-0 items-center gap-2 px-3 font-mono text-mono-sm text-[var(--ink-2)]">
         {pane.running ? <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" /> : <SquareTerminal className="h-3 w-3 text-[var(--muted)]" />}
         <span className="font-semibold text-[var(--ink)]">{pane.title}</span>
         <select
           value={wt.key}
           onChange={(e) => onWorktree(e.target.value)}
           aria-label="Worktree"
-          className="min-w-0 max-w-[14rem] truncate rounded bg-transparent text-[var(--muted)] outline-none hover:text-[var(--ink)]"
+          className="min-w-0 max-w-56 truncate rounded-ds-xs bg-transparent text-[var(--muted)] outline-none hover:text-[var(--ink)]"
         >
           {worktrees.map((w) => (
             <option key={w.key} value={w.key} className="bg-[var(--surface)]">
@@ -369,7 +369,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
           ))}
         </select>
         <span className="flex-1" />
-        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/pane:opacity-100 focus-within:opacity-100">
+        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/pane:opacity-100 focus-within:opacity-100">
           <button type="button" onClick={() => onSplit('row')} title="Split right" aria-label="Split right" className={icon}>
             <Columns2 className="h-3.5 w-3.5" />
           </button>
@@ -389,7 +389,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 cursor-text overflow-auto px-3 pb-3 font-mono text-[12px] leading-[19px] whitespace-pre-wrap" onClick={() => inputRef.current?.focus()}>
+      <div className="min-h-0 flex-1 cursor-text overflow-auto px-3 pb-3 font-mono text-mono leading-[var(--type-mono-line)] whitespace-pre-wrap" onClick={() => inputRef.current?.focus()}>
         {pane.lines.map((l, i) => (
           <div key={i} className={`term-line ${TONE[l.tone]}`}>
             {l.p ? <PromptBar p={l.p} /> : null}
@@ -401,7 +401,7 @@ function PaneView({ pane, worktrees, wt, focused, zoomed, single, onFocus, onInp
             <PromptBar p={promptOf(pane, wt)} />
             <div className="flex flex-wrap items-center">
             <span>{pane.input.slice(0, pane.caret)}</span>
-            <span className={`term-cursor inline-block h-[15px] w-[7px] ${focused ? 'bg-[var(--accent)]' : 'border border-[var(--accent)]'}`} />
+            <span className={`term-cursor inline-block h-4 w-2 ${focused ? 'bg-[var(--accent)]' : 'border border-[var(--accent)]'}`} />
             <span>{pane.input.slice(pane.caret)}</span>
             </div>
             <input

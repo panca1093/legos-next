@@ -4,7 +4,7 @@ import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
 
 // A function, not a const: OnboardingV3 imports this file through OrchestratorChat, so FOCUS is not ready at load.
-const chip = () => `inline-flex h-control-sm min-w-0 max-w-full items-center gap-1.5 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
+const chip = () => `inline-flex h-control-sm min-w-0 max-w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
 
 /** A quiet composer control: icon, label, optional muted detail and a chevron when it opens something. */
 export function ComposerChip({ icon: Icon, label, detail, chevron = true, ...rest }: { icon?: LucideIcon; label: ReactNode; detail?: string; chevron?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -54,6 +54,24 @@ export function ComposerMenu<T extends string>({ icon, label, detail, title, opt
  * The message box: a context row (where the work runs) above a card holding the text, then
  * attach and model on the left, access level and send on the right. Enter sends, Shift+Enter breaks a line.
  */
+export function QuickReplies({ options }: { options: { label: string; onClick: () => void }[] }) {
+  if (!options.length) return null;
+  return (
+    <div className="flex flex-wrap gap-2" aria-label="Suggested replies">
+      {options.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          onClick={o.onClick}
+          className={`rounded-ds-pill border border-[var(--border-subtle)] px-3 py-1 text-label text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] ${FOCUS}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef }: {
   value: string;
   onChange: (v: string) => void;
@@ -67,8 +85,8 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   textareaRef?: Ref<HTMLTextAreaElement>;
 }) {
   return (
-    <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-1.5">
-      {context ? <div className="flex flex-wrap items-center gap-0.5 px-1 pb-1.5">{context}</div> : null}
+    <div data-tour="composer" className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
+      {context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
       <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
         <label>
           <span className="sr-only">{label}</span>

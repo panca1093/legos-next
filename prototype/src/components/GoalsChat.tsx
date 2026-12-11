@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ChevronRight, FileText, FolderGit2, Loader2, Sparkles } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { Composer, ComposerChip } from './Composer';
-import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
+import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { EventRow, ToolStepList } from './ChatThread';
 import { GoalTypeIcon } from './GoalTypeIcon';
@@ -32,9 +32,9 @@ function stageOf(goal: SpaceGoal): number {
 }
 
 const PRIMARY_BTN =
-  'rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400';
+  'rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]';
 const SECONDARY_BTN =
-  'rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-40';
+  'rounded-ds-md border border-[var(--border-subtle)] px-4 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-40';
 
 export function GoalsChat({
   space,
@@ -60,7 +60,6 @@ export function GoalsChat({
   }, [chat.entries.length, chat.typing]);
 
   const goals = Object.values(chat.goals);
-  const running = goals.filter((g) => g.status === 'running').length;
   const needsYou = chat.entries.some((e) => e.kind === 'question' && !e.answeredId);
   const workers = Array.from(new Set(goals.filter((g) => g.status !== 'discarded').map((g) => g.agentId)));
   const waitingProposal = goals.some((g) => g.status === 'proposed');
@@ -71,17 +70,11 @@ export function GoalsChat({
     setDraft('');
   };
 
-  const statusText = needsYou
-    ? { text: 'Waiting on you', cls: 'text-[var(--warn)]' }
-    : running > 0
-      ? { text: `${running} ${running === 1 ? 'goal' : 'goals'} running`, cls: 'text-[var(--accent)]' }
-      : { text: goals.length ? 'Nothing running' : 'No goals yet', cls: 'text-[var(--ink-muted)]' };
-
   const bubble = (key: string, agentId: string, time: string | undefined, children: ReactNode) => (
     <div key={key} id={`goal-q-${key}`} className="animate-msg-rise flex items-start gap-3">
-      <AgentIcon agent={agentById(agentId)} size="md" className="mt-0.5" />
+      <AgentIcon agent={agentById(agentId)} size="md" className="mt-1" />
       <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-center justify-between text-[11.5px]">
+        <div className="flex items-center justify-between text-label">
           <span className="font-semibold text-[var(--ink)]">{agentById(agentId).name}</span>
           {time ? <span className="font-mono tabular-nums text-[var(--ink-muted)]">{time}</span> : null}
         </div>
@@ -94,9 +87,9 @@ export function GoalsChat({
     const reached = goal.status === 'review' || goal.status === 'done';
     const checkDone = (i: number) => (i === 0 ? reached : goal.status === 'done');
     return (
-      <div className="space-y-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
-          <span className="flex items-center gap-1.5">
+      <div className="space-y-4 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
+          <span className="flex items-center gap-2">
             <span className="text-[var(--accent)]">
               <GoalTypeIcon type={goal.type} />
             </span>
@@ -105,7 +98,7 @@ export function GoalsChat({
           </span>
           <span className="flex items-center gap-2">
             {goal.status === 'proposed' ? (
-              <span role="group" aria-label="Goal type" className="flex items-center gap-0.5">
+              <span role="group" aria-label="Goal type" className="flex items-center gap-1">
                 {GOAL_TYPES.filter((t) => t !== 'code' || space.repos.length > 0).map((t) => (
                   <button
                     key={t}
@@ -114,7 +107,7 @@ export function GoalsChat({
                     aria-pressed={goal.type === t}
                     aria-label={TYPE_NAME[t]}
                     title={TYPE_NAME[t]}
-                    className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                    className={`flex h-6 w-6 items-center justify-center rounded-ds-sm transition-colors ${
                       goal.type === t
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -128,7 +121,7 @@ export function GoalsChat({
             <span className="tabular-nums">{goal.repoName ?? space.name} · {goal.est}</span>
           </span>
         </div>
-        <div className="font-display text-base font-semibold text-[var(--ink)]">{goal.title}</div>
+        <div className="font-display text-title font-semibold text-[var(--ink)]">{goal.title}</div>
         <div
           className="flex gap-1"
           role="img"
@@ -136,16 +129,16 @@ export function GoalsChat({
           title={['Discarded', 'Plan', 'Work', 'Review', 'Accepted'][stageOf(goal)]}
         >
           {[1, 2, 3, 4].map((n) => (
-            <span key={n} className={`h-[3px] flex-1 rounded-full ${n <= stageOf(goal) ? 'bg-[var(--accent-bright)]' : 'bg-[var(--surface-hover)]'}`} />
+            <span key={n} className={`h-1 flex-1 rounded-full ${n <= stageOf(goal) ? 'bg-[var(--accent-bright)]' : 'bg-[var(--surface-hover)]'}`} />
           ))}
         </div>
 
-        <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">Done when</div>
+        <div className="space-y-2">
+          <div className="text-label font-medium text-[var(--ink-muted)]">Done when</div>
           {goal.checks.map((c, i) => (
-            <div key={c} className="flex items-center gap-2.5 text-[13px]">
+            <div key={c} className="flex items-center gap-3 text-body">
               <span
-                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-label font-semibold ${
                   checkDone(i) ? 'bg-[var(--ok-soft)] text-[var(--ok)]' : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                 }`}
                 aria-label={checkDone(i) ? 'Met' : 'Not yet'}
@@ -157,37 +150,37 @@ export function GoalsChat({
           ))}
         </div>
 
-        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
-          <div className="text-xs font-medium text-[var(--ink-muted)]">Jobs</div>
-          <div className="divide-y divide-[var(--border-subtle)] text-[13px]">
+        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+          <div className="text-label font-medium text-[var(--ink-muted)]">Jobs</div>
+          <div className="divide-y divide-[var(--border-subtle)] text-body">
             {goal.jobs.map((j) => (
-              <div key={j.agentId} className="flex items-center justify-between py-1.5">
+              <div key={j.agentId} className="flex items-center justify-between py-2">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-[var(--ink)]">{agentById(j.agentId).name}</span>
                   <span className="text-[var(--ink-secondary)]">{j.label}</span>
                 </div>
-                <span className="font-mono text-xs text-[var(--ink-muted)]">{j.where}</span>
+                <span className="font-mono text-mono text-[var(--ink-muted)]">{j.where}</span>
               </div>
             ))}
           </div>
         </div>
 
         {goal.status === 'proposed' ? (
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button type="button" onClick={() => onStart(goal.id)} className={PRIMARY_BTN}>
               Start goal
             </button>
             <button type="button" onClick={() => onChangePlan(goal.id)} disabled={goal.planChanged} className={SECONDARY_BTN}>
               Change the plan
             </button>
-            <button type="button" onClick={() => onDiscard(goal.id)} className="rounded-lg px-3 py-2 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--err)]">
+            <button type="button" onClick={() => onDiscard(goal.id)} className="rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--err)]">
               Discard
             </button>
-            <span className="text-xs text-[var(--ink-muted)]">or reply “go”</span>
+            <span className="text-label text-[var(--ink-muted)]">or reply “go”</span>
           </div>
         ) : (
           <div
-            className={`flex items-center gap-1.5 text-xs ${
+            className={`flex items-center gap-2 text-label ${
               goal.status === 'done' ? 'font-medium text-[var(--ok)]' : goal.status === 'review' ? 'font-medium text-[var(--warn)]' : 'text-[var(--ink-muted)]'
             }`}
           >
@@ -200,7 +193,7 @@ export function GoalsChat({
               <button
                 type="button"
                 onClick={() => onOpenDeliverable(goal.id)}
-                className="ml-auto inline-flex items-center gap-0.5 font-medium text-[var(--accent)] hover:underline"
+                className="ml-auto inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
               >
                 Open {DELIVERABLE_LABEL[goal.type]}
                 <ChevronRight className="h-3 w-3" />
@@ -213,37 +206,27 @@ export function GoalsChat({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <h2 className="font-display truncate text-[15px] font-semibold text-[var(--ink)]">{space.name} · goals</h2>
-          <span className="text-[var(--border-strong)]" aria-hidden="true">/</span>
-          <span className={`whitespace-nowrap text-xs font-medium ${statusText.cls}`}>{statusText.text}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1" aria-label="Active participants">
-            {['rhea', ...workers].map((id) => (
-              <AgentIcon key={id} agent={agentById(id)} size="sm" />
-            ))}
-          </div>
-          <ChatSettingsButton prefs={prefs} onChange={onChangePrefs} />
-        </div>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ChatCorner
+        agents={['rhea', ...workers].map((id) => ({ agent: agentById(id), working: id === 'rhea' ? chat.typing : goals.some((g) => g.agentId === id && g.status === 'running') }))}
+        prefs={prefs}
+        onChange={onChangePrefs}
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-12">
         <div className="mx-auto space-y-6" style={chatSurfaceStyle(prefs)}>
           {chat.entries.map((e) => {
             if (e.kind === 'user') {
               return (
                 <div key={e.id} className="animate-msg-rise flex justify-end">
-                  <div className="max-w-[78%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-[14px] leading-6 text-[var(--ink)]">
+                  <div className="max-w-[78%] rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-body leading-6 text-[var(--ink)]">
                     {e.text}
                   </div>
                 </div>
               );
             }
             if (e.kind === 'rhea') {
-              return bubble(e.id, 'rhea', e.time, <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">{e.text}</p>);
+              return bubble(e.id, 'rhea', e.time, <p className="text-body leading-6 text-[var(--ink-secondary)]">{e.text}</p>);
             }
             if (e.kind === 'proposal') {
               const goal = chat.goals[e.goalId];
@@ -263,7 +246,7 @@ export function GoalsChat({
                       <button
                         type="button"
                         onClick={() => onOpenSession(e.sessionId!)}
-                        className="inline-flex items-center gap-0.5 font-medium text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
+                        className="inline-flex items-center gap-1 font-medium text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
                       >
                         {e.linkLabel}
                         <ChevronRight className="h-3 w-3" />
@@ -288,21 +271,21 @@ export function GoalsChat({
               const goal = chat.goals[e.goalId];
               return (
                 <div key={e.id} className="animate-msg-rise pl-10">
-                  <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5">
-                    <div className="flex items-center justify-between text-[11.5px] text-[var(--ink-muted)]">
-                      <span className="flex items-center gap-1.5">
+                  <div className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+                    <div className="flex items-center justify-between text-label text-[var(--ink-muted)]">
+                      <span className="flex items-center gap-2">
                         <AgentIcon agent={agentById(e.agentId)} size="xs" showTooltip={false} />
                         Update from <span className="font-semibold text-[var(--ink)]">{agentById(e.agentId).name}</span>
                       </span>
                       <span className="font-mono tabular-nums">{e.time}</span>
                     </div>
-                    <p className="text-[13.5px] leading-6 text-[var(--ink-secondary)]">{e.text}</p>
+                    <p className="text-body leading-6 text-[var(--ink-secondary)]">{e.text}</p>
                     {goal ? (
                       <div className="flex flex-wrap gap-x-4 gap-y-1">
                         <button
                           type="button"
                           onClick={() => onOpenDeliverable(goal.id)}
-                          className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--accent)] hover:underline"
+                          className="inline-flex items-center gap-1 text-label font-medium text-[var(--accent)] hover:underline"
                         >
                           Open the {DELIVERABLE_LABEL[goal.type]}
                           <ChevronRight className="h-3 w-3" />
@@ -311,7 +294,7 @@ export function GoalsChat({
                           <button
                             type="button"
                             onClick={() => onOpenSession(goal.sessionId!)}
-                            className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
+                            className="inline-flex items-center gap-1 text-label font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
                           >
                             {agentById(e.agentId).name}’s session
                             <ChevronRight className="h-3 w-3" />
@@ -328,7 +311,7 @@ export function GoalsChat({
               'rhea',
               e.time,
               <>
-                <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">{e.text}</p>
+                <p className="text-body leading-6 text-[var(--ink-secondary)]">{e.text}</p>
                 {!e.answeredId ? (
                   <div className="flex flex-wrap gap-2" aria-label="Suggested replies">
                     {e.options.map((o) => (
@@ -338,12 +321,12 @@ export function GoalsChat({
                         onClick={() => onAnswer(e.id, o.id)}
                         className={
                           o.recommended
-                            ? 'rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)]'
-                            : 'rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
+                            ? 'rounded-ds-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-label font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)]'
+                            : 'rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
                         }
                       >
                         {o.label}
-                        {o.recommended ? <span className="ml-1.5 font-normal opacity-70">Recommended</span> : null}
+                        {o.recommended ? <span className="ml-2 font-normal opacity-70">Recommended</span> : null}
                       </button>
                     ))}
                   </div>
@@ -353,18 +336,18 @@ export function GoalsChat({
           })}
 
           {chat.typing ? (
-            <div className="flex items-center gap-2.5 text-xs text-[var(--ink-muted)]">
+            <div className="flex items-center gap-3 text-label text-[var(--ink-muted)]">
               <AgentIcon agent={agentById('rhea')} size="md" />
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span className="font-mono text-[12px]">Working…</span>
+              <span className="font-mono text-mono">Working…</span>
             </div>
           ) : null}
           <div ref={endRef} />
         </div>
       </div>
 
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--surface)] px-6 py-4">
-        <div className="relative mx-auto space-y-2.5" style={chatSurfaceStyle(prefs)}>
+      <div className="bg-[var(--surface)] px-6 pb-4">
+        <div className="relative mx-auto space-y-3" style={chatSurfaceStyle(prefs)}>
           {!needsYou && !waitingProposal && !chat.typing ? (
             <div className="flex flex-wrap gap-2">
               {goalSuggestions(space).map((sg) => (
@@ -372,7 +355,7 @@ export function GoalsChat({
                   key={sg}
                   type="button"
                   onClick={() => onSend(sg)}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 >
                   {sg}
                 </button>

@@ -65,7 +65,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 ## Visual foundations
 
-**Color.** Ground is `canvas`; panes and cards are `surface`; headers, inputs, user bubbles and code are `surface-2`; hover is `surface-3`. Separate with `line` hairlines, never shadows. `accent` is the only hue in ordinary UI: selection text, links, the working spinner, the focus ring, and `accent` buttons. `primary` (ink pill) is the one main action per screen and the active rail item. `deep` with `on-deep`/`deep-muted` appears once per screen at most: the onboarding side panel or the merged hero.
+**Color.** Ground is `canvas`; panes and cards are `surface`; headers, inputs, user bubbles and code are `surface-2`; hover is `surface-3`. Separate with `line` hairlines, never shadows. The shell is the exception: rail, sidebar and workbench bar share `surface-2` and meet the `surface` panes with no line, so colour alone separates them. `accent` is the only hue in ordinary UI: selection text, links, the working spinner, the focus ring, and `accent` buttons. `primary` (ink pill) is the one main action per screen and the active rail item. `deep` with `on-deep`/`deep-muted` appears once per screen at most: the onboarding side panel or the merged hero.
 
 **Status is fixed.** Working = `accent` + spinner · Needs you = `warn` + alert · Done = `ok` + check · Failed = `danger` + x · Queued = `muted` + clock. Always carry the icon; carry the word too except in dense rows (sidebar, jobs), where it moves to the tooltip. Done and failed differ by icon, not only hue.
 

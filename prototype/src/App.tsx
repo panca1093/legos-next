@@ -41,6 +41,8 @@ import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
 import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
+import { Tour, type TourStep } from './components/TourHint';
+import type { OpeningResult } from './components/OrchestratorChat';
 import { DeliverableTab } from './components/Deliverable';
 import { GoalTypeIcon } from './components/GoalTypeIcon';
 import { GoalsChat } from './components/GoalsChat';
@@ -102,6 +104,15 @@ interface PaneLayout {
 
 const LAYOUT_KEY = 'legos.layout.v1';
 const ONBOARDED_KEY = 'legos.onboarded.v1';
+const TOUR_PARAM = new URLSearchParams(window.location.search).get('tour') === '1';
+
+const TOUR_STEPS: TourStep[] = [
+  { target: 'rail', title: 'Move around', body: 'Home, Sessions, Board and Org live on the rail.' },
+  { target: 'sidebar', title: 'Your agents and spaces', body: 'Your agents are at the top. Below them, each space has its own Goals chat.' },
+  { target: 'needs', title: 'Needs you', body: 'Approvals and questions that wait for you show up here.' },
+  { target: 'composer', title: 'Write to an agent', body: 'Pick the context, model and access level. Enter sends.' },
+  { target: 'home-chat', title: 'Back to Rhea', body: 'Plan with her or give her a task.' },
+];
 const DEFAULT_LAYOUT: PaneLayout = { sidebar: 280, inspector: 320, dock: 220, split: 50 };
 const PANE_LIMITS = {
   sidebar: [220, 420],
@@ -126,11 +137,12 @@ function nowTime(): string {
 
 export default function App() {
   const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
-  const [view, setView] = useState<NavView>('home');
+  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : 'home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true');
+  const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM);
+  const [tour, setTour] = useState(TOUR_PARAM);
   const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3');
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
@@ -1146,6 +1158,41 @@ export default function App() {
     openTab(goalsSessionId(spaceId));
   };
 
+  // The goal accepted in the opening chat keeps running in the studio: its space, its Goals chat and the worker.
+  const carryOpeningChat = (r: NonNullable<OpeningResult['goal']>) => {
+    const spaceId = `${r.space}-${Date.now().toString(36)}`;
+    const repoName = r.repo ? r.repo.split('/').pop() || r.space : '';
+    const repo = repoName
+      ? { id: `repo-${spaceId}`, name: repoName, remoteUrl: `git@github.com:you/${repoName}.git`, defaultBranch: 'main', activeWorktrees: [] as string[], mergedBranches: [] as string[] }
+      : undefined;
+    const newSpace: WorkspaceSpace = {
+      id: spaceId,
+      name: r.space,
+      icon: r.space.charAt(0).toUpperCase(),
+      color: '#0f766e',
+      description: `Created from the opening chat for "${r.title}".`,
+      repos: repo ? [repo] : [],
+      docCount: 0,
+      linkCount: 0,
+      budgetLimitUsd: 100,
+      spentUsd: 0,
+      active: true,
+    };
+    handleAddSpace(newSpace, repo ? { name: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: 'main' } : undefined);
+    setSessions((prev) => [...prev, goalsSessionFor(newSpace)]);
+    setView('sessions');
+    setInspectorOpen(true);
+    openTab(goalsSessionId(spaceId));
+    window.setTimeout(() => goalChats.send(spaceId, r.title, { start: true }), 50);
+  };
+
+  const startTour = () => {
+    setView('sessions');
+    setInspectorTab('now');
+    setInspectorOpen(true);
+    setTour(true);
+  };
+
   const addMemory = (title: string, body: string, scope: string) =>
     setMemories((prev) => [
       {
@@ -1390,16 +1437,16 @@ export default function App() {
       {/* Account Popover */}
       {accountOpen ? (
         <div
-          className="fixed bottom-12 left-[3.25rem] z-40 w-64 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-xl"
+          className="fixed bottom-12 left-[3.25rem] z-40 w-64 rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]"
           role="dialog"
           aria-label="Account profile"
         >
           <div className="flex items-center justify-between">
             <div>
-              <div className="font-display text-sm font-semibold text-[var(--ink)]">
+              <div className="font-display text-body font-semibold text-[var(--ink)]">
                 Saiful Panca
               </div>
-              <div className="text-xs text-[var(--ink-muted)]">
+              <div className="text-label text-[var(--ink-muted)]">
                 Board & Workspace Owner
               </div>
             </div>
@@ -1407,12 +1454,12 @@ export default function App() {
               type="button"
               onClick={() => setAccountOpen(false)}
               aria-label="Close account menu"
-              className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]"
+              className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="mt-3 space-y-1.5 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--ink-secondary)]">
+          <div className="mt-3 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-label text-[var(--ink-secondary)]">
             <div className="flex justify-between">
               <span className="text-[var(--ink-muted)]">Hard-stop cap</span>
               <span className="font-mono tabular-nums">
@@ -1427,14 +1474,14 @@ export default function App() {
                 setAccountOpen(false);
                 navigateView('settings', 'general');
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
+              className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
             >
               <Settings className="h-3.5 w-3.5 text-[var(--ink-muted)]" /> Settings, MCP & skills
             </button>
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
+              className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
             >
               {dark ? <Sun className="h-3.5 w-3.5 text-[var(--ink-muted)]" /> : <Moon className="h-3.5 w-3.5 text-[var(--ink-muted)]" />}
               {dark ? 'Light theme' : 'Dark theme'}
@@ -1445,7 +1492,7 @@ export default function App() {
               setAccountOpen(false);
               setOnboarding(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+            className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
             <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding
           </button>
@@ -1455,9 +1502,19 @@ export default function App() {
               setAccountOpen(false);
               setOnboardingV3(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+            className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
             <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding (v0.3.0)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccountOpen(false);
+              startTour();
+            }}
+            className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Replay tour
           </button>
           </div>
         </div>
@@ -1515,15 +1572,15 @@ export default function App() {
             {/* Unified Full-Width Top Workbench Header: [Legos | Left Toggle | Prev/Next] | [Tabs +] | [Tight Inspector Icons | Right Toggle] */}
             <header
               aria-label="Workbench bar"
-              className="relative flex h-11 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]"
+              className="relative flex h-11 shrink-0 items-center bg-[var(--surface-subtle)]"
             >
               {/* Left Header Cluster: Legos | Show/Hide Left Bar | Prev/Next */}
               <div
                 style={sidebarOpen ? { width: layout.sidebar } : undefined}
-                className="flex h-full shrink-0 items-center justify-between gap-2 border-r border-[var(--border-subtle)] px-3"
+                className="flex h-full shrink-0 items-center justify-between gap-2 px-3"
               >
                 <div className="flex items-center gap-2">
-                  <span className="font-display text-[13.5px] font-semibold tracking-tight text-[var(--ink)]">
+                  <span className="font-display text-body font-semibold tracking-tight text-[var(--ink)]">
                     Legos
                   </span>
                   <button
@@ -1538,7 +1595,7 @@ export default function App() {
                     aria-label={
                       sidebarOpen ? 'Hide left sidebar' : 'Show left sidebar'
                     }
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-sm transition-colors ${
                       sidebarOpen
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -1548,14 +1605,14 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-0.5">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={goBackTab}
                     disabled={!canGoBack}
                     title="Previous tab"
                     aria-label="Previous tab"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-30 disabled:hover:bg-transparent"
+                    className="flex h-6 w-6 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-30 disabled:hover:bg-transparent"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                   </button>
@@ -1565,7 +1622,7 @@ export default function App() {
                     disabled={!canGoForward}
                     title="Next tab"
                     aria-label="Next tab"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-30 disabled:hover:bg-transparent"
+                    className="flex h-6 w-6 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] disabled:opacity-30 disabled:hover:bg-transparent"
                   >
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1595,7 +1652,7 @@ export default function App() {
                   return (
                     <div
                       key={tabId}
-                      className={`group flex h-8 max-w-52 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors ${
+                      className={`group flex h-8 max-w-52 shrink-0 items-center gap-2 rounded-ds-md border px-3 text-label transition-colors ${
                         active
                           ? 'border-[var(--border-strong)] bg-[var(--surface)] font-medium text-[var(--ink)]'
                           : 'border-transparent text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -1609,7 +1666,7 @@ export default function App() {
                           openTab(tabId);
                           setNewTabMenuOpen(false);
                         }}
-                        className="flex min-w-0 items-center gap-1.5"
+                        className="flex min-w-0 items-center gap-2"
                       >
                         {isTerm ? (
                           <SquareTerminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
@@ -1639,7 +1696,7 @@ export default function App() {
                           aria-label={inSplit ? `Close ${label} side pane` : `Open ${label} to the side`}
                           aria-pressed={inSplit}
                           title={inSplit ? 'Showing in side pane · click to close' : 'Open to the side'}
-                          className={`rounded p-0.5 hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] ${
+                          className={`rounded-ds-xs p-1 hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] ${
                             inSplit
                               ? 'text-[var(--accent)] opacity-100'
                               : 'text-[var(--ink-muted)] opacity-0 group-hover:opacity-60 focus-visible:opacity-100'
@@ -1652,7 +1709,7 @@ export default function App() {
                         type="button"
                         onClick={() => closeTab(tabId)}
                         aria-label={`Close ${label}`}
-                        className="ml-0.5 rounded p-0.5 text-[var(--ink-muted)] opacity-60 hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] hover:opacity-100"
+                        className="ml-1 rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-60 hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1669,7 +1726,7 @@ export default function App() {
                   aria-expanded={newTabMenuOpen}
                   title="New agent tab"
                   aria-label="New agent tab"
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-md border transition-colors ${
                     newTabMenuOpen
                       ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'border-transparent text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -1692,7 +1749,7 @@ export default function App() {
                   <div
                     role="tablist"
                     aria-label="Inspector sections"
-                    className="flex items-center gap-0.5"
+                    className="flex items-center gap-1"
                   >
                     {(
                       [
@@ -1719,9 +1776,9 @@ export default function App() {
                           aria-label={item.label}
                           title={item.label}
                           onClick={() => setInspectorTab(item.id)}
-                          className={`relative flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                          className={`relative flex h-7 w-7 items-center justify-center rounded-ds-sm transition-colors ${
                             isSelected
-                              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-2xs ring-1 ring-[var(--border-subtle)]'
+                              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
                               : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
                           }`}
                         >
@@ -1729,7 +1786,7 @@ export default function App() {
                           {'alert' in item && item.alert ? (
                             <span
                               aria-label="Approval pending"
-                              className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500"
+                              className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]"
                             />
                           ) : null}
                         </button>
@@ -1750,7 +1807,7 @@ export default function App() {
                   aria-label={
                     inspectorOpen ? 'Hide right inspector' : 'Show right inspector'
                   }
-                  className={`ml-auto relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                  className={`ml-auto relative flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-sm transition-colors ${
                     inspectorOpen
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -1760,7 +1817,7 @@ export default function App() {
                   {!inspectorOpen && needsCount > 0 ? (
                     <span
                       aria-label="Approval pending"
-                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500"
+                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]"
                     />
                   ) : null}
                 </button>
@@ -1777,7 +1834,7 @@ export default function App() {
                   <div
                     role="menu"
                     aria-label="Start new agent tab"
-                    className="absolute right-40 top-11 z-40 w-76 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+                    className="absolute right-40 top-11 z-40 w-76 overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
                   >
                     <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
                       <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
@@ -1787,12 +1844,12 @@ export default function App() {
                         value={newTabFilter}
                         onChange={(e) => setNewTabFilter(e.target.value)}
                         placeholder="Start chat with agent…"
-                        className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                        className="w-full bg-transparent text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                     </div>
 
                     {/* Orca Quick Icon Utility Strip */}
-                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
@@ -1811,7 +1868,7 @@ export default function App() {
                           }}
                           title="Full repo / worktree session setup"
                           aria-label="Full repo and worktree session setup"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />
                         </button>
@@ -1823,7 +1880,7 @@ export default function App() {
                           }}
                           title="Add space or repository"
                           aria-label="Add space or repository"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                         >
                           <FolderPlus className="h-3.5 w-3.5" />
                         </button>
@@ -1835,7 +1892,7 @@ export default function App() {
                           }}
                           title="Open handlers/health.go"
                           aria-label="Open handlers/health.go"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                         >
                           <FileCode2 className="h-3.5 w-3.5" />
                         </button>
@@ -1848,15 +1905,15 @@ export default function App() {
                         }}
                         title="Workspace settings"
                         aria-label="Workspace settings"
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                        className="flex h-7 w-7 items-center justify-center rounded-ds-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                       >
                         <Settings className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
                     {/* Direct One-Click Agent Spawn List */}
-                    <div className="max-h-64 overflow-y-auto p-1.5">
-                      <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--ink-muted)]">
+                    <div className="max-h-64 overflow-y-auto p-2">
+                      <div className="px-2 py-1 text-label font-medium text-[var(--ink-muted)]">
                         {activeSession?.repoName
                           ? `New chat on ${activeSession.repoName} · ${activeSession.branch || 'main'}`
                           : 'Direct agent chat'}
@@ -1894,18 +1951,18 @@ export default function App() {
                                   handleOpenDirectAgent(ag.id, true);
                                 }
                               }}
-                              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                              className="flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover)]"
                             >
                               <AgentIcon agent={ag} size="sm" showTooltip={false} />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-medium text-[var(--ink)]">
+                                <div className="truncate text-label font-medium text-[var(--ink)]">
                                   {ag.name}
                                 </div>
-                                <div className="truncate text-[10.5px] text-[var(--ink-muted)]">
+                                <div className="truncate text-label text-[var(--ink-muted)]">
                                   {ag.role}
                                 </div>
                               </div>
-                              <span className="font-mono text-[10.5px] text-[var(--ink-muted)]">
+                              <span className="font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {eng.name}
                               </span>
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
@@ -1914,14 +1971,14 @@ export default function App() {
                         })}
                     </div>
 
-                    <div className="border-t border-[var(--border-subtle)] p-1.5">
+                    <div className="border-t border-[var(--border-subtle)] p-2">
                       <button
                         type="button"
                         onClick={() => {
                           setNewTabMenuOpen(false);
                           navigateView('agents');
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                        className="flex w-full items-center gap-2 rounded-ds-md px-3 py-2 text-label text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                       >
                         <Settings className="h-3.5 w-3.5" />
                         Agent settings & org…
@@ -1994,7 +2051,7 @@ export default function App() {
                     style={{ width: `${layout.split}%` }}
                     className="flex min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--border-subtle)] bg-[var(--surface)]"
                   >
-                    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 text-xs">
+                    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 text-label">
                       <Columns2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                       <button
                         type="button"
@@ -2012,7 +2069,7 @@ export default function App() {
                         onClick={() => setSplitTab(null)}
                         aria-label="Close side pane"
                         title="Close side pane"
-                        className="ml-auto rounded p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                        className="ml-auto rounded-ds-xs p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -2167,14 +2224,18 @@ export default function App() {
       />
       </div>
 
+      {tour ? <Tour steps={TOUR_STEPS} onDone={() => setTour(false)} /> : null}
+
       {onboardingV3 ? (
         <OnboardingV3
           dark={dark}
           onToggleDark={() => setDark((d) => !d)}
-          onFinish={() => {
+          onFinish={(result) => {
             localStorage.setItem(ONBOARDED_KEY, 'true');
             setOnboardingV3(false);
             setOnboarding(false);
+            if (result?.goal) carryOpeningChat(result.goal);
+            if (result?.tour) startTour();
           }}
         />
       ) : onboarding ? (

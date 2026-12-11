@@ -209,21 +209,22 @@ export function RightInspector({
 
   return (
     <aside
+      data-tour="needs"
       aria-label="Workspace inspector"
       style={{ width }}
       className="flex h-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface)]"
     >
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
-        <span className="font-display text-xs font-semibold text-[var(--ink)]">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+        <span className="font-display text-label font-semibold text-[var(--ink)]">
           {sectionTitles[tab]}
         </span>
         {tab === 'now' && overview.some((i) => i.status === 'needs') ? (
-          <span className="text-[11px] font-medium text-[var(--warn)]">
+          <span className="text-label font-medium text-[var(--warn)]">
             {overview.filter((i) => i.status === 'needs').length} need you
           </span>
         ) : null}
         {tab === 'goal' && healthzState.approval === 'pending' ? (
-          <span className="text-[11px] font-medium text-[var(--warn)]">
+          <span className="text-label font-medium text-[var(--warn)]">
             1 approval
           </span>
         ) : null}
@@ -237,27 +238,27 @@ export function RightInspector({
           <div className="space-y-4">
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-sm font-semibold text-[var(--ink)]">
+                <span className="font-display text-body font-semibold text-[var(--ink)]">
                   payments-api
                 </span>
-                <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--ink-muted)]">
+                <span className="flex items-center gap-1 font-mono text-mono-sm text-[var(--ink-muted)]">
                   <GitBranch className="h-3 w-3 text-[var(--accent)]" />
                   job/kai-healthz
                 </span>
               </div>
-              <div className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+              <div className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                 .factory/wt/kai-healthz · {changedCount} changed
               </div>
             </div>
 
-            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <input
                 type="text"
                 value={fileFilter}
                 onChange={(e) => setFileFilter(e.target.value)}
                 placeholder="Filter files…"
-                className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full bg-transparent text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
               />
             </div>
 
@@ -271,7 +272,7 @@ export function RightInspector({
                       onClick={() =>
                         setCollapsedDirs((prev) => ({ ...prev, [dir]: !prev[dir] }))
                       }
-                      className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+                      className="flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
                     >
                       {collapsed ? (
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
@@ -282,7 +283,7 @@ export function RightInspector({
                       <span className="font-mono">{dir}/</span>
                     </button>
                     {!collapsed ? (
-                      <div className="ml-4 space-y-0.5 border-l border-[var(--border-subtle)] pl-2">
+                      <div className="ml-4 space-y-1 border-l border-[var(--border-subtle)] pl-2">
                         {dirFiles.map((f) => {
                           const active = activeTabId === `file:${f.path}`;
                           return (
@@ -290,7 +291,7 @@ export function RightInspector({
                               key={f.path}
                               type="button"
                               onClick={() => onOpenFile(f.path)}
-                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                              className={`flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label transition-colors ${
                                 active
                                   ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -302,7 +303,7 @@ export function RightInspector({
                               </span>
                               {f.status !== 'clean' ? (
                                 <span
-                                  className={`font-mono text-[11px] font-semibold ${
+                                  className={`font-mono text-mono-sm font-semibold ${
                                     f.status === 'A'
                                       ? 'text-[var(--ok)]'
                                       : 'text-[var(--warn)]'
@@ -327,7 +328,7 @@ export function RightInspector({
                     key={f.path}
                     type="button"
                     onClick={() => onOpenFile(f.path)}
-                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left text-label transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                         : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -342,10 +343,10 @@ export function RightInspector({
 
             {/* Other attached space sources */}
             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
-              <div className="text-xs font-medium text-[var(--ink-muted)]">
+              <div className="text-label font-medium text-[var(--ink-muted)]">
                 Other space sources
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {sources
                   .filter((s) => s.name !== 'payments-api')
                   .map((so) => {
@@ -353,27 +354,27 @@ export function RightInspector({
                     return (
                       <div
                         key={so.id}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)]"
+                        className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)]"
                       >
                         <button
                           type="button"
                           onClick={() =>
                             setPreviewSourceId(open ? null : so.id)
                           }
-                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs"
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-label"
                         >
                           <div className="min-w-0">
                             <div className="truncate font-medium text-[var(--ink)]">
                               {so.name}
                             </div>
-                            <div className="truncate font-mono text-[10.5px] text-[var(--ink-muted)]">
+                            <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                               {so.kind} · {so.location}
                             </div>
                           </div>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
                         </button>
                         {open && so.preview ? (
-                          <div className="border-t border-[var(--border-subtle)] px-3 py-2 text-xs leading-5 text-[var(--ink-secondary)]">
+                          <div className="border-t border-[var(--border-subtle)] px-3 py-2 text-label leading-5 text-[var(--ink-secondary)]">
                             {so.preview}
                           </div>
                         ) : null}
@@ -389,16 +390,16 @@ export function RightInspector({
         {tab === 'goal' ? (
           <div className="space-y-5">
             {!healthzState.proposal ? (
-              <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-4 text-xs leading-5 text-[var(--ink-muted)]">
+              <div className="rounded-ds-md border border-dashed border-[var(--border-strong)] p-4 text-label leading-5 text-[var(--ink-muted)]">
                 No active goal yet. Tell Rhea what you want built and she will create a tracked goal with verification checks here.
               </div>
             ) : (
               <>
                 <div className="space-y-2">
-                  <div className="font-display text-sm font-semibold text-[var(--ink)]">
+                  <div className="font-display text-body font-semibold text-[var(--ink)]">
                     Ship a /healthz endpoint with tests
                   </div>
-                  <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] tabular-nums">
+                  <div className="flex items-center justify-between text-label text-[var(--ink-muted)] tabular-nums">
                     <span>payments-api · 09:30</span>
                     <span className="font-mono">
                       {goalDone || healthzState.merged ? '34.2k' : '18.9k'} / 80k tokens
@@ -406,7 +407,7 @@ export function RightInspector({
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                     <div
-                      className="h-full rounded-full bg-teal-600 transition-all duration-300 dark:bg-teal-400"
+                      className="h-full rounded-full bg-[var(--accent-bright)] transition-all duration-300 dark:bg-[var(--accent-bright)]"
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>
@@ -414,7 +415,7 @@ export function RightInspector({
 
                 {/* Done when */}
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-[var(--ink-muted)]">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">
                     Done when
                   </div>
                   {[
@@ -433,9 +434,9 @@ export function RightInspector({
                       done: healthzState.reviewDone,
                     },
                   ].map((c) => (
-                    <div key={c.text} className="flex items-start gap-2 text-xs">
+                    <div key={c.text} className="flex items-start gap-2 text-label">
                       <span
-                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                        className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-label font-semibold ${
                           c.done
                             ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
                             : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -452,7 +453,7 @@ export function RightInspector({
 
                 {/* Jobs */}
                 <div className="space-y-1 border-t border-[var(--border-subtle)] pt-4">
-                  <div className="mb-2 text-xs font-medium text-[var(--ink-muted)]">
+                  <div className="mb-2 text-label font-medium text-[var(--ink-muted)]">
                     Jobs
                   </div>
                   {[
@@ -471,19 +472,19 @@ export function RightInspector({
                   ].map((job) => (
                     <div
                       key={job.title}
-                      className="flex items-center gap-2.5 border-t border-[var(--border-subtle)] py-2.5 first:border-t-0"
+                      className="flex items-center gap-3 border-t border-[var(--border-subtle)] py-3 first:border-t-0"
                     >
                       <AgentIcon agent={job.ag} size="sm" />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-[var(--ink)]">
+                        <div className="truncate text-label font-medium text-[var(--ink)]">
                           {job.title}
                         </div>
-                        <div className="truncate font-mono text-[11px] text-[var(--ink-muted)]">
+                        <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                           {job.wt}
                         </div>
                       </div>
                       <span
-                        className={`flex items-center gap-1 text-xs font-medium whitespace-nowrap ${job.st.tone}`}
+                        className={`flex items-center gap-1 text-label font-medium whitespace-nowrap ${job.st.tone}`}
                       >
                         {job.st.spin ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -498,10 +499,10 @@ export function RightInspector({
 
             {/* Signals & time split */}
             <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-              <div className="text-xs font-medium text-[var(--ink-muted)]">
+              <div className="text-label font-medium text-[var(--ink-muted)]">
                 Session signals
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 {[
                   { label: 'First token', value: '2.6 s', warn: false },
                   {
@@ -518,13 +519,13 @@ export function RightInspector({
                 ].map((sig) => (
                   <div
                     key={sig.label}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5"
+                    className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3"
                   >
-                    <div className="text-[11px] text-[var(--ink-muted)]">
+                    <div className="text-label text-[var(--ink-muted)]">
                       {sig.label}
                     </div>
                     <div
-                      className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
+                      className={`mt-1 font-mono text-body font-semibold tabular-nums ${
                         sig.warn ? 'text-[var(--warn)]' : 'text-[var(--ink)]'
                       }`}
                     >
@@ -534,25 +535,25 @@ export function RightInspector({
                 ))}
               </div>
 
-              <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] text-[var(--ink-muted)]">
+              <div className="space-y-2 pt-1">
+                <div className="text-label text-[var(--ink-muted)]">
                   Where this goal’s wall time went
                 </div>
-                <div className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+                <div className="flex h-2 gap-1 overflow-hidden rounded-full">
                   <div
-                    className="bg-teal-600 dark:bg-teal-400"
+                    className="bg-[var(--accent-bright)] dark:bg-[var(--accent-bright)]"
                     style={{ width: goalDone || healthzState.merged ? '64%' : '50%' }}
                   />
                   <div
-                    className="bg-amber-500"
+                    className="bg-[var(--warn)]"
                     style={{ width: goalDone || healthzState.merged ? '15%' : '35%' }}
                   />
                   <div
-                    className="bg-slate-300 dark:bg-slate-600"
+                    className="bg-[var(--line-strong)] dark:bg-[var(--line-strong)]"
                     style={{ width: goalDone || healthzState.merged ? '21%' : '15%' }}
                   />
                 </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--ink-muted)] tabular-nums">
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-label text-[var(--ink-muted)] tabular-nums">
                   <span>
                     Thinking {goalDone || healthzState.merged ? '3m 06s' : '1m 22s'}
                   </span>
@@ -562,7 +563,7 @@ export function RightInspector({
               </div>
 
               <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
-                <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+                <div className="text-label font-medium text-[var(--ink-muted)]">
                   Engines underneath
                 </div>
                 {agents.slice(0, 4).map((ag) => {
@@ -570,7 +571,7 @@ export function RightInspector({
                   return (
                     <div
                       key={ag.id}
-                      className="flex items-center justify-between py-1 text-xs"
+                      className="flex items-center justify-between py-1 text-label"
                     >
                       <span className="text-[var(--ink)]">
                         {ag.name}{' '}
@@ -578,7 +579,7 @@ export function RightInspector({
                           on {eng.name}
                         </span>
                       </span>
-                      <span className="font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                      <span className="font-mono text-mono-sm text-[var(--ink-secondary)] tabular-nums">
                         {ag.stats.firstToken}
                       </span>
                     </div>
@@ -591,20 +592,20 @@ export function RightInspector({
 
         {/* TAB 3: MEMORY */}
         {tab === 'memory' ? (
-          <div className="space-y-3.5">
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <div className="font-display text-sm font-semibold text-[var(--ink)]">
+                <div className="font-display text-body font-semibold text-[var(--ink)]">
                   Space memory
                 </div>
-                <div className="text-[11px] text-[var(--ink-muted)]">
+                <div className="text-label text-[var(--ink-muted)]">
                   {autoMemory ? 'Auto-memory enabled' : 'Auto-memory paused'}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setAddingMem((v) => !v)}
-                className="flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                className="flex items-center gap-1 rounded-ds-sm border border-[var(--border-subtle)] px-3 py-1 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add
@@ -625,33 +626,33 @@ export function RightInspector({
                   setNewMemBody('');
                   setAddingMem(false);
                 }}
-                className="space-y-2 rounded-xl border border-[var(--accent)] bg-[var(--surface-subtle)] p-3"
+                className="space-y-2 rounded-ds-md border border-[var(--accent)] bg-[var(--surface-subtle)] p-3"
               >
                 <input
                   type="text"
                   value={newMemTitle}
                   onChange={(e) => setNewMemTitle(e.target.value)}
                   placeholder="Rule or convention title…"
-                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <textarea
                   rows={3}
                   value={newMemBody}
                   onChange={(e) => setNewMemBody(e.target.value)}
                   placeholder="Details every agent in this space should remember…"
-                  className="w-full resize-none rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full resize-none rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
-                <div className="flex justify-end gap-1.5">
+                <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setAddingMem(false)}
-                    className="rounded-md px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    className="rounded-ds-sm px-3 py-1 text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="rounded-md bg-teal-700 px-3 py-1 text-xs font-medium text-white hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950"
+                    className="rounded-ds-sm bg-[var(--accent)] px-3 py-1 text-label font-medium text-[var(--on-accent)] hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]"
                   >
                     Save note
                   </button>
@@ -661,7 +662,7 @@ export function RightInspector({
 
             <div className="space-y-2">
               {memories.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-4 text-center text-xs text-[var(--ink-muted)]">
+                <div className="rounded-ds-md border border-dashed border-[var(--border-strong)] p-4 text-center text-label text-[var(--ink-muted)]">
                   No memory notes saved yet. Add conventions your agents should always follow.
                 </div>
               ) : (
@@ -672,7 +673,7 @@ export function RightInspector({
                   return (
                     <div
                       key={mm.id}
-                      className={`rounded-xl border transition-colors ${
+                      className={`rounded-ds-md border transition-colors ${
                         isOpen
                           ? 'border-[var(--border-strong)] bg-[var(--surface-subtle)]'
                           : 'border-[var(--border-subtle)] bg-[var(--surface)]'
@@ -684,47 +685,47 @@ export function RightInspector({
                         onClick={() =>
                           setExpandedMemId(isOpen ? null : mm.id)
                         }
-                        className="flex w-full items-start gap-2.5 p-3 text-left"
+                        className="flex w-full items-start gap-3 p-3 text-left"
                       >
-                        <AgentIcon agent={author} size="sm" className="mt-0.5" />
+                        <AgentIcon agent={author} size="sm" className="mt-1" />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold text-[var(--ink)]">
+                            <span className="truncate text-label font-semibold text-[var(--ink)]">
                               {mm.title}
                             </span>
                             {mm.isNew ? (
-                              <span className="text-[11px] font-medium text-[var(--ok)]">
+                              <span className="text-label font-medium text-[var(--ok)]">
                                 New
                               </span>
                             ) : null}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                          <div className="mt-1 text-label text-[var(--ink-muted)]">
                             {mm.scope} · {mm.when}
                           </div>
                         </div>
                       </button>
 
                       {isOpen ? (
-                        <div className="space-y-2.5 border-t border-[var(--border-subtle)] px-3 py-3">
+                        <div className="space-y-3 border-t border-[var(--border-subtle)] px-3 py-3">
                           {isEditing ? (
                             <div className="space-y-2">
                               <input
                                 type="text"
                                 value={editTitle}
                                 onChange={(e) => setEditTitle(e.target.value)}
-                                className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                className="w-full rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-label font-medium text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                               />
                               <textarea
                                 rows={3}
                                 value={editBody}
                                 onChange={(e) => setEditBody(e.target.value)}
-                                className="w-full resize-none rounded-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-5 text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                                className="w-full resize-none rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-label leading-5 text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                               />
-                              <div className="flex justify-end gap-1.5">
+                              <div className="flex justify-end gap-2">
                                 <button
                                   type="button"
                                   onClick={() => setEditingMemId(null)}
-                                  className="rounded-md px-2.5 py-1 text-xs text-[var(--ink-muted)]"
+                                  className="rounded-ds-sm px-3 py-1 text-label text-[var(--ink-muted)]"
                                 >
                                   Cancel
                                 </button>
@@ -738,7 +739,7 @@ export function RightInspector({
                                     );
                                     setEditingMemId(null);
                                   }}
-                                  className="flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-xs font-medium text-white dark:bg-teal-500 dark:text-slate-950"
+                                  className="flex items-center gap-1 rounded-ds-sm bg-[var(--accent)] px-3 py-1 text-label font-medium text-[var(--on-accent)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]"
                                 >
                                   <Check className="h-3 w-3" />
                                   Save
@@ -747,13 +748,13 @@ export function RightInspector({
                             </div>
                           ) : (
                             <>
-                              <div className="font-mono text-[10.5px] text-[var(--ink-muted)]">
+                              <div className="font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {mm.path}
                               </div>
-                              <p className="text-xs leading-5 text-[var(--ink-secondary)]">
+                              <p className="text-label leading-5 text-[var(--ink-secondary)]">
                                 {mm.body}
                               </p>
-                              <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--ink-muted)]">
+                              <div className="flex items-center justify-between pt-1 text-label text-[var(--ink-muted)]">
                                 <span>
                                   By {author.name} · used {mm.uses}×
                                 </span>
@@ -794,12 +795,12 @@ export function RightInspector({
 
         {/* TAB 4: HISTORY */}
         {tab === 'history' ? (
-          <div className="space-y-3.5">
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="font-display text-sm font-semibold text-[var(--ink)]">
+              <span className="font-display text-body font-semibold text-[var(--ink)]">
                 Session history
               </span>
-              <span className="text-[11px] text-[var(--ink-muted)]">
+              <span className="text-label text-[var(--ink-muted)]">
                 Indexed just now
               </span>
             </div>
@@ -808,7 +809,7 @@ export function RightInspector({
             <div
               role="radiogroup"
               aria-label="History scope"
-              className="grid grid-cols-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5"
+              className="grid grid-cols-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1"
             >
               {(
                 [
@@ -823,9 +824,9 @@ export function RightInspector({
                   role="radio"
                   aria-checked={historyScope === id}
                   onClick={() => setHistoryScope(id)}
-                  className={`rounded-md py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-ds-sm py-1 text-label font-medium transition-colors ${
                     historyScope === id
-                      ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                      ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -834,18 +835,18 @@ export function RightInspector({
               ))}
             </div>
 
-            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <input
                 type="text"
                 value={historyQuery}
                 onChange={(e) => setHistoryQuery(e.target.value)}
                 placeholder="Search past sessions…"
-                className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full bg-transparent text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
               />
             </div>
 
-            <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+            <div className="text-label text-[var(--ink-muted)] tabular-nums">
               {historyItems.length} sessions
             </div>
 
@@ -861,24 +862,24 @@ export function RightInspector({
                     onClick={() => {
                       if (h.openable) onOpenSession(h.id);
                     }}
-                    className={`w-full space-y-1.5 rounded-xl border p-3 text-left transition-colors ${
+                    className={`w-full space-y-2 rounded-ds-md border p-3 text-left transition-colors ${
                       isActive
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                         : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-[var(--ink)]">
+                    <div className="text-label font-semibold text-[var(--ink)]">
                       {h.title}
                     </div>
-                    <p className="line-clamp-2 text-[11.5px] leading-4 text-[var(--ink-muted)]">
+                    <p className="line-clamp-2 text-label leading-4 text-[var(--ink-muted)]">
                       {h.excerpt}
                     </p>
-                    <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <div className="flex items-center gap-2 pt-1 text-label text-[var(--ink-muted)] tabular-nums">
                       <AgentIcon agent={ag} size="xs" />
                       <span>
                         {ag.name} · {eng.name} · {h.msgs} msgs
                       </span>
-                      <span className="ml-auto font-mono text-[10.5px]">
+                      <span className="ml-auto font-mono text-mono-sm">
                         {h.ago}
                       </span>
                     </div>

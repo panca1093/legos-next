@@ -51,10 +51,10 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
         {/* Header + Range Segmented Control */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
           <div>
-            <h2 className="font-display text-lg font-semibold tracking-tight text-[var(--ink)]">
+            <h2 className="font-display text-title font-semibold tracking-tight text-[var(--ink)]">
               Performance & latency
             </h2>
-            <p className="mt-1 text-sm text-[var(--ink-secondary)]">
+            <p className="mt-1 text-body text-[var(--ink-secondary)]">
               How your agents and engines spend time, and how long they wait on human approvals.
             </p>
           </div>
@@ -62,7 +62,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
           <div
             role="tablist"
             aria-label="Metrics time range"
-            className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
+            className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
           >
             {(
               [
@@ -77,9 +77,9 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                 role="tab"
                 aria-selected={range === id}
                 onClick={() => setRange(id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`rounded-ds-sm px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                   range === id
-                    ? 'bg-slate-900 text-white dark:bg-teal-500 dark:text-slate-950'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -92,12 +92,12 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
         {/* Top 4 KPI strip */}
         <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${embedded ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}`}>
           {embedded ? null : (
-          <div className="rounded-xl bg-teal-700 p-5 text-white dark:bg-teal-600">
-            <div className="text-xs text-teal-100">Goals met</div>
-            <div className="font-display mt-1 text-3xl font-semibold tabular-nums">
+          <div className="rounded-ds-md bg-[var(--accent)] p-5 text-[var(--on-accent)] dark:bg-[var(--accent-bright)]">
+            <div className="text-label text-[var(--on-deep)]">Goals met</div>
+            <div className="font-display mt-1 text-display font-semibold tabular-nums">
               {data.goalsMet}
             </div>
-            <div className="mt-2 text-xs text-teal-100 tabular-nums">
+            <div className="mt-2 text-label text-[var(--on-deep)] tabular-nums">
               {data.goalsDelta} · {data.jobsCount} jobs
             </div>
           </div>
@@ -106,14 +106,14 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
           {data.kpis.map((kpi) => (
             <div
               key={kpi.label}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5"
+              className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-5"
             >
-              <div className="text-xs text-[var(--ink-muted)]">{kpi.label}</div>
-              <div className="font-mono mt-1 text-3xl font-semibold text-[var(--ink)] tabular-nums">
+              <div className="text-label text-[var(--ink-muted)]">{kpi.label}</div>
+              <div className="font-mono mt-1 text-display font-semibold text-[var(--ink)] tabular-nums">
                 {kpi.value}
               </div>
               <div
-                className={`mt-2 text-xs ${
+                className={`mt-2 text-label ${
                   kpi.tone === 'ok'
                     ? 'text-[var(--ok)]'
                     : kpi.tone === 'warn'
@@ -130,18 +130,18 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
         {/* Chart + Hop Breakdown */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Grouped Bar Chart */}
-          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 lg:col-span-7">
+          <section className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-5 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+              <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                 Time to first token by agent
               </h2>
-              <div className="flex items-center gap-4 text-xs text-[var(--ink-muted)]">
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-slate-800 dark:bg-slate-200" />
+              <div className="flex items-center gap-4 text-label text-[var(--ink-muted)]">
+                <span className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-ds-xs bg-[var(--primary)]" />
                   p50
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-teal-600 dark:bg-teal-400" />
+                <span className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-ds-xs bg-[var(--accent-bright)] dark:bg-[var(--accent-bright)]" />
                   p95
                 </span>
               </div>
@@ -149,7 +149,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
 
             <div className="mt-5 grid grid-cols-[36px_1fr] gap-3">
               {/* Y-axis */}
-              <div className="flex h-52 flex-col justify-between text-right font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+              <div className="flex h-52 flex-col justify-between text-right font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                 <span>6s</span>
                 <span>4s</span>
                 <span>2s</span>
@@ -174,22 +174,22 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                       key={bar.agentId}
                       onMouseEnter={() => setHoveredAgent(bar.agentId)}
                       onMouseLeave={() => setHoveredAgent(null)}
-                      className="relative z-10 flex h-full items-end gap-1.5 px-2"
+                      className="relative z-10 flex h-full items-end gap-2 px-2"
                     >
                       {isHover ? (
-                        <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 font-mono text-[11px] text-[var(--ink)] shadow-sm tabular-nums">
+                        <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 font-mono text-mono-sm text-[var(--ink)] shadow-[var(--shadow-frame)] tabular-nums">
                           p50 {bar.p50.toFixed(1)}s · p95 {bar.p95.toFixed(1)}s
                         </div>
                       ) : null}
                       <div
-                        className="w-6 rounded-t-sm bg-slate-800 transition-opacity dark:bg-slate-200"
+                        className="w-6 rounded-t-ds-xs bg-[var(--primary)] transition-opacity dark:bg-[var(--primary)]"
                         style={{
                           height: `${(bar.p50 / 6) * 100}%`,
                           opacity: hoveredAgent && !isHover ? 0.45 : 1,
                         }}
                       />
                       <div
-                        className="w-6 rounded-t-sm bg-teal-600 transition-opacity dark:bg-teal-400"
+                        className="w-6 rounded-t-ds-xs bg-[var(--accent-bright)] transition-opacity dark:bg-[var(--accent-bright)]"
                         style={{
                           height: `${(bar.p95 / 6) * 100}%`,
                           opacity: hoveredAgent && !isHover ? 0.45 : 1,
@@ -201,14 +201,14 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
               </div>
 
               <div />
-              <div className="flex justify-around px-4 text-center text-xs">
+              <div className="flex justify-around px-4 text-center text-label">
                 {data.bars.map((bar) => {
                   const ag = agentById(bar.agentId);
                   const eng = ENGINES[ag.engine];
                   return (
-                    <div key={bar.agentId} className="space-y-0.5">
+                    <div key={bar.agentId} className="space-y-1">
                       <div className="font-medium text-[var(--ink)]">{ag.name}</div>
-                      <div className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <div className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
                         {eng.name} · {bar.p95.toFixed(1)}s
                       </div>
                     </div>
@@ -219,27 +219,27 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
           </section>
 
           {/* 5-Hop Latency Breakdown */}
-          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 lg:col-span-5">
-            <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+          <section className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-5 lg:col-span-5">
+            <h2 className="font-display text-body font-semibold text-[var(--ink)]">
               Where a message spends its time · p95
             </h2>
             <div className="mt-3 divide-y divide-[var(--border-subtle)]">
               {data.hops.map((hop) => (
                 <div
                   key={hop.n}
-                  className="flex items-center gap-3 py-2.5 text-xs"
+                  className="flex items-center gap-3 py-3 text-label"
                 >
                   <span className="font-mono text-[var(--ink-muted)] tabular-nums">
                     {hop.n}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-[var(--ink)]">{hop.label}</div>
-                    <div className="text-[11px] text-[var(--ink-muted)]">
+                    <div className="text-label text-[var(--ink-muted)]">
                       {hop.note}
                     </div>
                   </div>
                   <span
-                    className={`font-mono text-sm font-semibold tabular-nums ${
+                    className={`font-mono text-body font-semibold tabular-nums ${
                       hop.warn ? 'text-[var(--warn)]' : 'text-[var(--ink)]'
                     }`}
                   >
@@ -255,15 +255,15 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
         )}
 
         {/* Sortable Agent Performance Table */}
-        <section className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+        <section className="overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
           <div className="border-b border-[var(--border-subtle)] px-5 py-3">
-            <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+            <h2 className="font-display text-body font-semibold text-[var(--ink)]">
               Performance by agent
             </h2>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full border-collapse text-left text-label">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
                   <th className="px-5 py-3 font-medium">
@@ -312,8 +312,8 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                       className="transition-colors hover:bg-[var(--surface-subtle)]"
                     >
                       <td className="px-5 py-3">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-6 w-6 shrink-0 overflow-hidden rounded bg-[var(--surface-2)]">
+                        <div className="flex items-center gap-3">
+                          <span className="flex h-6 w-6 shrink-0 overflow-hidden rounded-ds-xs bg-[var(--surface-2)]">
                             <AgentFigure outfit={row.agent.character} still className="h-full w-full" />
                           </span>
                           <span className="font-medium text-[var(--ink)]">
@@ -363,7 +363,7 @@ function Wrapper({ embedded, children }: { embedded: boolean; children: React.Re
   return embedded ? (
     <div aria-label="Performance">{children}</div>
   ) : (
-    <main className="flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-7">
+    <main className="flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-8">
       <div className="mx-auto max-w-6xl space-y-6">{children}</div>
     </main>
   );

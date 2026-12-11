@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
   Loader2,
   MessageSquare,
   Pencil,
   Plus,
-  Send,
   ShieldAlert,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
+import { Button } from 'virtual:legos-design-system';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
@@ -599,8 +598,8 @@ export function AgentsView({
     return (
       <div key={id} className="flex w-full flex-col items-center">
         <div
-          className={`w-full transition-colors ${
-            isTop ? 'max-w-md rounded-2xl p-4' : 'rounded-xl p-3.5'
+          className={`w-full p-4 transition-colors ${
+            isTop ? 'max-w-md rounded-ds-lg' : 'rounded-ds-md'
           } border ${
             isSelected
               ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
@@ -616,44 +615,44 @@ export function AgentsView({
             className="w-full text-left"
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <span
                   className={`font-display flex shrink-0 items-center justify-center font-semibold ${avatarTone(agent)} ${
-                    isTop ? 'h-10 w-10 rounded-xl text-sm' : 'h-8 w-8 rounded-lg text-xs'
+                    isTop ? 'h-10 w-10 rounded-ds-md text-body' : 'h-8 w-8 rounded-ds-md text-label'
                   }`}
                 >
                   {(agent.name || '?')[0]?.toUpperCase()}
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-display truncate text-sm font-semibold text-[var(--ink)]">
+                    <span className="font-display truncate text-body font-semibold text-[var(--ink)]">
                       {agent.name}
                     </span>
                     {isTop && agent.title ? (
-                      <span className="truncate text-xs text-[var(--ink-muted)]">
+                      <span className="truncate text-label text-[var(--ink-muted)]">
                         {agent.title}
                       </span>
                     ) : null}
                   </div>
-                  <div className="truncate text-xs text-[var(--ink-muted)]">
+                  <div className="truncate text-label text-[var(--ink-muted)]">
                     {!isTop && agent.title ? `${agent.title} · ` : ''}
                     {eng?.name || agent.engine_id || 'Engine'}
                   </div>
                 </div>
               </div>
-              <span className={`flex shrink-0 items-center gap-1 text-xs font-medium ${st.tone}`}>
+              <span className={`flex shrink-0 items-center gap-1 text-label font-medium ${st.tone}`}>
                 {st.spin ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                 {st.label}
               </span>
             </div>
 
-            <div className="mt-3 flex items-center justify-between text-xs text-[var(--ink-secondary)]">
+            <div className="mt-3 flex items-center justify-between text-label text-[var(--ink-secondary)]">
               <span>Monthly cap</span>
               <span className="font-mono tabular-nums">
                 {capped ? `$${spent.toFixed(0)} / $${cap}` : `$${spent.toFixed(2)} · No cap`}
               </span>
             </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
               <div
                 className="h-full rounded-full bg-[var(--accent)]"
                 style={{ width: `${spendPct}%` }}
@@ -661,18 +660,18 @@ export function AgentsView({
             </div>
           </button>
 
-          <div className="mt-2.5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2">
+          <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2">
             <button
               type="button"
               onClick={() => onMessageAgent(agent)}
-              className="text-xs font-medium text-[var(--accent)] hover:underline"
+              className="text-label font-medium text-[var(--accent)] hover:underline"
             >
               Message
             </button>
             <button
               type="button"
               onClick={() => void openEditDrawer(agent)}
-              className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              className="text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               Edit
             </button>
@@ -687,7 +686,7 @@ export function AgentsView({
                 <div className="mx-auto mb-5 hidden h-px w-4/5 bg-[var(--border-strong)] sm:block" />
               ) : null}
               <div
-                className={`grid grid-cols-1 gap-3.5 ${
+                className={`grid grid-cols-1 gap-4 ${
                   reports.length === 1
                     ? 'mx-auto max-w-sm'
                     : reports.length === 2
@@ -710,10 +709,10 @@ export function AgentsView({
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div>
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--ink)]">
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
               Org chart &amp; structured A2A
             </h1>
-            <p className="mt-1 text-sm text-[var(--ink-secondary)]">
+            <p className="mt-1 text-body text-[var(--ink-secondary)]">
               Explicit reporting hierarchy, hard budget caps, and typed agent-to-agent handoffs—no chaotic group chats.
             </p>
           </div>
@@ -722,14 +721,15 @@ export function AgentsView({
             <div
               role="tablist"
               aria-label="Agents view mode"
-              className="flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
+              className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
             >
               <button
                 type="button"
                 role="tab"
+                data-ds-raw="tab with aria-selected"
                 aria-selected={subView === 'org'}
                 onClick={() => setSubView('org')}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`rounded-ds-md px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                   subView === 'org'
                     ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -740,9 +740,10 @@ export function AgentsView({
               <button
                 type="button"
                 role="tab"
+                data-ds-raw="tab with aria-selected"
                 aria-selected={subView === 'roster'}
                 onClick={() => setSubView('roster')}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`rounded-ds-md px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                   subView === 'roster'
                     ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -752,14 +753,7 @@ export function AgentsView({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={openNewDrawer}
-              className="flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--on-accent)] transition-opacity hover:opacity-90 whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Hire agent
-            </button>
+            <Button variant="accent" icon="plus" onClick={openNewDrawer}>Hire agent</Button>
           </div>
         </div>
 
@@ -767,17 +761,17 @@ export function AgentsView({
         {subView === 'org' ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Org Tree Canvas (7 cols) */}
-            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-6 xl:col-span-7">
+            <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-6 xl:col-span-7">
               <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                  <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                     Reporting hierarchy
                   </h2>
-                  <p className="text-xs text-[var(--ink-muted)]">
+                  <p className="text-label text-[var(--ink-muted)]">
                     Click any node to filter its A2A envelopes, budget cap, and delegation paths.
                   </p>
                 </div>
-                <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+                <span className="text-label text-[var(--ink-muted)] tabular-nums">
                   {workingCount} working · {awaitingHumanCount} awaiting board
                 </span>
               </div>
@@ -790,7 +784,7 @@ export function AgentsView({
                   onClick={() =>
                     setSelectedNodeId(selectedNodeId === 'human' ? 'all' : 'human')
                   }
-                  className={`w-full max-w-sm rounded-2xl border p-4 text-left transition-colors ${
+                  className={`w-full max-w-sm rounded-ds-lg border p-4 text-left transition-colors ${
                     selectedNodeId === 'human'
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:border-[var(--accent)]'
@@ -798,14 +792,14 @@ export function AgentsView({
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <span className="font-display flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-xs font-semibold text-[var(--on-primary)]">
+                      <span className="font-display flex h-10 w-10 shrink-0 items-center justify-center rounded-ds-md bg-[var(--primary)] text-label font-semibold text-[var(--on-primary)]">
                         YOU
                       </span>
                       <div>
-                        <div className="font-display text-sm font-semibold text-[var(--ink)]">
+                        <div className="font-display text-body font-semibold text-[var(--ink)]">
                           Human Board
                         </div>
-                        <div className="text-xs text-[var(--ink-muted)]">
+                        <div className="text-label text-[var(--ink-muted)]">
                           Board &amp; Human Override · Hard-stop owner
                         </div>
                       </div>
@@ -822,13 +816,13 @@ export function AgentsView({
                     </div>
                   </>
                 ) : (
-                  <p className="mt-6 text-xs text-[var(--ink-muted)]">
+                  <p className="mt-6 text-label text-[var(--ink-muted)]">
                     No agents hired yet. Click Hire agent to build your reporting hierarchy.
                   </p>
                 )}
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--ink-muted)]">
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4 text-label text-[var(--ink-muted)]">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                   <span>
@@ -839,25 +833,25 @@ export function AgentsView({
             </section>
 
             {/* Right Column: Structured A2A Protocol Bus & Dispatcher (5 cols) */}
-            <section className="flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 xl:col-span-5">
+            <section className="flex flex-col rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 xl:col-span-5">
               <div className="flex min-h-0 flex-1 flex-col gap-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h2 className="font-display text-sm font-semibold text-[var(--ink)]">
+                    <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                       Structured A2A Bus
                     </h2>
-                    <p className="text-xs text-[var(--ink-muted)]">
+                    <p className="text-label text-[var(--ink-muted)]">
                       {selectedNodeId === 'all'
                         ? `Showing typed inter-agent handoffs (${focusedPackets.length})`
                         : `Filtered by ${entityLabel(selectedNodeId)} (${focusedPackets.length})`}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     {selectedNodeId !== 'all' ? (
                       <button
                         type="button"
                         onClick={() => setSelectedNodeId('all')}
-                        className="text-xs font-medium text-[var(--accent)] hover:underline"
+                        className="text-label font-medium text-[var(--accent)] hover:underline"
                       >
                         Show all
                       </button>
@@ -866,7 +860,7 @@ export function AgentsView({
                 </div>
 
                 {/* Status filter pills */}
-                <div className="flex items-center gap-1.5" role="group" aria-label="Filter packets by status">
+                <div className="flex items-center gap-2" role="group" aria-label="Filter packets by status">
                   {(
                     [
                       ['all', 'All'],
@@ -879,7 +873,7 @@ export function AgentsView({
                       type="button"
                       aria-pressed={statusFilter === val}
                       onClick={() => setStatusFilter(val)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-ds-md px-3 py-1 text-label font-medium transition-colors ${
                         statusFilter === val
                           ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -891,9 +885,9 @@ export function AgentsView({
                 </div>
 
                 {/* Live A2A Envelopes */}
-                <div className="min-h-0 flex-1 max-h-[500px] space-y-2.5 overflow-y-auto pr-1">
+                <div className="min-h-0 flex-1 max-h-125 space-y-3 overflow-y-auto pr-1">
                   {focusedPackets.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center text-xs text-[var(--ink-muted)]">
+                    <div className="rounded-ds-md border border-dashed border-[var(--border-subtle)] p-6 text-center text-label text-[var(--ink-muted)]">
                       No A2A packets recorded yet.
                     </div>
                   ) : (
@@ -907,14 +901,14 @@ export function AgentsView({
                         <div
                           key={pktId}
                           id={`packet-${pktId}`}
-                          className={`rounded-xl border p-3.5 space-y-2 ${
+                          className={`rounded-ds-md border p-4 space-y-2 ${
                             focused
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                               : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)]'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-1.5 font-mono">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-label">
+                            <div className="flex items-center gap-2 font-mono">
                               <span className="font-semibold text-[var(--ink)]" title={pktId}>
                                 {shortPacketId(pktId)}
                               </span>
@@ -935,26 +929,26 @@ export function AgentsView({
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
+                          <div className="flex items-center gap-2 text-label font-medium text-[var(--ink)]">
                             <span>{entityLabel(pkt.from)}</span>
                             <ArrowRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                             <span>{entityLabel(pkt.to)}</span>
-                            <span className="ml-auto truncate text-xs font-normal text-[var(--ink-muted)]">
+                            <span className="ml-auto truncate text-label font-normal text-[var(--ink-muted)]">
                               {goal?.title || pkt.goal_id}
                             </span>
                           </div>
 
-                          <p className="text-xs leading-5 text-[var(--ink-secondary)]">
+                          <p className="text-label leading-5 text-[var(--ink-secondary)]">
                             {pkt.summary}
                           </p>
 
                           {pkt.answer ? (
-                            <p className="rounded-lg bg-[var(--ok-tint)] px-2.5 py-1.5 text-xs text-[var(--ok)]">
+                            <p className="rounded-ds-md bg-[var(--ok-tint)] px-3 py-2 text-label text-[var(--ok)]">
                               Answer: {pkt.answer}
                             </p>
                           ) : null}
 
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between text-label">
                             <span
                               className={`font-medium ${
                                 pkt.status === 'completed'
@@ -980,6 +974,7 @@ export function AgentsView({
                           {needsHuman ? (
                             <div className="flex gap-2 pt-1">
                               <input
+                                data-ds-raw="inline with action button, needs aria-label"
                                 type="text"
                                 aria-label={`Answer for ${pktId}`}
                                 value={answers[pktId] || ''}
@@ -990,17 +985,17 @@ export function AgentsView({
                                   }))
                                 }
                                 placeholder="Approve with guidance…"
-                                className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+                                className="min-w-0 flex-1 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
                               />
-                              <button
-                                type="button"
+                              <Button
+                                variant="accent"
+                                size="sm"
+                                icon="check"
                                 disabled={completingId === pktId || !(answers[pktId] || '').trim()}
                                 onClick={() => void handleCompletePacket(pktId)}
-                                className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] whitespace-nowrap"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
                                 Complete
-                              </button>
+                              </Button>
                             </div>
                           ) : null}
                         </div>
@@ -1011,7 +1006,7 @@ export function AgentsView({
                     <button
                       type="button"
                       onClick={() => void onLoadMorePackets()}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+                      className="w-full rounded-ds-md border border-[var(--border-subtle)] py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
                     >
                       Load older packets
                     </button>
@@ -1022,14 +1017,14 @@ export function AgentsView({
               {/* Interactive A2A Dispatcher */}
               <form
                 onSubmit={(e) => void handleDispatch(e)}
-                className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-3.5"
+                className="mt-4 space-y-3 border-t border-[var(--border-subtle)] pt-4"
               >
-                <div className="text-xs font-semibold text-[var(--ink)]">
+                <div className="text-label font-semibold text-[var(--ink)]">
                   Dispatch structured A2A handoff
                 </div>
 
                 {dispatchError ? (
-                  <p role="alert" className="rounded-lg bg-[var(--danger-tint)] px-3 py-2 text-xs text-[var(--danger)]">
+                  <p role="alert" className="rounded-ds-md bg-[var(--danger-tint)] px-3 py-2 text-label text-[var(--danger)]">
                     {dispatchError}
                   </p>
                 ) : null}
@@ -1039,7 +1034,7 @@ export function AgentsView({
                     aria-label="To agent"
                     value={toId}
                     onChange={(e) => setToId(e.target.value)}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   >
                     {eligibleRecipients.length === 0 ? (
                       <option value="">No eligible agents</option>
@@ -1056,7 +1051,7 @@ export function AgentsView({
                     aria-label="Packet type"
                     value={packetType}
                     onChange={(e) => setPacketType(e.target.value as PacketType)}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1.5 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   >
                     {PACKET_TYPES.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -1070,7 +1065,7 @@ export function AgentsView({
                   aria-label="Goal reference"
                   value={goalId}
                   onChange={(e) => setGoalId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 font-mono text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   {eligibleGoals.length === 0 ? (
                     <option value="">No active goals available</option>
@@ -1084,14 +1079,14 @@ export function AgentsView({
                 </select>
 
                 {packetType === 'MEMORY_SYNC' ? (
-                  <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2.5 text-xs">
+                  <div className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-label">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-[var(--ink-muted)]">Target scope</span>
                       <select
                         aria-label="Memory sync scope"
                         value={syncScope}
                         onChange={(e) => setSyncScope(e.target.value as 'agent' | 'space')}
-                        className="rounded border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--ink)]"
+                        className="rounded-ds-xs border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-label text-[var(--ink)]"
                       >
                         <option value="agent">Recipient agent</option>
                         <option value="space">Goal space</option>
@@ -1100,7 +1095,7 @@ export function AgentsView({
                     {syncNotes.length === 0 ? (
                       <p className="text-[var(--ink-muted)]">No saved notes in this space or user scope.</p>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-2">
                         {syncNotes.map((n) => {
                           const nid = n.id || '';
                           const checked = selectedNoteIds.includes(nid);
@@ -1113,7 +1108,7 @@ export function AgentsView({
                                   checked ? prev.filter((id) => id !== nid) : [...prev, nid]
                                 )
                               }
-                              className={`rounded-md border px-2 py-0.5 text-xs ${
+                              className={`rounded-ds-sm border px-2 py-1 text-label ${
                                 checked
                                   ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                                   : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
@@ -1130,14 +1125,17 @@ export function AgentsView({
 
                 <div className="flex gap-2">
                   <input
+                    data-ds-raw="inline with submit button"
                     type="text"
                     value={summary}
                     onChange={(e) => setSummary(e.target.value)}
                     placeholder="Payload: e.g. Audit idempotency key validation"
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+                    className="min-w-0 flex-1 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
+                    icon="send"
                     disabled={
                       dispatching ||
                       !summary.trim() ||
@@ -1145,11 +1143,9 @@ export function AgentsView({
                       !goalId ||
                       (packetType === 'MEMORY_SYNC' && selectedNoteIds.length === 0)
                     }
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
                   >
-                    <Send className="h-3.5 w-3.5" />
                     Send
-                  </button>
+                  </Button>
                 </div>
               </form>
             </section>
@@ -1174,28 +1170,28 @@ export function AgentsView({
               return (
                 <section
                   key={id}
-                  className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5"
+                  className="flex flex-col justify-between rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5"
                 >
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-base font-semibold ${avatarTone(ag)}`}
+                          className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-ds-md text-title font-semibold ${avatarTone(ag)}`}
                         >
                           {(ag.name || '?')[0]?.toUpperCase()}
                         </span>
                         <div className="min-w-0">
-                          <h2 className="font-display truncate text-base font-semibold text-[var(--ink)]">
+                          <h2 className="font-display truncate text-title font-semibold text-[var(--ink)]">
                             {ag.name}
                           </h2>
-                          <div className="truncate text-xs text-[var(--ink-muted)]">
+                          <div className="truncate text-label text-[var(--ink-muted)]">
                             {ag.title || ag.role} · Reports to {entityLabel(ag.reports_to || 'human')}
                           </div>
                         </div>
                       </div>
 
                       <span
-                        className={`flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${st.tone}`}
+                        className={`flex items-center gap-2 text-label font-medium whitespace-nowrap ${st.tone}`}
                       >
                         {st.spin ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                         {st.label}
@@ -1203,12 +1199,12 @@ export function AgentsView({
                     </div>
 
                     {ag.soul ? (
-                      <p className="text-xs italic leading-5 text-[var(--ink-secondary)]">
+                      <p className="text-label italic leading-5 text-[var(--ink-secondary)]">
                         “{ag.soul}”
                       </p>
                     ) : null}
 
-                    <div className="space-y-1.5 border-y border-[var(--border-subtle)] py-3 text-xs">
+                    <div className="space-y-2 border-y border-[var(--border-subtle)] py-3 text-label">
                       <div className="flex items-center justify-between">
                         <span className="text-[var(--ink-muted)]">Monthly spend cap</span>
                         <span className="font-mono text-[var(--ink)] tabular-nums">
@@ -1225,28 +1221,28 @@ export function AgentsView({
 
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <div className="text-xs text-[var(--ink-muted)]">Issues 7d</div>
-                        <div className="font-mono text-sm font-semibold text-[var(--ink)] tabular-nums">
+                        <div className="text-label text-[var(--ink-muted)]">Issues 7d</div>
+                        <div className="font-mono text-body font-semibold text-[var(--ink)] tabular-nums">
                           {stats?.issues != null ? stats.issues : '—'}
                         </div>
                       </div>
                       <div>
-                        <div className="text-xs text-[var(--ink-muted)]">Success</div>
-                        <div className="font-mono text-sm font-semibold text-[var(--ink)] tabular-nums">
+                        <div className="text-label text-[var(--ink-muted)]">Success</div>
+                        <div className="font-mono text-body font-semibold text-[var(--ink)] tabular-nums">
                           {stats?.success_rate != null
                             ? `${Math.round(stats.success_rate * 100)}%`
                             : '—'}
                         </div>
                       </div>
                       <div>
-                        <div className="text-xs text-[var(--ink-muted)]">First token</div>
-                        <div className="font-mono text-sm font-semibold text-[var(--ink)] tabular-nums">
+                        <div className="text-label text-[var(--ink-muted)]">First token</div>
+                        <div className="font-mono text-body font-semibold text-[var(--ink)] tabular-nums">
                           {formatMs(stats?.ttft_p50_ms)}
                         </div>
                       </div>
                     </div>
 
-                    <div className="space-y-1 text-xs text-[var(--ink-muted)]">
+                    <div className="space-y-1 text-label text-[var(--ink-muted)]">
                       <div>
                         Skills:{' '}
                         <span className="text-[var(--ink-secondary)]">
@@ -1260,7 +1256,7 @@ export function AgentsView({
                         </strong>
                         {eng?.command ? (
                           <span
-                            className="ml-1 font-mono text-xs"
+                            className="ml-1 font-mono text-mono"
                             title={eng.command}
                           >
                             ({eng.command.split(/[\\/]/).at(-1) || eng.command})
@@ -1270,11 +1266,11 @@ export function AgentsView({
                     </div>
                   </div>
 
-                  <div className="mt-5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-3.5">
+                  <div className="mt-5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
                     <button
                       type="button"
                       onClick={() => onMessageAgent(ag)}
-                      className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
+                      className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                       Message {ag.name}
@@ -1282,7 +1278,7 @@ export function AgentsView({
                     <button
                       type="button"
                       onClick={() => void openEditDrawer(ag)}
-                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
+                      className="flex items-center gap-2 rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                       Edit
@@ -1295,13 +1291,13 @@ export function AgentsView({
             <button
               type="button"
               onClick={openNewDrawer}
-              className="flex min-h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] p-6 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)]"
+              className="flex min-h-64 flex-col items-center justify-center gap-2 rounded-ds-lg border border-dashed border-[var(--border-strong)] p-6 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface)]"
             >
               <Plus className="h-6 w-6 text-[var(--ink-muted)]" />
-              <span className="font-display text-sm font-semibold text-[var(--ink)]">
+              <span className="font-display text-body font-semibold text-[var(--ink)]">
                 Hire new agent
               </span>
-              <span className="max-w-xs text-xs leading-5 text-[var(--ink-muted)]">
+              <span className="max-w-xs text-label leading-5 text-[var(--ink-muted)]">
                 Assign reporting line, budget hard-stop, skills, and engine runtime.
               </span>
             </button>
@@ -1324,14 +1320,14 @@ export function AgentsView({
             className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
-              <h2 className="font-display text-base font-semibold text-[var(--ink)]">
+              <h2 className="font-display text-title font-semibold text-[var(--ink)]">
                 {editing.isNew ? 'Hire agent into org chart' : `Edit ${editing.draft.name}`}
               </h2>
               <button
                 type="button"
                 onClick={closeDrawer}
                 aria-label="Close drawer"
-                className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1339,15 +1335,16 @@ export function AgentsView({
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
               {drawerError ? (
-                <p role="alert" className="rounded-lg bg-[var(--danger-tint)] px-3 py-2 text-xs text-[var(--danger)]">
+                <p role="alert" className="rounded-ds-md bg-[var(--danger-tint)] px-3 py-2 text-label text-[var(--danger)]">
                   {drawerError}
                 </p>
               ) : null}
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">Name</span>
+                  <span className="text-label font-medium text-[var(--ink-muted)]">Name</span>
                   <input
+                    data-ds-raw="needs ref and required"
                     ref={drawerNameRef}
                     type="text"
                     required
@@ -1358,12 +1355,13 @@ export function AgentsView({
                         draft: { ...editing.draft, name: e.target.value },
                       })
                     }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">Title</span>
+                  <span className="text-label font-medium text-[var(--ink-muted)]">Title</span>
                   <input
+                    data-ds-raw="inline in custom drawer layout"
                     type="text"
                     value={editing.draft.title}
                     onChange={(e) =>
@@ -1372,14 +1370,14 @@ export function AgentsView({
                         draft: { ...editing.draft, title: e.target.value },
                       })
                     }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Reports to
                   </span>
                   <select
@@ -1390,7 +1388,7 @@ export function AgentsView({
                         draft: { ...editing.draft, reports_to: e.target.value },
                       })
                     }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   >
                     <option value="human">You (Board)</option>
                     {agents
@@ -1404,10 +1402,11 @@ export function AgentsView({
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">
                     Monthly cap (USD)
                   </span>
                   <input
+                    data-ds-raw="numeric with min/step"
                     type="number"
                     min={0}
                     step="any"
@@ -1419,13 +1418,13 @@ export function AgentsView({
                         draft: { ...editing.draft, budget_monthly_usd: e.target.value },
                       })
                     }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-sm text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                   />
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--ink-secondary)]">
-                <label className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-4 text-label text-[var(--ink-secondary)]">
+                <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={editing.draft.can_lead}
@@ -1438,7 +1437,7 @@ export function AgentsView({
                   />
                   Can lead
                 </label>
-                <label className="flex items-center gap-1.5">
+                <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={editing.draft.can_receive}
@@ -1451,7 +1450,7 @@ export function AgentsView({
                   />
                   Can receive A2A
                 </label>
-                <label className="flex items-center gap-1.5">
+                <label className="flex items-center gap-2">
                   <span className="text-[var(--ink-muted)]">Delegation</span>
                   <select
                     aria-label="Delegation permission"
@@ -1462,7 +1461,7 @@ export function AgentsView({
                         draft: { ...editing.draft, can_delegate: e.target.value as TriBool },
                       })
                     }
-                    className="rounded border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--ink)]"
+                    className="rounded-ds-xs border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1 text-label text-[var(--ink)]"
                   >
                     <option value="inherit">Default (lead)</option>
                     <option value="true">Allowed</option>
@@ -1472,10 +1471,11 @@ export function AgentsView({
               </div>
 
               <label className="block space-y-1">
-                <span className="text-xs font-medium text-[var(--ink-muted)]">
+                <span className="text-label font-medium text-[var(--ink-muted)]">
                   Working principle (soul)
                 </span>
                 <textarea
+                  data-ds-raw="multiline"
                   rows={2}
                   value={editing.draft.soul}
                   onChange={(e) =>
@@ -1484,12 +1484,12 @@ export function AgentsView({
                       draft: { ...editing.draft, soul: e.target.value },
                     })
                   }
-                  className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
 
               <div className="space-y-2">
-                <div className="text-xs font-medium text-[var(--ink-muted)]">
+                <div className="text-label font-medium text-[var(--ink-muted)]">
                   Engine runtime
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1506,16 +1506,16 @@ export function AgentsView({
                             draft: { ...editing.draft, engine_id: eid },
                           })
                         }
-                        className={`flex flex-col rounded-lg border p-2.5 text-left transition-colors ${
+                        className={`flex flex-col rounded-ds-md border p-3 text-left transition-colors ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                             : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                         }`}
                       >
-                        <span className="text-xs font-semibold text-[var(--ink)]">
+                        <span className="text-label font-semibold text-[var(--ink)]">
                           {eng.name}
                         </span>
-                        <span className="truncate font-mono text-xs text-[var(--ink-muted)]">
+                        <span className="truncate font-mono text-mono text-[var(--ink-muted)]">
                           {eng.status}
                         </span>
                       </button>
@@ -1526,8 +1526,8 @@ export function AgentsView({
 
               {spaces.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-[var(--ink-muted)]">Spaces</div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">Spaces</div>
+                  <div className="flex flex-wrap gap-2">
                     {spaces.map((sp) => {
                       const sid = sp.id || '';
                       const active = editing.draft.space_ids.includes(sid);
@@ -1544,7 +1544,7 @@ export function AgentsView({
                               draft: { ...editing.draft, space_ids: next },
                             });
                           }}
-                          className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                          className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1560,8 +1560,8 @@ export function AgentsView({
 
               {skills.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-[var(--ink-muted)]">Skills</div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">Skills</div>
+                  <div className="flex flex-wrap gap-2">
                     {skills.map((sk) => {
                       const slug = sk.slug || '';
                       const active = editing.draft.skills.includes(slug);
@@ -1578,7 +1578,7 @@ export function AgentsView({
                               draft: { ...editing.draft, skills: next },
                             });
                           }}
-                          className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                          className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1593,13 +1593,13 @@ export function AgentsView({
               ) : null}
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-3.5">
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
               {!editing.isNew ? (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleDeleteAgent()}
-                  className="flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-tint)]"
+                  className="flex items-center gap-1 rounded-ds-md px-3 py-2 text-label font-medium text-[var(--danger)] hover:bg-[var(--danger-tint)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Remove
@@ -1611,17 +1611,13 @@ export function AgentsView({
                 <button
                   type="button"
                   onClick={closeDrawer}
-                  className="rounded-lg px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+                  className="rounded-ds-md px-4 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--on-accent)] hover:opacity-90"
-                >
+                <Button type="submit" variant="accent" disabled={saving}>
                   {editing.isNew ? 'Hire agent' : 'Save changes'}
-                </button>
+                </Button>
               </div>
             </div>
           </form>

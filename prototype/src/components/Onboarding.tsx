@@ -46,11 +46,11 @@ const SOURCES: { id: SourceKind; label: string; hint: string; icon: ReactNode }[
 const STEP_NAMES = ["What you'll hand off", 'Connect', 'Engines', 'First agent', 'First space'];
 
 const field =
-  'h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
+  'h-9 w-full rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none';
 const primary =
-  'inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-teal-500 dark:text-slate-950';
+  'inline-flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-body font-medium text-[var(--on-primary)] transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-[var(--accent)] dark:text-[var(--on-accent)]';
 const ghost =
-  'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
+  'inline-flex items-center gap-2 rounded-ds-md px-3 py-2 text-body font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]';
 
 function Choice({ on, onClick, children, className = '' }: { on: boolean; onClick: () => void; children: ReactNode; className?: string }) {
   return (
@@ -58,7 +58,7 @@ function Choice({ on, onClick, children, className = '' }: { on: boolean; onClic
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`rounded-xl border p-3 text-left transition-colors ${
+      className={`rounded-ds-md border p-3 text-left transition-colors ${
         on ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
       } ${className}`}
     >
@@ -69,15 +69,15 @@ function Choice({ on, onClick, children, className = '' }: { on: boolean; onClic
 
 function Segment<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string }[] }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-0.5">
+    <div role="group" aria-label={label} className="inline-flex gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-            value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          className={`rounded-full px-3 py-1 text-label font-medium transition-colors ${
+            value === o.id ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
           {o.label}
@@ -88,7 +88,7 @@ function Segment<T extends string>({ label, value, onChange, options }: { label:
 }
 
 function Label({ children }: { children: ReactNode }) {
-  return <div className="mb-1.5 text-xs font-medium text-[var(--ink-secondary)]">{children}</div>;
+  return <div className="mb-2 text-label font-medium text-[var(--ink-secondary)]">{children}</div>;
 }
 
 export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
@@ -134,19 +134,19 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
   if (step === 0) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Welcome</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Hand off the work. Keep the decisions.</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Welcome</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Hand off the work. Keep the decisions.</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">
           Legos runs a small team of agents on your machine or your server. Tell them what done looks like. They plan, do the work, and stop when they need you.
         </p>
-        <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-3">
           {[
             ['01', 'Describe the goal', 'Code, a document, research, a decision, ops or data.'],
             ['02', 'Agents do the jobs', 'In the open. Watch, steer or walk away.'],
             ['03', 'You accept', 'Open the PR, publish, record, run, share.'],
           ].map(([n, t, d]) => (
-            <div key={n} className="rounded-xl border border-[var(--border-subtle)] p-3.5 text-[13px] leading-5 text-[var(--ink-secondary)]">
-              <div className="font-mono text-[11px] font-semibold text-[var(--accent)]">{n}</div>
+            <div key={n} className="rounded-ds-md border border-[var(--border-subtle)] p-4 text-body leading-5 text-[var(--ink-secondary)]">
+              <div className="font-mono text-mono-sm font-semibold text-[var(--accent)]">{n}</div>
               <div className="mt-1 font-semibold text-[var(--ink)]">{t}</div>
               {d}
             </div>
@@ -154,22 +154,22 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
         </div>
         <div className="flex items-center gap-3 pt-2">
           <button type="button" className={primary} onClick={() => setStep(1)}>Get started <ArrowRight className="h-4 w-4" /></button>
-          <button type="button" className="text-sm text-[var(--accent)] underline underline-offset-2" onClick={() => { setWhere('remote'); setStep(2); }}>I have a pairing code</button>
+          <button type="button" className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => { setWhere('remote'); setStep(2); }}>I have a pairing code</button>
         </div>
       </>
     );
   } else if (step === 1) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Step 1 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">What will you hand off?</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">Pick any. We'll suggest agents and examples to match. You can change this later.</p>
-        <div className="grid gap-2.5 sm:grid-cols-3">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Step 1 of 5</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">What will you hand off?</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">Pick any. We'll suggest agents and examples to match. You can change this later.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
           {GOAL_TYPES.map((t) => (
             <Choice key={t} on={types.includes(t)} onClick={() => setTypes((l) => toggle(l, t))}>
               <span className="text-[var(--ink-muted)]"><GoalTypeIcon type={t} className="h-4 w-4" /></span>
-              <div className="mt-2 text-[13px] font-semibold text-[var(--ink)]">{TYPE_NAME[t]}</div>
-              <div className="text-xs leading-4 text-[var(--ink-muted)]">{TYPE_BLURB[t]}</div>
+              <div className="mt-2 text-body font-semibold text-[var(--ink)]">{TYPE_NAME[t]}</div>
+              <div className="text-label leading-4 text-[var(--ink-muted)]">{TYPE_BLURB[t]}</div>
             </Choice>
           ))}
         </div>
@@ -178,23 +178,23 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
   } else if (step === 2) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Step 2 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Where should agents run?</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Step 2 of 5</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Where should agents run?</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">
           The daemon does the work and keeps your spaces. This app is a window onto it, so you can close the laptop and approve from your phone.
         </p>
         <Segment label="Daemon location" value={where} onChange={setWhere} options={[{ id: 'local', label: 'This Mac' }, { id: 'remote', label: 'Remote server' }]} />
         {where === 'local' ? (
-          <div className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] p-3">
+          <div className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
             <Server className="h-5 w-5 text-[var(--ink-muted)]" />
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-[var(--ink)]">legos daemon</div>
-              <div className="font-mono text-[11px] text-[var(--ink-muted)]">{probe === 'found' ? '127.0.0.1:7420 · v0.4.2 · ~/.legos' : 'Looking on 127.0.0.1:7420…'}</div>
+              <div className="text-body font-semibold text-[var(--ink)]">legos daemon</div>
+              <div className="font-mono text-mono-sm text-[var(--ink-muted)]">{probe === 'found' ? '127.0.0.1:7420 · v0.4.2 · ~/.legos' : 'Looking on 127.0.0.1:7420…'}</div>
             </div>
             {probe === 'found' ? (
-              <span className="flex items-center gap-1 text-xs font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
+              <span className="flex items-center gap-1 text-label font-medium text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Running</span>
             ) : (
-              <span className="flex items-center gap-1 text-xs text-[var(--accent)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking</span>
+              <span className="flex items-center gap-1 text-label text-[var(--accent)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking</span>
             )}
           </div>
         ) : (
@@ -205,7 +205,7 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
             </div>
             <div>
               <Label>Pairing code</Label>
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 {code.map((c, i) => (
                   <input
                     key={i}
@@ -220,11 +220,11 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
                       if (e.target.value) codeRefs.current[i + 1]?.focus();
                     }}
                     onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
-                    className="h-11 w-10 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-lg font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className="h-11 w-10 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-title font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-[var(--ink-muted)]">Run <span className="font-mono">legos pair</span> on the server. Codes expire after 10 minutes.</p>
+              <p className="mt-2 text-label text-[var(--ink-muted)]">Run <span className="font-mono">legos pair</span> on the server. Codes expire after 10 minutes.</p>
             </div>
           </div>
         )}
@@ -233,22 +233,22 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
   } else if (step === 3) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Step 3 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Engines we found</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Step 3 of 5</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Engines we found</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">
           Engines are the CLIs agents think with, spoken to over ACP. They use your own sign-ins. Any agent can swap engine later.
         </p>
         <div className="space-y-2">
           {(Object.keys(ENGINES) as EngineId[]).map((id) => {
             const e = ENGINES[id];
             return (
-              <div key={id} className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] p-3">
+              <div key={id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
                 <TerminalIcon className="h-4 w-4 text-[var(--ink-muted)]" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold text-[var(--ink)]">{e.name}</div>
-                  <div className="font-mono text-[11px] text-[var(--ink-muted)]">{e.cmd} · {e.statusNote}</div>
+                  <div className="text-body font-semibold text-[var(--ink)]">{e.name}</div>
+                  <div className="font-mono text-mono-sm text-[var(--ink-muted)]">{e.cmd} · {e.statusNote}</div>
                 </div>
-                <span className={`text-xs font-medium ${e.healthy ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>{e.healthy ? (e.beta ? 'Beta' : 'Detected') : 'Degraded'}</span>
+                <span className={`text-label font-medium ${e.healthy ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}`}>{e.healthy ? (e.beta ? 'Beta' : 'Detected') : 'Degraded'}</span>
                 <button
                   type="button"
                   role="switch"
@@ -268,14 +268,14 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
   } else if (step === 4) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Step 4 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Your first agent</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">Rhea, the planner, comes with every space. Add someone to do the work.</p>
-        <div className="grid gap-2.5 sm:grid-cols-3">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Step 4 of 5</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Your first agent</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">Rhea, the planner, comes with every space. Add someone to do the work.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
           {ROLES.map((r) => (
             <Choice key={r.role} on={role === r.role} onClick={() => { setRole(r.role); setName(r.name); }}>
-              <div className="text-[13px] font-semibold text-[var(--ink)]">{r.role}</div>
-              <div className="text-xs leading-4 text-[var(--ink-muted)]">{r.blurb}</div>
+              <div className="text-body font-semibold text-[var(--ink)]">{r.role}</div>
+              <div className="text-label leading-4 text-[var(--ink-muted)]">{r.blurb}</div>
             </Choice>
           ))}
         </div>
@@ -299,20 +299,20 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
   } else if (step === 5) {
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Step 5 of 5</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Open a space</h1>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Step 5 of 5</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Open a space</h1>
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">
           A space is a working context: whatever agents may read for one area of work. A repo, docs, links and files, or nothing at all.
         </p>
         <div><Label>Space name</Label><input className={field} value={spaceName} onChange={(e) => setSpaceName(e.target.value)} aria-label="Space name" /></div>
         <div>
           <Label>Sources (optional)</Label>
-          <div className="grid gap-2.5 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-4">
             {SOURCES.map((s) => (
               <Choice key={s.id} on={sources.includes(s.id)} onClick={() => setSources((l) => toggle(l, s.id))}>
                 <span className="text-[var(--ink-muted)]">{s.icon}</span>
-                <div className="mt-1.5 text-[13px] font-semibold text-[var(--ink)]">{s.label}</div>
-                <div className="text-[11px] leading-4 text-[var(--ink-muted)]">{s.hint}</div>
+                <div className="mt-2 text-body font-semibold text-[var(--ink)]">{s.label}</div>
+                <div className="text-label leading-4 text-[var(--ink-muted)]">{s.hint}</div>
               </Choice>
             ))}
           </div>
@@ -320,30 +320,30 @@ export function Onboarding({ onFinish, onSkip }: OnboardingProps) {
         {sources.includes('repo') ? (
           <div><Label>Repository name</Label><input className={`${field} font-mono`} value={repoName} onChange={(e) => setRepoName(e.target.value)} aria-label="Repository name" /></div>
         ) : null}
-        <p className="flex items-start gap-2 text-xs text-[var(--ink-muted)]"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
+        <p className="flex items-start gap-2 text-label text-[var(--ink-muted)]"><ShieldCheck className="mt-1 h-3.5 w-3.5 shrink-0" />Code goals work in their own worktree, so main stays untouched until a PR is merged.</p>
       </>
     );
   } else {
     const picked = types.map((t) => TYPE_NAME[t].toLowerCase()).join(', ');
     body = (
       <>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Ready</p>
-        <h1 ref={headingRef} tabIndex={-1} className="font-display text-[28px] font-semibold leading-9 tracking-tight outline-none">Your studio is set up.</h1>
-        <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] text-[13px]">
+        <p className="font-mono text-overline font-semibold uppercase tracking-wider text-[var(--accent)]">Ready</p>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-display font-semibold leading-9 tracking-tight outline-none">Your studio is set up.</h1>
+        <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] text-body">
           {[
             [`Daemon ${where === 'local' ? 'on this Mac' : 'paired'}`, where === 'local' ? '127.0.0.1:7420' : address],
             [`${enabled.length} ${enabled.length === 1 ? 'engine' : 'engines'}`, enabled.map((e) => ENGINES[e].name).join(' · ')],
             [`${name || 'Nia'} (${role.toLowerCase()}) joins Rhea`, `${ENGINES[enabled.includes(engine) ? engine : enabled[0] ?? 'claude'].name} · $${budget} per goal`],
             [`Space ${spaceName || 'My first space'}`, sources.length ? sources.join(' · ') : 'empty, for planning'],
           ].map(([a, b]) => (
-            <li key={a} className="flex items-center gap-2.5 px-3.5 py-2.5">
+            <li key={a} className="flex items-center gap-3 px-4 py-3">
               <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" />
               <span className="font-medium text-[var(--ink)]">{a}</span>
-              <span className="ml-auto truncate font-mono text-[11px] text-[var(--ink-muted)]">{b}</span>
+              <span className="ml-auto truncate font-mono text-mono-sm text-[var(--ink-muted)]">{b}</span>
             </li>
           ))}
         </ul>
-        <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+        <p className="text-body leading-6 text-[var(--ink-secondary)]">
           You'll land in {spaceName || 'My first space'}'s goals chat with Rhea. Say what should be true when you're done: {picked || 'anything'}.
         </p>
       </>
@@ -404,10 +404,10 @@ export interface FrameStep {
 /** The onboarding window: the deep step panel on the left, the step content on the right. */
 export function OnboardingFrame({ steps, note, onSkip, children }: { steps: FrameStep[]; note: string; onSkip: () => void; children: ReactNode }) {
   return (
-    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-2.5 text-[var(--ink)]">
-      <div className="flex h-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)]">
+    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-3 text-[var(--ink)]">
+      <div className="flex h-full overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
         <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex">
-          <div className="font-display text-[15px] font-semibold">Legos Studio</div>
+          <div className="font-display text-body font-semibold">Legos Studio</div>
           <ol className="space-y-1">
             {steps.map(({ label, state, onClick }, i) => (
               <li key={label}>
@@ -416,11 +416,11 @@ export function OnboardingFrame({ steps, note, onSkip, children }: { steps: Fram
                   disabled={state === 'todo' || !onClick}
                   onClick={onClick}
                   aria-current={state === 'current' ? 'step' : undefined}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:cursor-default ${
-                    state === 'current' ? 'bg-white/10 text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
+                  className={`flex w-full items-center gap-3 rounded-ds-md px-3 py-2 text-left text-body transition-colors disabled:cursor-default ${
+                    state === 'current' ? 'bg-[color-mix(in_srgb,var(--on-deep)_10%,transparent)] text-[var(--on-deep)]' : 'text-[var(--deep-muted)]'
                   }`}
                 >
-                  <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
+                  <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-label font-semibold ${state === 'done' ? 'border-[var(--deep-muted)] bg-[var(--deep-muted)] text-[var(--deep)]' : 'border-[var(--deep-muted)]'}`}>
                     {state === 'done' ? <Check className="h-3 w-3" strokeWidth={3} /> : i + 1}
                   </span>
                   {label}
@@ -428,11 +428,11 @@ export function OnboardingFrame({ steps, note, onSkip, children }: { steps: Fram
               </li>
             ))}
           </ol>
-          <p className="mt-auto text-xs leading-[18px] text-[var(--deep-muted)]">{note}</p>
+          <p className="mt-auto text-label leading-[var(--type-label-line)] text-[var(--deep-muted)]">{note}</p>
         </aside>
 
         <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-          <button type="button" onClick={onSkip} className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
+          <button type="button" onClick={onSkip} className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
             Skip for now <X className="h-3.5 w-3.5" />
           </button>
           {children}

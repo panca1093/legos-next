@@ -244,7 +244,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     <div className="composer-region">
       <div className="composer-wrap" style={chatSurfaceStyle(prefs)}>
         <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+          <textarea data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
             placeholder="Ask anything, @ to mention agents, / for commands"
             rows={2} maxLength={20_000} onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }

@@ -23,9 +23,9 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
       aria-current={target === view ? 'page' : undefined} onClick={() => onChangeView(target)}>
       <span className="relative"><Icon size={18} aria-hidden />
         {target === 'sessions' && needsCount > 0 && <span aria-label={`${needsCount} pending approval`}
-          className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{needsCount}</span>}
+          className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-overline font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)]">{needsCount}</span>}
         {target === 'settings' && pairPending > 0 && <span aria-label={`${pairPending} pending device approval`}
-          className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{pairPending}</span>}
+          className="tabular-nums absolute -top-1.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-overline font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)]">{pairPending}</span>}
       </span>{label}
     </button>)}
   </nav>;
@@ -41,14 +41,14 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
           className={`icon-button relative ${current ? 'bg-[var(--accent-tint)] text-[var(--accent)]' : ''}`}>
           <Icon size={18} aria-hidden />
           {target === 'sessions' && needsCount > 0 && <span aria-label={`${needsCount} pending approval`}
-            className="tabular-nums absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{needsCount}</span>}
+            className="tabular-nums absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-overline font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)]">{needsCount}</span>}
         </button>
       );})}
     </div>
     <button type="button" className="account-avatar relative" title="Account menu" aria-label="Account menu" aria-expanded={accountOpen} onClick={onToggleAccount}>
       SP
       {pairPending > 0 && <span aria-label={`${pairPending} pending device approval`}
-        className="tabular-nums absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-0.5 font-mono text-[9px] font-semibold text-white ring-2 ring-[var(--surface)]">{pairPending}</span>}
+        className="tabular-nums absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-overline font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)]">{pairPending}</span>}
     </button>
   </nav>;
 }

@@ -226,6 +226,7 @@ export function NodeSwitcher({
             <label className="node-pair-field">
               <span>Node address</span>
               <input
+                data-ds-raw="inline pair form"
                 type="text"
                 required
                 placeholder="https://vps.tailnet:7420"
@@ -236,6 +237,7 @@ export function NodeSwitcher({
             <label className="node-pair-field">
               <span>Pairing code</span>
               <input
+                data-ds-raw="needs maxLength transform and inline pair form"
                 type="text"
                 required
                 maxLength={6}

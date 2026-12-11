@@ -12,14 +12,13 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  RotateCcw,
   ShieldCheck,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Composer, ComposerChip } from './Composer';
-import { ChatSettingsButton, chatSurfaceStyle } from './ChatSettings';
+import { Composer, ComposerChip, QuickReplies } from './Composer';
+import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
 import type {
@@ -131,7 +130,7 @@ export function ToolStepList({
         type="button"
         onClick={() => setGroupOpen((v) => !v)}
         aria-expanded={groupOpen}
-        className="inline-flex items-center gap-1.5 rounded-md py-0.5 text-[12.5px] text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+        className="inline-flex items-center gap-2 rounded-ds-sm py-1 text-body-sm text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
       >
         {anyRunning ? (
           <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
@@ -142,7 +141,7 @@ export function ToolStepList({
             : formatWorked(totalSeconds(steps))}
         </span>
         {!anyRunning && !groupOpen && files > 0 ? (
-          <span className="font-mono text-[11px]">
+          <span className="font-mono text-mono-sm">
             · {files} {files === 1 ? 'file' : 'files'}
           </span>
         ) : null}
@@ -154,12 +153,12 @@ export function ToolStepList({
       </button>
 
       {groupOpen ? (
-        <div className="space-y-0.5 border-l border-[var(--border-subtle)] pl-3">
+        <div className="space-y-1 border-l border-[var(--border-subtle)] pl-3">
           {steps.map((step) => {
             const isExpanded = step.output ? expanded[step.id] !== false : false;
             return (
               <div key={step.id}>
-                <div className="flex min-h-6 items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+                <div className="flex min-h-6 items-center gap-2 text-body-sm text-[var(--ink-muted)]">
                   {step.running ? (
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
                   ) : (
@@ -169,21 +168,21 @@ export function ToolStepList({
                     <button
                       type="button"
                       onClick={() => onOpenFile(step.filePath!)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-[12px] text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
+                      className="min-w-0 flex-1 truncate text-left font-mono text-mono text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
                     >
                       {step.title}
                     </button>
                   ) : (
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ink)]">
+                    <span className="min-w-0 flex-1 truncate font-mono text-mono text-[var(--ink)]">
                       {step.title}
                     </span>
                   )}
                   {step.extra ? (
-                    <span className="font-mono text-[11px] text-[var(--ok)] tabular-nums">
+                    <span className="font-mono text-mono-sm text-[var(--ok)] tabular-nums">
                       {step.extra}
                     </span>
                   ) : null}
-                  <span className="font-mono text-[11px] tabular-nums">{step.duration}</span>
+                  <span className="font-mono text-mono-sm tabular-nums">{step.duration}</span>
                   {step.output ? (
                     <button
                       type="button"
@@ -200,7 +199,7 @@ export function ToolStepList({
                   ) : null}
                 </div>
                 {step.output && isExpanded ? (
-                  <pre className="my-1 overflow-x-auto rounded-md bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[12px] leading-5 text-[var(--ink-secondary)]">
+                  <pre className="my-1 overflow-x-auto rounded-ds-sm bg-[var(--surface-subtle)] px-3 py-2 font-mono text-mono leading-5 text-[var(--ink-secondary)]">
                     {step.output}
                   </pre>
                 ) : null}
@@ -216,7 +215,7 @@ export function ToolStepList({
 /** One-line event in the transcript: "Started …", "Kai joined …". */
 export function EventRow({ children }: { children: ReactNode }) {
   return (
-    <div className="animate-msg-rise flex items-center gap-2 py-0.5 text-[12.5px] text-[var(--ink-muted)]">
+    <div className="animate-msg-rise flex items-center gap-2 py-1 text-body-sm text-[var(--ink-muted)]">
       <GitBranch className="h-3.5 w-3.5 shrink-0" />
       <span>{children}</span>
     </div>
@@ -330,20 +329,6 @@ export function ChatThread({
   const goalDone =
     healthzState.reviewDone &&
     (healthzState.noteState === 'skip' || healthzState.fixDone);
-
-  const goalStatusText = healthzState.merged
-    ? 'Goal met · merged'
-    : goalDone
-      ? 'Ready to merge'
-      : healthzState.approval === 'pending'
-        ? 'Waiting on your approval'
-        : healthzState.approval === 'denied'
-          ? 'Paused by you'
-          : healthzState.started
-            ? 'Goal in progress'
-            : healthzState.proposal
-              ? 'Goal proposed'
-              : 'No active goal';
 
   const participants = isHealthz
     ? (healthzState.started ? ['rhea', 'kai', 'iris'] : ['rhea']).map(agentById)
@@ -467,8 +452,8 @@ export function ChatThread({
   const renderAgentHeader = (agentId: string, time?: string) => {
     const ag = agentById(agentId);
     return (
-      <div className="flex items-baseline gap-2 text-[10.5px] text-[var(--ink-muted)]">
-        <span className="text-[12.5px] font-semibold text-[var(--ink)]">{ag.name}</span>
+      <div className="flex items-baseline gap-2 text-label text-[var(--ink-muted)]">
+        <span className="text-body-sm font-semibold text-[var(--ink)]">{ag.name}</span>
         <span className="truncate">{ag.role}</span>
         {time ? <span className="ml-auto font-mono tabular-nums">{time}</span> : null}
       </div>
@@ -479,7 +464,7 @@ export function ChatThread({
     if (entry.kind === 'user') {
       return (
         <div key={entry.id} className="animate-msg-rise flex justify-end">
-          <div className="max-w-[78%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-[14px] leading-6 text-[var(--ink)]">
+          <div className="max-w-[78%] rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-body leading-6 text-[var(--ink)]">
             {entry.text}
           </div>
         </div>
@@ -527,24 +512,24 @@ export function ChatThread({
         key={entry.id}
         className="animate-msg-rise flex items-start gap-3"
       >
-        <AgentIcon agent={ag} size="md" className="mt-0.5" />
+        <AgentIcon agent={ag} size="md" className="mt-1" />
         <div className="min-w-0 flex-1 space-y-2">
           {entry.kind !== 'sources' && entry.kind !== 'approval' && entry.kind !== 'merged'
             ? renderAgentHeader(agentId, entry.time)
             : null}
 
           {entry.kind === 'welcome' ? (
-            <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+            <p className="text-body leading-6 text-[var(--ink-secondary)]">
               Morning, Panca. This space has access to the four context sources below. Tell me what you want shipped — I will structure it into a goal with verification checks, assign the right coworkers, and only interrupt you when a decision or command approval matters.
             </p>
           ) : null}
 
           {entry.kind === 'sources' ? (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y border-[var(--border-subtle)] py-2 text-xs text-[var(--ink-muted)]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-[var(--border-subtle)] py-2 text-label text-[var(--ink-muted)]">
               <span className="font-medium text-[var(--ink)]">Space context</span>
               {sources.map((so) => (
-                <span key={so.id} className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-[var(--accent)]">
+                <span key={so.id} className="flex items-center gap-2">
+                  <span className="font-mono text-mono-sm text-[var(--accent)]">
                     {so.kind}
                   </span>
                   <span className="text-[var(--ink-secondary)]">{so.name}</span>
@@ -555,30 +540,30 @@ export function ChatThread({
 
           {entry.kind === 'proposal' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 Here is the plan. Kai implements and tests inside an isolated worktree in{' '}
-                <span className="font-mono text-[13px] text-[var(--ink)]">payments-api</span>; Iris reviews the diff read-only. Nothing touches{' '}
-                <span className="font-mono text-[13px] text-[var(--ink)]">web-checkout</span>.
+                <span className="font-mono text-body text-[var(--ink)]">payments-api</span>; Iris reviews the diff read-only. Nothing touches{' '}
+                <span className="font-mono text-body text-[var(--ink)]">web-checkout</span>.
               </p>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
+              <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
                   <span className="font-medium text-[var(--accent)]">Proposed goal</span>
                   <span className="tabular-nums">
                     payments-api · limit 30 min · 80k tokens
                   </span>
                 </div>
-                <div className="font-display text-base font-semibold text-[var(--ink)]">
+                <div className="font-display text-title font-semibold text-[var(--ink)]">
                   Ship a /healthz endpoint with tests
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-[var(--ink-muted)]">
+                <div className="space-y-2">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">
                     Done when
                   </div>
                   {checks.map((c) => (
-                    <div key={c.text} className="flex items-center gap-2.5 text-[13px]">
+                    <div key={c.text} className="flex items-center gap-3 text-body">
                       <span
-                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-label font-semibold ${
                           c.done
                             ? 'bg-[var(--ok-soft)] text-[var(--ok)]'
                             : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -591,24 +576,24 @@ export function ChatThread({
                   ))}
                 </div>
 
-                <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
-                  <div className="text-xs font-medium text-[var(--ink-muted)]">Jobs</div>
-                  <div className="divide-y divide-[var(--border-subtle)] text-[13px]">
-                    <div className="flex items-center justify-between py-1.5">
+                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="text-label font-medium text-[var(--ink-muted)]">Jobs</div>
+                  <div className="divide-y divide-[var(--border-subtle)] text-body">
+                    <div className="flex items-center justify-between py-2">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-[var(--ink)]">Kai</span>
                         <span className="text-[var(--ink-secondary)]">Implement and test</span>
                       </div>
-                      <span className="font-mono text-xs text-[var(--ink-muted)]">
+                      <span className="font-mono text-mono text-[var(--ink-muted)]">
                         payments-api · worktree
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-1.5">
+                    <div className="flex items-center justify-between py-2">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-[var(--ink)]">Iris</span>
                         <span className="text-[var(--ink-secondary)]">Review the diff</span>
                       </div>
-                      <span className="font-mono text-xs text-[var(--ink-muted)]">
+                      <span className="font-mono text-mono text-[var(--ink-muted)]">
                         read only
                       </span>
                     </div>
@@ -616,27 +601,27 @@ export function ChatThread({
                 </div>
 
                 {!healthzState.started ? (
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
                     <button
                       type="button"
                       onClick={onStartProposal}
-                      className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                      className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                     >
                       Start goal
                     </button>
                     <button
                       type="button"
                       onClick={onEditProposal}
-                      className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                      className="rounded-ds-md border border-[var(--border-subtle)] px-4 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                     >
                       Change the plan
                     </button>
-                    <span className="text-xs text-[var(--ink-muted)]">
+                    <span className="text-label text-[var(--ink-muted)]">
                       or reply “go”
                     </span>
                   </div>
                 ) : (
-                  <div className="text-xs text-[var(--ink-muted)]">
+                  <div className="text-label text-[var(--ink-muted)]">
                     Started by Panca · 09:30
                   </div>
                 )}
@@ -646,7 +631,7 @@ export function ChatThread({
 
           {entry.kind === 'kaiWork' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 {healthzState.editsDone
                   ? 'Handler, route registration, and unit test are in place. Ready to run the test suite next.'
                   : 'On it. Reading the router and adding the /healthz handler outside auth middleware.'}
@@ -696,27 +681,27 @@ export function ChatThread({
             healthzState.approval === 'pending' ? (
               <div
                 id="pending-approval"
-                className="rounded-xl border border-[var(--warn-border)] bg-[var(--warn-soft)] p-4 space-y-3"
+                className="rounded-ds-md border border-[var(--warn-border)] bg-[var(--warn-soft)] p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 text-[var(--warn)]" />
-                    <span className="font-display text-sm font-semibold text-[var(--ink)]">
+                    <span className="font-display text-body font-semibold text-[var(--ink)]">
                       Allow Kai to run a command?
                     </span>
                   </div>
-                  <span className="font-mono text-xs text-[var(--warn)] tabular-nums">
+                  <span className="font-mono text-mono text-[var(--warn)] tabular-nums">
                     Auto-reject in {Math.floor(countdownSec / 60)}:
                     {String(countdownSec % 60).padStart(2, '0')}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2.5 font-mono text-[13px] text-[var(--ink)]">
+                <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-3 font-mono text-body text-[var(--ink)]">
                   <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
                   <span className="flex-1 overflow-x-auto whitespace-nowrap">
                     $ go test ./...
                   </span>
-                  <span className="text-xs text-[var(--ink-muted)]">
+                  <span className="text-label text-[var(--ink-muted)]">
                     job/kai-healthz
                   </span>
                 </div>
@@ -725,21 +710,21 @@ export function ChatThread({
                   <button
                     type="button"
                     onClick={() => onApproveCommand(false)}
-                    className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                    className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                   >
                     Allow once
                   </button>
                   <button
                     type="button"
                     onClick={() => onApproveCommand(true)}
-                    className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)]"
+                    className="rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)]"
                   >
                     Always allow tests for Kai
                   </button>
                   <button
                     type="button"
                     onClick={onDenyCommand}
-                    className="rounded-lg px-3 py-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--err)]"
+                    className="rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--err)]"
                   >
                     Reject
                   </button>
@@ -747,7 +732,7 @@ export function ChatThread({
               </div>
             ) : (
               <div
-                className={`text-xs font-medium ${
+                className={`text-label font-medium ${
                   healthzState.approval === 'denied'
                     ? 'text-[var(--err)]'
                     : 'text-[var(--ok)]'
@@ -763,9 +748,9 @@ export function ChatThread({
           ) : null}
 
           {entry.kind === 'kaiStopped' ? (
-            <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+            <p className="text-body leading-6 text-[var(--ink-secondary)]">
               Stopped before executing any command. Would you like me to run only{' '}
-              <span className="font-mono text-[13px] text-[var(--ink)]">
+              <span className="font-mono text-body text-[var(--ink)]">
                 go test ./handlers/...
               </span>{' '}
               or leave test verification to you?
@@ -777,15 +762,15 @@ export function ChatThread({
               <button
                 type="button"
                 onClick={() => onSendHealthz('Run only the handler tests instead')}
-                className="rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)]"
+                className="rounded-ds-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-label font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-hover)]"
               >
                 Run only handler tests
-                <span className="ml-1.5 font-normal opacity-70">Recommended</span>
+                <span className="ml-2 font-normal opacity-70">Recommended</span>
               </button>
               <button
                 type="button"
                 onClick={() => onSendHealthz("I'll run the tests myself")}
-                className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                className="rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
               >
                 I'll test it myself
               </button>
@@ -795,7 +780,7 @@ export function ChatThread({
           {entry.kind === 'kaiTest' ? (
             <>
               {healthzState.testsDone ? (
-                <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+                <p className="text-body leading-6 text-[var(--ink-secondary)]">
                   All tests pass. Handing over to Iris for diff review.
                 </p>
               ) : null}
@@ -819,7 +804,7 @@ export function ChatThread({
 
           {entry.kind === 'irisReview' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 {healthzState.reviewDone
                   ? 'Clean implementation and properly registered before auth middleware. One note before merging:'
                   : 'Inspecting Kai’s diff in payments-api.'}
@@ -837,8 +822,8 @@ export function ChatThread({
                 ]}
               />
               {healthzState.reviewDone ? (
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-label">
                     <span className="font-medium text-[var(--ok)]">
                       Approve with 1 note
                     </span>
@@ -851,7 +836,7 @@ export function ChatThread({
                       handlers/health.go:9
                     </button>
                   </div>
-                  <p className="text-[13.5px] leading-5 text-[var(--ink-secondary)]">
+                  <p className="text-body leading-5 text-[var(--ink-secondary)]">
                     Return 503 when the database ping fails so the load balancer drains a broken node instead of routing traffic to it.
                   </p>
                   {healthzState.noteState === 'open' ? (
@@ -859,20 +844,20 @@ export function ChatThread({
                       <button
                         type="button"
                         onClick={() => onFixReviewNote()}
-                        className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                        className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                       >
                         Ask Kai to fix it
                       </button>
                       <button
                         type="button"
                         onClick={onSkipReviewNote}
-                        className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                        className="rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                       >
                         Accept as is
                       </button>
                     </div>
                   ) : (
-                    <div className="text-xs text-[var(--ink-muted)]">
+                    <div className="text-label text-[var(--ink-muted)]">
                       {healthzState.noteState === 'fix'
                         ? 'Resolved by Kai'
                         : 'Accepted as is by Panca'}
@@ -886,9 +871,9 @@ export function ChatThread({
           {entry.kind === 'kaiFix' ? (
             <>
               {healthzState.fixDone ? (
-                <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
-                  Updated. <span className="font-mono text-[13px] text-[var(--ink)]">/healthz</span> now calls{' '}
-                  <span className="font-mono text-[13px] text-[var(--ink)]">db.PingContext</span> and responds with 503 when unavailable. Added a unit test covering DB timeouts.
+                <p className="text-body leading-6 text-[var(--ink-secondary)]">
+                  Updated. <span className="font-mono text-body text-[var(--ink)]">/healthz</span> now calls{' '}
+                  <span className="font-mono text-body text-[var(--ink)]">db.PingContext</span> and responds with 503 when unavailable. Added a unit test covering DB timeouts.
                 </p>
               ) : null}
               <ToolStepList
@@ -920,11 +905,11 @@ export function ChatThread({
 
           {entry.kind === 'goalMet' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 Every check holds. Ready for your call:
               </p>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-label">
                   <span className="font-medium text-[var(--ok)]">
                     All checks pass
                   </span>
@@ -933,7 +918,7 @@ export function ChatThread({
                   </span>
                 </div>
 
-                <div className="divide-y divide-[var(--border-subtle)] text-[13px]">
+                <div className="divide-y divide-[var(--border-subtle)] text-body">
                   {[
                     {
                       text: 'go test ./... passes in payments-api',
@@ -959,7 +944,7 @@ export function ChatThread({
                         <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ok)]" />
                         <span className="text-[var(--ink)]">{item.text}</span>
                       </div>
-                      <span className="text-xs text-[var(--ink-muted)] whitespace-nowrap">
+                      <span className="text-label text-[var(--ink-muted)] whitespace-nowrap">
                         {item.evidence}
                       </span>
                     </div>
@@ -971,7 +956,7 @@ export function ChatThread({
                     <button
                       type="button"
                       onClick={() => onMerge('merge')}
-                      className="flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                      className="flex items-center gap-2 rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                     >
                       <GitMerge className="h-3.5 w-3.5" />
                       Merge into payments-api main
@@ -979,14 +964,14 @@ export function ChatThread({
                     <button
                       type="button"
                       onClick={() => onMerge('pr')}
-                      className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
+                      className="rounded-ds-md border border-[var(--border-subtle)] px-4 py-2 text-label font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                     >
                       Open pull request
                     </button>
                     <button
                       type="button"
                       onClick={onToggleDiff}
-                      className="rounded-lg px-3 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+                      className="rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
                     >
                       {healthzState.diffOpen ? 'Hide diff' : 'Preview diff'}
                     </button>
@@ -994,7 +979,7 @@ export function ChatThread({
                 ) : null}
 
                 {healthzState.diffOpen ? (
-                  <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] py-2 font-mono text-xs leading-5">
+                  <div className="overflow-x-auto rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] py-2 font-mono text-mono leading-5">
                     {DIFF_PREVIEW.map((row) => (
                       <div
                         key={row.n}
@@ -1020,13 +1005,13 @@ export function ChatThread({
           ) : null}
 
           {entry.kind === 'merged' ? (
-            <div className="rounded-xl bg-teal-800 p-4 text-white dark:bg-teal-950/90 dark:border dark:border-teal-700/60">
-              <div className="font-display text-sm font-semibold">
+            <div className="rounded-ds-md bg-[var(--accent)] p-4 text-[var(--on-accent)] dark:bg-[color-mix(in_srgb,var(--deep)_90%,transparent)] dark:border dark:border-[color-mix(in_srgb,var(--accent)_60%,transparent)]">
+              <div className="font-display text-body font-semibold">
                 {healthzState.mergeMode === 'pr'
                   ? 'Pull request #184 opened on payments-api'
                   : 'Goal met · squash-merged into payments-api main'}
               </div>
-              <p className="mt-1 text-xs leading-5 text-teal-100">
+              <p className="mt-1 text-label leading-5 text-[var(--on-deep)]">
                 Worktree cleaned up. Iris saved a new note to Payments platform memory: “Return 503 when a dependency fails”.
               </p>
             </div>
@@ -1034,10 +1019,10 @@ export function ChatThread({
 
           {entry.kind === 'cost' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 Here is the wall-time and token breakdown for this goal:
               </p>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-4">
+              <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-4">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {[
                     { k: 'Wall time', v: '4m 51s' },
@@ -1049,8 +1034,8 @@ export function ChatThread({
                       key={item.k}
                       className="border-r border-[var(--border-subtle)] pr-3 last:border-r-0"
                     >
-                      <div className="text-[11px] text-[var(--ink-muted)]">{item.k}</div>
-                      <div className="font-mono text-lg font-semibold text-[var(--ink)] tabular-nums">
+                      <div className="text-label text-[var(--ink-muted)]">{item.k}</div>
+                      <div className="font-mono text-title font-semibold text-[var(--ink)] tabular-nums">
                         {item.v}
                       </div>
                     </div>
@@ -1058,7 +1043,7 @@ export function ChatThread({
                 </div>
 
                 <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                  <div className="text-xs text-[var(--ink-muted)]">
+                  <div className="text-label text-[var(--ink-muted)]">
                     Time to first token · p95 this week (bar) vs this goal (value)
                   </div>
                   {[
@@ -1070,12 +1055,12 @@ export function ChatThread({
                     return (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[88px_1fr_48px] items-center gap-3 text-xs"
+                        className="grid grid-cols-[88px_1fr_48px] items-center gap-3 text-label"
                       >
                         <span className="font-medium text-[var(--ink)]">{a.name}</span>
                         <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                           <div
-                            className="h-full rounded-full bg-teal-600 dark:bg-teal-400"
+                            className="h-full rounded-full bg-[var(--accent-bright)] dark:bg-[var(--accent-bright)]"
                             style={{ width: `${(row.p95 / 6) * 100}%` }}
                           />
                         </div>
@@ -1092,38 +1077,38 @@ export function ChatThread({
 
           {entry.kind === 'agentForm' ? (
             <>
-              <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+              <p className="text-body leading-6 text-[var(--ink-secondary)]">
                 Configure your new coworker below. You can swap its underlying engine anytime without losing its skills or space memory.
               </p>
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-4">
+              <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 space-y-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="space-y-1">
-                    <span className="text-xs text-[var(--ink-muted)]">Name</span>
+                    <span className="text-label text-[var(--ink-muted)]">Name</span>
                     <input
                       type="text"
                       value={newName}
                       disabled={!!healthzState.agentCreatedId}
                       onChange={(e) => setNewName(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                      className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-xs text-[var(--ink-muted)]">Role</span>
+                    <span className="text-label text-[var(--ink-muted)]">Role</span>
                     <input
                       type="text"
                       value={newRole}
                       disabled={!!healthzState.agentCreatedId}
                       onChange={(e) => setNewRole(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                      className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                     />
                   </label>
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-xs text-[var(--ink-muted)]">
+                <div className="space-y-2">
+                  <div className="text-label text-[var(--ink-muted)]">
                     Engine · {ENGINES[newEngine].statusNote}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {(Object.keys(ENGINES) as EngineId[]).map((eid) => {
                       const active = newEngine === eid;
                       return (
@@ -1132,7 +1117,7 @@ export function ChatThread({
                           type="button"
                           disabled={!!healthzState.agentCreatedId}
                           onClick={() => setNewEngine(eid)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-ds-md border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1145,9 +1130,9 @@ export function ChatThread({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-xs text-[var(--ink-muted)]">Skills</div>
-                  <div className="flex flex-wrap gap-1.5">
+                <div className="space-y-2">
+                  <div className="text-label text-[var(--ink-muted)]">Skills</div>
+                  <div className="flex flex-wrap gap-2">
                     {ALL_SKILLS.slice(0, 6).map((sk) => {
                       const active = newSkills.includes(sk);
                       return (
@@ -1162,7 +1147,7 @@ export function ChatThread({
                                 : [...prev, sk]
                             )
                           }
-                          className={`rounded-lg border px-2.5 py-1 text-xs transition-colors whitespace-nowrap ${
+                          className={`rounded-ds-md border px-3 py-1 text-label transition-colors whitespace-nowrap ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1176,7 +1161,7 @@ export function ChatThread({
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                  <span className="text-xs text-[var(--ink-muted)]">
+                  <span className="text-label text-[var(--ink-muted)]">
                     Asks before commands · remembers per space
                   </span>
                   <button
@@ -1190,7 +1175,7 @@ export function ChatThread({
                         skills: newSkills.length ? newSkills : ['Go'],
                       })
                     }
-                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-teal-600 disabled:opacity-50 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                    className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] disabled:opacity-50 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                   >
                     {healthzState.agentCreatedId
                       ? 'Created ✓'
@@ -1202,7 +1187,7 @@ export function ChatThread({
           ) : null}
 
           {entry.kind === 'ack' ? (
-            <p className="text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+            <p className="text-body leading-6 text-[var(--ink-secondary)]">
               {entry.text ||
                 'Noted. I added that context to this space’s shared memory so every agent sees it on their next turn.'}
             </p>
@@ -1213,63 +1198,16 @@ export function ChatThread({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
-      {/* Thread header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <h2 className="font-display truncate text-[15px] font-semibold text-[var(--ink)]">
-            {isHealthz && !healthzState.proposal ? 'New chat' : session.title}
-          </h2>
-          <span className="text-[var(--border-strong)]" aria-hidden="true">
-            /
-          </span>
-          <span
-            className={`text-xs font-medium whitespace-nowrap ${
-              isHealthz
-                ? healthzState.merged
-                  ? 'text-[var(--ok)]'
-                  : healthzState.approval === 'pending'
-                    ? 'text-[var(--warn)]'
-                    : 'text-[var(--accent)]'
-                : session.goalActive
-                  ? 'text-[var(--accent)]'
-                  : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            {isHealthz
-              ? goalStatusText
-              : session.goalActive
-                ? `Goal · ${session.goalTitle}`
-                : session.goalTitle
-                  ? `Goal finished · ${session.goalTitle}`
-                  : 'Exploration · no goal'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isHealthz ? (
-            <button
-              type="button"
-              onClick={onResetHealthz}
-              title="Replay goal workflow from scratch"
-              aria-label="Replay goal workflow from scratch"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-          {headerExtra}
-          <div className="flex items-center gap-1" aria-label="Active participants">
-            {participants.map((p) => (
-              <AgentIcon key={p.id} agent={p} size="sm" />
-            ))}
-          </div>
-          <ChatSettingsButton prefs={prefs} onChange={onChangePrefs} />
-        </div>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
+      <ChatCorner
+        agents={participants.map((p) => ({ agent: p, working: typing?.agentId === p.id }))}
+        extra={headerExtra}
+        prefs={prefs}
+        onChange={onChangePrefs}
+      />
 
       {/* Scrollable message stream */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-12">
         <div className="mx-auto space-y-6" style={chatSurfaceStyle(prefs)}>
           {isHealthz
             ? healthzLog.map(renderHealthzEntry)
@@ -1277,7 +1215,7 @@ export function ChatThread({
                 if (msg.sender === 'user') {
                   return (
                     <div key={msg.id} className="animate-msg-rise flex justify-end">
-                      <div className="max-w-[78%] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-[14px] leading-6 text-[var(--ink)]">
+                      <div className="max-w-[78%] rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-body leading-6 text-[var(--ink)]">
                         {msg.text}
                       </div>
                     </div>
@@ -1292,34 +1230,34 @@ export function ChatThread({
                     key={msg.id}
                     className="animate-msg-rise flex items-start gap-3"
                   >
-                    <AgentIcon agent={ag} size="md" className="mt-0.5" />
+                    <AgentIcon agent={ag} size="md" className="mt-1" />
                     <div className="min-w-0 flex-1 space-y-2">
                       {renderAgentHeader(ag.id, msg.time)}
                       {msg.tools && msg.tools.length > 0 ? (
                         <ToolStepList steps={msg.tools} onOpenFile={onOpenFile} />
                       ) : null}
-                      <p className="whitespace-pre-line text-[14.5px] leading-6 text-[var(--ink-secondary)]">
+                      <p className="whitespace-pre-line text-body leading-6 text-[var(--ink-secondary)]">
                         {msg.text}
                       </p>
                       {msg.goalOffer ? (
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4 flex flex-wrap items-center justify-between gap-3">
                           <div>
-                            <div className="text-xs font-medium text-[var(--accent)]">
+                            <div className="text-label font-medium text-[var(--accent)]">
                               Suggested goal
                             </div>
-                            <div className="text-sm font-medium text-[var(--ink)]">
+                            <div className="text-body font-medium text-[var(--ink)]">
                               {msg.goalOffer.title}
                             </div>
                           </div>
                           {msg.goalOffer.accepted ? (
-                            <span className="text-xs font-medium text-[var(--ok)]">
+                            <span className="text-label font-medium text-[var(--ok)]">
                               Goal active ✓
                             </span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => onAcceptSlowGoal(session.id)}
-                              className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-600 whitespace-nowrap dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+                              className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] hover:bg-[var(--accent-bright)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
                             >
                               Turn into a goal
                             </button>
@@ -1332,38 +1270,24 @@ export function ChatThread({
               })}
 
           {isHealthz && typing ? (
-            <div className="flex items-center gap-2.5 text-xs text-[var(--ink-muted)]">
+            <div className="flex items-center gap-3 text-label text-[var(--ink-muted)]">
               <AgentIcon agent={agentById(typing.agentId)} size="md" />
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span className="font-mono text-[12px]">Working…</span>
+              <span className="font-mono text-mono">Working…</span>
             </div>
           ) : null}
         </div>
       </div>
 
       {/* Composer dock */}
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--surface)] px-6 py-4">
-        <div className="relative mx-auto space-y-2.5" style={chatSurfaceStyle(prefs)}>
-          {/* Quick suggestions */}
-          {suggestions.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {suggestions.map((sg) => (
-                <button
-                  key={sg.label}
-                  type="button"
-                  onClick={sg.onClick}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-                >
-                  {sg.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+      <div className="bg-[var(--surface)] px-6 pb-4">
+        <div className="relative mx-auto space-y-3" style={chatSurfaceStyle(prefs)}>
+          <QuickReplies options={suggestions} />
 
           {/* @mention autocomplete */}
           {showMentionMenu ? (
-            <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-lg">
-              <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
+            <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]">
+              <div className="px-3 py-1 text-label font-medium text-[var(--ink-muted)]">
                 Call an agent
               </div>
               {agents.map((ag) => (
@@ -1371,7 +1295,7 @@ export function ChatThread({
                   key={ag.id}
                   type="button"
                   onClick={() => insertMention(ag.name)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--surface-hover)]"
+                  className="flex w-full items-center gap-2 rounded-ds-md px-3 py-2 text-left text-label hover:bg-[var(--surface-hover)]"
                 >
                   <AgentIcon agent={ag} size="sm" showTooltip={false} />
                   <span className="font-medium text-[var(--ink)]">{ag.name}</span>
@@ -1383,8 +1307,8 @@ export function ChatThread({
 
           {/* Slash command autocomplete */}
           {showSlashMenu ? (
-            <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-lg">
-              <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
+            <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]">
+              <div className="px-3 py-1 text-label font-medium text-[var(--ink-muted)]">
                 Commands
               </div>
               {SLASH_COMMANDS.map((item) => (
@@ -1392,12 +1316,12 @@ export function ChatThread({
                   key={item.cmd}
                   type="button"
                   onClick={() => runSlash(item.cmd)}
-                  className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+                  className="flex w-full flex-col rounded-ds-md px-3 py-2 text-left hover:bg-[var(--surface-hover)]"
                 >
-                  <span className="font-mono text-xs font-medium text-[var(--accent)]">
+                  <span className="font-mono text-mono font-medium text-[var(--accent)]">
                     {item.cmd}
                   </span>
-                  <span className="text-[11px] text-[var(--ink-muted)]">{item.desc}</span>
+                  <span className="text-label text-[var(--ink-muted)]">{item.desc}</span>
                 </button>
               ))}
             </div>
@@ -1437,8 +1361,8 @@ export function ChatThread({
                   aria-label={`Attached context (${enabledSourcesCount})`}
                 />
                 {sourcesOpen ? (
-                  <div className="absolute bottom-full left-0 z-30 mb-2 w-76 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-xl">
-                    <div className="px-2 py-1 text-[11px] font-medium text-[var(--ink-muted)]">
+                  <div className="absolute bottom-full left-0 z-30 mb-2 w-76 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]">
+                    <div className="px-2 py-1 text-label font-medium text-[var(--ink-muted)]">
                       {isDirectChat
                         ? `Direct chat · ${agentById(session.leadAgentId).name}`
                         : session.repoName
@@ -1448,24 +1372,24 @@ export function ChatThread({
 
                     {/* Primary repo/worktree bound to THIS conversation */}
                     {session.repoName ? (
-                      <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]">
+                      <label className="flex cursor-pointer items-center gap-3 rounded-ds-md px-2 py-2 hover:bg-[var(--surface-hover)]">
                         <input
                           type="checkbox"
                           checked={sessionRepoEnabled}
                           onChange={() => setSessionRepoEnabled((v) => !v)}
-                          className="accent-teal-600"
+                          className="accent-[var(--accent-bright)]"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-[var(--ink)]">
+                          <div className="truncate text-label font-medium text-[var(--ink)]">
                             {session.repoName}
                           </div>
-                          <div className="truncate font-mono text-[10.5px] text-[var(--ink-muted)]">
+                          <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                             ~/code/{session.repoName} · {session.branch || 'main'}
                           </div>
                         </div>
                       </label>
                     ) : isDirectChat ? (
-                      <div className="px-2 py-1.5 text-[11.5px] text-[var(--ink-muted)]">
+                      <div className="px-2 py-2 text-label text-[var(--ink-muted)]">
                         No repository pinned — chatting directly with{' '}
                         <span className="font-medium text-[var(--ink)]">
                           {agentById(session.leadAgentId).name}
@@ -1478,19 +1402,19 @@ export function ChatThread({
                     {spaceDocSources.map((so) => (
                       <label
                         key={so.id}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-hover)]"
+                        className="flex cursor-pointer items-center gap-3 rounded-ds-md px-2 py-2 hover:bg-[var(--surface-hover)]"
                       >
                         <input
                           type="checkbox"
                           checked={so.enabled}
                           onChange={() => onToggleSource(so.id)}
-                          className="accent-teal-600"
+                          className="accent-[var(--accent-bright)]"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-[var(--ink)]">
+                          <div className="truncate text-label font-medium text-[var(--ink)]">
                             {so.name}
                           </div>
-                          <div className="truncate font-mono text-[10.5px] text-[var(--ink-muted)]">
+                          <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                             {so.location}
                           </div>
                         </div>
@@ -1499,14 +1423,14 @@ export function ChatThread({
 
                     {/* Optional cross-repo read-only references (unchecked by default) */}
                     {otherRepoSources.length > 0 ? (
-                      <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5">
-                        <div className="px-2 py-1 text-[10.5px] text-[var(--ink-muted)]">
+                      <div className="mt-2 border-t border-[var(--border-subtle)] pt-2">
+                        <div className="px-2 py-1 text-label text-[var(--ink-muted)]">
                           Attach another repo (read-only)
                         </div>
                         {otherRepoSources.map((so) => (
                           <label
                             key={so.id}
-                            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 opacity-80 hover:bg-[var(--surface-hover)] hover:opacity-100"
+                            className="flex cursor-pointer items-center gap-3 rounded-ds-md px-2 py-2 opacity-80 hover:bg-[var(--surface-hover)] hover:opacity-100"
                           >
                             <input
                               type="checkbox"
@@ -1517,13 +1441,13 @@ export function ChatThread({
                                   [so.id]: !prev[so.id],
                                 }))
                               }
-                              className="accent-teal-600"
+                              className="accent-[var(--accent-bright)]"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-medium text-[var(--ink)]">
+                              <div className="truncate text-label font-medium text-[var(--ink)]">
                                 {so.name}
                               </div>
-                              <div className="truncate font-mono text-[10.5px] text-[var(--ink-muted)]">
+                              <div className="truncate font-mono text-mono-sm text-[var(--ink-muted)]">
                                 {so.location}
                               </div>
                             </div>
@@ -1558,7 +1482,7 @@ export function ChatThread({
                   aria-label={`Guardrail: ${policyLabel[policy]}`}
                 />
                 {policyOpen ? (
-                  <div className="absolute bottom-full right-0 z-30 mb-2 w-60 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl">
+                  <div className="absolute bottom-full right-0 z-30 mb-2 w-60 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]">
                     {(
                       [
                         ['ask', 'Ask before commands', 'Pause before running shell commands'],
@@ -1573,14 +1497,14 @@ export function ChatThread({
                           onChangePolicy(id);
                           setPolicyOpen(false);
                         }}
-                        className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        className={`flex w-full flex-col rounded-ds-md px-3 py-2 text-left transition-colors ${
                           policy === id
                             ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'hover:bg-[var(--surface-hover)]'
                         }`}
                       >
-                        <span className="text-xs font-medium">{label}</span>
-                        <span className="text-[11px] text-[var(--ink-muted)]">{desc}</span>
+                        <span className="text-label font-medium">{label}</span>
+                        <span className="text-label text-[var(--ink-muted)]">{desc}</span>
                       </button>
                     ))}
                   </div>
