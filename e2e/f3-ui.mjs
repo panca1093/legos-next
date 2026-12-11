@@ -183,6 +183,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(webUrl);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   const explorer = page.getByRole('button', { name: 'Explorer', exact: true });
   const workspace = page.getByRole('complementary', { name: 'Workspace inspector' });
   await page.getByRole('complementary', { name: 'Workspace tree' }).getByRole('button', { name: /Inspect main checkout/ }).click();

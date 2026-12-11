@@ -66,7 +66,7 @@ export function StatusBar({ needsCount, onOpenNeeds, daemonHost, onChangeDaemon,
           {USAGE.map((u) => (
             <span key={u.name} className="flex items-center gap-1 tabular-nums">
               <span className={u.color} aria-hidden="true">{u.mark}</span>
-              {u.pct}%
+              {u.name} {u.pct}%
             </span>
           ))}
         </button>

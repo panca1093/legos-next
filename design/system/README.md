@@ -33,7 +33,7 @@ Use these words exactly, in the UI and in docs.
 
 Legos Studio is an agent workspace studio: chat first, with the terminal, diffs and documents one tab away, like an agent IDE.
 
-- **Rail** (44px, flat, same panel as the sidebar): Home, Sessions (with a needs-you badge), Board, Org. At the bottom only the **account avatar**; its menu holds Settings, MCP & skills, the theme switch and Replay onboarding. There is no Metrics page.
+- **Rail** (52px, flat, same panel as the sidebar; 18px icons in 40px buttons): Home (house icon, the page the app opens on), Sessions (with a needs-you badge), Board, Org. At the bottom only the **account avatar**; its menu holds Settings, MCP & skills, the theme switch and Replay onboarding. There is no Metrics page.
 - **Sidebar** (resizable, ⌘B): search (⌘K), then the agents (one direct chat each, no heading), then **Spaces** as an Orca-style tree: space, its **Goals chat**, then repos and worktrees, each branch card showing the agents working on it. A "+" on a branch opens a **quick new session**.
 - **Center**: tabbed panes. Chats, worker sessions, deliverables, the board and the **Terminal** are tabs. **Split right** opens a second pane; dividers drag, arrow-key and reset on double-click.
 - **Space panel** (right, resizable): Needs you, In progress, Planned, Done for the space; a goal shows a quiet detail (type, a 3px progress bar, pending question, done-when, agents, budget).
@@ -75,7 +75,7 @@ Goal types, the progress bar and the board stay available but secondary: the typ
 
 **Density.** A 4px grid (`space-1`…`space-8`). Controls are `control-sm` 26px in headers and rows, `control-md` 32px default, `control-lg` 40px only in onboarding. The goal page content caps at 860px.
 
-**Layout.** One rounded frame (`radius-lg`, `shadow-frame`) on `canvas`: sidebar (`sidebar-width`, 180–360px) · center panes · space panel (`inspector-width`, 220–420px), with a 26px status bar. Every divider is a 7px hit area that shows a 1–2px `accent` line on hover or drag, works with the arrow keys (16px steps), and resets on double-click. Pane tab strips are 36px on `surface-2`; the active tab is `surface` with a 2px `accent` top edge. Chat columns cap at 720px.
+**Layout.** Edge to edge; on the macOS app the traffic lights sit over the workbench header and the rail starts below it: sidebar (`sidebar-width`, 180–360px) · center panes · space panel (`inspector-width`, 220–420px), with a 26px status bar. Every divider is a 7px hit area that shows a 1–2px `accent` line on hover or drag, works with the arrow keys (16px steps), and resets on double-click. Pane tab strips are 36px on `surface-2`; the active tab is `surface` with a 2px `accent` top edge. Chat columns cap at 720px.
 
 **Shape.** `radius-sm` inputs, icon buttons and rows; `radius-md` cards, code and menus; `radius-lg` frame, composer (outer tray and inner card) and dialogs; `radius-pill` buttons, segmented controls and chips.
 

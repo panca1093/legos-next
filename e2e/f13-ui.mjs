@@ -137,6 +137,7 @@ try {
     [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
   page = await context.newPage();
   await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
 
   // 1. Open engine/model picker on Codex direct chat: verify advertised models & agy ask-mode label.
   const trigger = page.locator('.engine-picker-trigger');

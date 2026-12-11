@@ -200,7 +200,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
   const packetSeqRef = useRef(0);
-  const [view, setView] = useState<View>('sessions');
+  const [view, setView] = useState<View>('home');
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
@@ -299,7 +299,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
       if (!alive || tabRef.current) return;
       const first = agents.find((agent) => agent.id === preferred) || agents[0];
       const direct = first && agentTab(first);
-      if (direct) { setTabs([direct]); setActive(direct.key); }
+      if (direct) { setTabs([direct]); setActive(direct.key); if (preferred) setView('sessions'); }
     }).catch((error) => { if (alive) setError(errorText(error)); });
     return () => { alive = false; };
   }, [loadWorkspace, preferred]);
@@ -807,6 +807,7 @@ function Workbench({ node, nodes, preferred, dark, toggleTheme, onSwitchNode, on
             Forget paired node
           </button>
         </div>}
+        {view !== 'sessions' && <div className="view-drag" data-tauri-drag-region />}
         {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
