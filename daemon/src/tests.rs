@@ -5134,9 +5134,11 @@ async fn goal_propose_creates_lists_in_prompt_and_revises_in_place() {
                 "Revise Goal One",
                 "",
                 true,
+                None,
             )
             .await
             .unwrap()
+            .0
         })
         .await;
     assert!(
@@ -5415,4 +5417,199 @@ async fn goal_propose_running_conflict_and_chat_while_running() {
         g1_after["title"], "Goal One",
         "running goal must not be edited by goal_propose: {g1_after}"
     );
+}
+
+#[tokio::test]
+async fn compose_warm_turn_omits_static_preamble_keeps_dynamic_delta() {
+    let env = server().await;
+    let (space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let goal_id = store::id("gol");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let goal = json!({
+                "id": goal_id,
+                "space_id": space_id,
+                "session_id": session_id,
+                "title": "Proposed Work",
+                "status": "proposed",
+                "created_at": store::now(),
+            });
+            store::add(&mut db, "goal", &space_id, &goal).await.unwrap();
+        })
+        .await;
+
+    let (cold, cold_hash, warm, warm_hash, soul_changed, soul_hash, cold_resumed) = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = crate::chat::ensure(&mut db, crate::chat::Kind::Session, &session_id)
+                .await
+                .unwrap();
+            let (mut agent, _) = store::get(&mut db, "agent", &kai_id).await.unwrap();
+            let engine = env.daemon.engine("eng_fake").unwrap();
+            let (cold, cold_hash) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "Check status",
+                "",
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+            let (warm, warm_hash) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "Follow up",
+                "",
+                true,
+                Some(&cold_hash),
+            )
+            .await
+            .unwrap();
+            // Cold session/load (resumed=true, no cached preamble hash) still sends static preamble.
+            let (cold_resumed, _) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "After restart",
+                "",
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            // Editing agent soul changes the preamble hash and resends the updated static preamble.
+            agent["soul"] = json!("Updated soul instructions for Kai.");
+            let (soul_changed, soul_hash) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "After soul edit",
+                "",
+                true,
+                Some(&warm_hash),
+            )
+            .await
+            .unwrap();
+            (
+                cold,
+                cold_hash,
+                warm,
+                warm_hash,
+                soul_changed,
+                soul_hash,
+                cold_resumed,
+            )
+        })
+        .await;
+
+    assert_eq!(
+        cold_hash, warm_hash,
+        "unchanged preamble must keep same hash"
+    );
+    assert_ne!(
+        soul_hash, warm_hash,
+        "editing agent soul must change preamble hash"
+    );
+
+    assert!(cold.contains("Agent: Kai"), "cold: {cold}");
+    assert!(cold.contains("Space:"), "cold: {cold}");
+    assert!(
+        cold.contains(&format!("- {goal_id} — Proposed Work")),
+        "cold: {cold}"
+    );
+    assert!(cold.contains("\nTask\nCheck status"), "cold: {cold}");
+
+    assert!(!warm.contains("Agent: Kai"), "warm must omit Agent: {warm}");
+    assert!(!warm.contains("Space:"), "warm must omit Space: {warm}");
+    assert!(
+        !warm.contains("For multi-step work"),
+        "warm must omit static goal_propose rules: {warm}"
+    );
+    assert!(
+        warm.contains(&format!("- {goal_id} — Proposed Work")),
+        "warm must retain open proposed goals: {warm}"
+    );
+    assert!(warm.contains("\nTask\nFollow up"), "warm: {warm}");
+
+    assert!(
+        cold_resumed.contains("Agent: Kai") && cold_resumed.contains("Space:"),
+        "cold resumed session without preamble hash must send static preamble: {cold_resumed}"
+    );
+    assert!(
+        soul_changed.contains("Updated soul instructions for Kai.")
+            && soul_changed.contains("Space:")
+            && soul_changed.contains("\nTask\nAfter soul edit"),
+        "changed soul must resend updated static preamble: {soul_changed}"
+    );
+}
+
+#[tokio::test]
+async fn mid_turn_usage_update_exceeding_budget_stops_turn() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+
+    // Set a $0.50 monthly workspace spend limit.
+    let (_, _, etag) = env
+        .call_raw(Method::GET, "/workspace/settings", None, &[])
+        .await;
+    let (st, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            "/workspace/settings",
+            Some(json!({"monthly_spend_limit_usd": 0.50})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Script emits $0.75 cost (exceeds $0.50 headroom) then sleeps 5s; turn must stop immediately.
+    let _script = set_fake_script(json!({
+        "Kai": [[
+            {"cost": 0.75},
+            {"sleep_ms": 5000},
+            {"text": "Should never arrive"}
+        ]]
+    }));
+    probe_proposal_engines(&env).await;
+
+    let started = std::time::Instant::now();
+    send_session_msg(&env, &session_id, "k-budget-cutoff", "Run expensive task").await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    let run = loop {
+        let runs = env
+            .call(Method::GET, &format!("/runs?agent_id={kai_id}"), None, 200)
+            .await;
+        if let Some(found) = runs["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["state"] != "running")
+        {
+            break found.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "turn did not stop promptly on budget cutoff: {runs}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "turn waited too long instead of cutting off mid-turn: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run["state"], "failed", "run: {run}");
+    assert_eq!(run["stop_reason"], "budget", "run: {run}");
+    assert_eq!(run["cost"], json!(0.75), "run: {run}");
 }

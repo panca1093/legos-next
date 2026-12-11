@@ -1246,9 +1246,9 @@ impl SkillTestCtx {
                 }
                 async move {
                     if method == "session/request_permission" {
-                        return Ok(Some(acp::reject(&params)));
+                        return Ok(acp::IncomingReply::Result(acp::reject(&params)));
                     }
-                    Ok(None)
+                    Ok(acp::IncomingReply::None)
                 }
             }),
         )
