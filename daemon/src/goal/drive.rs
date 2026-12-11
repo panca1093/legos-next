@@ -2,18 +2,49 @@ use super::*;
 
 pub(super) const MAX_TRANSIENT_RETRIES: i64 = 2;
 
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn has_word(haystack: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    haystack.match_indices(word).any(|(start, matched)| {
+        let end = start + matched.len();
+        let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+        let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
+        left_ok && right_ok
+    })
+}
+
+pub(super) fn is_retryable_issue(issue: &Value) -> bool {
+    matches!(field(issue, "kind"), "read" | "review")
+}
+
 pub(super) fn is_transient_failure(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
-    const NON_RETRYABLE: &[&str] = &[
-        "budget",
+    const NON_RETRYABLE_WORDS: &[&str] = &[
         "unauthorized",
         "unauthenticated",
-        "auth",
+        "forbidden",
+        "budget",
+        "budget_exhausted",
         "permission",
         "engine_unsupported",
-        "missing",
     ];
-    if NON_RETRYABLE.iter().any(|needle| lower.contains(needle)) {
+    const NON_RETRYABLE_PHRASES: &[&str] = &[
+        "auth failed",
+        "auth expired",
+        "authentication",
+        "executable is missing",
+    ];
+    if NON_RETRYABLE_WORDS
+        .iter()
+        .chain(NON_RETRYABLE_PHRASES.iter())
+        .any(|needle| has_word(&lower, needle))
+    {
         return false;
     }
     const TRANSIENT: &[&str] = &[
@@ -22,21 +53,29 @@ pub(super) fn is_transient_failure(error: &str) -> bool {
         "timeout",
         "rate limit",
         "rate_limit",
-        "429",
+        "http 429",
+        "status 429",
+        "429 too many",
+        "http 502",
+        "status 502",
+        "502 bad gateway",
+        "http 503",
+        "status 503",
+        "503 service",
+        "http 504",
+        "status 504",
+        "504 gateway",
         "overloaded",
         "connection reset",
         "temporarily unavailable",
-        "503",
-        "502",
-        "504",
         "broken pipe",
         "unexpected eof",
     ];
-    TRANSIENT.iter().any(|needle| lower.contains(needle))
+    TRANSIENT.iter().any(|needle| has_word(&lower, needle))
 }
 
-pub(super) fn should_retry_transient(retries: i64, error: &str) -> bool {
-    retries < MAX_TRANSIENT_RETRIES && is_transient_failure(error)
+pub(super) fn should_retry_transient(issue: &Value, retries: i64, error: &str) -> bool {
+    is_retryable_issue(issue) && retries < MAX_TRANSIENT_RETRIES && is_transient_failure(error)
 }
 
 fn transient_retry_delay() -> Duration {
@@ -710,14 +749,50 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     if budget_exceeded.is_none() && state == "failed" {
         let error = field(&outcome, "error");
         let retries = latest["transient_retries"].as_i64().unwrap_or(0);
-        if should_retry_transient(retries, error) {
-            let next_retries = retries + 1;
-            set_issue(daemon, &id, "todo", |issue| {
-                issue["transient_retries"] = json!(next_retries);
-                issue["reason"] = Value::Null;
-                issue["report"] = Value::Null;
-            })
-            .await?;
+        if should_retry_transient(&latest, retries, error) {
+            let attempt = retries + 1;
+            let payload = json!({
+                "issue_id": id,
+                "goal_id": field(goal, "id"),
+                "attempt": attempt,
+                "max_attempts": MAX_TRANSIENT_RETRIES,
+                "reason": error,
+            });
+            {
+                let mut db = store::connection().await?;
+                let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+                set_issue_in(&mut tx, &id, "todo", |issue| {
+                    issue["transient_retries"] = json!(attempt);
+                    issue["reason"] = Value::Null;
+                    issue["report"] = Value::Null;
+                })
+                .await?;
+                hub::emit(
+                    &mut tx,
+                    &format!("goal:{}", field(goal, "id")),
+                    "issue.retried",
+                    &payload,
+                )
+                .await?;
+                hub::emit(
+                    &mut tx,
+                    &format!("space:{}", field(goal, "space_id")),
+                    "issue.retried",
+                    &payload,
+                )
+                .await?;
+                say(
+                    &mut tx,
+                    goal,
+                    words(&format!(
+                        "Retrying {} ({attempt}/{MAX_TRANSIENT_RETRIES}): {error}",
+                        field(issue, "key")
+                    )),
+                )
+                .await?;
+                tx.commit().await?;
+                hub::notify(daemon);
+            }
             let delay = transient_retry_delay();
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
@@ -1006,11 +1081,15 @@ mod tests {
             "Request timed out after 300s",
             "API rate limit exceeded",
             "HTTP 429 Too Many Requests",
+            "status 429 from upstream",
             "Upstream overloaded, try again",
             "connection reset by peer",
             "service temporarily unavailable",
             "503 Service Unavailable",
             "502 Bad Gateway",
+            "504 Gateway Timeout",
+            "author lookup timed out",
+            "missing field in response: timeout",
         ] {
             assert!(is_transient_failure(err), "expected transient: {err}");
         }
@@ -1019,13 +1098,20 @@ mod tests {
             "",
             "Turn stopped: budget_exhausted",
             "401 Unauthorized",
+            "403 Forbidden",
             "unauthenticated: sign in required",
-            "auth token expired",
+            "auth failed: token expired",
+            "auth expired",
+            "authentication required",
+            "executable is missing from PATH",
             "permission denied writing file",
             "engine_unsupported: ask mode",
-            "binary missing from PATH",
-            "rate limit: auth required",
-            "429 budget exceeded",
+            "rate limit: auth failed",
+            "HTTP 429 budget exceeded",
+            "issue 5030 failed",
+            "id_429 error",
+            "port 5020 refused",
+            "exit code 5041",
             "no issue_report",
             "compilation failed",
         ] {
@@ -1034,10 +1120,27 @@ mod tests {
     }
 
     #[test]
+    fn transient_retry_only_for_read_and_review_issues() {
+        let err = "engine closed stdout";
+        let read_issue = json!({"kind": "read"});
+        let review_issue = json!({"kind": "review"});
+        let edit_issue = json!({"kind": "edit"});
+
+        assert!(is_retryable_issue(&read_issue));
+        assert!(is_retryable_issue(&review_issue));
+        assert!(!is_retryable_issue(&edit_issue));
+
+        assert!(should_retry_transient(&read_issue, 0, err));
+        assert!(should_retry_transient(&review_issue, 0, err));
+        assert!(!should_retry_transient(&edit_issue, 0, err));
+    }
+
+    #[test]
     fn transient_retry_budget_stops_at_two() {
+        let issue = json!({"kind": "read"});
         let mut retries = 0;
         let err = "engine closed stdout";
-        while should_retry_transient(retries, err) {
+        while should_retry_transient(&issue, retries, err) {
             retries += 1;
             assert!(
                 retries <= MAX_TRANSIENT_RETRIES,
@@ -1045,9 +1148,13 @@ mod tests {
             );
         }
         assert_eq!(retries, MAX_TRANSIENT_RETRIES);
-        assert!(!should_retry_transient(MAX_TRANSIENT_RETRIES, err));
-        assert!(!should_retry_transient(MAX_TRANSIENT_RETRIES + 1, err));
-        assert!(!should_retry_transient(0, "budget_exhausted"));
+        assert!(!should_retry_transient(&issue, MAX_TRANSIENT_RETRIES, err));
+        assert!(!should_retry_transient(
+            &issue,
+            MAX_TRANSIENT_RETRIES + 1,
+            err
+        ));
+        assert!(!should_retry_transient(&issue, 0, "budget_exhausted"));
         assert_eq!(transient_retry_delay(), Duration::ZERO);
     }
 }

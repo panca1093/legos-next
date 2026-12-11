@@ -169,6 +169,7 @@ struct IdlePeer {
     config_rev: u64,
     read_only: bool,
     cumulative_cost: Option<i64>,
+    preamble_hash: Option<String>,
 }
 
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
@@ -401,6 +402,7 @@ async fn acquire(
             config_rev,
             read_only,
             cumulative_cost,
+            preamble_hash: None,
         },
         resumed,
     ))
@@ -456,6 +458,7 @@ fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn compose(
     daemon: &Daemon,
     chat: &Chat,
@@ -464,29 +467,66 @@ pub(crate) async fn compose(
     task: &str,
     trigger: &str,
     resumed: bool,
-) -> Result<String> {
-    let mut prompt = String::new();
-    if !resumed {
-        prompt.push_str(&format!(
-            "Agent: {} ({})\n{}\n",
-            field(agent, "name"),
-            field(agent, "role"),
-            field(agent, "soul")
-        ));
-        if ask_mode(chat, engine) {
-            prompt.push_str(
-                "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
-            );
-        } else if chat.read_only() {
-            prompt.push_str("This conversation is read-only.\n");
+    last_preamble_hash: Option<&str>,
+) -> Result<(String, String)> {
+    let mut db = store::connection().await?;
+    let mut static_preamble = String::new();
+    static_preamble.push_str(&format!(
+        "Agent: {} ({})\n{}\n",
+        field(agent, "name"),
+        field(agent, "role"),
+        field(agent, "soul")
+    ));
+    if ask_mode(chat, engine) {
+        static_preamble.push_str(
+            "Studio shows the user an approval prompt for every change you make with your tools. Use your tools normally and do not ask for confirmation in chat.\n",
+        );
+    } else if chat.read_only() {
+        static_preamble.push_str("This conversation is read-only.\n");
+    }
+    if chat.kind == Kind::Session && agent["can_lead"] == true {
+        static_preamble.push_str(
+            "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
+        );
+    }
+    if !chat.space().is_empty() {
+        let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
+        static_preamble.push_str(&format!("Space: {}\n", field(&space, "name")));
+        let sources = store::list(&mut db, "source", Some(chat.space())).await?;
+        let session_cwd = if chat.kind == Kind::Session {
+            Some(cwd(daemon, chat, field(agent, "id")).await?)
+        } else {
+            None
+        };
+        if let Some(dir) = &session_cwd {
+            // Engines otherwise `cd` to the main clone path listed below.
+            static_preamble.push_str(&format!(
+                "Your working directory is the session worktree {}. Run commands there and do not cd out of it.\n",
+                dir.display()
+            ));
         }
-        if chat.kind == Kind::Session && agent["can_lead"] == true {
-            prompt.push_str(
-                "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
-            );
+        for source in sources {
+            let path = if session_cwd.is_some() && chat.data["source_id"] == source["id"] {
+                ""
+            } else if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
+                field(&source, "path")
+            } else {
+                ""
+            };
+            static_preamble.push_str(&format!(
+                "- {} {} {}\n",
+                field(&source, "name"),
+                path,
+                field(&source, "url")
+            ));
         }
     }
-    let mut db = store::connection().await?;
+    let preamble_hash = crate::http::device::hash(&static_preamble);
+
+    let mut prompt = String::new();
+    if last_preamble_hash != Some(preamble_hash.as_str()) {
+        prompt.push_str(&static_preamble);
+    }
     if chat.kind == Kind::Session && agent["can_lead"] == true && !chat.space().is_empty() {
         let open: Vec<Value> = store::list(&mut db, "goal", Some(chat.space()))
             .await?
@@ -504,38 +544,6 @@ pub(crate) async fn compose(
                     field(&goal, "title")
                 ));
             }
-        }
-    }
-    if !resumed && !chat.space().is_empty() {
-        let (space, _) = workspace::get_space(&mut db, chat.space()).await?;
-        prompt.push_str(&format!("Space: {}\n", field(&space, "name")));
-        let sources = store::list(&mut db, "source", Some(chat.space())).await?;
-        let session_cwd = if chat.kind == Kind::Session {
-            Some(cwd(daemon, chat, field(agent, "id")).await?)
-        } else {
-            None
-        };
-        if let Some(dir) = &session_cwd {
-            // Engines otherwise `cd` to the main clone path listed below.
-            prompt.push_str(&format!(
-                "Your working directory is the session worktree {}. Run commands there and do not cd out of it.\n",
-                dir.display()
-            ));
-        }
-        for source in sources {
-            let path = if session_cwd.is_some() && chat.data["source_id"] == source["id"] {
-                ""
-            } else if chat.data["source_id"] == source["id"] || source["kind"] != "repo" {
-                field(&source, "path")
-            } else {
-                ""
-            };
-            prompt.push_str(&format!(
-                "- {} {} {}\n",
-                field(&source, "name"),
-                path,
-                field(&source, "url")
-            ));
         }
     }
     let notes = crate::memory::search(
@@ -569,7 +577,7 @@ pub(crate) async fn compose(
         }
     }
     prompt.push_str(&format!("\nTask\n{task}"));
-    Ok(prompt)
+    Ok((prompt, preamble_hash))
 }
 
 async fn run_turn(
@@ -766,7 +774,7 @@ async fn prompt(
         }),
     };
     let delivered_skills = live.delivered_skills.clone();
-    let mut task = compose(
+    let (mut task, preamble_hash) = compose(
         daemon,
         chat,
         &reservation.profile,
@@ -774,6 +782,7 @@ async fn prompt(
         task,
         trigger,
         resumed,
+        live.preamble_hash.as_deref(),
     )
     .await?;
     let images = crate::attachments::deliver(
@@ -875,6 +884,7 @@ async fn prompt(
     {
         guard.stderr_tail = live.peer.stderr_tail();
     }
+    live.preamble_hash = Some(preamble_hash);
     keep_peer(daemon, reservation, live);
     Ok(TurnOutcome {
         stop_reason,

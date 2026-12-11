@@ -5134,9 +5134,11 @@ async fn goal_propose_creates_lists_in_prompt_and_revises_in_place() {
                 "Revise Goal One",
                 "",
                 true,
+                None,
             )
             .await
             .unwrap()
+            .0
         })
         .await;
     assert!(
@@ -5437,16 +5439,16 @@ async fn compose_warm_turn_omits_static_preamble_keeps_dynamic_delta() {
         })
         .await;
 
-    let (cold, warm) = env
+    let (cold, cold_hash, warm, warm_hash, soul_changed, soul_hash, cold_resumed) = env
         .app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
             let chat = crate::chat::ensure(&mut db, crate::chat::Kind::Session, &session_id)
                 .await
                 .unwrap();
-            let (agent, _) = store::get(&mut db, "agent", &kai_id).await.unwrap();
+            let (mut agent, _) = store::get(&mut db, "agent", &kai_id).await.unwrap();
             let engine = env.daemon.engine("eng_fake").unwrap();
-            let cold = crate::turn::compose(
+            let (cold, cold_hash) = crate::turn::compose(
                 &env.daemon,
                 &chat,
                 &agent,
@@ -5454,16 +5456,69 @@ async fn compose_warm_turn_omits_static_preamble_keeps_dynamic_delta() {
                 "Check status",
                 "",
                 false,
+                None,
             )
             .await
             .unwrap();
-            let warm =
-                crate::turn::compose(&env.daemon, &chat, &agent, engine, "Follow up", "", true)
-                    .await
-                    .unwrap();
-            (cold, warm)
+            let (warm, warm_hash) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "Follow up",
+                "",
+                true,
+                Some(&cold_hash),
+            )
+            .await
+            .unwrap();
+            // Cold session/load (resumed=true, no cached preamble hash) still sends static preamble.
+            let (cold_resumed, _) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "After restart",
+                "",
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            // Editing agent soul changes the preamble hash and resends the updated static preamble.
+            agent["soul"] = json!("Updated soul instructions for Kai.");
+            let (soul_changed, soul_hash) = crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "After soul edit",
+                "",
+                true,
+                Some(&warm_hash),
+            )
+            .await
+            .unwrap();
+            (
+                cold,
+                cold_hash,
+                warm,
+                warm_hash,
+                soul_changed,
+                soul_hash,
+                cold_resumed,
+            )
         })
         .await;
+
+    assert_eq!(
+        cold_hash, warm_hash,
+        "unchanged preamble must keep same hash"
+    );
+    assert_ne!(
+        soul_hash, warm_hash,
+        "editing agent soul must change preamble hash"
+    );
 
     assert!(cold.contains("Agent: Kai"), "cold: {cold}");
     assert!(cold.contains("Space:"), "cold: {cold}");
@@ -5484,6 +5539,17 @@ async fn compose_warm_turn_omits_static_preamble_keeps_dynamic_delta() {
         "warm must retain open proposed goals: {warm}"
     );
     assert!(warm.contains("\nTask\nFollow up"), "warm: {warm}");
+
+    assert!(
+        cold_resumed.contains("Agent: Kai") && cold_resumed.contains("Space:"),
+        "cold resumed session without preamble hash must send static preamble: {cold_resumed}"
+    );
+    assert!(
+        soul_changed.contains("Updated soul instructions for Kai.")
+            && soul_changed.contains("Space:")
+            && soul_changed.contains("\nTask\nAfter soul edit"),
+        "changed soul must resend updated static preamble: {soul_changed}"
+    );
 }
 
 #[tokio::test]

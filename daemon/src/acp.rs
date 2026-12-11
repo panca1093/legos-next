@@ -239,8 +239,19 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(pgid) = self.pgid
             && pgid > 0
+            && matches!(self.child.try_wait(), Ok(None))
         {
-            // Kill the entire process group so subprocesses spawned by an engine are never orphaned.
+            // Give the process group a brief chance to exit cleanly before SIGKILL
+            // so subprocesses spawned by an engine are never orphaned.
+            unsafe {
+                libc::kill(-pgid, libc::SIGTERM);
+            }
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(20));
+                if !matches!(self.child.try_wait(), Ok(None)) {
+                    return;
+                }
+            }
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
             }
@@ -271,16 +282,25 @@ impl Peer {
         let input = child.stdin.take().context("missing engine stdin")?;
         let lines = BufReader::new(child.stdout.take().context("missing engine stdout")?).lines();
         let stderr = Arc::new(Mutex::new(VecDeque::new()));
-        if let Some(mut err) = child.stderr.take() {
+        if let Some(err) = child.stderr.take() {
             let buf = stderr.clone();
             laravel::task::spawn(async move {
-                let mut chunk = [0u8; 1024];
-                while let Ok(n) = err.read(&mut chunk).await {
-                    if n == 0 {
-                        break;
-                    }
-                    if let Ok(mut guard) = buf.lock() {
-                        push_ring(&mut guard, &chunk[..n], STDERR_CAP);
+                let mut reader = BufReader::new(err);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    match (&mut reader)
+                        .take(64 * 1024)
+                        .read_until(b'\n', &mut line)
+                        .await
+                    {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let redacted = redact_secrets(&String::from_utf8_lossy(&line));
+                            if let Ok(mut guard) = buf.lock() {
+                                push_ring(&mut guard, redacted.as_bytes(), STDERR_CAP);
+                            }
+                        }
                     }
                 }
             });
@@ -370,8 +390,9 @@ impl Peer {
         let id = json!(self.next_id.to_string());
         self.write(json!({"id":id,"method":method,"params":params}))
             .await?;
+        let mut active_tools: HashSet<String> = HashSet::new();
         loop {
-            let next = match idle_timeout {
+            let next = match idle_timeout.filter(|_| active_tools.is_empty()) {
                 Some(limit) => tokio::time::timeout(limit, self.lines.next_line())
                     .await
                     .map_err(|_| {
@@ -393,6 +414,21 @@ impl Peer {
                 let update = &frame["params"]["update"];
                 self.models.observe(update);
                 self.observe_commands(update);
+                if matches!(
+                    update["sessionUpdate"].as_str(),
+                    Some("tool_call" | "tool_call_update")
+                ) && let Some(tool_id) = update["toolCallId"].as_str()
+                    && !tool_id.is_empty()
+                {
+                    if matches!(
+                        update["status"].as_str(),
+                        Some("completed" | "failed" | "cancelled" | "error")
+                    ) {
+                        active_tools.remove(tool_id);
+                    } else {
+                        active_tools.insert(tool_id.to_owned());
+                    }
+                }
             }
             if frame["method"].is_string() {
                 let request_id = frame.get("id").cloned();
@@ -563,6 +599,85 @@ pub(crate) fn redact_secrets(input: &str) -> String {
             }
         }
 
+        if rest.starts_with("://") {
+            let mut j = i + 3;
+            while j < bytes.len()
+                && !bytes[j].is_ascii_whitespace()
+                && !matches!(
+                    bytes[j],
+                    b'/' | b'?' | b'#' | b'"' | b'\'' | b'@' | b'<' | b'>'
+                )
+            {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'@' && bytes[i + 3..j].contains(&b':') {
+                out.push_str("://[redacted]@");
+                i = j + 1;
+                continue;
+            }
+        }
+
+        let at_flag_start = i == 0
+            || !(bytes[i - 1].is_ascii_alphanumeric()
+                || bytes[i - 1] == b'_'
+                || bytes[i - 1] == b'-');
+        if at_flag_start
+            && let Some(flag) = ["--api-key", "--token"].iter().find(|f| {
+                rest.len() > f.len() && bytes[i..i + f.len()].eq_ignore_ascii_case(f.as_bytes())
+            })
+        {
+            let k = i + flag.len();
+            if bytes[k] == b'=' || bytes[k] == b' ' || bytes[k] == b'\t' {
+                let mut v = k + 1;
+                if bytes[k] != b'=' {
+                    while v < bytes.len() && (bytes[v] == b' ' || bytes[v] == b'\t') {
+                        v += 1;
+                    }
+                }
+                let sep_end = v;
+                let quote = if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
+                    let q = bytes[v];
+                    v += 1;
+                    Some(q)
+                } else {
+                    None
+                };
+                let val_start = v;
+                if let Some(q) = quote {
+                    while v < bytes.len() && bytes[v] != q && bytes[v] != b'\n' {
+                        v += 1;
+                    }
+                    if v < bytes.len() && bytes[v] == q {
+                        v += 1;
+                    }
+                } else if !input[v..].starts_with("--") {
+                    while v < bytes.len() && is_env_value_byte(bytes[v]) {
+                        v += 1;
+                    }
+                }
+                if v > val_start {
+                    out.push_str(&input[i..sep_end]);
+                    out.push_str("[REDACTED]");
+                    i = v;
+                    continue;
+                }
+            }
+        }
+
+        if at_word_start
+            && rest.len() >= 20
+            && rest.starts_with("AKIA")
+            && bytes[i + 4..i + 20]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            && (i + 20 == bytes.len()
+                || !(bytes[i + 20].is_ascii_alphanumeric() || bytes[i + 20] == b'_'))
+        {
+            out.push_str("[REDACTED]");
+            i += 20;
+            continue;
+        }
+
         if at_word_start
             && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-"]
                 .iter()
@@ -591,8 +706,12 @@ pub(crate) fn redact_secrets(input: &str) -> String {
                 && bytes[k] == b'='
                 && (key.ends_with("_API_KEY")
                     || key.ends_with("_TOKEN")
+                    || key.ends_with("_SECRET")
+                    || key.ends_with("_PASSWORD")
                     || key == "API_KEY"
-                    || key == "TOKEN")
+                    || key == "TOKEN"
+                    || key == "SECRET"
+                    || key == "PASSWORD")
             {
                 let mut v = k + 1;
                 let quote = if v < bytes.len() && matches!(bytes[v], b'"' | b'\'') {
@@ -783,6 +902,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn redact_secrets_scrubs_aws_url_cli_flags_and_secret_env_vars() {
+        let input = "aws AKIAIOSFODNN7EXAMPLE\n\
+                     url https://alice:s3cr3tpw@git.example.com/org/repo.git\n\
+                     cli --api-key my_secret_key --token=tok_xyz_99 --api-key=\"quoted_key\"\n\
+                     env DB_PASSWORD=pg_pass_1 APP_SECRET='top_secret' PASSWORD=rawpass\n\
+                     safe https://git.example.com/org/repo.git AKIA_SHORT";
+        let out = redact_secrets(input);
+        assert!(out.contains("aws [REDACTED]"), "{out}");
+        assert!(
+            out.contains("url https://[redacted]@git.example.com/org/repo.git"),
+            "{out}"
+        );
+        assert!(
+            out.contains("cli --api-key [REDACTED] --token=[REDACTED] --api-key=[REDACTED]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("env DB_PASSWORD=[REDACTED] APP_SECRET=[REDACTED] PASSWORD=[REDACTED]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("safe https://git.example.com/org/repo.git AKIA_SHORT"),
+            "{out}"
+        );
+        for leaked in [
+            "AKIAIOSFODNN7EXAMPLE",
+            "alice:s3cr3tpw",
+            "my_secret_key",
+            "tok_xyz_99",
+            "quoted_key",
+            "pg_pass_1",
+            "top_secret",
+            "rawpass",
+        ] {
+            assert!(!out.contains(leaked), "leaked {leaked} in {out}");
+        }
+    }
+
     #[cfg(unix)]
     fn sh_engine(script: &str) -> Engine {
         Engine {
@@ -887,6 +1045,61 @@ printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
                 .await
                 .expect("frames should reset inactivity timer");
             assert_eq!(res["stopReason"], "end_turn");
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn peer_call_pauses_idle_timeout_during_active_tool_call() {
+        crate::store::in_app(async || {
+            let tmp = tempfile::tempdir().unwrap();
+
+            // 1. Silent period during an active tool_call longer than idle_timeout succeeds.
+            let tool_script = r#"read line
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc_1","status":"in_progress"}}}\n'
+sleep 0.25
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc_1","status":"completed"}}}\n'
+printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
+"#;
+            let mut active = Peer::spawn(&sh_engine(tool_script), tmp.path(), false).unwrap();
+            let res = active
+                .call_with_idle_timeout(
+                    "session/prompt",
+                    json!({}),
+                    Some(Duration::from_millis(100)),
+                    setup,
+                )
+                .await
+                .expect("active tool_call should pause idle timeout");
+            assert_eq!(res["stopReason"], "end_turn");
+
+            // 2. After tool_call completes, hanging silently still trips the idle timeout.
+            let hang_after_tool = r#"read line
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc_2","status":"in_progress"}}}\n'
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc_2","status":"completed"}}}\n'
+sleep 5
+"#;
+            let mut hung = Peer::spawn(&sh_engine(hang_after_tool), tmp.path(), false).unwrap();
+            let started = std::time::Instant::now();
+            let err = hung
+                .call_with_idle_timeout(
+                    "session/prompt",
+                    json!({}),
+                    Some(Duration::from_millis(100)),
+                    setup,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("inactive"),
+                "expected inactivity error after tool completion, got: {err}"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "inactivity timeout took too long: {:?}",
+                started.elapsed()
+            );
         })
         .await;
     }
