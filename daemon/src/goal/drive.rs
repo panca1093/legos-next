@@ -1,5 +1,52 @@
 use super::*;
 
+pub(super) const MAX_TRANSIENT_RETRIES: i64 = 2;
+
+pub(super) fn is_transient_failure(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    const NON_RETRYABLE: &[&str] = &[
+        "budget",
+        "unauthorized",
+        "unauthenticated",
+        "auth",
+        "permission",
+        "engine_unsupported",
+        "missing",
+    ];
+    if NON_RETRYABLE.iter().any(|needle| lower.contains(needle)) {
+        return false;
+    }
+    const TRANSIENT: &[&str] = &[
+        "engine closed stdout",
+        "timed out",
+        "timeout",
+        "rate limit",
+        "rate_limit",
+        "429",
+        "overloaded",
+        "connection reset",
+        "temporarily unavailable",
+        "503",
+        "502",
+        "504",
+        "broken pipe",
+        "unexpected eof",
+    ];
+    TRANSIENT.iter().any(|needle| lower.contains(needle))
+}
+
+pub(super) fn should_retry_transient(retries: i64, error: &str) -> bool {
+    retries < MAX_TRANSIENT_RETRIES && is_transient_failure(error)
+}
+
+fn transient_retry_delay() -> Duration {
+    if cfg!(test) {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(2)
+    }
+}
+
 pub(super) fn tokens(usage: &Value) -> i64 {
     let cached = usage["cachedReadTokens"].as_f64().unwrap_or(0.0) as i64;
     match usage["totalTokens"].as_i64().filter(|total| *total > 0) {
@@ -660,6 +707,24 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
     let budget_exceeded = latest["token_budget"]
         .as_i64()
         .filter(|&limit| used_issue_tokens > limit);
+    if budget_exceeded.is_none() && state == "failed" {
+        let error = field(&outcome, "error");
+        let retries = latest["transient_retries"].as_i64().unwrap_or(0);
+        if should_retry_transient(retries, error) {
+            let next_retries = retries + 1;
+            set_issue(daemon, &id, "todo", |issue| {
+                issue["transient_retries"] = json!(next_retries);
+                issue["reason"] = Value::Null;
+                issue["report"] = Value::Null;
+            })
+            .await?;
+            let delay = transient_retry_delay();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            return Ok(true);
+        }
+    }
     let (to, reason) = if let Some(limit) = budget_exceeded {
         (
             "blocked",
@@ -812,14 +877,14 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
         } else {
             None
         };
-        let issue = if let Some(issue) = previous {
+        let ended = if let Some(issue) = previous {
             set_check(daemon, check_id, |check| {
                 check["budget_issue_id"] = Value::Null
             })
             .await?;
             issue
         } else {
-            let issue = add_issue(
+            let mut issue = add_issue(
                 daemon,
                 &goal,
                 json!({"key":format!("review-{}", &store::id("k")[2..10]),"agent_id":reviewer,"kind":"review",
@@ -827,14 +892,27 @@ pub(super) async fn check_all(daemon: &Arc<Daemon>, goal: &Value) -> Result<Next
                     "source_id":goal["candidate"]["source_id"],"title":format!("Review: {}", field(&goal, "title")),
                     "brief":"Review the candidate against the goal and its checks."}),
             ).await?;
-            if !run_issue(daemon, &goal, &issue).await? {
-                return Ok(Next::Stop);
+            loop {
+                if !run_issue(daemon, &goal, &issue).await? {
+                    return Ok(Next::Stop);
+                }
+                let latest_goal = current(id).await?;
+                if latest_goal["status"] != "running" {
+                    return Ok(Next::Stop);
+                }
+                if let Some(reason) = limit_reached(&latest_goal) {
+                    return Ok(Next::Blocked(reason));
+                }
+                let (latest, _) = {
+                    let mut db = store::connection().await?;
+                    store::get(&mut db, "issue", field(&issue, "id")).await?
+                };
+                if latest["status"] == "todo" {
+                    issue = latest;
+                    continue;
+                }
+                break latest;
             }
-            issue
-        };
-        let (ended, _) = {
-            let mut db = store::connection().await?;
-            store::get(&mut db, "issue", field(&issue, "id")).await?
         };
         if current(id).await?["status"] != "running" {
             return Ok(Next::Stop);
@@ -915,4 +993,61 @@ pub(super) async fn autofix(
     )
     .await?;
     Ok(Next::Retry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_failure_classification() {
+        for err in [
+            "engine closed stdout: exit status 1",
+            "Request timed out after 300s",
+            "API rate limit exceeded",
+            "HTTP 429 Too Many Requests",
+            "Upstream overloaded, try again",
+            "connection reset by peer",
+            "service temporarily unavailable",
+            "503 Service Unavailable",
+            "502 Bad Gateway",
+        ] {
+            assert!(is_transient_failure(err), "expected transient: {err}");
+        }
+
+        for err in [
+            "",
+            "Turn stopped: budget_exhausted",
+            "401 Unauthorized",
+            "unauthenticated: sign in required",
+            "auth token expired",
+            "permission denied writing file",
+            "engine_unsupported: ask mode",
+            "binary missing from PATH",
+            "rate limit: auth required",
+            "429 budget exceeded",
+            "no issue_report",
+            "compilation failed",
+        ] {
+            assert!(!is_transient_failure(err), "expected non-transient: {err}");
+        }
+    }
+
+    #[test]
+    fn transient_retry_budget_stops_at_two() {
+        let mut retries = 0;
+        let err = "engine closed stdout";
+        while should_retry_transient(retries, err) {
+            retries += 1;
+            assert!(
+                retries <= MAX_TRANSIENT_RETRIES,
+                "retry count must never exceed {MAX_TRANSIENT_RETRIES}"
+            );
+        }
+        assert_eq!(retries, MAX_TRANSIENT_RETRIES);
+        assert!(!should_retry_transient(MAX_TRANSIENT_RETRIES, err));
+        assert!(!should_retry_transient(MAX_TRANSIENT_RETRIES + 1, err));
+        assert!(!should_retry_transient(0, "budget_exhausted"));
+        assert_eq!(transient_retry_delay(), Duration::ZERO);
+    }
 }
