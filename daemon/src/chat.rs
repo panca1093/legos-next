@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::{attachments, http::device::hash};
 use axum::http::StatusCode;
 use laravel::db::sqlx::{self, Connection, SqliteConnection};
@@ -19,6 +21,8 @@ pub fn routes(route: &mut Router) {
     route
         .post("/agents/{id}/chat/messages", direct_send)
         .middleware(LimitBody::megabytes(12));
+    route.delete("/agents/{id}/chat/queue/{message_id}", direct_cancel_queued);
+    route.post("/agents/{id}/chat/side-question", direct_side_question);
     route.get("/spaces/{id}/goals-chat", goals);
     route.get("/spaces/{id}/goals-chat/messages", goals_history);
     route.post("/spaces/{id}/goals-chat/messages", goals_send);
@@ -26,6 +30,8 @@ pub fn routes(route: &mut Router) {
     route
         .post("/sessions/{id}/messages", send)
         .middleware(LimitBody::megabytes(12));
+    route.delete("/sessions/{id}/queue/{message_id}", cancel_queued);
+    route.post("/sessions/{id}/side-question", side_question);
     route.post("/sessions/{id}/stop", stop);
     route.get("/history", search);
 }
@@ -257,6 +263,108 @@ async fn send(
     send_to(req, daemon, Kind::Session, &id).await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    Default,
+    Queue,
+    Interrupt,
+}
+
+fn parse_delivery(data: &Value) -> Result<Delivery> {
+    match data.get("delivery") {
+        None | Some(Value::Null) => Ok(Delivery::Default),
+        Some(value) => match value.as_str() {
+            Some("queue") => Ok(Delivery::Queue),
+            Some("interrupt") => Ok(Delivery::Interrupt),
+            _ => Err(Error::invalid("delivery must be 'queue' or 'interrupt'")),
+        },
+    }
+}
+
+fn parse_quotes(data: &Value) -> Result<Vec<String>> {
+    let Some(raw) = data.get("quotes").filter(|v| !v.is_null()) else {
+        return Ok(vec![]);
+    };
+    let rows = raw
+        .as_array()
+        .ok_or_else(|| Error::invalid("quotes must be an array"))?;
+    if rows.len() > 4 {
+        return Err(Error::invalid("A message can include up to 4 quotes"));
+    }
+    let mut quotes = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !row.is_object() {
+            return Err(Error::invalid("Each quote must be an object"));
+        }
+        if let Some(mid) = row.get("message_id").filter(|v| !v.is_null()) {
+            let mid = mid
+                .as_str()
+                .ok_or_else(|| Error::invalid("quote message_id must be a string"))?;
+            if mid.chars().count() > 128 {
+                return Err(Error::invalid("quote message_id exceeds 128 characters"));
+            }
+        }
+        let text = row
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::invalid("Each quote must include non-empty text"))?;
+        if text.chars().count() > 4000 {
+            return Err(Error::invalid("Quote text exceeds 4,000 characters"));
+        }
+        quotes.push(text.to_owned());
+    }
+    Ok(quotes)
+}
+
+fn format_prompt_text(text: &str, quotes: &[String]) -> String {
+    if quotes.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::from("Quoted context:\n");
+    for quote in quotes {
+        for line in quote.lines() {
+            out.push_str("> ");
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(text);
+    out
+}
+
+async fn check_idempotency(
+    tx: &mut SqliteConnection,
+    device: &str,
+    key: &str,
+    path: &str,
+    fingerprint: &str,
+) -> Result<Option<Response>> {
+    let replay: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT path,request,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()",
+    )
+    .bind(device)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((target, original, response)) = replay {
+        if path != target || fingerprint != original {
+            return Err(Error::new(
+                StatusCode::CONFLICT,
+                "idempotency_conflict",
+                "This key was used for a different message",
+            ));
+        }
+        return Ok(Some(json_response(
+            StatusCode::ACCEPTED,
+            store::parse(&response)?,
+        )));
+    }
+    Ok(None)
+}
+
 async fn send_to(
     req: Request,
     daemon: Inject<Daemon>,
@@ -281,31 +389,53 @@ async fn send_to(
     if text.chars().count() > 20_000 {
         return Err(Error::invalid("Message text exceeds 20,000 characters"));
     }
+    let delivery = parse_delivery(&data)?;
+    let quotes = parse_quotes(&data)?;
     let files = attachments::decode(&data, kind != Kind::Goals)?;
     if text.is_empty() && files.is_empty() {
         return Err(Error::invalid("Enter a message or attach a file"));
     }
-    let fingerprint = hash(&json!([text, data.get("attachments")]).to_string());
+    let prompt_text = format_prompt_text(text, &quotes);
+    let fingerprint = hash(
+        &json!([
+            text,
+            data.get("attachments"),
+            data.get("quotes"),
+            data.get("delivery")
+        ])
+        .to_string(),
+    );
     let path = format!("{}:{external}", kind.name());
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let replay: Option<(String,String,String)> = sqlx::query_as("SELECT path,request,response FROM idempotency WHERE device_id = ? AND key = ? AND expires_at > unixepoch()")
-        .bind(&device).bind(key).fetch_optional(&mut *tx).await?;
-    if let Some((target, original, response)) = replay {
-        if path != target || fingerprint != original {
-            return Err(Error::new(
-                StatusCode::CONFLICT,
-                "idempotency_conflict",
-                "This key was used for a different message",
-            ));
-        }
-        return Ok(json_response(
-            StatusCode::ACCEPTED,
-            store::parse(&response)?,
-        ));
+    if let Some(replayed) = check_idempotency(&mut tx, &device, key, &path, &fingerprint).await? {
+        return Ok(replayed);
     }
     let chat = ensure(&mut tx, kind, external).await?;
     let mut targets = pick_targets(&mut tx, &chat, text).await?;
+    if delivery == Delivery::Interrupt
+        && targets
+            .iter()
+            .any(|agent| daemon.turns.is_busy_for(&chat, field(agent, "id")))
+    {
+        drop(tx);
+        daemon.turns.stop(chat.id());
+        for _ in 0..80 {
+            if !targets
+                .iter()
+                .any(|agent| daemon.turns.is_busy_for(&chat, field(agent, "id")))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(replayed) =
+            check_idempotency(&mut tx, &device, key, &path, &fingerprint).await?
+        {
+            return Ok(replayed);
+        }
+    }
     let command = if files.is_empty() && text.starts_with('/') {
         Some(slash(&mut tx, &daemon, &chat, targets.first(), text).await?)
     } else {
@@ -338,6 +468,7 @@ async fn send_to(
         targets = vec![agent];
     }
     let mut reservations = vec![];
+    let mut queued_targets = vec![];
     if !handled {
         for agent in &targets {
             let engine = daemon.engine(field(agent, "engine_id"))?;
@@ -350,6 +481,9 @@ async fn send_to(
                     hub::notify(&daemon);
                     return Err(error);
                 }
+                Err(error) if delivery == Delivery::Queue && error.0 == StatusCode::CONFLICT => {
+                    queued_targets.push((agent.clone(), engine.clone()));
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -359,12 +493,13 @@ async fn send_to(
     } else {
         None
     };
+    let is_queued = !queued_targets.is_empty();
     let message = write_message(
         &mut tx,
         &chat,
         json!({"kind":"user","device_id":device}),
         attachments::parts(text, &files),
-        "completed",
+        if is_queued { "queued" } else { "completed" },
     )
     .await?;
     attachments::save(&mut tx, field(&message, "id"), files).await?;
@@ -392,12 +527,19 @@ async fn send_to(
         )
         .await?;
     }
-    let routed_to = reservations
+    let mut routed_to = reservations
         .iter()
-        .map(|reservation| &reservation.agent)
+        .map(|reservation| reservation.agent.clone())
         .collect::<Vec<_>>();
-    let response =
-        json!({"message":message,"routed_to":routed_to,"answered_card":answered.or(resume)});
+    for (agent, _) in &queued_targets {
+        routed_to.push(field(agent, "id").to_owned());
+    }
+    let response = json!({
+        "message": message,
+        "routed_to": routed_to,
+        "answered_card": answered.or(resume),
+        "queued": is_queued,
+    });
     sqlx::query("DELETE FROM idempotency WHERE expires_at <= unixepoch()")
         .execute(&mut *tx)
         .await?;
@@ -420,11 +562,197 @@ async fn send_to(
             &daemon,
             chat.clone(),
             reservation,
-            text.into(),
+            prompt_text.clone(),
             trigger.clone(),
         );
     }
+    for (agent, engine) in queued_targets {
+        let agent_id = field(&agent, "id").to_owned();
+        daemon.turns.enqueue(turn::QueuedTurn {
+            chat: chat.clone(),
+            agent,
+            engine,
+            message_id: trigger.clone(),
+            text: prompt_text.clone(),
+        })?;
+        if !daemon.turns.is_busy_for(&chat, &agent_id) {
+            turn::spawn_drain(&daemon, chat.clone(), agent_id);
+        }
+    }
     Ok(json_response(StatusCode::ACCEPTED, response))
+}
+
+async fn cancel_queued(
+    daemon: Inject<Daemon>,
+    Params((id, message_id)): Params<(String, String)>,
+    req: Request,
+) -> Result<Response> {
+    cancel_queued_in(req, daemon, Kind::Session, &id, &message_id).await
+}
+
+async fn direct_cancel_queued(
+    daemon: Inject<Daemon>,
+    Params((id, message_id)): Params<(String, String)>,
+    req: Request,
+) -> Result<Response> {
+    cancel_queued_in(req, daemon, Kind::Agent, &id, &message_id).await
+}
+
+async fn cancel_queued_in(
+    req: Request,
+    daemon: Inject<Daemon>,
+    kind: Kind,
+    external: &str,
+    message_id: &str,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let chat = ensure(&mut tx, kind, external).await?;
+    if !daemon.turns.cancel_queued(chat.id(), message_id) {
+        return Err(Error::not_found());
+    }
+    let Some((seq, raw)): Option<(i64, String)> =
+        sqlx::query_as("SELECT seq, data FROM messages WHERE id = ? AND chat_id = ?")
+            .bind(message_id)
+            .bind(chat.id())
+            .fetch_optional(&mut *tx)
+            .await?
+    else {
+        return Err(Error::not_found());
+    };
+    let mut msg = store::parse(&raw)?;
+    msg["seq"] = json!(seq);
+    msg["state"] = json!("cancelled");
+    save_message(&mut tx, &msg).await?;
+    hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
+    tx.commit().await?;
+    hub::notify(&daemon);
+    Ok(json_response(StatusCode::OK, msg))
+}
+
+async fn side_question(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    ask_side_question(req, daemon, Kind::Session, &id).await
+}
+
+async fn direct_side_question(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    ask_side_question(req, daemon, Kind::Agent, &id).await
+}
+
+async fn ask_side_question(
+    req: Request,
+    daemon: Inject<Daemon>,
+    kind: Kind,
+    external: &str,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let data = body(&req)?;
+    let question = data
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::invalid("question must be a non-empty string"))?;
+    if question.chars().count() > 4000 {
+        return Err(Error::invalid("question exceeds 4,000 characters"));
+    }
+    let quote = match data.get("quote") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| Error::invalid("quote must be a string"))?;
+            if text.chars().count() > 4000 {
+                return Err(Error::invalid("quote exceeds 4,000 characters"));
+            }
+            Some(text)
+        }
+    };
+    if let Some(mid) = data.get("message_id").filter(|v| !v.is_null()) {
+        let mid = mid
+            .as_str()
+            .ok_or_else(|| Error::invalid("message_id must be a string"))?;
+        if mid.chars().count() > 128 {
+            return Err(Error::invalid("message_id exceeds 128 characters"));
+        }
+    }
+    let mut history = Vec::new();
+    if let Some(raw) = data.get("history").filter(|v| !v.is_null()) {
+        let rows = raw
+            .as_array()
+            .ok_or_else(|| Error::invalid("history must be an array"))?;
+        if rows.len() > 8 {
+            return Err(Error::invalid("history can include at most 8 turns"));
+        }
+        for row in rows {
+            if !row.is_object() {
+                return Err(Error::invalid("Each history item must be an object"));
+            }
+            let role = match row.get("role").and_then(Value::as_str) {
+                Some("user") => "user",
+                Some("assistant") => "assistant",
+                _ => {
+                    return Err(Error::invalid("history role must be 'user' or 'assistant'"));
+                }
+            };
+            let text = row
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::invalid("history text must be a non-empty string"))?;
+            if text.chars().count() > 4000 {
+                return Err(Error::invalid("history text exceeds 4,000 characters"));
+            }
+            history.push((role.to_owned(), text.to_owned()));
+        }
+    }
+
+    let (agent, engine) = {
+        let mut db = store::connection().await?;
+        let (space_id, agent) = match kind {
+            Kind::Session => {
+                let (session, _) = store::get(&mut db, "session", external).await?;
+                let space_id = field(&session, "space_id").to_owned();
+                let lead_id = field(&session, "lead_agent_id").to_owned();
+                if lead_id.is_empty() {
+                    return Err(Error::conflict("Add a lead agent to this space"));
+                }
+                let (agent, _) = store::get(&mut db, "agent", &lead_id).await?;
+                (space_id, agent)
+            }
+            Kind::Agent => {
+                let (agent, _) = store::get(&mut db, "agent", external).await?;
+                (String::new(), agent)
+            }
+            _ => return Err(Error::not_found()),
+        };
+        let engine = daemon.engine(field(&agent, "engine_id"))?.clone();
+        if let Some(card) =
+            budget::blocked(&mut db, &space_id, field(&agent, "id"), &engine.id()).await?
+        {
+            return Err(Error::budget(&card));
+        }
+        (agent, engine)
+    };
+
+    let answer = turn::side_question(&daemon, &agent, &engine, question, quote, &history).await?;
+    Ok(json_response(
+        StatusCode::OK,
+        json!({
+            "answer": answer,
+            "agent_id": field(&agent, "id"),
+            "engine_id": engine.id(),
+        }),
+    ))
 }
 
 pub async fn pick_targets(

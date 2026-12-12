@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,7 +20,17 @@ use crate::{
 type Key = (String, String);
 
 #[derive(Default)]
-pub struct Turns(Arc<Mutex<HashMap<Key, Active>>>);
+pub struct Turns {
+    active: Arc<Mutex<HashMap<Key, Active>>>,
+    queued: Arc<Mutex<HashMap<Key, VecDeque<QueuedTurn>>>>,
+}
+pub struct QueuedTurn {
+    pub chat: Chat,
+    pub agent: Value,
+    pub engine: acp::Engine,
+    pub message_id: String,
+    pub text: String,
+}
 struct Active {
     engine: String,
     stop: watch::Sender<bool>,
@@ -68,7 +78,7 @@ impl Turns {
     pub fn reserve(&self, chat: &Chat, agent: &Value, engine: &acp::Engine) -> Result<Reservation> {
         let id = field(agent, "id").to_owned();
         let key = (chat.id().to_owned(), id.clone());
-        let mut active = self.0.lock().map_err(|_| Error::internal())?;
+        let mut active = self.active.lock().map_err(|_| Error::internal())?;
         if active.contains_key(&key)
             || (chat.read_only() && active.keys().any(|(other, _)| other == chat.id()))
         {
@@ -97,7 +107,7 @@ impl Turns {
             },
         );
         Ok(Reservation {
-            active: self.0.clone(),
+            active: self.active.clone(),
             key,
             agent: id,
             profile: agent.clone(),
@@ -107,13 +117,59 @@ impl Turns {
     }
 
     pub fn busy(&self, chat: &str) -> bool {
-        self.0
+        self.active
             .lock()
             .is_ok_and(|active| active.keys().any(|(id, _)| id == chat))
     }
 
+    pub fn is_busy_for(&self, chat: &Chat, agent: &str) -> bool {
+        let Ok(active) = self.active.lock() else {
+            return false;
+        };
+        let key = (chat.id().to_owned(), agent.to_owned());
+        active.contains_key(&key)
+            || (chat.read_only() && active.keys().any(|(other, _)| other == chat.id()))
+    }
+
+    pub fn enqueue(&self, turn: QueuedTurn) -> Result<()> {
+        let key = (
+            turn.chat.id().to_owned(),
+            field(&turn.agent, "id").to_owned(),
+        );
+        let mut queued = self.queued.lock().map_err(|_| Error::internal())?;
+        queued.entry(key).or_default().push_back(turn);
+        Ok(())
+    }
+
+    pub fn take_queued(&self, chat: &str, agent: &str) -> Vec<QueuedTurn> {
+        let Ok(mut queued) = self.queued.lock() else {
+            return vec![];
+        };
+        queued
+            .remove(&(chat.to_owned(), agent.to_owned()))
+            .map(|items| items.into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn cancel_queued(&self, chat: &str, message_id: &str) -> bool {
+        let Ok(mut queued) = self.queued.lock() else {
+            return false;
+        };
+        let mut found = false;
+        queued.retain(|(chat_id, _), items| {
+            if chat_id == chat
+                && let Some(pos) = items.iter().position(|item| item.message_id == message_id)
+            {
+                items.remove(pos);
+                found = true;
+            }
+            !items.is_empty()
+        });
+        found
+    }
+
     pub fn status(&self, agent: &str) -> &'static str {
-        let Ok(active) = self.0.lock() else {
+        let Ok(active) = self.active.lock() else {
             return "idle";
         };
         let turns = active
@@ -131,7 +187,7 @@ impl Turns {
     }
 
     pub fn waiting(&self, chat: &str, agent: &str, waiting: bool) {
-        if let Ok(mut active) = self.0.lock()
+        if let Ok(mut active) = self.active.lock()
             && let Some(turn) = active.get_mut(&(chat.to_owned(), agent.to_owned()))
         {
             turn.waiting = waiting;
@@ -139,7 +195,7 @@ impl Turns {
     }
 
     pub fn stop(&self, chat: &str) {
-        if let Ok(active) = self.0.lock() {
+        if let Ok(active) = self.active.lock() {
             for ((id, _), item) in &*active {
                 if id == chat {
                     item.stop.send_replace(true);
@@ -217,6 +273,15 @@ pub fn launch(
     });
 }
 
+pub fn spawn_drain(daemon: &Inject<Daemon>, chat: Chat, agent_id: String) {
+    let daemon = Arc::from(daemon.clone());
+    laravel::task::spawn(async move {
+        if let Some((reservation, text, trigger)) = next_queued(&daemon, &chat, &agent_id).await {
+            run_loop(daemon, chat, reservation, text, trigger).await;
+        }
+    });
+}
+
 pub async fn run(
     daemon: &Arc<Daemon>,
     chat: Chat,
@@ -228,7 +293,194 @@ pub async fn run(
     let outcome = run_turn(daemon, &chat, &mut reservation, text, trigger).await;
     drop(reservation);
     let _ = status(daemon, &chat, &agent, false).await;
+    if let Some((next_res, next_text, next_trigger)) = next_queued(daemon, &chat, &agent).await {
+        let daemon = daemon.clone();
+        let chat = chat.clone();
+        laravel::task::spawn(async move {
+            run_loop(daemon, chat, next_res, next_text, next_trigger).await;
+        });
+    }
     outcome.unwrap_or_else(|error| json!({"state":"failed","error":error.to_string()}))
+}
+
+async fn run_loop(
+    daemon: Arc<Daemon>,
+    chat: Chat,
+    mut reservation: Reservation,
+    mut text: String,
+    mut trigger: String,
+) {
+    loop {
+        let agent = reservation.agent.clone();
+        let _ = run_turn(&daemon, &chat, &mut reservation, &text, &trigger).await;
+        drop(reservation);
+        let _ = status(&daemon, &chat, &agent, false).await;
+        let Some((next_res, next_text, next_trigger)) = next_queued(&daemon, &chat, &agent).await
+        else {
+            break;
+        };
+        reservation = next_res;
+        text = next_text;
+        trigger = next_trigger;
+    }
+}
+
+async fn next_queued(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    agent_id: &str,
+) -> Option<(Reservation, String, String)> {
+    let items = daemon.turns.take_queued(chat.id(), agent_id);
+    if items.is_empty() {
+        return None;
+    }
+    let agent = items[0].agent.clone();
+    let engine = items[0].engine.clone();
+    let mut db = store::connection().await.ok()?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.ok()?;
+    match daemon.turns.admit(&mut tx, chat, &agent, &engine).await {
+        Ok(reservation) => {
+            for item in &items {
+                if let Ok(Some((seq, raw))) = sqlx::query_as::<_, (i64, String)>(
+                    "SELECT seq, data FROM messages WHERE id = ?",
+                )
+                .bind(&item.message_id)
+                .fetch_optional(&mut *tx)
+                .await
+                    && let Ok(mut msg) = store::parse(&raw)
+                {
+                    msg["seq"] = json!(seq);
+                    msg["state"] = json!("completed");
+                    let _ = chat::save_message(&mut tx, &msg).await;
+                    let _ = hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await;
+                }
+            }
+            if tx.commit().await.is_err() {
+                return None;
+            }
+            hub::notify(daemon);
+            let combined = items
+                .iter()
+                .map(|item| item.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let trigger = items
+                .last()
+                .map(|item| item.message_id.clone())
+                .unwrap_or_default();
+            Some((reservation, combined, trigger))
+        }
+        Err(error) => {
+            if error.1 == "budget_exhausted" {
+                let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
+            }
+            for item in &items {
+                if let Ok(Some((seq, raw))) = sqlx::query_as::<_, (i64, String)>(
+                    "SELECT seq, data FROM messages WHERE id = ?",
+                )
+                .bind(&item.message_id)
+                .fetch_optional(&mut *tx)
+                .await
+                    && let Ok(mut msg) = store::parse(&raw)
+                {
+                    msg["seq"] = json!(seq);
+                    msg["state"] = json!("failed");
+                    msg["error"] = json!(error.2);
+                    let _ = chat::save_message(&mut tx, &msg).await;
+                    let _ = hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await;
+                }
+            }
+            let _ = tx.commit().await;
+            hub::notify(daemon);
+            None
+        }
+    }
+}
+
+pub async fn side_question(
+    daemon: &Daemon,
+    agent: &Value,
+    engine: &acp::Engine,
+    question: &str,
+    quote: Option<&str>,
+    history: &[(String, String)],
+) -> Result<String> {
+    can_start(engine, false)?;
+    let cwd = daemon.config.data.join("scratch").join("side-question");
+    tokio::fs::create_dir_all(&cwd).await?;
+    let spawn_read_only = engine.read_only();
+    let mut peer = acp::Peer::spawn(engine, &cwd, spawn_read_only)
+        .map_err(|err| Error::engine(err.to_string()))?;
+    peer.initialize(&cwd, true)
+        .await
+        .map_err(|err| Error::engine(err.to_string()))?;
+    peer.session(engine, &cwd, spawn_read_only, json!([]), &[], None)
+        .await
+        .map_err(|err| Error::engine(err.to_string()))?;
+
+    let mut prompt = format!(
+        "Agent: {} ({})\n{}\n",
+        field(agent, "name"),
+        field(agent, "role"),
+        field(agent, "soul")
+    );
+    prompt.push_str(
+        "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
+    );
+    if let Some(quote) = quote.filter(|q| !q.is_empty()) {
+        prompt.push_str("Quoted excerpt:\n");
+        for line in quote.lines() {
+            prompt.push_str("> ");
+            prompt.push_str(line);
+            prompt.push('\n');
+        }
+        prompt.push('\n');
+    }
+    if !history.is_empty() {
+        prompt.push_str("Side-question history:\n");
+        for (role, text) in history {
+            prompt.push_str(&format!("{role}: {text}\n"));
+        }
+        prompt.push('\n');
+    }
+    prompt.push_str(&format!("Question:\n{question}"));
+
+    let input = json!({
+        "sessionId": peer.native_id,
+        "prompt": [{"type": "text", "text": prompt}]
+    });
+    let answer = Mutex::new(String::new());
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        peer.call("session/prompt", input, |frame| {
+            let answer = &answer;
+            async move {
+                if frame["method"] == "session/update" {
+                    let update = &frame["params"]["update"];
+                    if field(update, "sessionUpdate") == "agent_message_chunk" {
+                        let chunk = field(&update["content"], "text");
+                        if !chunk.is_empty()
+                            && let Ok(mut buf) = answer.lock()
+                        {
+                            buf.push_str(chunk);
+                        }
+                    }
+                    return Ok(acp::IncomingReply::None);
+                }
+                acp::setup(frame).await
+            }
+        }),
+    )
+    .await
+    .map_err(|_| Error::engine("Side question timed out"))?
+    .map_err(|err| Error::engine(err.to_string()))?;
+
+    let text = answer
+        .into_inner()
+        .map_err(|_| Error::internal())?
+        .trim()
+        .to_owned();
+    Ok(text)
 }
 
 async fn status(daemon: &Daemon, chat: &Chat, agent: &str, on: bool) -> Result<()> {
