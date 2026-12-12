@@ -888,6 +888,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/queue/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Cancel a queued message before it is dispatched to the engine. */
+        delete: operations["cancelQueuedSessionMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/side-question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask an isolated read-only side question about an excerpt without mutating session history or interrupting a running turn. */
+        post: operations["askSessionSideQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/stop": {
         parameters: {
             query?: never;
@@ -1495,6 +1534,45 @@ export interface paths {
          *     An unknown /command replies with the command list.
          */
         post: operations["sendAgentChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/chat/queue/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Cancel a queued direct-chat message before it is dispatched to the engine. */
+        delete: operations["cancelQueuedAgentChatMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/chat/side-question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask an isolated read-only side question about an excerpt without mutating the direct chat history or interrupting a running turn. */
+        post: operations["askAgentChatSideQuestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2184,6 +2262,15 @@ export interface components {
         /** @description Include text or attachments. Attachment payloads are limited to 128 files and 8 MiB in total. */
         ChatInput: {
             text?: string;
+            /**
+             * @description How to handle a message when a turn is already running: queue (FIFO drain after current turn) or interrupt (cancel active turn then steer). Omit to return 409 when busy.
+             * @enum {string}
+             */
+            delivery?: "queue" | "interrupt";
+            quotes?: {
+                message_id?: string;
+                text: string;
+            }[];
             attachments?: {
                 name: string;
                 /** @enum {string} */
@@ -2194,6 +2281,21 @@ export interface components {
                     data: string;
                 }[];
             }[];
+        };
+        SideQuestionInput: {
+            question: string;
+            quote?: string;
+            message_id?: string;
+            history?: {
+                /** @enum {string} */
+                role: "user" | "assistant";
+                text: string;
+            }[];
+        };
+        SideQuestionResponse: {
+            answer: string;
+            agent_id: string;
+            engine_id: string;
         };
         Problem: {
             type: string;
@@ -2506,7 +2608,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             /** @enum {string} */
-            state?: "streaming" | "completed" | "cancelled" | "failed";
+            state?: "queued" | "streaming" | "completed" | "cancelled" | "failed";
             error?: string;
         };
         /** @enum {string} */
@@ -2972,7 +3074,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             /** @enum {string} */
-            state?: "streaming" | "completed" | "cancelled" | "failed";
+            state?: "queued" | "streaming" | "completed" | "cancelled" | "failed";
             error?: string;
         };
         ActivityRow: {
@@ -5218,9 +5320,66 @@ export interface operations {
                         routed_to?: string[];
                         /** @description ref of a card this text answered */
                         answered_card?: string | null;
+                        /** @description true when the message was queued behind a running turn */
+                        queued?: boolean;
                     };
                 };
             };
+        };
+    };
+    cancelQueuedSessionMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    askSessionSideQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideQuestionInput"];
+            };
+        };
+        responses: {
+            /** @description Answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideQuestionResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            402: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     stopSession: {
@@ -6271,6 +6430,8 @@ export interface operations {
                         /** @description [agent_id], or [] for slash commands */
                         routed_to?: string[];
                         answered_card?: null;
+                        /** @description true when the message was queued behind a running turn */
+                        queued?: boolean;
                     };
                 };
             };
@@ -6321,6 +6482,61 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    cancelQueuedAgentChatMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentChatMessage"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    askAgentChatSideQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideQuestionInput"];
+            };
+        };
+        responses: {
+            /** @description Answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideQuestionResponse"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            402: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     getAgentChatAccess: {

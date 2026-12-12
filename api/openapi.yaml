@@ -826,6 +826,34 @@ paths:
                   message: {$ref: "#/components/schemas/Message"}
                   routed_to: {type: array, items: {type: string}, description: agent ids}
                   answered_card: {type: [string, "null"], description: ref of a card this text answered}
+                  queued: {type: boolean, description: "true when the message was queued behind a running turn"}
+  /sessions/{session_id}/queue/{message_id}:
+    parameters:
+      - {$ref: "#/components/parameters/SessionId"}
+      - {name: message_id, in: path, required: true, schema: {type: string, pattern: "^msg_"}}
+    delete:
+      tags: [sessions]
+      operationId: cancelQueuedSessionMessage
+      description: Cancel a queued message before it is dispatched to the engine.
+      responses:
+        "200": {description: Cancelled, content: {application/json: {schema: {$ref: "#/components/schemas/Message"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /sessions/{session_id}/side-question:
+    parameters: [{$ref: "#/components/parameters/SessionId"}]
+    post:
+      tags: [sessions]
+      operationId: askSessionSideQuestion
+      description: Ask an isolated read-only side question about an excerpt without mutating session history or interrupting a running turn.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/SideQuestionInput"}}}
+      responses:
+        "200": {description: Answered, content: {application/json: {schema: {$ref: "#/components/schemas/SideQuestionResponse"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "402": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/stop:
     parameters: [{$ref: "#/components/parameters/SessionId"}]
     post:
@@ -1203,6 +1231,7 @@ paths:
                   message: {$ref: "#/components/schemas/AgentChatMessage"}
                   routed_to: {type: array, items: {type: string}, description: "[agent_id], or [] for slash commands"}
                   answered_card: {type: "null"}
+                  queued: {type: boolean, description: "true when the message was queued behind a running turn"}
         "400": {$ref: "#/components/responses/Problem"}
         "402": {$ref: "#/components/responses/Problem"}
         "409": {description: "invalid_transition (a turn is already running) or idempotency_conflict", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
@@ -1210,6 +1239,35 @@ paths:
         "429": {description: "rate_limited: the engine already has 2 running turns", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "502": {description: "engine_error: engine not registered or executable missing", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "503": {description: "shutting_down", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+
+  /agents/{agent_id}/chat/queue/{message_id}:
+    parameters:
+      - {$ref: "#/components/parameters/AgentId"}
+      - {name: message_id, in: path, required: true, schema: {type: string, pattern: "^msg_"}}
+    delete:
+      tags: [agents]
+      operationId: cancelQueuedAgentChatMessage
+      description: Cancel a queued direct-chat message before it is dispatched to the engine.
+      responses:
+        "200": {description: Cancelled, content: {application/json: {schema: {$ref: "#/components/schemas/AgentChatMessage"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+
+  /agents/{agent_id}/chat/side-question:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    post:
+      tags: [agents]
+      operationId: askAgentChatSideQuestion
+      description: Ask an isolated read-only side question about an excerpt without mutating the direct chat history or interrupting a running turn.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/SideQuestionInput"}}}
+      responses:
+        "200": {description: Answered, content: {application/json: {schema: {$ref: "#/components/schemas/SideQuestionResponse"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "402": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
 
   /agents/{agent_id}/chat/access:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
@@ -1819,6 +1877,19 @@ components:
       description: Include text or attachments. Attachment payloads are limited to 128 files and 8 MiB in total.
       properties:
         text: {type: string, maxLength: 20000}
+        delivery:
+          type: string
+          enum: [queue, interrupt]
+          description: "How to handle a message when a turn is already running: queue (FIFO drain after current turn) or interrupt (cancel active turn then steer). Omit to return 409 when busy."
+        quotes:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            required: [text]
+            properties:
+              message_id: {type: string}
+              text: {type: string, maxLength: 4000}
         attachments:
           type: array
           maxItems: 6
@@ -1837,6 +1908,29 @@ components:
                   properties:
                     path: {type: string, description: "Relative path within the selected folder, or the file name for kind file"}
                     data: {type: string, contentEncoding: base64}
+    SideQuestionInput:
+      type: object
+      required: [question]
+      properties:
+        question: {type: string, minLength: 1, maxLength: 4000}
+        quote: {type: string, maxLength: 4000}
+        message_id: {type: string}
+        history:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [role, text]
+            properties:
+              role: {type: string, enum: [user, assistant]}
+              text: {type: string, maxLength: 4000}
+    SideQuestionResponse:
+      type: object
+      required: [answer, agent_id, engine_id]
+      properties:
+        answer: {type: string}
+        agent_id: {type: string}
+        engine_id: {type: string}
     Problem:
       type: object
       required: [type, title, status, code]
@@ -2113,7 +2207,7 @@ components:
             device_id: {type: string}
         parts: {type: array, items: {$ref: "#/components/schemas/MessagePart"}}
         created_at: {type: string, format: date-time}
-        state: {type: string, enum: [streaming, completed, cancelled, failed]}
+        state: {type: string, enum: [queued, streaming, completed, cancelled, failed]}
         error: {type: string}
 
     GoalStatus: {type: string, enum: [proposed, running, review, done, discarded]}
@@ -2477,7 +2571,7 @@ components:
             device_id: {type: string}
         parts: {type: array, items: {$ref: "#/components/schemas/MessagePart"}}
         created_at: {type: string, format: date-time}
-        state: {type: string, enum: [streaming, completed, cancelled, failed]}
+        state: {type: string, enum: [queued, streaming, completed, cancelled, failed]}
         error: {type: string}
     ActivityRow:
       type: object

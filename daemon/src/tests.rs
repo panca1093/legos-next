@@ -279,6 +279,7 @@ impl Env {
         unsafe {
             std::env::remove_var("LEGOS_FAKE_SCRIPT");
             std::env::remove_var("LEGOS_FAKE_NEW_LOG");
+            std::env::remove_var("LEGOS_FAKE_PROMPT_LOG");
             std::env::remove_var("LEGOS_FAKE_COMMANDS");
         }
         let skills_dir = self.data.join("skills");
@@ -5612,4 +5613,439 @@ async fn mid_turn_usage_update_exceeding_budget_stops_turn() {
     assert_eq!(run["state"], "failed", "run: {run}");
     assert_eq!(run["stop_reason"], "budget", "run: {run}");
     assert_eq!(run["cost"], json!(0.75), "run: {run}");
+}
+
+async fn send_session_body(env: &Env, session_id: &str, key: &str, body: Value) -> Value {
+    let (st, res, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/sessions/{session_id}/messages"),
+            Some(body),
+            &[("Idempotency-Key", key)],
+        )
+        .await;
+    assert_eq!(st, 202, "expected 202 for {key}: {res}");
+    res
+}
+
+#[tokio::test]
+async fn g1_6_queue_coalesces_two_messages_into_one_followup_turn() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"sleep_ms": 400}, {"text": "first turn done"}],
+            [{"text": "coalesced turn done"}]
+        ]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+
+    // 1. Start first turn.
+    let first =
+        send_session_body(&env, &session_id, "g16-q-1", json!({"text": "start work"})).await;
+    assert_eq!(first["queued"], json!(false));
+
+    // Wait until turn is actively running.
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+
+    // Default delivery without `delivery` still returns 409 Conflict.
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/sessions/{session_id}/messages"),
+            Some(json!({"text": "should conflict"})),
+            &[("Idempotency-Key", "g16-q-conflict")],
+        )
+        .await;
+    assert_eq!(st, 409);
+
+    // Invalid delivery value returns 400.
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/sessions/{session_id}/messages"),
+            Some(json!({"text": "bad delivery", "delivery": "later"})),
+            &[("Idempotency-Key", "g16-q-bad")],
+        )
+        .await;
+    assert_eq!(st, 400);
+
+    // 2. Queue two follow-up messages while busy.
+    let q1 = send_session_body(
+        &env,
+        &session_id,
+        "g16-q-2",
+        json!({"text": "queued alpha", "delivery": "queue"}),
+    )
+    .await;
+    assert_eq!(q1["queued"], json!(true));
+    assert_eq!(q1["message"]["state"], json!("queued"));
+
+    let q2 = send_session_body(
+        &env,
+        &session_id,
+        "g16-q-3",
+        json!({"text": "queued beta", "delivery": "queue"}),
+    )
+    .await;
+    assert_eq!(q2["queued"], json!(true));
+    assert_eq!(q2["message"]["state"], json!("queued"));
+
+    // Wait for both turns to complete.
+    wait_for_session_text(&env, &session_id, "coalesced turn done").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle after drain",
+    )
+    .await;
+
+    // Both queued messages should now be completed.
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    let items = msgs["items"].as_array().unwrap();
+    for mid in [
+        q1["message"]["id"].as_str().unwrap(),
+        q2["message"]["id"].as_str().unwrap(),
+    ] {
+        let found = items.iter().find(|m| m["id"] == mid).unwrap();
+        assert_eq!(found["state"], json!("completed"), "msg: {found}");
+    }
+
+    // Exactly 2 prompts were sent to the engine (initial + 1 coalesced follow-up).
+    let raw_log = fs::read_to_string(&prompt_log).unwrap();
+    let lines: Vec<&str> = raw_log.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "expected 2 coalesced prompts, got: {raw_log}"
+    );
+    assert!(
+        lines[1].contains("queued alpha") && lines[1].contains("queued beta"),
+        "second prompt should contain both queued texts: {}",
+        lines[1]
+    );
+}
+
+#[tokio::test]
+async fn g1_6_cancel_queued_message_prevents_dispatch() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"sleep_ms": 400}, {"text": "only first turn"}],
+            [{"text": "should not run"}]
+        ]
+    }));
+    probe_proposal_engines(&env).await;
+
+    send_session_body(&env, &session_id, "g16-c-1", json!({"text": "run first"})).await;
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+
+    let q = send_session_body(
+        &env,
+        &session_id,
+        "g16-c-2",
+        json!({"text": "cancel me", "delivery": "queue"}),
+    )
+    .await;
+    let msg_id = q["message"]["id"].as_str().unwrap().to_owned();
+
+    // Cancel the queued message.
+    let cancelled = env
+        .call(
+            Method::DELETE,
+            &format!("/sessions/{session_id}/queue/{msg_id}"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(cancelled["id"], json!(msg_id));
+    assert_eq!(cancelled["state"], json!("cancelled"));
+
+    // Cancelling again returns 404.
+    let (st, _, _) = env
+        .call_raw(
+            Method::DELETE,
+            &format!("/sessions/{session_id}/queue/{msg_id}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(st, 404);
+
+    wait_for_session_text(&env, &session_id, "only first turn").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        !msgs.to_string().contains("should not run"),
+        "cancelled queued turn must not run: {msgs}"
+    );
+}
+
+#[tokio::test]
+async fn g1_6_interrupt_stops_running_turn_and_steers() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"sleep_ms": 400}, {"text": "turn reply"}]
+        ]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+
+    send_session_body(
+        &env,
+        &session_id,
+        "g16-i-1",
+        json!({"text": "long running"}),
+    )
+    .await;
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+
+    let steer = send_session_body(
+        &env,
+        &session_id,
+        "g16-i-2",
+        json!({"text": "change direction", "delivery": "interrupt"}),
+    )
+    .await;
+    assert_eq!(steer["queued"], json!(false));
+    assert_eq!(steer["message"]["state"], json!("completed"));
+
+    wait_for_session_text(&env, &session_id, "turn reply").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle after steer",
+    )
+    .await;
+
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    let items = msgs["items"].as_array().unwrap();
+    let cancelled_agent = items
+        .iter()
+        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "cancelled")
+        .count();
+    let completed_agent = items
+        .iter()
+        .filter(|m| m["author"]["kind"] == "agent" && m["state"] == "completed")
+        .count();
+    assert_eq!(
+        cancelled_agent, 1,
+        "expected 1 cancelled agent turn: {msgs}"
+    );
+    assert_eq!(
+        completed_agent, 1,
+        "expected 1 completed agent turn: {msgs}"
+    );
+
+    let raw_log = fs::read_to_string(&prompt_log).unwrap();
+    let lines: Vec<&str> = raw_log.lines().collect();
+    assert!(!lines.is_empty(), "expected at least 1 prompt: {raw_log}");
+    assert!(
+        lines.last().unwrap().contains("change direction"),
+        "final prompt should contain steering text: {}",
+        lines.last().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn g1_6_quotes_validated_and_formatted_in_prompt() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"text": "got the quote"}]]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+
+    // Validation failures -> 400.
+    for (key, body) in [
+        (
+            "g16-qt-bad-1",
+            json!({"text": "hi", "quotes": "not-an-array"}),
+        ),
+        (
+            "g16-qt-bad-2",
+            json!({"text": "hi", "quotes": [{"text": "  "}]}),
+        ),
+        (
+            "g16-qt-bad-3",
+            json!({"text": "hi", "quotes": [
+                {"text": "1"}, {"text": "2"}, {"text": "3"}, {"text": "4"}, {"text": "5"}
+            ]}),
+        ),
+    ] {
+        let (st, _, _) = env
+            .call_raw(
+                Method::POST,
+                &format!("/sessions/{session_id}/messages"),
+                Some(body),
+                &[("Idempotency-Key", key)],
+            )
+            .await;
+        assert_eq!(st, 400, "expected 400 for {key}");
+    }
+
+    // Valid quote.
+    let res = send_session_body(
+        &env,
+        &session_id,
+        "g16-qt-ok",
+        json!({
+            "text": "Explain this line",
+            "quotes": [{"message_id": "msg_123", "text": "alpha\nbeta"}]
+        }),
+    )
+    .await;
+    // Stored user message stays clean (only user text).
+    assert_eq!(
+        res["message"]["parts"][0]["text"],
+        json!("Explain this line")
+    );
+
+    wait_for_session_text(&env, &session_id, "got the quote").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+
+    let raw_log = fs::read_to_string(&prompt_log).unwrap();
+    assert!(
+        raw_log.contains("Quoted context:")
+            && raw_log.contains("> alpha")
+            && raw_log.contains("> beta")
+            && raw_log.contains("Explain this line"),
+        "prompt log should contain formatted quote: {raw_log}"
+    );
+}
+
+#[tokio::test]
+async fn g1_6_side_question_answers_without_mutating_session_or_blocking() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"sleep_ms": 300}, {"text": "side panel answer"}]]
+    }));
+    probe_proposal_engines(&env).await;
+
+    // Invalid side question returns 400.
+    let (st, _, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/sessions/{session_id}/side-question"),
+            Some(json!({"question": "   "})),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 400);
+
+    // Start a main turn so the session is busy, then ask a side question concurrently.
+    send_session_body(
+        &env,
+        &session_id,
+        "g16-sq-main",
+        json!({"text": "main turn"}),
+    )
+    .await;
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+
+    let answer = env
+        .call(
+            Method::POST,
+            &format!("/sessions/{session_id}/side-question"),
+            Some(json!({
+                "question": "What does this mean?",
+                "quote": "excerpt text",
+                "history": [
+                    {"role": "user", "text": "prev q"},
+                    {"role": "assistant", "text": "prev a"}
+                ]
+            })),
+            200,
+        )
+        .await;
+    assert_eq!(answer["answer"], json!("side panel answer"));
+    assert_eq!(answer["agent_id"], json!(kai_id));
+    assert_eq!(answer["engine_id"], json!("eng_fake"));
+
+    // Wait for main turn to finish.
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+
+    // Session messages contain ONLY the main turn (1 user + 1 agent = 2), no side question rows!
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    let items = msgs["items"].as_array().unwrap();
+    assert_eq!(
+        items.len(),
+        2,
+        "side question must not add messages: {msgs}"
+    );
+    assert!(!msgs.to_string().contains("What does this mean?"));
 }

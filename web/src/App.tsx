@@ -458,7 +458,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
         }
       }
       if (frame.topic === channel && frame.seq > messageFloor) {
-        if (frame.type === 'message.created' || frame.type === 'message.completed') {
+        if (frame.type === 'message.created' || frame.type === 'message.completed' || frame.type === 'message.updated') {
           const message = frame.data as Message;
           setMessages((items) => mergeMessage(items, message));
           if (message.state === 'streaming') setBusy(true);
@@ -533,17 +533,57 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     if (key === active) setActive(next.at(-1)?.key || '');
   }
 
-  async function send(text: string, key: string, files: NonNullable<Schema['ChatInput']['attachments']>) {
+  async function send(
+    text: string,
+    key: string,
+    files: NonNullable<Schema['ChatInput']['attachments']>,
+    options?: {
+      delivery?: Schema['ChatInput']['delivery'];
+      quotes?: NonNullable<Schema['ChatInput']['quotes']>;
+    },
+  ) {
     if (!conversation) return false;
     setError('');
     const current = conversation.key;
+    const body: Schema['ChatInput'] = {
+      text,
+      ...(files.length ? { attachments: files } : {}),
+      ...(options?.delivery ? { delivery: options.delivery } : {}),
+      ...(options?.quotes?.length ? { quotes: options.quotes } : {}),
+    };
     try {
-      const { data } = await api.request<{ message: Message }>(endpoint(conversation), 'POST', { text, ...(files.length ? { attachments: files } : {}) }, { 'Idempotency-Key': key });
+      const { data } = await api.request<{ message: Message }>(endpoint(conversation), 'POST', body, { 'Idempotency-Key': key });
       if (tabRef.current?.key === current) {
-        setMessages((items) => items.some((item) => item.id === data.message.id) ? items : mergeMessage(items, data.message));
+        setMessages((items) => mergeMessage(items, data.message));
       }
       return true;
     } catch (error) { setError(errorText(error)); return false; }
+  }
+
+  async function cancelQueued(messageId: string) {
+    if (!conversation || conversation.kind === 'goals') return;
+    const current = conversation.key;
+    const queuePath = conversation.kind === 'agent'
+      ? `/agents/${conversation.id}/chat/queue/${messageId}`
+      : `/sessions/${conversation.id}/queue/${messageId}`;
+    try {
+      const { data } = await api.request<Message>(queuePath, 'DELETE');
+      if (tabRef.current?.key === current) {
+        setMessages((items) => mergeMessage(items, data));
+      }
+      setError('');
+    } catch (error) { setError(errorText(error)); }
+  }
+
+  async function askSideQuestion(input: Schema['SideQuestionInput']): Promise<{ answer: string }> {
+    if (!conversation || conversation.kind === 'goals') {
+      throw new Error('Side questions are only available in sessions and direct chats.');
+    }
+    const sidePath = conversation.kind === 'agent'
+      ? `/agents/${conversation.id}/chat/side-question`
+      : `/sessions/${conversation.id}/side-question`;
+    const { data } = await api.request<Schema['SideQuestionResponse']>(sidePath, 'POST', input);
+    return { answer: data.answer };
   }
 
   async function goalAction(id: string, action: GoalAction) {
@@ -916,7 +956,9 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
                       : conversation.kind === 'goals'
                         ? `/spaces/${conversation.id}/goals-chat/access`
                         : `/sessions/${conversation.id}/access`} />}
-                  onSend={send} onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
+                  onSend={send} onCancelQueued={conversation.kind !== 'goals' ? cancelQueued : undefined}
+                  onSideQuestion={conversation.kind !== 'goals' ? askSideQuestion : undefined}
+                  onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
                   engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
                     modelPath={conversation.kind === 'agent'
