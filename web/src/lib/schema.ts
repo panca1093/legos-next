@@ -351,7 +351,7 @@ export interface paths {
          * @description Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
          *     emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
          *     `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
-         *     Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
+         *     `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
          *     `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
          */
         post: operations["startEngineLogin"];
