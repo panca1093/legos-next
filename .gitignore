@@ -1,3 +1,10 @@
 .DS_Store
 __pycache__/
 /dist/
+
+# local artifacts
+.claude/worktrees/
+client/
+daemon/.factory/
+daemon/factory
+design/agent-lineup/references/
