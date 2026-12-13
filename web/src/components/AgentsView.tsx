@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
+import { CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
@@ -59,6 +60,7 @@ type TriBool = 'inherit' | 'true' | 'false';
 type DraftAgent = {
   id?: string;
   name: string;
+  character: CharacterId;
   role: string;
   title: string;
   reports_to: string;
@@ -124,6 +126,7 @@ function toDraft(ag: Agent, fallbackEngine: string): DraftAgent {
   return {
     id: ag.id,
     name: ag.name || '',
+    character: characterFor(ag).id,
     role: ag.role || 'builder',
     title: ag.title || '',
     reports_to: ag.reports_to || 'human',
@@ -402,6 +405,7 @@ export function AgentsView({
     const defaultManager = topTierAgents[0]?.id || 'human';
     const draft: DraftAgent = {
       name: '',
+      character: 'mechanic',
       role: 'builder',
       title: 'Engineer',
       reports_to: defaultManager,
@@ -454,6 +458,7 @@ export function AgentsView({
       if (isNew) {
         const payload: Record<string, unknown> = {
           name: draft.name.trim(),
+          character: draft.character,
           role: draft.role.trim() || 'builder',
           title: draft.title.trim(),
           reports_to: draft.reports_to || 'human',
@@ -472,6 +477,7 @@ export function AgentsView({
       } else if (draft.id) {
         const patch: Record<string, unknown> = {};
         if (draft.name.trim() !== initial.name) patch.name = draft.name.trim();
+        if (draft.character !== initial.character) patch.character = draft.character;
         if (draft.title.trim() !== initial.title) patch.title = draft.title.trim();
         if (draft.reports_to !== initial.reports_to) patch.reports_to = draft.reports_to || 'human';
         if (draft.soul.trim() !== initial.soul) patch.soul = draft.soul.trim();
@@ -1339,6 +1345,11 @@ export function AgentsView({
                   {drawerError}
                 </p>
               ) : null}
+
+              <div className="space-y-1">
+                <span className="text-label font-medium text-[var(--ink-muted)]">Character</span>
+                <CharacterPicker value={editing.draft.character} onChange={(character) => setEditing({ ...editing, draft: { ...editing.draft, character } })} />
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">

@@ -50,12 +50,14 @@ pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine
 async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
     let probe = probe_result(db, engine).await?;
     let exists = installed(engine);
-    Ok(
-        json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
+    let mut view = json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
         "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
         "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
-        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}}),
-    )
+        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}});
+    if let Some(prepare) = crate::install::last(&engine.key) {
+        view["prepare"] = prepare;
+    }
+    Ok(view)
 }
 
 async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
@@ -174,6 +176,7 @@ async fn test_engine(
             "agent_capabilities": agent_caps,
             "mcp_http": agent_caps["mcpCapabilities"]["http"] == true,
             "available_commands": commands,
+            "models": peer.models.response(),
             "skills": listed,
             "timings_ms": {"spawn": spawn, "initialize": initialize},
             "welcome_started": false,
@@ -254,7 +257,8 @@ async fn validate_agent(
     daemon: &Daemon,
     data: &mut Value,
 ) -> Result<()> {
-    required(data, "name", 32)?;
+    required(data, "name", 40)?;
+    validate_character(data)?;
     budget::validate_usd(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
     if let Some(title) = data.get("title") {
@@ -361,7 +365,20 @@ const AGENT_FIELDS: &[&str] = &[
     "can_receive",
     "budget_monthly_usd",
     "color",
+    "character",
 ];
+
+fn validate_character(data: &Value) -> Result<()> {
+    match &data["character"] {
+        Value::Null => Ok(()),
+        Value::String(c) if matches!(c.as_str(), "mechanic" | "planner" | "flyer" | "maker") => {
+            Ok(())
+        }
+        _ => Err(Error::invalid(
+            "character must be mechanic, planner, flyer or maker",
+        )),
+    }
+}
 
 pub const DEFAULT_SOUL: &str = "Ask what done looks like. Propose the smallest useful plan and concrete checks. Ask before consequential actions and report the evidence.";
 
@@ -428,6 +445,18 @@ async fn engine_agent(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let mut data = ensure_engine_agent(&mut tx, engine).await?;
+    let before = data.clone();
+    if input.get("name").is_some() {
+        data["name"] = json!(required(&input, "name", 40)?);
+    }
+    if let Some(character) = input.get("character") {
+        data["character"] = character.clone();
+        validate_character(&data)?;
+    }
+    if data != before {
+        store::save(&mut tx, &data).await?;
+        hub::emit(&mut tx, "node", "agent.updated", &data).await?;
+    }
     if let Some(space) = space {
         get_space(&mut tx, &space).await?;
         let before = data.clone();

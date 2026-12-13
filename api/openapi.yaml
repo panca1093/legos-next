@@ -226,7 +226,12 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {type: object, properties: {space_id: {type: string}}}
+            schema:
+              type: object
+              properties:
+                space_id: {type: string}
+                name: {type: string, minLength: 1, maxLength: 40, description: "Trimmed; blank is 400. Renames the agent in place"}
+                character: {type: string, enum: [mechanic, planner, flyer, maker], description: "Else 400"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
         "400": {$ref: "#/components/responses/Problem"}
@@ -254,7 +259,7 @@ paths:
       operationId: testEngine
       description: |
         Spawns the engine, runs initialize and session/new in a temp dir, then kills it. The pass/fail result is stored per engine and
-        drives Agent.ready. With agent_id the daemon may also start that agent's first chat turn (welcome_started).
+        drives Agent.ready. `models` is the ACP model list and current model the engine advertised on session/new (same shape as ChatModels; empty when none). With agent_id the daemon may also start that agent's first chat turn (welcome_started).
       requestBody:
         required: false
         content:
@@ -278,6 +283,7 @@ paths:
                   protocol_version: {type: integer}
                   agent_capabilities: {type: object, additionalProperties: true}
                   timings_ms: {type: object, properties: {spawn: {type: number}, initialize: {type: number}}}
+                  models: {$ref: "#/components/schemas/ChatModels"}
                   mcp_http: {type: boolean, description: Engine advertised MCP-over-HTTP support}
                   available_commands: {type: [array, "null"], items: {type: string}, description: "Command names from available_commands_update; collected (up to 3 s) only when agent_id has delivered skills"}
                   skills:
@@ -2101,6 +2107,12 @@ components:
         status: {type: string, enum: [ready, degraded, missing, unsupported]}
         status_note: {type: string, examples: ["Needs an API key in its profile"]}
         installed: {type: boolean}
+        prepare:
+          type: object
+          description: Latest `engine.prepare` state since the daemon started; absent until a prepare ran. Lets a client that missed the event resync
+          properties:
+            state: {type: string, enum: [preparing, ready, needs_login, failed]}
+            cause: {type: [string, "null"]}
         capabilities:
           type: object
           properties:
@@ -2113,7 +2125,8 @@ components:
       type: object
       required: [name, engine_id]
       properties:
-        name: {type: string, maxLength: 32}
+        name: {type: string, maxLength: 40}
+        character: {type: [string, "null"], enum: [mechanic, planner, flyer, maker, null], description: "Lineup avatar; absent or null until chosen"}
         role: {type: string, maxLength: 48, default: lead}
         title: {type: string}
         reports_to: {type: string, default: human}

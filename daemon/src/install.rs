@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -19,6 +19,7 @@ use crate::{
 
 static PATHS: OnceLock<(PathBuf, OsString)> = OnceLock::new();
 static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static LAST: Mutex<Option<HashMap<String, serde_json::Value>>> = Mutex::new(None);
 
 const NPM_SECONDS: u64 = 900;
 const TAR_TIMEOUT: Duration = Duration::from_secs(300);
@@ -369,7 +370,20 @@ async fn initialize(engine: &Engine, data: &Path) -> Result<(), Failure> {
         .map_err(|e| Failure("initialize_failed", format!("{e:#}")))
 }
 
+/// Latest `engine.prepare` payload since daemon start, so clients that missed the event can resync.
+pub fn last(key: &str) -> Option<serde_json::Value> {
+    LAST.lock().ok()?.as_ref()?.get(key).cloned()
+}
+
+fn remember(engine: &Engine, state: &str, cause: Option<&str>) {
+    if let Ok(mut last) = LAST.lock() {
+        last.get_or_insert_default()
+            .insert(engine.key.clone(), json!({"state": state, "cause": cause}));
+    }
+}
+
 async fn emit(daemon: &Daemon, engine: &Engine, state: &str, cause: Option<&str>) {
+    remember(engine, state, cause);
     let result = async {
         let mut db = store::connection().await?;
         let mut tx = db.begin().await?;
@@ -418,6 +432,7 @@ pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
     let Some(slot) = Slot::take(&engine.key) else {
         return false;
     };
+    remember(&engine, "preparing", None);
     laravel::task::spawn(async move {
         let _slot = slot;
         emit(&daemon, &engine, "preparing", None).await;

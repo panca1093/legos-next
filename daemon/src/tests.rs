@@ -881,6 +881,8 @@ async fn prepare_engine_emits_preparing_then_ready_without_a_session() {
         "engine.prepare events",
     )
     .await;
+    let engine = env.call(Method::GET, "/engines/eng_fake", None, 200).await;
+    assert_eq!(engine["prepare"]["state"], "ready");
 }
 
 #[tokio::test]

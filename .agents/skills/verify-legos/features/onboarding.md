@@ -7,6 +7,7 @@ Users initialize a local Legos Studio node, verify prerequisites via `studio doc
 - `ONB-1` `studio doctor` reports missing engine or missing `gh` auth as one fail line each, and exits `0` when clean.
 - `ONB-2` Local pairing succeeds with `local.token` and refuses invalid tokens or foreign `Origin` headers.
 - `ONB-3` Completing the onboarding wizard creates the implicit engine agent (no extra custom agent) and streams a welcome reply.
+- `ONB-4` (G4) First teammate screen: no agent exists until Start; models come from `POST /engines/{id}/test`; per-engine prepare and sign-in state survives switching engines and a reload (resynced from `GET /engines/{id}` `prepare` and `GET /engines/{id}/login`); Start creates one agent with the chosen name, character and model and no space.
 
 ## How to get to it (user POV)
 
@@ -19,7 +20,11 @@ Preconditions: `daemon/target/debug/studio`, `daemon/target/fakeengine`, and `pr
 
 - **Run full onboarding + doctor journey**: `node e2e/f9-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/onboarding"` → exits `0` and prints 9 `PASS` lines covering `ONB-1`, `ONB-2`, `ONB-3`, plus light/dark screenshots saved under the `--shots` directory.
 
+- **G4 first teammate (`ONB-4`)**: `node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --proto-url http://127.0.0.1:<prototype port>` (optional proto URL captures `?onboarding=v0.3&state=name|signed-in`) -> exits `0` with 9 `PASS` lines and light/dark screenshots under `prototype/screenshots/v0.3.0/g4/`. It starts its own fresh node with fakeengine as `codex-acp` and `claude-agent-acp`, fake `claude`, `codex` and `agy` login CLIs (device code, signed in, failing initialize then recovery) and a stub `open`, so no real engine, account or token is used. Daemon side: `cargo test g4_` and `cargo test prepare_engine`.
+
 ## Gotchas
 
 - `e2e/f9-ui.mjs` also starts `prototype/` Vite; if `prototype/node_modules` is missing in a fresh worktree, run `npm --prefix prototype ci --offline` first.
 - Loopback port binding and launching system Chromium require running outside a restricted network sandbox.
+- `e2e/g4-ui.mjs` replaces the wizard steps that `e2e/f9-ui.mjs` drives (Engines, Open a space, Ready); the `f9` journey is stale for the web UI until it is retired.
+- Real engine sign-in, the real OS browser opening and a real model list are owner-run.

@@ -144,6 +144,8 @@ export default function App() {
     {error && <p className="startup-error" role="alert">{error}</p>}
     <Onboarding
       key={activeNode?.id || 'new'}
+      dark={dark}
+      onToggleDark={() => setDark(!dark)}
       initial={activeNode}
       nodes={nodeStore?.nodes}
       onSwitchNode={(id) => void switchNode(id)}

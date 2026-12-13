@@ -532,3 +532,59 @@ fn same_machine_refuses_any_proxy_header() {
         assert!(!crate::http::device::same_machine(&proxied), "{header}");
     }
 }
+
+#[tokio::test]
+async fn g4_identity_is_validated_reused_and_independent_of_spaces() {
+    let env = server().await;
+    let path = "/engines/eng_fake/agent";
+    for input in [json!({"name":" "}), json!({"character":"unknown"})] {
+        env.call(Method::POST, path, Some(input), 400).await;
+    }
+    let first = env
+        .call(
+            Method::POST,
+            path,
+            Some(json!({"name":"Alfred","character":"planner"})),
+            200,
+        )
+        .await;
+    assert_eq!(first["name"], "Alfred");
+    assert_eq!(first["character"], "planner");
+    assert_eq!(first["space_ids"], json!([]));
+    let updated = env
+        .call(
+            Method::POST,
+            path,
+            Some(json!({"name":"Mira","character":"maker"})),
+            200,
+        )
+        .await;
+    assert_eq!(first["id"], updated["id"]);
+    let again = env.call(Method::POST, path, None, 200).await;
+    assert_eq!(again["name"], "Mira");
+    assert_eq!(again["character"], "maker");
+    let spaces = env.call(Method::GET, "/spaces", None, 200).await;
+    assert_eq!(spaces["items"], json!([]));
+}
+
+#[tokio::test]
+async fn g4_test_engine_returns_advertised_models() {
+    let env = server().await;
+    let _script = crate::tests::set_fake_script(json!({"Fake": [[{"text": "ok"}]]}));
+    let none = env
+        .call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    assert_eq!(none["models"]["items"], json!([]));
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]"#,
+        );
+    }
+    let res = env
+        .call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    unsafe { std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE") };
+    assert_eq!(res["models"]["current_model_id"], "small");
+    assert_eq!(res["models"]["items"][1]["name"], "Large");
+}

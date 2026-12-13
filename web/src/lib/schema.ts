@@ -322,7 +322,7 @@ export interface paths {
         put?: never;
         /**
          * @description Spawns the engine, runs initialize and session/new in a temp dir, then kills it. The pass/fail result is stored per engine and
-         *     drives Agent.ready. With agent_id the daemon may also start that agent's first chat turn (welcome_started).
+         *     drives Agent.ready. `models` is the ACP model list and current model the engine advertised on session/new (same shape as ChatModels; empty when none). With agent_id the daemon may also start that agent's first chat turn (welcome_started).
          */
         post: operations["testEngine"];
         delete?: never;
@@ -2485,6 +2485,12 @@ export interface components {
             /** @example Needs an API key in its profile */
             status_note?: string;
             installed?: boolean;
+            /** @description Latest `engine.prepare` state since the daemon started; absent until a prepare ran. Lets a client that missed the event resync */
+            prepare?: {
+                /** @enum {string} */
+                state?: "preparing" | "ready" | "needs_login" | "failed";
+                cause?: string | null;
+            };
             capabilities?: {
                 /** @description Can receive the Studio MCP server; false → no lead, review or memory tools */
                 mcp_http?: boolean;
@@ -2500,6 +2506,11 @@ export interface components {
         Access: "edits" | "commands" | "none";
         AgentInput: {
             name: string;
+            /**
+             * @description Lineup avatar; absent or null until chosen
+             * @enum {string|null}
+             */
+            character?: "mechanic" | "planner" | "flyer" | "maker" | null;
             /** @default lead */
             role: string;
             title?: string;
@@ -3913,6 +3924,13 @@ export interface operations {
             content: {
                 "application/json": {
                     space_id?: string;
+                    /** @description Trimmed; blank is 400. Renames the agent in place */
+                    name?: string;
+                    /**
+                     * @description Else 400
+                     * @enum {string}
+                     */
+                    character?: "mechanic" | "planner" | "flyer" | "maker";
                 };
             };
         };
@@ -3995,6 +4013,7 @@ export interface operations {
                             spawn?: number;
                             initialize?: number;
                         };
+                        models?: components["schemas"]["ChatModels"];
                         /** @description Engine advertised MCP-over-HTTP support */
                         mcp_http?: boolean;
                         /** @description Command names from available_commands_update; collected (up to 3 s) only when agent_id has delivered skills */

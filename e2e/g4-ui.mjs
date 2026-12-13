@@ -1,0 +1,222 @@
+#!/usr/bin/env node
+// G4 first-teammate UI verification: fresh isolated daemon, fakeengine engines, fake login CLIs, no real tokens.
+// Usage: node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--proto-url http://127.0.0.1:PORT]
+import { spawn, execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const shots = resolve(arg('shots', 'prototype/screenshots/v0.3.0/g4'));
+const protoUrl = arg('proto-url', '');
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const pass = (text) => console.log(`PASS ${text}`);
+const script = (dir, name, body) => { const p = join(dir, name); writeFileSync(p, body); chmodSync(p, 0o755); return p; };
+
+async function waitUrl(url) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) return; } catch { /* starting */ }
+    assert(i < 150, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+async function shotBoth(page, name) {
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate((m) => {
+      document.documentElement.classList.toggle('dark', m === 'dark');
+      localStorage.setItem('legos.theme', m);
+    }, mode);
+    await sleep(300);
+    await page.screenshot({ path: join(shots, `${name}-${mode}.png`) });
+  }
+  await page.evaluate(() => { document.documentElement.classList.remove('dark'); localStorage.setItem('legos.theme', 'light'); });
+  await sleep(200);
+}
+
+// The login CLIs mirror daemon/src/tests/login.rs: state files decide status, codex waits for an approve file.
+const LOGIN_CLI = (n) => `#!/bin/sh
+d=$(dirname "$0"); n=${n}
+st=$(cat "$d/$n.state" 2>/dev/null || echo out)
+case "$*" in
+  "auth status"|"login status"|"login --status")
+    case $st in
+      in) echo '{"loggedIn":true,"email":"t@x.dev"}'; exit 0;;
+    esac
+    echo '{"loggedIn":false}'; exit 1;;
+esac
+case $n in
+  claude)
+    printf 'Open https://claude.ai/oauth/authorize?code=true&x=1\\n'
+    printf 'Paste code> '; read c
+    [ "$c" = good ] && { echo in > "$d/$n.state"; exit 0; }
+    exit 1;;
+  codex)
+    echo "Visit https://auth.openai.com/codex/device"; echo "Code: ABCD-12345"
+    i=0; while [ ! -f "$d/codex.approve" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+    [ -f "$d/codex.approve" ] && { rm "$d/codex.approve"; echo in > "$d/$n.state"; exit 0; }
+    exit 1;;
+  agy)
+    echo "Open https://accounts.google.com/o/oauth2/auth?x=1"; sleep 30;;
+esac
+`;
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-g4-ui-'));
+const home = join(dir, 'home');
+const bin = join(dir, 'bin');
+mkdirSync(home); mkdirSync(bin);
+symlinkSync(fakeengine, join(bin, 'codex-acp'));
+symlinkSync(fakeengine, join(bin, 'claude-agent-acp'));
+script(bin, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
+script(bin, 'open', `#!/bin/sh\necho "$*" >> "${join(dir, 'opened.log')}"\n`);
+script(bin, 'claude', LOGIN_CLI('claude'));
+script(bin, 'codex', LOGIN_CLI('codex'));
+// agy fails ACP initialize until agy.ok exists, so Antigravity gives the failure and Try again path.
+script(bin, 'agy', `#!/bin/sh\nd=$(dirname "$0")\ncase "$*" in "login --status") echo '{"loggedIn":false}'; exit 1;; esac\n[ -f "$d/agy.ok" ] && exec "${fakeengine}" "$@"\nexit 1\n`);
+writeFileSync(join(bin, 'claude.state'), 'in');
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({ 'Claude Code': [[{ text: 'ok' }]], Codex: [[{ text: 'ok' }]] }));
+
+const env = {
+  ...process.env,
+  HOME: home,
+  PATH: `${bin}:/usr/bin:/bin`,
+  LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
+  LEGOS_FAKE_MODELS_CLAUDE_AGENT_ACP: JSON.stringify([{ id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }]),
+  LEGOS_FAKE_MODELS_CODEX_ACP: JSON.stringify([{ id: 'gpt-fast', name: 'GPT Fast' }, { id: 'gpt-deep', name: 'GPT Deep' }]),
+};
+const daemonPort = await freePort();
+const webPort = await freePort();
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const pairCode = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+const procs = [
+  spawn(studio, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+];
+const cleanup = () => procs.forEach((p) => { try { p.kill(); } catch { /* already dead */ } });
+process.on('exit', cleanup);
+await waitUrl(`http://127.0.0.1:${daemonPort}/api/v1/health`);
+await waitUrl(`http://127.0.0.1:${webPort}/`);
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('heading', { name: 'Hand off the work. Keep the decisions.' }).waitFor();
+  await shotBoth(page, 'web-00-welcome');
+  await page.getByRole('button', { name: /^Get started/ }).click();
+  await page.getByRole('heading', { name: 'Where should agents run?' }).waitFor();
+  await page.getByRole('button', { name: 'Remote server' }).click();
+  await page.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
+  await page.getByLabel('Code character 1').fill(pairCode);
+  await shotBoth(page, 'web-01-connect');
+  await page.getByRole('button', { name: /^Pair/ }).click();
+  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  await shotBoth(page, 'web-02-pick');
+  pass('Welcome -> Connect -> First teammate');
+
+  const token = JSON.parse(await page.evaluate(() => sessionStorage.getItem('legos.pairing')));
+  const active = token.nodes ? token.nodes[0] : token;
+  const base = `http://127.0.0.1:${daemonPort}/api/v1`;
+  const get = async (path) => (await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
+  const setup = (engine) => page.getByRole('region', { name: `${engine} setup` });
+
+  // failure and Try again (Antigravity fails initialize until agy.ok exists)
+  await page.getByRole('button', { name: /^Antigravity/ }).click();
+  await setup('Antigravity').getByText('Could not set up Antigravity. Try again.').waitFor();
+  await shotBoth(page, 'web-03-failed');
+  writeFileSync(join(bin, 'agy.ok'), '');
+  await setup('Antigravity').getByRole('button', { name: 'Try again' }).click();
+  await setup('Antigravity').getByText('Sign in to Antigravity to continue.').waitFor();
+  pass('prepare failure shows a plain message; Try again recovers to the sign-in prompt');
+
+  // codex: sign-in in progress (device code), then switch engines without losing it
+  await page.getByRole('button', { name: /^Codex/ }).click();
+  await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
+  await setup('Codex').getByRole('button', { name: 'Sign in' }).click();
+  await setup('Codex').getByText('ABCD-12345').waitFor();
+  await setup('Codex').getByRole('link', { name: /Open sign-in page/ }).waitFor();
+  await shotBoth(page, 'web-04-codex-code');
+  pass('device-code sign-in state shows the code and link');
+  assert.ok(existsSync(join(dir, 'opened.log')), 'daemon opened the sign-in URL through the stubbed open');
+
+  await page.getByRole('button', { name: /^Claude Code/ }).click();
+  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  await setup('Claude Code').getByText('As t@x.dev.').waitFor();
+  const model = page.getByLabel('Model');
+  await model.waitFor();
+  await model.locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Sonnet', 'Opus']);
+  pass('signed-in engine lists models from POST /engines/{id}/test');
+  assert.equal((await get('/agents')).items.length, 0, 'no agent exists before Start');
+  pass('no agent created while preparing, signing in or listing models');
+
+  await page.getByRole('button', { name: /^Codex/ }).click();
+  await setup('Codex').getByText('ABCD-12345').waitFor();
+  pass('switching engines keeps the other engine\'s in-progress sign-in');
+
+  // missed events: reload mid-login; url and code are never replayed, so the daemon's GET /login must restore them
+  await page.reload();
+  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  await setup('Codex').getByText('ABCD-12345').waitFor({ timeout: 15000 });
+  pass('after reload the in-progress Codex sign-in is restored from GET /engines/{id}/login');
+
+  writeFileSync(join(bin, 'codex.approve'), '');
+  await setup('Codex').getByText('Codex is signed in.').waitFor();
+  await page.getByLabel('Model').locator('option', { hasText: 'GPT Deep' }).waitFor({ state: 'attached' });
+  assert.deepEqual(await page.getByLabel('Model').locator('option').allInnerTexts(), ['GPT Fast', 'GPT Deep']);
+  pass('device-code sign-in completes and lists that engine\'s models');
+
+  // Start with Claude Code, a renamed teammate, another character and a non-default model
+  await page.getByRole('button', { name: /^Claude Code/ }).click();
+  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  await page.getByRole('textbox', { name: /^Name/ }).fill('Mira');
+  await page.getByRole('group', { name: 'Character' }).getByRole('button', { name: /^Maker/i }).click();
+  await page.getByLabel('Model').selectOption('opus');
+  await shotBoth(page, 'web-05-ready');
+  await page.getByRole('button', { name: /Start together/ }).click();
+  await page.getByText('Mira').first().waitFor();
+  await sleep(800);
+  await shotBoth(page, 'web-06-standing-chat');
+
+  const agents = (await get('/agents')).items;
+  assert.equal(agents.length, 1, 'exactly one agent');
+  const [agent] = agents;
+  assert.equal(agent.name, 'Mira');
+  assert.equal(agent.character, 'maker');
+  assert.equal(agent.engine_id, 'eng_claude');
+  assert.equal(agent.implicit_engine, 'eng_claude');
+  assert.equal((await get('/spaces')).items.length, 0, 'no space created');
+  assert.equal((await get(`/agents/${agent.id}/chat/model`)).current_model_id, 'opus');
+  pass('Start lands in the standing chat with Mira, maker, Claude Code, Opus and no space');
+} catch (error) {
+  failed = true;
+  console.error(error);
+} finally {
+  if (protoUrl) {
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const proto = await ctx.newPage();
+      for (const [state, name] of [['name', 'proto-name'], ['signed-in', 'proto-signed-in']]) {
+        await proto.goto(`${protoUrl}/?onboarding=v0.3&state=${state}`);
+        await sleep(1200);
+        await shotBoth(proto, name);
+      }
+      await ctx.close();
+    } catch (error) { console.error('prototype capture failed', error); }
+  }
+  await browser.close();
+  cleanup();
+}
+process.exit(failed ? 1 : 0);
