@@ -1,5 +1,5 @@
 mod api;
-mod pty;
+pub(crate) mod pty;
 mod stream;
 
 pub use api::routes;
@@ -27,9 +27,9 @@ const REPLAY: usize = 256 * 1024;
 const BACKLOG: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Serialize)]
-struct Size {
-    cols: u16,
-    rows: u16,
+pub(crate) struct Size {
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
 }
 
 impl Size {

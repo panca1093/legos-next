@@ -457,7 +457,7 @@ pub(crate) fn parse_codex_rate_limits(result: &Value) -> PollResult {
     PollResult::Ok { plan, windows }
 }
 
-fn resolve_binary(engine: &acp::Engine, name: &str) -> OsString {
+pub(crate) fn resolve_binary(engine: &acp::Engine, name: &str) -> OsString {
     if let Some(parent) = Path::new(&engine.command).parent() {
         let sibling = parent.join(name);
         if sibling.is_file() {
