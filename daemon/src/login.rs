@@ -33,8 +33,8 @@ const NETWORK_MARKERS: &[&str] = &[
     "googleapis.com",
 ];
 
-struct Recipe {
-    bin: &'static str,
+pub(crate) struct Recipe {
+    pub(crate) bin: &'static str,
     status: &'static [&'static str],
     login: &'static [&'static str],
     headless: &'static [&'static str],
@@ -43,7 +43,7 @@ struct Recipe {
     hosts: &'static [&'static str],
 }
 
-fn recipe(key: &str) -> Option<Recipe> {
+pub(crate) fn recipe(key: &str) -> Option<Recipe> {
     Some(match key {
         "claude" => Recipe {
             bin: "claude",
@@ -80,11 +80,6 @@ fn recipe(key: &str) -> Option<Recipe> {
     })
 }
 
-// G2 seam: the managed bin dir lookup goes here once install lands; today the engine's own directory, then PATH.
-fn login_binary(engine: &acp::Engine, bin: &str) -> OsString {
-    crate::usage::resolve_binary(engine, bin)
-}
-
 fn has_gui() -> bool {
     cfg!(target_os = "macos")
         || ["DISPLAY", "WAYLAND_DISPLAY"]
@@ -93,17 +88,18 @@ fn has_gui() -> bool {
 }
 
 #[derive(Debug, PartialEq)]
-enum Status {
+pub(crate) enum Status {
     In(Option<String>),
     Out,
     Unknown,
 }
 
-async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
-    let mut cmd = Command::new(login_binary(engine, recipe.bin));
+pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
+    let mut cmd = Command::new(crate::usage::resolve_binary(engine, recipe.bin));
     cmd.args(recipe.status)
         .current_dir(std::env::temp_dir())
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+        .env("PATH", crate::install::spawn_path())
+        .envs(engine.env().iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -229,6 +225,10 @@ impl Logins {
         let Some(active) = self.active.lock().unwrap().remove(engine_id) else {
             return;
         };
+        Self::stop(active).await;
+    }
+
+    async fn stop(active: Arc<Active>) {
         active.cancel.notify_one();
         let mut done = active.done.subscribe();
         let _ = tokio::time::timeout(Duration::from_secs(8), done.wait_for(|d| *d)).await;
@@ -307,15 +307,19 @@ async fn start(
         data["state"] = json!("signed_in");
         return Ok(json_response(StatusCode::OK, data));
     }
-    daemon.logins.cancel(&id).await;
     let (kind, args) = if has_gui() {
         (recipe.kind, recipe.login)
     } else {
         (recipe.headless_kind, recipe.headless)
     };
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let mut env: Vec<(&str, OsString)> = vec![
+        ("BROWSER", "true".into()),
+        ("PATH", crate::install::spawn_path()),
+    ];
+    env.extend(engine.env().iter().map(|&(key, value)| (key, value.into())));
     let (pty, child) = Pty::spawn_exec(
-        &login_binary(&engine, recipe.bin),
+        &crate::usage::resolve_binary(&engine, recipe.bin),
         &args,
         &std::env::temp_dir(),
         Size {
@@ -323,10 +327,8 @@ async fn start(
             rows: 40,
         },
         // TODO: uncertain — whether each CLI honours BROWSER=true; verify in the owner-run check that only one tab opens.
-        &[
-            ("BROWSER", "true".into()),
-            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1".into()),
-        ],
+        &env,
+        true,
     )
     .map_err(|_| Error::engine("The engine's command line tool could not be started"))?;
     let active = Arc::new(Active {
@@ -344,12 +346,15 @@ async fn start(
         cancel: Notify::new(),
         done: watch::channel(false).0,
     });
-    daemon
+    let previous = daemon
         .logins
         .active
         .lock()
         .unwrap()
         .insert(id.clone(), active.clone());
+    if let Some(previous) = previous {
+        Logins::stop(previous).await;
+    }
     emit(
         &daemon,
         json!({"engine_id":id,"state":"starting","kind":kind}),
@@ -505,6 +510,13 @@ async fn run(
         }
     };
     let submitted = active.info.lock().unwrap().state == "finishing";
+    if end == "exited" {
+        active
+            .pty
+            .hang_up()
+            .wait_or_kill(&mut child, &active.pty)
+            .await;
+    }
     let outcome = if end == "exited" {
         let verified = status(&engine, &recipe).await;
         match verified {

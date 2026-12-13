@@ -458,13 +458,17 @@ pub(crate) fn parse_codex_rate_limits(result: &Value) -> PollResult {
 }
 
 pub(crate) fn resolve_binary(engine: &acp::Engine, name: &str) -> OsString {
-    if let Some(parent) = Path::new(&engine.command).parent() {
-        let sibling = parent.join(name);
-        if sibling.is_file() {
-            return sibling.into_os_string();
-        }
-    }
-    OsString::from(name)
+    let command = Path::new(&engine.command);
+    let command = if command.is_absolute() {
+        Some(command.to_path_buf())
+    } else {
+        crate::install::resolve(&engine.command)
+    };
+    command
+        .and_then(|command| Some(command.parent()?.join(name)))
+        .filter(|sibling| sibling.is_file())
+        .or_else(|| crate::install::resolve(name))
+        .map_or_else(|| OsString::from(name), std::path::PathBuf::into_os_string)
 }
 
 async fn read_rpc_response(

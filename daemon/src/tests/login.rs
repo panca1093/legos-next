@@ -12,6 +12,7 @@ case "$*" in
     echo '{"loggedIn":false}'; exit 1;;
 esac
 echo "$*" > "$d/$n.argv"
+env > "$d/$n.env"
 case $n in
   claude)
     printf '\033[1mOpen\033[0m https://claude.ai/oauth/authorize?code=true&x=1\n'
@@ -305,4 +306,80 @@ async fn login_times_out_and_new_start_replaces_old() {
         (Some("failed"), Some("timeout"))
     );
     env.daemon.logins.timeout_ms.store(0, Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn login_child_env_drops_gh_credentials() {
+    let env = server().await;
+    unsafe { std::env::set_var("GH_TOKEN", "secret-gh") };
+    set_state(&env, "claude", "out");
+    env.call(
+        Method::POST,
+        "/engines/eng_claude/login",
+        Some(json!({})),
+        202,
+    )
+    .await;
+    until(&env, "claude", |d| d["active"]["url"].is_string()).await;
+    env.call(Method::DELETE, "/engines/eng_claude/login", None, 204)
+        .await;
+    unsafe { std::env::remove_var("GH_TOKEN") };
+    let seen = fs::read_to_string(env.data.join("loginbin/claude.env")).unwrap();
+    assert!(!seen.contains("secret-gh") && !seen.contains("GH_TOKEN="));
+    assert!(seen.contains("GH_CONFIG_DIR="));
+}
+
+#[tokio::test]
+async fn concurrent_login_starts_leave_one_live_pty() {
+    let env = server().await;
+    set_state(&env, "agy", "out");
+    let call = || {
+        env.call(
+            Method::POST,
+            "/engines/eng_antigravity/login",
+            Some(json!({})),
+            202,
+        )
+    };
+    let start = head(&env).await;
+    tokio::join!(call(), call());
+    until(&env, "antigravity", |d| d["active"]["url"].is_string()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let seen = events(&env, "antigravity", start).await;
+    let count = |state: &str| seen.iter().filter(|e| e["state"] == state).count();
+    assert_eq!(count("cancelled"), 1);
+    env.call(Method::DELETE, "/engines/eng_antigravity/login", None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn managed_install_dir_is_found_for_status() {
+    let dir = std::env::temp_dir().join(format!("legos-managed-{}", std::process::id()));
+    crate::install::init(&dir, false).await;
+    let engines = crate::install::engines_dir().unwrap().to_path_buf();
+    let bin = engines.join("codex-key/node_modules/.bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = "#!/bin/sh\ncase \"$*\" in \"login status\") echo ok; exit 0;; esac\nexit 2\n";
+    for name in ["codex-managed-acp", "codex"] {
+        fs::write(bin.join(name), script).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let engine = acp::Engine {
+        key: "codex".into(),
+        name: "Codex".into(),
+        command: "codex-managed-acp".into(),
+        args: vec![],
+        read_only: None,
+        custom: false,
+    };
+    assert_eq!(
+        crate::usage::resolve_binary(&engine, "codex"),
+        bin.join("codex").into_os_string()
+    );
+    let recipe = crate::login::recipe("codex").unwrap();
+    assert_eq!(
+        crate::login::status(&engine, &recipe).await,
+        crate::login::Status::In(None)
+    );
+    fs::remove_dir_all(engines.join("codex-key")).ok();
 }

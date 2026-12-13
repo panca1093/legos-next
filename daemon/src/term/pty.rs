@@ -24,6 +24,7 @@ impl Pty {
             cwd,
             size,
             &[("LEGOS_TERMINAL_ID", id.into())],
+            false,
         )
     }
 
@@ -33,6 +34,7 @@ impl Pty {
         cwd: &Path,
         size: Size,
         extra_env: &[(&str, OsString)],
+        scrub: bool,
     ) -> io::Result<(Self, Child)> {
         let (mut master, mut slave) = (-1, -1);
         unsafe {
@@ -70,6 +72,9 @@ impl Pty {
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave))
             .kill_on_drop(true);
+        if scrub {
+            crate::exec::scrub(&mut command, &crate::exec::gh_disabled());
+        }
         // The shell needs its own session and controlling TTY for job control and signals.
         unsafe {
             command.pre_exec(|| {
