@@ -261,7 +261,7 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || node::revoke(&id).await).await
         }
         "doctor" => {
-            install::init(&config.data, false).await;
+            install::init(&config.data, true).await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || node::doctor(&config, &daemon.engines).await)
                 .await

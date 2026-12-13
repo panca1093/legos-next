@@ -295,10 +295,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Starts making the engine usable and returns at once. The daemon resolves the engine (managed `~/.legos/engines/<key>` first, then `PATH`),
-         *     installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and stops after ACP `initialize`:
-         *     no login is needed and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
-         *     `state` is `preparing`, then `ready` or `failed`; `needs_login` is reserved for the sign-in step. `cause` is set only on `failed`:
+         * @description Starts making the engine usable and returns at once. The daemon resolves the engine (an engine already on the login shell or process `PATH` first, then managed `~/.legos/engines/<key>`),
+         *     installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and runs ACP `initialize`, and for engines with a login recipe checks the sign-in status:
+         *     no login is started and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
+         *     `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status counts as `ready`. `cause` is set only on `failed`:
          *     `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
          *     Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
          */

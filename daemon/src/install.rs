@@ -21,6 +21,7 @@ static PATHS: OnceLock<(PathBuf, OsString)> = OnceLock::new();
 static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 const NPM_SECONDS: u64 = 900;
+const TAR_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_TARBALL: u64 = 1 << 30;
 
 /// A failed preparation: a stable cause code for the client, and detail for the daemon log only.
@@ -71,12 +72,9 @@ fn managed_dirs(engines: &Path) -> Vec<PathBuf> {
 
 fn search_dirs(engines: Option<&Path>, login: &OsString) -> Vec<PathBuf> {
     let process = std::env::var_os("PATH").unwrap_or_default();
-    engines
-        .map(managed_dirs)
-        .unwrap_or_default()
-        .into_iter()
-        .chain(std::env::split_paths(login))
+    std::env::split_paths(login)
         .chain(std::env::split_paths(&process))
+        .chain(engines.map(managed_dirs).unwrap_or_default())
         .collect()
 }
 
@@ -87,7 +85,7 @@ fn dirs() -> Vec<PathBuf> {
     }
 }
 
-/// PATH for engine spawns: managed engine dirs first, then the login shell's PATH, then ours.
+/// PATH for engine spawns and binary lookup: the login shell's PATH, then ours, then managed engine dirs.
 pub fn spawn_path() -> OsString {
     std::env::join_paths(dirs()).unwrap_or_default()
 }
@@ -159,7 +157,16 @@ fn io_cause(error: &std::io::Error) -> &'static str {
 }
 
 fn swap(stage: &Path, target: &Path) -> Result<(), Failure> {
-    let old = target.with_extension(format!("old-{}", std::process::id()));
+    let key = target.file_name().unwrap_or_default().to_string_lossy();
+    let prefix = format!(".old-{key}-");
+    if let Some(parent) = target.parent() {
+        for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let old = target.with_file_name(format!("{prefix}{}", std::process::id()));
     let had = target.exists();
     if had {
         std::fs::rename(target, &old).map_err(|e| Failure("install_failed", e.to_string()))?;
@@ -311,15 +318,20 @@ async fn install_tarball(
     }
     let unpacked = stage.path().join("out");
     std::fs::create_dir(&unpacked).map_err(|e| Failure(io_cause(&e), e.to_string()))?;
-    let tar = Command::new("tar")
-        .arg("-xzf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&unpacked)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| Failure(io_cause(&e), e.to_string()))?;
+    let tar = tokio::time::timeout(
+        TAR_TIMEOUT,
+        Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&unpacked)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| Failure("install_failed", "tar timed out".into()))?
+    .map_err(|e| Failure(io_cause(&e), e.to_string()))?;
     if !tar.status.success() {
         return fail("install_failed", String::from_utf8_lossy(&tar.stderr));
     }
@@ -393,7 +405,14 @@ impl Drop for Slot {
     }
 }
 
-/// Resolve or install the engine, then stop at ACP `initialize`: no login and no tokens.
+async fn signed_out(engine: &Engine) -> bool {
+    match crate::login::recipe(&engine.key) {
+        Some(recipe) => crate::login::status(engine, &recipe).await == crate::login::Status::Out,
+        None => false,
+    }
+}
+
+/// Resolve or install the engine, run ACP `initialize`, then check sign-in: no login flow and no tokens.
 /// Returns false when a preparation for this engine is already running.
 pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
     let Some(slot) = Slot::take(&engine.key) else {
@@ -408,11 +427,13 @@ pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
             if resolve(&engine.command).is_none() {
                 install(&engine, &dir).await?;
             }
-            initialize(&engine, &daemon.config.data).await
+            initialize(&engine, &daemon.config.data).await?;
+            Ok(signed_out(&engine).await)
         }
         .await;
         match run {
-            Ok(()) => emit(&daemon, &engine, "ready", None).await,
+            Ok(true) => emit(&daemon, &engine, "needs_login", None).await,
+            Ok(false) => emit(&daemon, &engine, "ready", None).await,
             Err(Failure(code, detail)) => {
                 eprintln!("prepare {} failed ({code}): {detail}", engine.key);
                 emit(&daemon, &engine, "failed", Some(code)).await;
@@ -537,14 +558,15 @@ mod tests {
     }
 
     #[test]
-    fn managed_dirs_come_before_path_and_skip_staging() {
+    fn path_comes_before_managed_dirs_and_staging_is_skipped() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("codex")).unwrap();
         std::fs::create_dir_all(tmp.path().join(".tmpabc")).unwrap();
         let dirs = search_dirs(Some(tmp.path()), &OsString::from("/login/bin"));
-        assert_eq!(dirs[0], tmp.path().join("codex/node_modules/.bin"));
-        assert_eq!(dirs[1], tmp.path().join("codex"));
-        assert_eq!(dirs[2], PathBuf::from("/login/bin"));
+        assert_eq!(dirs[0], PathBuf::from("/login/bin"));
+        let n = dirs.len();
+        assert_eq!(dirs[n - 2], tmp.path().join("codex/node_modules/.bin"));
+        assert_eq!(dirs[n - 1], tmp.path().join("codex"));
         assert!(
             !dirs
                 .iter()
@@ -552,8 +574,76 @@ mod tests {
         );
     }
 
+    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn exe(dir: &Path, name: &str, body: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn engine_on_path_wins_over_managed_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let managed = tmp.path().join("engines/zz/node_modules/.bin");
+        let user = tmp.path().join("user");
+        exe(&managed, "zz-engine", "");
+        let only_managed = search_dirs(Some(&tmp.path().join("engines")), &OsString::new());
+        let find = |dirs: &[PathBuf]| dirs.iter().find(|d| d.join("zz-engine").is_file()).cloned();
+        assert_eq!(find(&only_managed), Some(managed));
+        exe(&user, "zz-engine", "");
+        let both = search_dirs(
+            Some(&tmp.path().join("engines")),
+            &user.clone().into_os_string(),
+        );
+        assert_eq!(find(&both), Some(user));
+    }
+
+    #[test]
+    fn swap_uses_hidden_old_dir_and_cleans_leftovers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("codex");
+        std::fs::create_dir_all(tmp.path().join(".old-codex-1")).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        let stage = tmp.path().join(".stage");
+        std::fs::create_dir_all(&stage).unwrap();
+        swap(&stage, &target).unwrap();
+        assert_eq!(leftovers(tmp.path()), ["codex"]);
+        assert!(
+            managed_dirs(tmp.path())
+                .iter()
+                .all(|d| d.starts_with(&target))
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_out_follows_the_login_cli_status() {
+        let _env = ENV.lock().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        exe(&bin, "codex", "exit $CODE");
+        let engine = acp::presets()
+            .into_iter()
+            .find(|e| e.key == "codex")
+            .unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old))).unwrap();
+        // SAFETY: only this test touches PATH and CODE concurrently with the npm test below, which restores it.
+        unsafe { std::env::set_var("PATH", path) };
+        unsafe { std::env::set_var("CODE", "1") };
+        assert!(signed_out(&engine).await);
+        unsafe { std::env::set_var("CODE", "0") };
+        assert!(!signed_out(&engine).await);
+        unsafe { std::env::set_var("CODE", "7") };
+        assert!(!signed_out(&engine).await);
+        unsafe { std::env::set_var("PATH", old) };
+    }
+
     #[tokio::test]
     async fn npm_install_swaps_a_staged_prefix_and_failure_leaves_nothing() {
+        let _env = ENV.lock().await;
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
