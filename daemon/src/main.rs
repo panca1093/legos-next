@@ -14,6 +14,7 @@ mod harness;
 mod http;
 mod hub;
 mod install;
+mod login;
 mod mcp;
 mod mcp_proxy;
 mod mcp_transport;
@@ -57,6 +58,7 @@ struct Daemon {
     embedder: std::sync::Arc<embed::Embedder>,
     usage: usage::UsageService,
     terminals: term::Terminals,
+    logins: login::Logins,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
     config_rev: AtomicU64,
@@ -114,6 +116,7 @@ fn api(route: &mut Router) {
     a2a::routes(route);
     usage::routes(route);
     term::routes(route);
+    login::routes(route);
 }
 
 #[tokio::main]
@@ -211,6 +214,7 @@ async fn run() -> anyhow::Result<()> {
                 embedder: embedder.clone(),
                 usage: Default::default(),
                 terminals: Default::default(),
+                logins: Default::default(),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
                 config_rev: AtomicU64::new(0),

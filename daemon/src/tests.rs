@@ -105,6 +105,7 @@ sys.exit(proc.wait())
             fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
                 .expect("chmod wrapper");
             let wrap_str = wrapper_path.to_string_lossy().into_owned();
+            let login_bin = login::install_fakes(&dir);
             let engines = vec![
                 acp::Engine {
                     key: "fake".into(),
@@ -136,6 +137,33 @@ sys.exit(proc.wait())
                     command: wrap_str.clone(),
                     args: vec!["noskills".into()],
                     read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "claude".into(),
+                    name: "Claude Code".into(),
+                    command: login_bin
+                        .join("claude-agent-acp")
+                        .to_string_lossy()
+                        .into_owned(),
+                    args: vec![],
+                    read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "codex".into(),
+                    name: "Codex".into(),
+                    command: login_bin.join("codex-acp").to_string_lossy().into_owned(),
+                    args: vec![],
+                    read_only: Some(true),
+                    custom: true,
+                },
+                acp::Engine {
+                    key: "antigravity".into(),
+                    name: "Antigravity".into(),
+                    command: login_bin.join("agy").to_string_lossy().into_owned(),
+                    args: vec![],
+                    read_only: Some(false),
                     custom: true,
                 },
                 acp::Engine {
@@ -191,6 +219,7 @@ sys.exit(proc.wait())
                         settings: tokio::sync::Mutex::new(app_config),
                         usage: Default::default(),
                         terminals: Default::default(),
+                        logins: Default::default(),
                         terminal_paths: Default::default(),
                         shutting_down: AtomicBool::new(false),
                         config_rev: AtomicU64::new(0),
@@ -214,6 +243,7 @@ sys.exit(proc.wait())
                 .expect("create app");
             app.boot().await.expect("boot app");
             let daemon: Arc<Daemon> = app.resolve::<Daemon>().await.into();
+            daemon.logins.no_open.store(true, Ordering::Relaxed);
             let router = app
                 .clone()
                 .into_router()
@@ -4849,6 +4879,7 @@ mod access;
 mod askmode;
 mod cutover;
 mod handoff;
+mod login;
 mod network;
 mod onboarding;
 mod pairing_request;

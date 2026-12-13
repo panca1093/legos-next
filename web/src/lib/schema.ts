@@ -331,6 +331,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engines/{engine_id}/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * @description Runs the engine's own read-only status command (`claude auth status`, `codex login status`, `agy login --status`) and reports
+         *     whether the real home (`~/.claude`, `~/.codex`, `~/.gemini`) holds a login. A timeout or network error is `unknown`, never `signed_out`.
+         *     While a sign-in is running the state is `in_progress` and `active` carries what to show. Engines without a recipe report `unknown`.
+         */
+        get: operations["getEngineLogin"];
+        put?: never;
+        /**
+         * @description Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
+         *     emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
+         *     `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
+         *     Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
+         *     `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
+         */
+        post: operations["startEngineLogin"];
+        /** @description Cancels the running sign-in and kills its PTY. Idempotent. */
+        delete: operations["cancelEngineLogin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engines/{engine_id}/login/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends the code pasted from the sign-in page to the running login (`kind` browser_code only). `409` when no sign-in is running or it takes no code. */
+        post: operations["submitEngineLoginCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents": {
         parameters: {
             query?: never;
@@ -2192,6 +2242,25 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
+        EngineLoginKind: "browser_code" | "device_code" | "browser_only";
+        EngineLogin: {
+            signed_in: boolean;
+            /** @enum {string} */
+            state: "signed_in" | "signed_out" | "unknown" | "in_progress";
+            /** @description Email or account name when the engine's status command reports one */
+            account?: string;
+            /** @description Present while state is in_progress */
+            active?: {
+                kind: components["schemas"]["EngineLoginKind"];
+                /** @enum {string} */
+                state: "starting" | "waiting" | "finishing";
+                /** @description Sign-in page; shown as a link and opened in the OS browser when the node has a GUI */
+                url?: string | null;
+                /** @description Device code to enter on the sign-in page (device_code only) */
+                code?: string | null;
+            };
+        };
+        /** @enum {string} */
         AccessLevel: "plan" | "accept-edits" | "full-access";
         /** @description level is what applies now. source is chat when this chat sets it and default when it follows the workspace default_policy. */
         ChatAccess: {
@@ -3849,6 +3918,146 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getEngineLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    startEngineLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Sign in again as a different account; this also changes the terminal's login */
+                    force?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Already signed in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            /** @description Sign-in started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "starting";
+                        kind: components["schemas"]["EngineLoginKind"];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            /** @description engine_unsupported: no sign-in recipe for this engine */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description engine_error: the engine's command line tool could not be started */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelEngineLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled or nothing running */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    submitEngineLoginCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Submitted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "finishing";
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listAgents: {
