@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ArrowUpRight, Compass, ListChecks, Wrench } from 'lucide-react';
 import { Button, Checklist, Field, Status } from 'virtual:legos-design-system';
 import { errorText, type Schema } from '../lib/client';
 import { column, needsText, type Goal } from '../lib/goals';
@@ -53,19 +54,19 @@ export function HomeNameCard({ home, onName }: { home: Schema['Home']; onName: H
   </form>;
 }
 
-const choice = 'flex flex-col items-start gap-1 rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-3 text-left hover:border-[var(--accent)] disabled:opacity-50';
+const choice = 'group flex flex-col items-start gap-3 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50';
 
 export function HomeEntriesCard({ onEntry, onTour }: Pick<HomeContext, 'onEntry' | 'onTour'>) {
   const { pending, error, run } = useAction();
   const options = [
-    { label: 'Plan with me', body: 'What do you want to orchestrate? I will ask a few questions, then break it into goals.', go: () => run(() => onEntry('plan')) },
-    { label: 'Got a task in mind?', body: 'Tell me, or just brainstorm with me first. Nothing starts until you accept.', go: () => run(() => onEntry('task')) },
-    { label: 'Show me around', body: 'A short tour of the rail, the sidebar, Needs you and the composer.', go: onTour },
+    { icon: ListChecks, label: 'Plan with me', body: 'What do you want to orchestrate? I will ask a few questions, then break it into goals.', go: () => run(() => onEntry('plan')) },
+    { icon: Wrench, label: 'Got a task in mind?', body: 'Tell me, or just brainstorm with me first. Nothing starts until you accept.', go: () => run(() => onEntry('task')) },
+    { icon: Compass, label: 'Show me around', body: 'A short tour of the rail, the sidebar, Needs you and the composer.', go: onTour },
   ];
-  return <div className="grid gap-2" role="group" aria-label="Where to start">
+  return <div className="grid gap-3 md:grid-cols-3" role="group" aria-label="Where to start">
     {options.map((option) => <button key={option.label} type="button" className={choice} disabled={pending} onClick={() => void option.go()}>
-      <span className="text-heading">{option.label}</span>
-      <span className="text-body-sm text-[var(--muted)]">{option.body}</span>
+      <span className="flex w-full items-center justify-between"><option.icon className="h-5 w-5 text-[var(--accent)]" aria-hidden /><ArrowUpRight className="h-4 w-4 text-[var(--muted)]" aria-hidden /></span>
+      <span><span className="block text-heading">{option.label}</span><span className="mt-1 block text-body-sm text-[var(--muted)]">{option.body}</span></span>
     </button>)}
     {error && <p role="alert" className="form-error">{error}</p>}
   </div>;
@@ -226,7 +227,7 @@ export function homeReplies(ctx: HomeContext, goals: Goal[], messages: Message[]
   const options = drafts.some((draft) => draft.state === 'proposed') ? [type('Why is this needed?'), type('What happens next?')]
     : mine.length && mine.every((goal) => goal.status === 'done') ? [type('What did this cost?'), { label: 'Plan another goal', onClick: ctx.onWork }, { ...studio, label: 'Go to the studio' }]
     : mine.length ? [{ ...studio, label: 'Watch it in the studio' }, type('What happens next?'), { label: 'Plan another goal', onClick: ctx.onWork }]
-    : home.mode === 'brainstorm' ? [type('Propose a goal from this'), { label: 'Show me around', onClick: ctx.onTour }]
-    : home.state === 'work' ? [{ label: 'Plan another goal', onClick: ctx.onWork }, { label: 'Show me around', onClick: ctx.onTour }] : [];
+    : home.mode === 'brainstorm' ? [type('Propose a goal from this'), { icon: Compass, label: 'Show me around', onClick: ctx.onTour }]
+    : home.state === 'work' ? [{ label: 'Plan another goal', onClick: ctx.onWork }, { icon: Compass, label: 'Show me around', onClick: ctx.onTour }] : [];
   return options.filter((option) => !(ONCE.includes(option.label) && asked.has(option.label))).slice(0, 4);
 }
