@@ -58,6 +58,18 @@ impl SessionMetaPolicy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Install {
+    Npm {
+        packages: &'static [&'static str],
+        node_min: u32,
+    },
+    Tarball {
+        base: &'static str,
+        version: &'static str,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry {
     pub key: &'static str,
     pub name: &'static str,
@@ -65,6 +77,8 @@ pub struct RegistryEntry {
     pub args: &'static [&'static str],
     pub read_only_enforced: bool,
     pub install_hint: &'static str,
+    pub install: Install,
+    pub env: &'static [(&'static str, &'static str)],
     pub read_only_env: &'static [(&'static str, &'static str)],
     pub session_meta: SessionMetaPolicy,
 }
@@ -90,6 +104,14 @@ pub const REGISTRY: &[RegistryEntry] = &[
         args: &[],
         read_only_enforced: true,
         install_hint: "npm i -g @agentclientprotocol/claude-agent-acp",
+        install: Install::Npm {
+            packages: &[
+                "@agentclientprotocol/claude-agent-acp@0.117.1",
+                "@anthropic-ai/claude-code@2.1.341",
+            ],
+            node_min: 22,
+        },
+        env: &[],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::ClaudePermissions {
             read_only_deny: &["Edit", "Write", "NotebookEdit", "Bash", "PowerShell"],
@@ -103,6 +125,14 @@ pub const REGISTRY: &[RegistryEntry] = &[
         args: &[],
         read_only_enforced: true,
         install_hint: "npm i -g @agentclientprotocol/codex-acp",
+        install: Install::Npm {
+            packages: &[
+                "@agentclientprotocol/codex-acp@2.14.0",
+                "@openai/codex@0.176.1",
+            ],
+            node_min: 16,
+        },
+        env: &[],
         read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
         session_meta: SessionMetaPolicy::None,
     },
@@ -113,6 +143,11 @@ pub const REGISTRY: &[RegistryEntry] = &[
         args: &["acp", "--process-per-session"],
         read_only_enforced: false,
         install_hint: "install the Antigravity CLI (agy)",
+        install: Install::Tarball {
+            base: "https://storage.googleapis.com/antigravity-public/antigravity-cli",
+            version: "1.5.30",
+        },
+        env: &[("AGY_CLI_DISABLE_AUTO_UPDATE", "1")],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::None,
     },
@@ -123,6 +158,11 @@ pub const REGISTRY: &[RegistryEntry] = &[
         args: &[],
         read_only_enforced: false,
         install_hint: "npm i -g pi-acp",
+        install: Install::Npm {
+            packages: &["pi-acp@0.0.36", "@mariozechner/pi-coding-agent@0.73.1"],
+            node_min: 20,
+        },
+        env: &[],
         read_only_env: &[],
         session_meta: SessionMetaPolicy::None,
     },
@@ -160,6 +200,9 @@ impl Engine {
     pub fn install_hint(&self) -> &'static str {
         self.registry_entry()
             .map_or(DEFAULT_INSTALL_HINT, |e| e.install_hint)
+    }
+    pub fn env(&self) -> &'static [(&'static str, &'static str)] {
+        self.registry_entry().map_or(&[], |e| e.env)
     }
     pub fn read_only_env(&self) -> &'static [(&'static str, &'static str)] {
         self.registry_entry().map_or(&[], |e| e.read_only_env)
@@ -261,8 +304,14 @@ impl Drop for Peer {
 
 impl Peer {
     pub fn spawn(engine: &Engine, cwd: &Path, read_only: bool) -> Result<Self> {
-        let mut cmd = Command::new(&engine.command);
-        cmd.args(&engine.args).current_dir(cwd).kill_on_drop(true);
+        let program = crate::install::resolve(&engine.command)
+            .unwrap_or_else(|| engine.command.clone().into());
+        let mut cmd = Command::new(program);
+        cmd.args(&engine.args)
+            .env("PATH", crate::install::spawn_path())
+            .envs(engine.env().iter().copied())
+            .current_dir(cwd)
+            .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
         crate::exec::scrub(&mut cmd, &crate::exec::gh_disabled());

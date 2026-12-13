@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, budget, chat, hub, node, observability,
+    Daemon, acp, budget, chat, hub, observability,
     store::{self, field, items},
 };
 
@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
     route.get("/engines", engines);
     route.get("/engines/{id}", engine);
     route.post("/engines/{id}/test", test_engine);
+    route.post("/engines/{id}/prepare", prepare_engine);
     route.post("/engines/{id}/agent", engine_agent);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
@@ -39,7 +40,7 @@ pub fn routes(route: &mut Router) {
 use super::device::auth;
 
 pub(crate) fn installed(engine: &acp::Engine) -> bool {
-    node::executable(Path::new(&engine.command)).is_some()
+    crate::install::resolve(&engine.command).is_some()
 }
 
 pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<bool> {
@@ -96,6 +97,20 @@ async fn engine(
     .fetch_one(&mut *tx)
     .await?;
     Ok(snapshot(data, seq, Some(version)))
+}
+
+async fn prepare_engine(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?.clone();
+    crate::install::prepare(std::sync::Arc::from(daemon), engine);
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        json!({"state":"preparing"}),
+    ))
 }
 
 async fn test_engine(

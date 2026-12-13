@@ -18,6 +18,24 @@ pub struct Pty {
 
 impl Pty {
     pub fn spawn(shell: &Path, cwd: &Path, id: &str, size: Size) -> io::Result<(Self, Child)> {
+        Self::spawn_exec(
+            shell.as_os_str(),
+            &["-l".into()],
+            cwd,
+            size,
+            &[("LEGOS_TERMINAL_ID", id.into())],
+            false,
+        )
+    }
+
+    pub(crate) fn spawn_exec(
+        program: &std::ffi::OsStr,
+        args: &[OsString],
+        cwd: &Path,
+        size: Size,
+        extra_env: &[(&str, OsString)],
+        scrub: bool,
+    ) -> io::Result<(Self, Child)> {
         let (mut master, mut slave) = (-1, -1);
         unsafe {
             checked(libc::openpty(
@@ -42,18 +60,21 @@ impl Pty {
         };
         // AsyncFd owns a nonblocking master and it remains registered until the last PTY handle drops.
         let fd = unsafe { AsyncFd::register(master)? };
-        let mut command = Command::new(shell);
+        let mut command = Command::new(program);
         command
-            .arg("-l")
+            .args(args)
             .current_dir(cwd)
             .env_clear()
             .envs(std::env::vars_os().filter(|(key, _)| shell_env(key)))
             .env("TERM", "xterm-256color")
-            .env("LEGOS_TERMINAL_ID", id)
+            .envs(extra_env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave))
             .kill_on_drop(true);
+        if scrub {
+            crate::exec::scrub(&mut command, &crate::exec::gh_disabled());
+        }
         // The shell needs its own session and controlling TTY for job control and signals.
         unsafe {
             command.pre_exec(|| {

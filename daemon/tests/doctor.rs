@@ -140,6 +140,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
             "--port",
             &port.to_string(),
         ])
+        .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:/usr/bin:/bin", bin_no_engine.display()))
         .output()
         .expect("init");
@@ -147,6 +148,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
 
     let doc_both = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
+        .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:/usr/bin:/bin", bin_no_engine.display()))
         .output()
         .expect("doctor both fail");
@@ -185,6 +187,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     );
     let doc_bad_gh = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
+        .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:/usr/bin:/bin", bin_bad_gh.display()))
         .output()
         .expect("doctor bad gh");
@@ -214,6 +217,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     );
     let doc_ok = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
+        .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:/usr/bin:/bin", bin_ok_gh.display()))
         .output()
         .expect("doctor ok");
@@ -233,6 +237,7 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     symlink(fakeengine_path(), bin_no_gh.join("codex-acp")).expect("symlink fakeengine");
     let doc_no_gh = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
+        .env("SHELL", "/bin/sh")
         .env("PATH", format!("{}:/usr/bin:/bin", bin_no_gh.display()))
         .output()
         .expect("doctor no gh");

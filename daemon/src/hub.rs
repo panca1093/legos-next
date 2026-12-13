@@ -211,9 +211,12 @@ async fn serve(daemon: Arc<Daemon>, mut socket: WebSocket, device: String) {
             for (seq, topic, kind, data) in batch {
                 cursor = Some(seq);
                 if topics.contains(&topic) {
-                    let Ok(data) = store::parse(&data) else {
+                    let Ok(mut data) = store::parse(&data) else {
                         return;
                     };
+                    if kind == "engine.login" {
+                        crate::login::reveal(&daemon, &mut data);
+                    }
                     if !send(
                         &mut socket,
                         json!({"op":"event","seq":seq,"topic":topic,"type":kind,"data":data}),

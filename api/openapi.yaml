@@ -232,6 +232,21 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/prepare:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: prepareEngine
+      description: |
+        Starts making the engine usable and returns at once. The daemon resolves the engine (an engine already on the login shell or process `PATH` first, then managed `~/.legos/engines/<key>`),
+        installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and runs ACP `initialize`, and for engines with a login recipe checks the sign-in status:
+        no login is started and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
+        `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status counts as `ready`. `cause` is set only on `failed`:
+        `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
+        Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
+      responses:
+        "202": {description: Accepted, content: {application/json: {schema: {type: object, required: [state], properties: {state: {type: string, enum: [preparing]}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}/test:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     post:
@@ -274,6 +289,63 @@ paths:
         "502":
           description: The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready
           content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
+
+  /engines/{engine_id}/login:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    get:
+      tags: [engines]
+      operationId: getEngineLogin
+      description: |
+        Runs the engine's own read-only status command (`claude auth status`, `codex login status`, `agy login --status`) and reports
+        whether the real home (`~/.claude`, `~/.codex`, `~/.gemini`) holds a login. A timeout or network error is `unknown`, never `signed_out`.
+        While a sign-in is running the state is `in_progress` and `active` carries what to show. Engines without a recipe report `unknown`.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/EngineLogin"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [engines]
+      operationId: startEngineLogin
+      description: |
+        Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
+        emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
+        `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
+        `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
+        `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, properties: {force: {type: boolean, description: "Sign in again as a different account; this also changes the terminal's login"}}}
+      responses:
+        "200": {description: Already signed in, content: {application/json: {schema: {$ref: "#/components/schemas/EngineLogin"}}}}
+        "202":
+          description: Sign-in started
+          content: {application/json: {schema: {type: object, required: [state, kind], properties: {state: {type: string, enum: [starting]}, kind: {$ref: "#/components/schemas/EngineLoginKind"}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {description: "engine_unsupported: no sign-in recipe for this engine", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+        "502": {description: "engine_error: the engine's command line tool could not be started", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
+    delete:
+      tags: [engines]
+      operationId: cancelEngineLogin
+      description: Cancels the running sign-in and kills its PTY. Idempotent.
+      responses:
+        "204": {description: Cancelled or nothing running}
+        "404": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/login/code:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: submitEngineLoginCode
+      description: Sends the code pasted from the sign-in page to the running login (`kind` browser_code only). `409` when no sign-in is running or it takes no code.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [code], properties: {code: {type: string, minLength: 1, maxLength: 512}}}}}
+      responses:
+        "202": {description: Submitted, content: {application/json: {schema: {type: object, required: [state], properties: {state: {type: string, enum: [finishing]}}}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
 
   /agents:
     get:
@@ -1858,6 +1930,23 @@ components:
         application/json:
           schema: {type: object, required: [model_id], properties: {model_id: {type: string}}}
   schemas:
+    EngineLoginKind: {type: string, enum: [browser_code, device_code, browser_only]}
+    EngineLogin:
+      type: object
+      required: [signed_in, state]
+      properties:
+        signed_in: {type: boolean}
+        state: {type: string, enum: [signed_in, signed_out, unknown, in_progress]}
+        account: {type: string, description: Email or account name when the engine's status command reports one}
+        active:
+          type: object
+          description: Present while state is in_progress
+          required: [kind, state]
+          properties:
+            kind: {$ref: "#/components/schemas/EngineLoginKind"}
+            state: {type: string, enum: [starting, waiting, finishing]}
+            url: {type: [string, "null"], description: Sign-in page; shown as a link and opened in the OS browser when the node has a GUI}
+            code: {type: [string, "null"], description: Device code to enter on the sign-in page (device_code only)}
     AccessLevel: {type: string, enum: [plan, accept-edits, full-access]}
     ChatAccess:
       type: object
