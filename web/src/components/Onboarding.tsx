@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isTauri } from '@tauri-apps/api/core';
-import { Button, Field, Segmented, Stepper } from 'virtual:legos-design-system';
+import { AgentCharacter, Button, Field, Segmented } from 'virtual:legos-design-system';
 import { Check, Loader2, Server } from 'lucide-react';
 import { defaultNodeOrigin } from '../lib/pwa';
 import { Client, daemonUrl, errorText, LocalTokenError, pairByApproval, pairLocal, pairNode, savePairing, type PairedNode, type Pairing } from '../lib/client';
+import { SetupFrame } from './SetupFrame';
+import { characters } from './AgentIcon';
 import { FirstAgent } from './FirstAgent';
 import { NodeSwitcher } from './StatusBar';
 
@@ -20,13 +22,13 @@ type Props = {
 };
 
 const LOCAL = 'http://127.0.0.1:7420';
-const STEP_NAMES = ['Welcome', 'Connect', 'First teammate'];
 
 const kicker = 'font-mono text-[length:var(--type-overline-size)] leading-[var(--type-overline-line)] font-semibold uppercase tracking-wider text-[var(--accent)]';
-const heading = 'font-display text-[length:var(--type-display-size)] font-semibold leading-[var(--type-display-line)] tracking-tight outline-none';
+const heading = 'font-display text-[length:var(--type-display-size)] font-semibold leading-[var(--type-display-line)] tracking-tight focus-visible:outline-none!';
 const lead = 'text-[length:var(--type-body-size)] leading-[var(--type-body-line)] text-[var(--ink-secondary)]';
 
 export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, onAddNode, onFinish }: Props) {
+  const desktop = isTauri();
   const [pairing, setPairing] = useState<Pairing | null>(initial);
   const [step, setStep] = useState(0);
   const [where, setWhere] = useState<'local' | 'remote'>('local');
@@ -81,7 +83,7 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
   }, [initial]);
 
   const codeFull = code.every(Boolean);
-  const needsCode = where === 'remote' || !isTauri() || localTokenFailed;
+  const needsCode = step === 1 && (where === 'remote' || !isTauri() || localTokenFailed);
   const canContinue = !approval && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && (!needsCode || codeFull);
 
   function typeCode(i: number, value: string) {
@@ -122,9 +124,11 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
       const credentials = needsCode ? await pairNode(where === 'local' ? LOCAL : address, code.join('')) : await pairLocal(LOCAL);
       await finishPairing(credentials);
     } catch (err) {
-      if (err instanceof LocalTokenError) {
+      if (!needsCode) {
+        setWhere('local');
+        setStep(1);
         setLocalTokenFailed(true);
-        setError(`Could not read the local token (${err.message}). Enter a pairing code instead.`);
+        setError(err instanceof LocalTokenError ? 'Could not read your local credentials. Use a pairing code or approve from another device.' : errorText(err));
       } else setError(errorText(err));
     } finally {
       setPending(false);
@@ -149,39 +153,37 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
     );
   }
 
+  function openPairing(location: 'local' | 'remote') {
+    setError('');
+    setWhere(location);
+    setCode(Array(6).fill(''));
+    setStep(1);
+  }
+
   let body: ReactNode;
   if (step === 0) {
     body = (
       <>
-        <p className={kicker}>Welcome</p>
+        <p className={kicker}>Welcome to Legos Studio</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Hand off the work. Keep the decisions.</h1>
-        <p className={lead}>Legos runs a small team of agents on your machine or your server. Tell them what done looks like. They plan, do the work, and stop when they need you.</p>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            ['01', 'Describe the goal', 'Code, a document, research, a decision, ops or data.'],
-            ['02', 'Agents do the jobs', 'In the open. Watch, steer or walk away.'],
-            ['03', 'You accept', 'Open the PR, publish, record, run, share.'],
-          ].map(([n, t, d]) => (
-            <div key={n} className="rounded-ds-lg border border-[var(--border-subtle)] p-4 text-[length:var(--type-body-sm-size)] leading-[var(--type-body-sm-line)] text-[var(--ink-secondary)]">
-              <div className="font-mono text-[length:var(--type-mono-sm-size)] font-semibold text-[var(--accent)]">{n}</div>
-              <div className="mt-1 font-semibold text-[var(--ink)]">{t}</div>
-              {d}
-            </div>
-          ))}
-        </div>
-        <div className="flex items-center gap-3 pt-2">
-          <Button variant="primary" trailing="arrowRight" onClick={() => setStep(1)}>Get started</Button>
-          <button type="button" className="text-[length:var(--type-body-size)] text-[var(--accent)] underline underline-offset-2" onClick={() => { setWhere('remote'); setStep(1); }}>I have a pairing code</button>
+        <p className={lead}>Start with one teammate. Talk through a rough idea, challenge a plan, or give them a task to run.</p>
+        <div className="mt-3 flex flex-col items-start gap-3">
+          <Button size="lg" variant="accent" disabled={pending} trailing={pending ? 'spinner' : 'arrowRight'}
+            onClick={() => desktop ? void next() : openPairing('local')}>{pending ? 'Connecting…' : 'Get started'}</Button>
+          <p className="text-body-sm text-[var(--ink-muted)]">{desktop ? 'Runs on this Mac using your local sign-ins.' : 'Pair this browser with a computer running Legos.'}</p>
+          <button type="button" disabled={pending} className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => openPairing('remote')}>{desktop ? 'Connect to a remote server' : 'I have a pairing code'}</button>
         </div>
       </>
     );
   } else {
     body = (
       <>
-        <p className={kicker}>Step 2 of 3</p>
+        <p className={kicker}>Connect to Legos</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Where should agents run?</h1>
-        <p className={lead}>The daemon does the work and keeps your spaces. This app is a window onto it, so you can close the laptop and approve from your phone.</p>
-        <Segmented label="Daemon location" value={where} onChange={(value) => setWhere(value === 'remote' ? 'remote' : 'local')} options={[{ value: 'local', label: 'This Mac' }, { value: 'remote', label: 'Remote server' }]} />
+        <p className={lead}>Choose the computer that holds your work and engine accounts.</p>
+        <fieldset disabled={pending || !!approval} className="min-w-0">
+          <Segmented label="Daemon location" value={where} onChange={(value) => openPairing(value === 'remote' ? 'remote' : 'local')} options={[{ value: 'local', label: 'This Mac' }, { value: 'remote', label: 'Remote server' }]} />
+        </fieldset>
         <div className="space-y-4">
           {where === 'local' ? (
             <div className="flex items-center gap-3 rounded-ds-lg border border-[var(--border-subtle)] p-3">
@@ -199,16 +201,16 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
                   : <button type="button" onClick={() => setProbeTick((n) => n + 1)} className="inline-flex items-center gap-1 text-[length:var(--type-label-size)] font-medium text-[var(--warn)] hover:underline">Not found · Retry</button>}
             </div>
           ) : (
-            <Field label="Server address" mono value={address} onChange={(e) => setAddress(e.target.value)} />
+            <fieldset disabled={pending || !!approval}><Field label="Server address" mono value={address} onChange={(e) => setAddress(e.target.value)} /></fieldset>
           )}
           {needsCode && <div>
             <p className="mb-2 text-label font-medium text-[var(--ink-secondary)]">Pairing code</p>
             <div className="flex gap-2">
               {code.map((c, i) => (
-                <input data-ds-raw="ref and onKeyDown" key={i} ref={(el) => { codeRefs.current[i] = el; }} value={c} maxLength={6} autoComplete="off" spellCheck={false}
+                <input data-ds-raw="ref and onKeyDown" key={i} ref={(el) => { codeRefs.current[i] = el; }} disabled={pending || !!approval} value={c} maxLength={6} autoComplete="off" spellCheck={false}
                   aria-label={`Code character ${i + 1}`} onChange={(e) => typeCode(i, e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i]) codeRefs.current[i - 1]?.focus(); }}
-                  className="h-11 w-10 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+                  className="h-11 min-w-0 w-10 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] text-center font-mono text-[length:var(--type-title-size)] font-semibold text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
               ))}
             </div>
             <p className="mt-2 text-[length:var(--type-label-size)] text-[var(--ink-muted)]">Run <span className="font-mono">studio init</span> on the daemon. Codes expire after 10 minutes.</p>
@@ -229,31 +231,24 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
     );
   }
 
+  const planner = characters[1];
   return (
-    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-[var(--space-2)] text-[var(--ink)]">
-      <div className="flex h-full flex-col overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-[var(--space-6)] text-[var(--on-deep)] md:flex" aria-label="Setup steps">
-            <div className="font-display text-[length:var(--type-heading-size)] font-semibold">Legos Studio</div>
-            <div className="rounded-ds-lg bg-[var(--surface)] p-2">
-              <Stepper steps={STEP_NAMES} current={step} />
+    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
+      <SetupFrame dark={dark} onToggleDark={onToggleDark} portrait={<>
+        <AgentCharacter src={planner.src} anim={planner.anim} size="lg" alt={planner.label} />
+        <p className="text-heading">{step === 0 ? 'Your first teammate' : where === 'local' ? 'This Mac' : 'Remote server'}</p>
+      </>}>
+        <form key={step} onSubmit={(e) => { e.preventDefault(); if (step === 1 && canContinue && !pending) void next(); }} className="animate-msg-rise flex flex-col gap-5">
+          {body}
+          {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
+          {step === 1 && (
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <Button variant="ghost" icon="arrowLeft" disabled={pending || !!approval} onClick={() => { setError(''); setStep(0); }}>Back</Button>
+              <Button type="submit" variant="accent" trailing={pending ? 'spinner' : 'arrowRight'} disabled={pending || !canContinue}>{where === 'local' ? 'Use this Mac' : 'Pair'}</Button>
             </div>
-            <p className="mt-auto text-[length:var(--type-label-size)] leading-[var(--type-body-sm-line)] text-[var(--deep-muted)]">Everything stays on your daemon. Engines use your own CLI sign-ins; Legos never sees your keys.</p>
-          </aside>
-          <div className="relative flex min-w-0 flex-1 justify-center overflow-y-auto">
-            <form key={step} onSubmit={(e) => { e.preventDefault(); if (step === 1 && canContinue && !pending) void next(); }} className="animate-msg-rise flex w-full max-w-xl flex-col gap-5 px-8 pb-10 pt-16">
-              {body}
-              {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
-              {step === 1 && (
-                <div className="flex items-center justify-between gap-2 pt-2">
-                  <Button variant="ghost" icon="arrowLeft" disabled={pending || !!approval} onClick={() => { setError(''); setStep(0); }}>Back</Button>
-                  <Button type="submit" variant="primary" trailing={pending ? 'spinner' : 'arrowRight'} disabled={pending || !canContinue}>{where === 'local' ? 'Use this Mac' : 'Pair'}</Button>
-                </div>
-              )}
-            </form>
-          </div>
-        </div>
-      </div>
+          )}
+        </form>
+      </SetupFrame>
     </div>
   );
 }

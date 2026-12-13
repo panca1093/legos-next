@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
-import { CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
+import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
@@ -164,6 +164,7 @@ export function AgentsView({
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting' | 'completed'>('all');
   const [editing, setEditing] = useState<EditingState | null>(null);
+  const builtIn = editing && !editing.isNew && agents.some((a) => a.id === editing.draft.id && a.implicit_engine);
   const [drawerError, setDrawerError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -622,13 +623,13 @@ export function AgentsView({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
-                <span
+                {agent.character ? <AgentIcon agent={agent} size="md" /> : <span
                   className={`font-display flex shrink-0 items-center justify-center font-semibold ${avatarTone(agent)} ${
                     isTop ? 'h-10 w-10 rounded-ds-md text-body' : 'h-8 w-8 rounded-ds-md text-label'
                   }`}
                 >
                   {(agent.name || '?')[0]?.toUpperCase()}
-                </span>
+                </span>}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-display truncate text-body font-semibold text-[var(--ink)]">
@@ -1181,11 +1182,11 @@ export function AgentsView({
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span
+                        {ag.character ? <AgentIcon agent={ag} size="md" /> : <span
                           className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-ds-md text-title font-semibold ${avatarTone(ag)}`}
                         >
                           {(ag.name || '?')[0]?.toUpperCase()}
-                        </span>
+                        </span>}
                         <div className="min-w-0">
                           <h2 className="font-display truncate text-title font-semibold text-[var(--ink)]">
                             {ag.name}
@@ -1510,6 +1511,7 @@ export function AgentsView({
                     return (
                       <button
                         key={eid}
+                        disabled={!!builtIn}
                         type="button"
                         onClick={() =>
                           setEditing({
@@ -1605,7 +1607,7 @@ export function AgentsView({
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
-              {!editing.isNew ? (
+              {!editing.isNew && !builtIn ? (
                 <button
                   type="button"
                   disabled={saving}

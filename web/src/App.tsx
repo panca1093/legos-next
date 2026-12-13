@@ -38,7 +38,7 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, isCustomAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
 import { usePhone } from './lib/pwa';
@@ -220,7 +220,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
   const [left, setLeft] = useState(true);
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
-  const [right, setRight] = useState(() => window.innerWidth >= 1280);
+  const [right, setRight] = useState(() => !preferred && window.innerWidth >= 1280);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
   const terminalRequest = useRef(0);
@@ -858,7 +858,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
         : view === 'agents' ? (
           <AgentsView
             api={api}
-            agents={customAgents}
+            agents={agents.filter(isVisibleAgent)}
             engines={engines}
             spaces={trees.flatMap(({ space }) => space ? [space] : [])}
             goals={goals}

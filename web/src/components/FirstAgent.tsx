@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, Asterisk, Blocks, CheckCircle2, CodeXml, ExternalLink, Loader2, Orbit, Pi, Server, XCircle } from 'lucide-react';
+import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, Loader2, Orbit, Pi, Server, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AgentCharacter, Button, Field, IconButton } from 'virtual:legos-design-system';
 import { Client, errorText, type Page, type Pairing, type Schema } from '../lib/client';
+import { SetupFrame } from './SetupFrame';
 import { StreamClient } from '../lib/stream';
 import { CharacterPicker, characters, type CharacterId } from './AgentIcon';
 
@@ -17,9 +18,10 @@ type Props = {
 type Login = { state: string; kind?: Schema['EngineLoginKind']; url?: string | null; code?: string | null };
 type Panel =
   | { s: 'preparing'; slow: boolean }
+  | { s: 'checking'; account?: string }
   | { s: 'needs_login' }
   | { s: 'login'; login: Login; submitted: boolean }
-  | { s: 'signed_in'; account?: string }
+  | { s: 'signed_in'; account?: string; verified?: boolean }
   | { s: 'switch'; account?: string }
   | { s: 'failed'; message: string };
 
@@ -65,7 +67,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   const engineRef = useRef('');
   const enginesRef = useRef<Schema['Engine'][]>([]);
   const slotsRef = useRef<Record<string, Slot>>({});
-  const loadingModels = useRef(new Set<string>());
+  const loadingModels = useRef(new Map<string, symbol>());
   const firstConnect = useRef(true);
   engineRef.current = engineId;
   enginesRef.current = engines;
@@ -73,7 +75,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   const { panel, models, modelId } = slots[engineId] ?? fresh;
   const picked = characters.find((c) => c.id === character) ?? characters[1];
   const displayName = name.trim() || 'Your teammate';
-  const ready = Boolean(engine) && panel.s === 'signed_in' && Boolean(name.trim());
+  const ready = Boolean(engine) && panel.s === 'signed_in' && Boolean(models) && Boolean(name.trim());
 
   function patch(id: string, change: Partial<Slot> | ((cur: Slot) => Partial<Slot>)) {
     const cur = slotsRef.current[id] ?? fresh;
@@ -81,24 +83,32 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     setSlots(slotsRef.current);
   }
 
-  async function signedIn(id: string, account?: string) {
-    patch(id, { panel: { s: 'signed_in', account } });
+  async function signedIn(id: string, account?: string, verified = true) {
+    const previous = slotsRef.current[id]?.panel;
+    if ((previous?.s === 'signed_in' || previous?.s === 'checking') && previous.account !== account) {
+      loadingModels.current.delete(id);
+      patch(id, { models: undefined, modelId: '' });
+    }
+    patch(id, { panel: { s: 'signed_in', account, verified } });
     if (slotsRef.current[id]?.models || loadingModels.current.has(id)) return;
-    loadingModels.current.add(id);
+    const request = Symbol();
+    loadingModels.current.set(id, request);
     try {
       const { data } = await api.request<{ models?: Schema['ChatModels'] }>(`/engines/${id}/test`, 'POST', {});
+      if (loadingModels.current.get(id) !== request) return;
       patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
     } catch (err) {
+      if (loadingModels.current.get(id) !== request) return;
       patch(id, { models: { items: [] } });
-      setError(`Couldn't load models: ${errorText(err)}`);
+      if (engineRef.current === id) setError(`Couldn't load models: ${errorText(err)}`);
     } finally {
-      loadingModels.current.delete(id);
+      if (loadingModels.current.get(id) === request) loadingModels.current.delete(id);
     }
   }
 
-  async function afterPrepared(id: string) {
-    const account = await api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data.account).catch(() => undefined);
-    await signedIn(id, account);
+  function needsLogin(id: string) {
+    loadingModels.current.delete(id);
+    patch(id, { panel: { s: 'needs_login' }, models: undefined, modelId: '' });
   }
 
   function prepareFailed(id: string, cause?: string | null) {
@@ -108,29 +118,30 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
 
   // Events can be missed (reload, reconnect, url/code are never replayed), so the daemon's own view wins.
   async function resync(id: string, adopt = false) {
+    const before = slotsRef.current[id]?.panel;
     const [eng, login] = await Promise.all([
       api.request<Schema['Engine']>(`/engines/${id}`).then((r) => r.data).catch(() => undefined),
       api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data).catch(() => undefined),
     ]);
+    const current = slotsRef.current[id]?.panel;
+    if (current !== before && !(current?.s === 'preparing' && before?.s === 'preparing')) return false;
     const active = login?.state === 'in_progress' ? login.active : undefined;
     if (!slotsRef.current[id] && !(adopt && active)) return false;
     if (active) {
+      loadingModels.current.delete(id);
       if (!engineRef.current) { engineRef.current = id; setEngineId(id); }
-      patch(id, (cur) => ({ panel: { s: 'login', login: { ...active }, submitted: active.state === 'finishing' || (cur.panel.s === 'login' && cur.panel.submitted) } }));
-      return true;
-    }
-    const current = slotsRef.current[id]?.panel;
-    if (current?.s === 'login') {
-      if (login?.signed_in) await signedIn(id, login.account);
-      else if (login && current.login.state !== 'starting') patch(id, { panel: { s: 'needs_login' } });
+      patch(id, (cur) => ({ models: undefined, modelId: '', panel: { s: 'login', login: { ...active }, submitted: active.state === 'finishing' || (cur.panel.s === 'login' && cur.panel.submitted) } }));
       return true;
     }
     const prepare = eng?.prepare;
-    if (!prepare) return false;
-    if (prepare.state === 'preparing') patch(id, (cur) => ({ panel: cur.panel.s === 'preparing' ? cur.panel : { s: 'preparing', slow: false } }));
-    else if (prepare.state === 'failed') prepareFailed(id, prepare.cause);
-    else if (prepare.state === 'needs_login') patch(id, { panel: { s: 'needs_login' } });
-    else if (current?.s !== 'signed_in' && current?.s !== 'switch') await signedIn(id, login?.account);
+    if (prepare?.state === 'preparing') patch(id, (cur) => ({ panel: cur.panel.s === 'preparing' ? cur.panel : { s: 'preparing', slow: false } }));
+    else if (prepare?.state === 'failed') prepareFailed(id, prepare.cause);
+    else if (login?.state === 'signed_in') {
+      if (before?.s !== 'switch') await signedIn(id, login.account);
+    } else if (before?.s === 'login' && before.login.state === 'starting') return false;
+    else if (login?.state === 'signed_out' || prepare?.state === 'needs_login') needsLogin(id);
+    else if (prepare?.state === 'ready' && login?.state === 'unknown') await signedIn(id, undefined, false);
+    else if (!login || login.state === 'unknown') patch(id, { panel: { s: 'failed', message: 'Could not check sign-in. Try again.' } });
     return true;
   }
 
@@ -139,8 +150,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     const id = data?.engine_id;
     if (!id || !slotsRef.current[id]) return;
     if (frame.type === 'engine.prepare') {
-      if (data.state === 'ready') void afterPrepared(id);
-      else if (data.state === 'needs_login') patch(id, { panel: { s: 'needs_login' } });
+      if (data.state === 'ready' || data.state === 'needs_login') void resync(id);
       else if (data.state === 'failed') prepareFailed(id, data.cause);
     } else if (frame.type === 'engine.login') {
       if (data.state === 'signed_in') void signedIn(id, data.account);
@@ -194,6 +204,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     setCode('');
     const cur = slotsRef.current[id];
     if (cur && cur.panel.s !== 'failed') {
+      if (cur.panel.s === 'signed_in') patch(id, { panel: { s: 'checking', account: cur.panel.account } });
       await resync(id);
       return;
     }
@@ -210,6 +221,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   async function signIn(force = false) {
     const id = engineId;
     setCode('');
+    loadingModels.current.delete(id);
     patch(id, { panel: { s: 'login', login: { state: 'starting' }, submitted: false }, ...(force ? { models: undefined, modelId: '' } : {}) });
     try {
       const res = await api.request<Schema['EngineLogin'] | { state: string; kind: Schema['EngineLoginKind'] }>(`/engines/${id}/login`, 'POST', force ? { force: true } : undefined);
@@ -244,7 +256,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     setError('');
     try {
       const { data: agent } = await api.request<Schema['Agent']>(`/engines/${engineId}/agent`, 'POST', { name: name.trim(), character });
-      if (modelId && modelId !== models?.current_model_id) await api.request(`/agents/${agent.id}/chat/model`, 'POST', { model_id: modelId });
+      if (modelId) await api.request(`/agents/${agent.id}/chat/model`, 'POST', { model_id: modelId });
       await onFinish(pairing, agent.id);
     } catch (err) {
       setError(errorText(err));
@@ -261,6 +273,8 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   let body: ReactNode = null;
   if (panel.s === 'preparing') {
     body = <Row icon={spinner}><p className="text-body text-[var(--ink)]">Preparing {engineName}…{panel.slow && <span className="text-[var(--ink-secondary)]"> this takes a minute the first time.</span>}</p></Row>;
+  } else if (panel.s === 'checking') {
+    body = <Row icon={spinner}>Checking sign-in…</Row>;
   } else if (panel.s === 'needs_login') {
     body = <Row icon={<ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" />}>
       <p className="text-body text-[var(--ink)]">Sign in to {engineName} to continue.</p>
@@ -294,10 +308,10 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     body = <>
       <Row icon={<CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />}>
         <div>
-          <p className="text-heading text-[var(--ink)]">{engineName} is signed in.</p>
+          <p className="text-heading text-[var(--ink)]">{engineName} is {panel.verified === false ? 'ready' : 'signed in'}.</p>
           <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{panel.account ? `As ${panel.account}.` : 'Using your existing setup.'}</p>
         </div>
-        <button type="button" className={linkClass} onClick={() => patch(engineId, { panel: { s: 'switch', account: panel.account } })}>Use a different account</button>
+        {panel.verified !== false && <button type="button" className={linkClass} onClick={() => patch(engineId, { panel: { s: 'switch', account: panel.account } })}>Use a different account</button>}
       </Row>
       <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
         <label className="block">
@@ -327,60 +341,48 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     </Row>;
   }
 
-  return <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-    <header className="flex items-center gap-2 px-6 py-4">
-      <Blocks className="h-5 w-5 text-[var(--accent)]" /><span className="mr-auto text-heading">Legos Studio</span>
-      <span className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]"><span className="h-2 w-2 rounded-full bg-[var(--ok)]" />{pairing.kind === 'remote' ? 'Remote server' : 'This Mac'}</span>
-      <IconButton icon={dark ? 'sun' : 'moon'} label="Switch theme" onClick={onToggleDark} />
-    </header>
-    <div className="m-auto w-full max-w-5xl px-4 pb-12">
-      <div className="grid overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] shadow-[var(--shadow-frame)] md:grid-cols-[40%_1fr]">
-        <section className="relative isolate flex flex-col items-center justify-center gap-5 overflow-hidden bg-[var(--deep)] px-6 py-8 text-[var(--on-deep)]">
-          <AgentCharacter key={character} src={picked.src} anim={picked.anim} size="lg" alt={picked.label} />
-          <div className="max-w-full text-center">
-            <h1 className="break-words text-display">{displayName}</h1>
-            <p className="mt-1 text-[length:var(--type-body-sm-size)] text-[var(--deep-muted)]">{ready && engine ? `${engine.name} · ${models?.items?.find((m) => m.id === modelId)?.name || 'Default'}` : 'Your first teammate'}</p>
+  return <SetupFrame dark={dark} onToggleDark={onToggleDark} pairing={pairing} portrait={<>
+    <AgentCharacter key={character} src={picked.src} anim={picked.anim} size="lg" alt={picked.label} />
+    <div className="max-w-full text-center">
+      <h1 className="break-words text-display">{displayName}</h1>
+      <p className="mt-1 text-[length:var(--type-body-sm-size)] text-[var(--deep-muted)]">{ready && engine ? `${engine.name} · ${models?.items?.find((m) => m.id === modelId)?.name || 'Default'}` : 'Your first teammate'}</p>
+    </div>
+    <CharacterPicker value={character} onChange={setCharacter} darkSurface />
+  </>}>
+    <div>
+      <p className="mb-2 text-overline uppercase text-[var(--accent)]">First agent</p>
+      <h2 className="text-display">Meet your teammate</h2>
+      <p className="mt-2 text-body text-[var(--ink-muted)]">Choose a name and an engine. Your teammate will use that engine’s account and models.</p>
+    </div>
+    <Field label="Name" value={name} maxLength={40} placeholder="Name your teammate" onChange={(e) => setName(e.target.value)}
+      trailing={<IconButton icon="refresh" label="Suggest another name" onClick={() => setName(NAMES[(NAMES.indexOf(name) + 1) % NAMES.length])} />} />
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-heading">{engine ? `Set up ${engine.name}` : 'Choose an engine'}</h3>
+        {engine && <button type="button" className={linkClass} onClick={() => { engineRef.current = ''; setEngineId(''); setError(''); }}>Change engine</button>}
+      </div>
+      <div className="grid min-h-60">
+        <div aria-hidden={!!engine} className={`[grid-area:1/1] ${engine ? 'invisible' : ''}`}>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {engines.map((e) => {
+              const Icon = ENGINE_META[e.key || '']?.icon || Server;
+              return <button key={e.id} type="button" aria-pressed={e.id === engineId} onClick={() => void select(e.id!)}
+                className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${e.id === engineId ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]'}`}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-hover)] text-[var(--ink)]"><Icon className="h-4 w-4" /></span>
+                <span className="min-w-0">
+                  <span className="block truncate text-heading text-[var(--ink)]">{e.name}</span>
+                  <span className="block text-label text-[var(--ink-muted)]">{ENGINE_META[e.key || '']?.account || 'Your sign-in'}</span>
+                </span>
+              </button>;
+            })}
           </div>
-          <CharacterPicker value={character} onChange={setCharacter} darkSurface />
-        </section>
-        <section className="flex min-w-0 flex-col gap-5 p-6 lg:p-12">
-          <div>
-            <p className="mb-2 text-overline uppercase text-[var(--accent)]">Welcome to Legos</p>
-            <h2 className="text-display">Meet your teammate</h2>
-            <p className="mt-2 text-body text-[var(--ink-muted)]">Your orchestrator: it plans the work with you and runs it. You can build more agents later.</p>
-          </div>
-          <Field label="Name" value={name} maxLength={40} placeholder="Name your teammate" onChange={(e) => setName(e.target.value)}
-            trailing={<IconButton icon="refresh" label="Suggest another name" onClick={() => setName(NAMES[(NAMES.indexOf(name) + 1) % NAMES.length])} />} />
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-heading">{engine ? `Set up ${engine.name}` : 'Choose an engine'}</h3>
-              {engine && <button type="button" className={linkClass} onClick={() => { engineRef.current = ''; setEngineId(''); setError(''); }}>Change engine</button>}
-            </div>
-            <div className="grid min-h-60">
-              <div aria-hidden={!!engine} className={`[grid-area:1/1] ${engine ? 'invisible' : ''}`}>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {engines.map((e) => {
-                    const Icon = ENGINE_META[e.key || '']?.icon || Server;
-                    return <button key={e.id} type="button" aria-pressed={e.id === engineId} onClick={() => void select(e.id!)}
-                      className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${e.id === engineId ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]'}`}>
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-hover)] text-[var(--ink)]"><Icon className="h-4 w-4" /></span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-heading text-[var(--ink)]">{e.name}</span>
-                        <span className="block text-label text-[var(--ink-muted)]">{ENGINE_META[e.key || '']?.account || 'Your sign-in'}</span>
-                      </span>
-                    </button>;
-                  })}
-                </div>
-              </div>
-              {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className="[grid-area:1/1] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>}
-            </div>
-          </div>
-          {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <Button size="lg" variant="accent" trailing={starting ? 'spinner' : 'arrowRight'} disabled={!ready || starting} onClick={() => void start()}>Start together</Button>
-          </div>
-        </section>
+        </div>
+        {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className="[grid-area:1/1] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>}
       </div>
     </div>
-  </main>;
+    {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      <Button size="lg" variant="accent" trailing={starting ? 'spinner' : 'arrowRight'} disabled={!ready || starting} onClick={() => void start()}>Start together</Button>
+    </div>
+  </SetupFrame>;
 }
