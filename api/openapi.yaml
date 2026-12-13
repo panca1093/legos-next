@@ -852,6 +852,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "402": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {description: "conflict: Add a lead agent to this space", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "429": {$ref: "#/components/responses/Problem"}
         "502": {$ref: "#/components/responses/Problem"}
   /sessions/{session_id}/stop:
@@ -1266,6 +1267,7 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "402": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {description: "conflict: Add a lead agent to this space", content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}}
         "429": {$ref: "#/components/responses/Problem"}
         "502": {$ref: "#/components/responses/Problem"}
 
@@ -1888,7 +1890,7 @@ components:
             type: object
             required: [text]
             properties:
-              message_id: {type: string}
+              message_id: {type: string, maxLength: 128}
               text: {type: string, maxLength: 4000}
         attachments:
           type: array

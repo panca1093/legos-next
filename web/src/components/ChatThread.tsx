@@ -482,17 +482,17 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         style={{ top: selection.top, left: selection.left }}
         onMouseDown={(event) => event.preventDefault()}
       >
-        <button type="button" className="selection-action" onClick={() => attachQuote(selection)}>
+        <Button variant="ghost" size="sm" onClick={() => attachQuote(selection)}>
           <QuoteIcon size={13} aria-hidden />
           <span>Quote</span>
           <Kbd>⌘L</Kbd>
-        </button>
+        </Button>
         {onSideQuestion && (
-          <button type="button" className="selection-action" onClick={() => openSideQuestion(selection)}>
+          <Button variant="ghost" size="sm" onClick={() => openSideQuestion(selection)}>
             <MessageCircleQuestion size={13} aria-hidden />
             <span>Side Question</span>
             <Kbd>⌘E</Kbd>
-          </button>
+          </Button>
         )}
       </div>
     )}
@@ -570,18 +570,15 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
                   <QuoteIcon size={12} aria-hidden />
                   <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
-                  <button
-                    type="button"
-                    className="icon-button quote-chip-remove"
-                    aria-label="Remove quote"
-                    disabled={sending}
+                  <IconButton
+                    icon="x"
+                    label="Remove quote"
+                    size="sm"
                     onClick={() => {
                       setQuotes((prev) => prev.filter((_, i) => i !== index));
                       request.current = null;
                     }}
-                  >
-                    <X size={12} aria-hidden />
-                  </button>
+                  />
                 </li>
               ))}
             </ul>
@@ -630,16 +627,9 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
             {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
             {busy && canQueue && (
-              <button
-                type="button"
-                className="secondary-button composer-interrupt"
-                aria-label="Interrupt and send"
-                title="Interrupt active turn and send (⌘↵)"
-                disabled={sending || (!draft.trim() && !files.length)}
-                onClick={() => void send('interrupt')}
-              >
+              <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
                 Interrupt <Kbd>⌘↵</Kbd>
-              </button>
+              </Button>
             )}
             <button
               type="submit"

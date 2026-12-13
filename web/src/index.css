@@ -1424,20 +1424,6 @@ a.explorer-source:hover { background: var(--surface-3); }
   border-radius: var(--ds-radius-radius-md);
   box-shadow: var(--shadow-pop);
 }
-.selection-action {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-sm);
-  padding: 0 var(--space-2);
-  border-radius: var(--ds-radius-radius-sm);
-  color: var(--ink);
-  font-size: var(--type-body-sm-size);
-  line-height: var(--type-body-sm-line);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.selection-action:hover { background: var(--surface-3); }
 
 .queued-strip {
   display: grid;
@@ -1509,20 +1495,12 @@ a.explorer-source:hover { background: var(--surface-3); }
 }
 .quote-chip > svg { flex: none; color: var(--accent); }
 .quote-chip-text {
-  max-width: 240px;
+  max-width: var(--sidebar-width);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.quote-chip-remove { height: var(--space-5); min-width: var(--space-5); }
 
-.composer-interrupt {
-  min-height: var(--control-sm);
-  padding-inline: var(--space-2);
-  font-size: var(--type-body-sm-size);
-  line-height: var(--type-body-sm-line);
-  white-space: nowrap;
-}
 
 .side-question-panel {
   display: grid;
@@ -1560,7 +1538,7 @@ a.explorer-source:hover { background: var(--surface-3); }
   color: var(--ink-2);
   font-size: var(--type-body-sm-size);
   line-height: var(--type-body-sm-line);
-  max-height: 72px;
+  max-height: calc(var(--space-6) * 3);
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1568,7 +1546,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .side-question-body {
   display: grid;
   gap: var(--space-2);
-  max-height: 220px;
+  max-height: calc(var(--space-5) * 11);
   overflow-y: auto;
   padding: var(--space-1) 0;
 }

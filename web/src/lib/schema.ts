@@ -5378,6 +5378,15 @@ export interface operations {
             400: components["responses"]["Problem"];
             402: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            /** @description conflict: Add a lead agent to this space */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["Problem"];
             502: components["responses"]["Problem"];
         };
@@ -6535,6 +6544,15 @@ export interface operations {
             400: components["responses"]["Problem"];
             402: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            /** @description conflict: Add a lead agent to this space */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["Problem"];
             502: components["responses"]["Problem"];
         };

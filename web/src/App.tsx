@@ -458,7 +458,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
         }
       }
       if (frame.topic === channel && frame.seq > messageFloor) {
-        if (frame.type === 'message.created' || frame.type === 'message.completed' || frame.type === 'message.updated') {
+        if (frame.type === 'message.created' || frame.type === 'message.completed') {
           const message = frame.data as Message;
           setMessages((items) => mergeMessage(items, message));
           if (message.state === 'streaming') setBusy(true);
@@ -554,7 +554,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     try {
       const { data } = await api.request<{ message: Message }>(endpoint(conversation), 'POST', body, { 'Idempotency-Key': key });
       if (tabRef.current?.key === current) {
-        setMessages((items) => mergeMessage(items, data.message));
+        setMessages((items) => items.some((item) => item.id === data.message.id) ? items : mergeMessage(items, data.message));
       }
       return true;
     } catch (error) { setError(errorText(error)); return false; }
