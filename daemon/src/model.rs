@@ -1,4 +1,4 @@
-use laravel::db::sqlx::Connection;
+use laravel::db::sqlx::{Connection, SqliteConnection};
 use laravel::http::Response;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -140,6 +140,20 @@ async fn session_post(
     model(daemon, req, Kind::Session, id, true).await
 }
 
+pub(crate) async fn save_selection(
+    db: &mut SqliteConnection,
+    chat: &chat::Chat,
+    agent: &Value,
+    wanted: &str,
+    reply: &Value,
+) -> Result<()> {
+    let (mut data, _) = store::get(db, chat.kind.name(), chat.id()).await?;
+    data["model"] = json!({"id":wanted,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
+    store::save(db, &data).await?;
+    hub::emit(db, &chat.topic(), "chat.model_changed", reply).await?;
+    Ok(())
+}
+
 async fn model(
     daemon: Inject<Daemon>,
     req: Request,
@@ -182,10 +196,7 @@ async fn model(
     let mut db = store::connection().await?;
     if let Some(wanted) = wanted {
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-        let (mut data, _) = store::get(&mut tx, kind.name(), chat.id()).await?;
-        data["model"] = json!({"id":wanted,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
-        store::save(&mut tx, &data).await?;
-        hub::emit(&mut tx, &chat.topic(), "chat.model_changed", &reply).await?;
+        save_selection(&mut tx, &chat, &agent, wanted, &reply).await?;
         tx.commit().await?;
         hub::notify(&daemon);
     }

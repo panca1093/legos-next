@@ -1,54 +1,66 @@
-import {
-  Compass,
-  Feather,
-  FlaskConical,
-  ShieldCheck,
-  Terminal,
-} from 'lucide-react';
+import { AgentCharacter } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
+import mechanic from '../../../design/system/assets/Agents/mechanic.png';
+import mechanicAnim from '../../../design/system/assets/Agents/mechanic.webp';
+import planner from '../../../design/system/assets/Agents/planner.png';
+import plannerAnim from '../../../design/system/assets/Agents/planner.webp';
+import flyer from '../../../design/system/assets/Agents/flyer.png';
+import flyerAnim from '../../../design/system/assets/Agents/flyer.webp';
+import maker from '../../../design/system/assets/Agents/maker.png';
+import makerAnim from '../../../design/system/assets/Agents/maker.webp';
 
-interface AgentIconProps {
-  agent: Pick<Schema['Agent'], 'name' | 'role'>;
-  size?: 'xs' | 'sm' | 'md';
-  showTooltip?: boolean;
-  className?: string;
+export const characters = [
+  { id: 'mechanic', label: 'Mechanic', src: mechanic, anim: mechanicAnim },
+  { id: 'planner', label: 'Planner', src: planner, anim: plannerAnim },
+  { id: 'flyer', label: 'Flyer', src: flyer, anim: flyerAnim },
+  { id: 'maker', label: 'Maker', src: maker, anim: makerAnim },
+] as const;
+export type CharacterId = typeof characters[number]['id'];
+
+export function characterFor(agent: { character?: CharacterId | null; role?: string }) {
+  const selected = characters.find(c => c.id === agent.character);
+  if (selected) return selected;
+  const role = agent.role || '';
+  if (/lead|plan/i.test(role)) return characters[1];
+  if (/review/i.test(role)) return characters[2];
+  if (/writ|research/i.test(role)) return characters[3];
+  return characters[0];
 }
 
-export function AgentIcon({
-  agent,
-  size = 'sm',
-  showTooltip = true,
-  className = '',
-}: AgentIconProps) {
-  const role = agent.role || '';
-  const Icon = /lead|plan/i.test(role) ? Compass : /review/i.test(role) ? ShieldCheck
-    : /build|engineer/i.test(role) ? Terminal : /writ|research/i.test(role) ? Feather : FlaskConical;
+export function CharacterPicker({ value, onChange, className = '', darkSurface = false }: {
+  value: CharacterId;
+  onChange: (value: CharacterId) => void;
+  className?: string;
+  darkSurface?: boolean;
+}) {
+  return <div className={`flex gap-2 ${className}`} role="group" aria-label="Character">
+    {characters.map(c => <button key={c.id} type="button" title={c.label} aria-label={c.label}
+      aria-pressed={value === c.id} onClick={() => onChange(c.id)}
+      className={`overflow-hidden rounded-full border-2 p-1 focus-visible:outline-2 focus-visible:outline-offset-2 ${darkSurface
+        ? 'border-[var(--on-deep)]/20 bg-[var(--deep)] hover:border-[var(--deep-muted)] aria-pressed:border-[var(--deep-muted)] focus-visible:outline-[var(--deep-muted)]'
+        : 'border-[var(--line)] hover:border-[var(--accent)] aria-pressed:border-[var(--accent)] focus-visible:outline-[var(--accent)]'}`}>
+      <AgentCharacter src={c.src} still className="h-8 w-8" />
+    </button>)}
+  </div>;
+}
 
-  const boxClass =
-    size === 'xs'
-      ? 'h-4 w-4 rounded-ds-xs'
-      : size === 'sm'
-        ? 'h-5 w-5 rounded-ds-sm'
-        : 'h-7 w-7 rounded-ds-md';
+const sizes = {
+  xs: 'h-4 w-4 rounded-ds-xs',
+  sm: 'h-5 w-5 rounded-ds-sm',
+  md: 'h-7 w-7 rounded-ds-md',
+  lg: 'h-10 w-10 rounded-ds-md',
+};
 
-  const iconClass =
-    size === 'xs'
-      ? 'h-2.5 w-2.5'
-      : size === 'sm'
-        ? 'h-3 w-3'
-        : 'h-3.5 w-3.5';
-
-  return (
-    <span
-      title={showTooltip ? `${agent.name} · ${agent.role}` : undefined}
-      aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center ${boxClass} ${className}`}
-      style={{
-        backgroundColor: "var(--accent-tint)",
-        color: "var(--accent)",
-      }}
-    >
-      <Icon className={iconClass} strokeWidth={2.1} />
-    </span>
-  );
+export function AgentIcon({ agent, size = 'sm', showTooltip = true, className = '', animate = false }: {
+  agent: Pick<Schema['Agent'], 'name' | 'role' | 'character'>;
+  size?: keyof typeof sizes;
+  showTooltip?: boolean;
+  className?: string;
+  animate?: boolean;
+}) {
+  const c = characterFor(agent);
+  return <span title={showTooltip ? `${agent.name} · ${agent.role || c.label}` : undefined} aria-hidden="true"
+    className={`inline-flex shrink-0 overflow-hidden ${sizes[size]} ${className}`}>
+    <AgentCharacter src={c.src} anim={c.anim} still={!animate} className="h-full w-full object-cover" />
+  </span>;
 }

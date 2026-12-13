@@ -1,0 +1,386 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, Loader2, Orbit, Pi, Server, XCircle } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { AgentCharacter, Button, Field, IconButton } from 'virtual:legos-design-system';
+import { Client, errorText, type Page, type Pairing, type Schema } from '../lib/client';
+import { SetupFrame } from './SetupFrame';
+import { StreamClient } from '../lib/stream';
+import { CharacterPicker, characters, type CharacterId } from './AgentIcon';
+
+type Props = {
+  pairing: Pairing;
+  dark: boolean;
+  onToggleDark: () => void;
+  onFinish: (pairing: Pairing, agentId?: string) => void | Promise<void>;
+};
+
+type Login = { state: string; kind?: Schema['EngineLoginKind']; url?: string | null; code?: string | null };
+type Panel =
+  | { s: 'preparing'; slow: boolean }
+  | { s: 'checking'; account?: string }
+  | { s: 'needs_login' }
+  | { s: 'login'; login: Login; submitted: boolean }
+  | { s: 'signed_in'; account?: string; verified?: boolean }
+  | { s: 'switch'; account?: string }
+  | { s: 'failed'; message: string };
+
+const NAMES = ['Rhea', 'Alfred', 'Mira', 'Theo', 'Noa'];
+const ENGINE_META: Record<string, { icon: LucideIcon; account: string }> = {
+  claude: { icon: Asterisk, account: 'Claude subscription' },
+  codex: { icon: CodeXml, account: 'ChatGPT subscription' },
+  antigravity: { icon: Orbit, account: 'Google account' },
+  pi: { icon: Pi, account: 'Your API keys' },
+};
+
+const PREPARE_FAILURE: Record<string, (engine: string) => string> = {
+  offline: () => "You're offline. Connect to the internet, then try again.",
+  disk_full: () => 'Your disk is full. Free some space, then try again.',
+  node_missing: (engine) => `Legos needs Node.js to set up ${engine}. Install it from nodejs.org, then try again.`,
+  node_too_old: (engine) => `Legos needs a newer Node.js to set up ${engine}. Update it from nodejs.org, then try again.`,
+};
+const LOGIN_FAILURE: Record<string, string> = {
+  code_rejected: 'The sign-in page did not accept that code.',
+  timeout: 'The sign-in code expired.',
+  cancelled: 'Sign-in was cancelled.',
+};
+
+const linkClass = 'rounded-ds-xs text-[length:var(--type-body-sm-size)] font-medium text-[var(--accent)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
+
+function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return <div className="flex items-start gap-3"><span className="mt-1 shrink-0">{icon}</span><div className="min-w-0 flex-1 space-y-3">{children}</div></div>;
+}
+
+type Slot = { panel: Panel; models?: Schema['ChatModels']; modelId: string };
+const fresh: Slot = { panel: { s: 'needs_login' }, modelId: '' };
+
+export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
+  const api = useMemo(() => new Client(pairing.origin, pairing.token), [pairing.origin, pairing.token]);
+  const [engines, setEngines] = useState<Schema['Engine'][]>([]);
+  const [engineId, setEngineId] = useState('');
+  const [slots, setSlots] = useState<Record<string, Slot>>({});
+  const [name, setName] = useState(NAMES[0]);
+  const [character, setCharacter] = useState<CharacterId>('planner');
+  const [error, setError] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [code, setCode] = useState('');
+  const engineRef = useRef('');
+  const enginesRef = useRef<Schema['Engine'][]>([]);
+  const slotsRef = useRef<Record<string, Slot>>({});
+  const loadingModels = useRef(new Map<string, symbol>());
+  const firstConnect = useRef(true);
+  engineRef.current = engineId;
+  enginesRef.current = engines;
+  const engine = engines.find((e) => e.id === engineId);
+  const { panel, models, modelId } = slots[engineId] ?? fresh;
+  const picked = characters.find((c) => c.id === character) ?? characters[1];
+  const displayName = name.trim() || 'Your teammate';
+  const ready = Boolean(engine) && panel.s === 'signed_in' && Boolean(models) && Boolean(name.trim());
+
+  function patch(id: string, change: Partial<Slot> | ((cur: Slot) => Partial<Slot>)) {
+    const cur = slotsRef.current[id] ?? fresh;
+    slotsRef.current = { ...slotsRef.current, [id]: { ...cur, ...(typeof change === 'function' ? change(cur) : change) } };
+    setSlots(slotsRef.current);
+  }
+
+  async function signedIn(id: string, account?: string, verified = true) {
+    const previous = slotsRef.current[id]?.panel;
+    if ((previous?.s === 'signed_in' || previous?.s === 'checking') && previous.account !== account) {
+      loadingModels.current.delete(id);
+      patch(id, { models: undefined, modelId: '' });
+    }
+    patch(id, { panel: { s: 'signed_in', account, verified } });
+    if (slotsRef.current[id]?.models || loadingModels.current.has(id)) return;
+    const request = Symbol();
+    loadingModels.current.set(id, request);
+    try {
+      const { data } = await api.request<{ models?: Schema['ChatModels'] }>(`/engines/${id}/test`, 'POST', {});
+      if (loadingModels.current.get(id) !== request) return;
+      patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
+    } catch (err) {
+      if (loadingModels.current.get(id) !== request) return;
+      patch(id, { panel: { s: 'failed', message: `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
+    } finally {
+      if (loadingModels.current.get(id) === request) loadingModels.current.delete(id);
+    }
+  }
+
+  function needsLogin(id: string) {
+    loadingModels.current.delete(id);
+    patch(id, { panel: { s: 'needs_login' }, models: undefined, modelId: '' });
+  }
+
+  function prepareFailed(id: string, cause?: string | null) {
+    const label = enginesRef.current.find((e) => e.id === id)?.name || 'the engine';
+    patch(id, { panel: { s: 'failed', message: (PREPARE_FAILURE[cause || ''] || (() => `Could not set up ${label}. Try again.`))(label) } });
+  }
+
+  // Events can be missed (reload, reconnect, url/code are never replayed), so the daemon's own view wins.
+  async function resync(id: string, adopt = false) {
+    const before = slotsRef.current[id]?.panel;
+    const [eng, login] = await Promise.all([
+      api.request<Schema['Engine']>(`/engines/${id}`).then((r) => r.data).catch(() => undefined),
+      api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data).catch(() => undefined),
+    ]);
+    const current = slotsRef.current[id]?.panel;
+    if (current !== before && !(current?.s === 'preparing' && before?.s === 'preparing')) return false;
+    const active = login?.state === 'in_progress' ? login.active : undefined;
+    if (!slotsRef.current[id] && !(adopt && active)) return false;
+    if (active) {
+      loadingModels.current.delete(id);
+      if (!engineRef.current) { engineRef.current = id; setEngineId(id); }
+      patch(id, (cur) => ({ models: undefined, modelId: '', panel: { s: 'login', login: { ...active }, submitted: active.state === 'finishing' || (cur.panel.s === 'login' && cur.panel.submitted) } }));
+      return true;
+    }
+    const prepare = eng?.prepare;
+    if (prepare?.state === 'preparing') patch(id, (cur) => ({ panel: cur.panel.s === 'preparing' ? cur.panel : { s: 'preparing', slow: false } }));
+    else if (prepare?.state === 'failed') prepareFailed(id, prepare.cause);
+    else if (login?.state === 'signed_in') {
+      if (before?.s !== 'switch') await signedIn(id, login.account);
+    } else if (before?.s === 'login' && before.login.state === 'starting') return false;
+    else if (login?.state === 'signed_out' || prepare?.state === 'needs_login') needsLogin(id);
+    else if (prepare?.state === 'ready' && login?.state === 'unknown') await signedIn(id, undefined, false);
+    else if (!login || login.state === 'unknown') patch(id, { panel: { s: 'failed', message: 'Could not check sign-in. Try again.' } });
+    return true;
+  }
+
+  function onEvent(frame: { type: string; data: unknown }) {
+    const data = frame.data as { engine_id?: string; state?: string; cause?: string } & Login & { account?: string };
+    const id = data?.engine_id;
+    if (!id || !slotsRef.current[id]) return;
+    if (frame.type === 'engine.prepare') {
+      if (data.state === 'ready' || data.state === 'needs_login') void resync(id);
+      else if (data.state === 'failed') prepareFailed(id, data.cause);
+    } else if (frame.type === 'engine.login') {
+      if (data.state === 'signed_in') void signedIn(id, data.account);
+      else if (data.state === 'failed' || data.state === 'cancelled') patch(id, { panel: { s: 'failed', message: LOGIN_FAILURE[data.cause || data.state] || 'Sign-in did not finish.' } });
+      else patch(id, (cur) => ({ panel: { s: 'login', login: { ...(cur.panel.s === 'login' ? cur.panel.login : {}), ...data }, submitted: data.state === 'finishing' || (cur.panel.s === 'login' && cur.panel.submitted) } }));
+    }
+  }
+
+  useEffect(() => {
+    let stream: StreamClient | undefined;
+    let alive = true;
+    api.request<Page<Schema['Engine']>>('/engines').then(({ data, seq }) => {
+      if (!alive) return;
+      const list = (data.items || []).filter((e) => e.status !== 'unsupported');
+      enginesRef.current = list;
+      setEngines(list);
+      const onState = (state: string) => {
+        if (state !== 'connected' || !alive) return;
+        const first = firstConnect.current;
+        firstConnect.current = false;
+        const ids = first ? list.map((e) => e.id!) : Object.keys(slotsRef.current);
+        ids.forEach((id) => void resync(id, first));
+      };
+      stream = new StreamClient(api, ['node'], seq, onEvent, onState, async () => (await api.request<Page<Schema['Engine']>>('/engines')).seq);
+      void stream.connect();
+    }).catch((err) => { if (alive) setError(errorText(err)); });
+    return () => { alive = false; stream?.close(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
+
+  useEffect(() => {
+    if (panel.s !== 'preparing' || panel.slow) return;
+    const timer = window.setTimeout(() => patch(engineId, { panel: { s: 'preparing', slow: true } }), 5000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel, engineId]);
+
+  async function prepare(id: string) {
+    patch(id, { panel: { s: 'preparing', slow: false }, models: undefined, modelId: '' });
+    try {
+      await api.request(`/engines/${id}/prepare`, 'POST');
+    } catch (err) {
+      patch(id, { panel: { s: 'failed', message: errorText(err) } });
+    }
+  }
+
+  async function select(id: string) {
+    engineRef.current = id;
+    setEngineId(id);
+    setError('');
+    setCode('');
+    const cur = slotsRef.current[id];
+    if (cur && cur.panel.s !== 'failed') {
+      if (cur.panel.s === 'signed_in') patch(id, { panel: { s: 'checking', account: cur.panel.account } });
+      await resync(id);
+      return;
+    }
+    if (cur) {
+      await prepare(id);
+      return;
+    }
+    patch(id, { panel: { s: 'preparing', slow: false } });
+    const login = await api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data).catch(() => undefined);
+    if (login?.state === 'in_progress') await resync(id);
+    else await prepare(id);
+  }
+
+  async function signIn(force = false) {
+    const id = engineId;
+    setCode('');
+    loadingModels.current.delete(id);
+    patch(id, { panel: { s: 'login', login: { state: 'starting' }, submitted: false }, ...(force ? { models: undefined, modelId: '' } : {}) });
+    try {
+      const res = await api.request<Schema['EngineLogin'] | { state: string; kind: Schema['EngineLoginKind'] }>(`/engines/${id}/login`, 'POST', force ? { force: true } : undefined);
+      if ('signed_in' in res.data && res.data.signed_in) void signedIn(id, res.data.account);
+      else if ('kind' in res.data) {
+        const { kind } = res.data;
+        patch(id, (cur) => (cur.panel.s === 'login' ? { panel: { ...cur.panel, login: { ...cur.panel.login, kind } } } : {}));
+      }
+    } catch (err) {
+      patch(id, { panel: { s: 'failed', message: errorText(err) } });
+    }
+  }
+
+  async function cancelSignIn() {
+    await api.request(`/engines/${engineId}/login`, 'DELETE').catch(() => undefined);
+    patch(engineId, { panel: { s: 'needs_login' } });
+  }
+
+  async function submitCode(value: string) {
+    if (!value.trim()) return;
+    patch(engineId, (cur) => (cur.panel.s === 'login' ? { panel: { ...cur.panel, submitted: true } } : {}));
+    try {
+      await api.request(`/engines/${engineId}/login/code`, 'POST', { code: value.trim() });
+    } catch (err) {
+      patch(engineId, { panel: { s: 'failed', message: errorText(err) } });
+    }
+  }
+
+  async function start() {
+    if (!ready || starting) return;
+    setStarting(true);
+    setError('');
+    try {
+      const { data: agent } = await api.request<Schema['Agent']>(`/engines/${engineId}/agent`, 'POST', { name: name.trim(), character, model_id: modelId || undefined });
+      await onFinish(pairing, agent.id);
+    } catch (err) {
+      setError(errorText(err));
+      setStarting(false);
+    }
+  }
+
+  const spinner = <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />;
+  const engineName = engine?.name || 'the engine';
+  const signInLink = (label: string, url?: string | null) => (url
+    ? <a data-ds-raw="external sign-in page link" href={url} target="_blank" rel="noreferrer" className={`${linkClass} inline-flex items-center gap-1`}>{label} <ExternalLink className="h-3.5 w-3.5" /></a>
+    : <p className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{spinner} Getting the sign-in page…</p>);
+
+  let body: ReactNode = null;
+  if (panel.s === 'preparing') {
+    body = <Row icon={spinner}><p className="text-body text-[var(--ink)]">Preparing {engineName}…{panel.slow && <span className="text-[var(--ink-secondary)]"> this takes a minute the first time.</span>}</p></Row>;
+  } else if (panel.s === 'checking') {
+    body = <Row icon={spinner}>Checking sign-in…</Row>;
+  } else if (panel.s === 'needs_login') {
+    body = <Row icon={<ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" />}>
+      <p className="text-body text-[var(--ink)]">Sign in to {engineName} to continue.</p>
+      <Button variant="accent" onClick={() => void signIn()}>Sign in</Button>
+    </Row>;
+  } else if (panel.s === 'login') {
+    const { login, submitted } = panel;
+    body = <Row icon={submitted || login.state === 'finishing' ? spinner : <ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" />}>
+      {submitted || login.state === 'finishing' ? <p className="text-body text-[var(--ink)]">Finishing…</p>
+        : login.kind === 'device_code' ? <>
+          <p className="text-body text-[var(--ink)]">Enter this code on the sign-in page.</p>
+          {login.code ? <p className="font-mono text-display tracking-widest text-[var(--ink)]" aria-label={`Sign-in code ${login.code.split('').join(' ')}`}>{login.code}</p> : null}
+          {signInLink('Open sign-in page', login.url)}
+          <p className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{spinner} Waiting for you to finish in the browser…</p>
+        </>
+          : login.kind === 'browser_code' ? <>
+            <p className="text-body text-[var(--ink)]">Sign in to {engineName} with your account.</p>
+            {signInLink('Open sign-in page', login.url)}
+            <Field label="Paste the code from the sign-in page" mono value={code} placeholder="Paste here"
+              onChange={(e) => { setCode(e.target.value); if (e.target.value.length > 20) void submitCode(e.target.value); }} />
+            <Button variant="quiet" disabled={!code.trim()} onClick={() => void submitCode(code)}>Continue</Button>
+          </>
+            : <>
+              <p className="text-body text-[var(--ink)]">{engineName} signs in with your {ENGINE_META[engine?.key || '']?.account.toLowerCase() || 'account'}.</p>
+              {signInLink('Sign in', login.url)}
+              <p className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{spinner} Waiting for the browser…</p>
+            </>}
+      <button type="button" className={linkClass} onClick={() => void cancelSignIn()}>Cancel</button>
+    </Row>;
+  } else if (panel.s === 'signed_in') {
+    body = <>
+      <Row icon={<CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />}>
+        <div>
+          <p className="text-heading text-[var(--ink)]">{engineName} is {panel.verified === false ? 'ready' : 'signed in'}.</p>
+          <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{panel.account ? `As ${panel.account}.` : 'Using your existing setup.'}</p>
+        </div>
+        {panel.verified !== false && <button type="button" className={linkClass} onClick={() => patch(engineId, { panel: { s: 'switch', account: panel.account } })}>Use a different account</button>}
+      </Row>
+      <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+        <label className="block">
+          <span className="mb-2 block text-label text-[var(--ink-secondary)]">Model</span>
+          {models && !models.items?.length ? <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">Default</p>
+            : <select aria-label="Model" className="engine-picker-select" disabled={!models} value={modelId} onChange={(e) => patch(engineId, { modelId: e.target.value })}>
+              {!models ? <option>Loading…</option> : models.items?.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>}
+        </label>
+      </div>
+    </>;
+  } else if (panel.s === 'switch') {
+    body = <Row icon={<AlertTriangle className="h-4 w-4 text-[var(--warn)]" />}>
+      <div>
+        <p className="text-heading text-[var(--ink)]">Sign in with a different account?</p>
+        <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-secondary)]">This also changes the account your terminal uses.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="quiet" onClick={() => void signIn(true)}>Sign in again</Button>
+        <Button variant="ghost" onClick={() => patch(engineId, { panel: { s: 'signed_in', account: panel.account } })}>Keep this account</Button>
+      </div>
+    </Row>;
+  } else {
+    body = <Row icon={<XCircle className="h-4 w-4 text-[var(--danger)]" />}>
+      <p className="text-body text-[var(--ink)]">{panel.message}</p>
+      <Button variant="quiet" onClick={() => void select(engineId)}>Try again</Button>
+    </Row>;
+  }
+
+  return <SetupFrame dark={dark} onToggleDark={onToggleDark} pairing={pairing} portrait={<>
+    <AgentCharacter key={character} src={picked.src} anim={picked.anim} size="lg" alt={picked.label} />
+    <div className="max-w-full text-center">
+      <h1 className="break-words text-display">{displayName}</h1>
+      <p className="mt-1 text-[length:var(--type-body-sm-size)] text-[var(--deep-muted)]">{ready && engine ? `${engine.name} · ${models?.items?.find((m) => m.id === modelId)?.name || 'Default'}` : 'Your first teammate'}</p>
+    </div>
+    <CharacterPicker value={character} onChange={setCharacter} darkSurface />
+  </>}>
+    <div>
+      <p className="mb-2 text-overline uppercase text-[var(--accent)]">First agent</p>
+      <h2 className="text-display">Meet your teammate</h2>
+      <p className="mt-2 text-body text-[var(--ink-muted)]">Choose a name and an engine. Your teammate will use that engine’s account and models.</p>
+    </div>
+    <Field label="Name" value={name} maxLength={40} placeholder="Name your teammate" onChange={(e) => setName(e.target.value)}
+      trailing={<IconButton icon="refresh" label="Suggest another name" onClick={() => setName(NAMES[(NAMES.indexOf(name) + 1) % NAMES.length])} />} />
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-heading">{engine ? `Set up ${engine.name}` : 'Choose an engine'}</h3>
+        {engine && <button type="button" className={linkClass} onClick={() => { engineRef.current = ''; setEngineId(''); setError(''); }}>Change engine</button>}
+      </div>
+      <div className="grid min-h-60">
+        <div aria-hidden={!!engine} className={`[grid-area:1/1] ${engine ? 'invisible' : ''}`}>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {engines.map((e) => {
+              const Icon = ENGINE_META[e.key || '']?.icon || Server;
+              return <button key={e.id} type="button" aria-pressed={e.id === engineId} onClick={() => void select(e.id!)}
+                className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${e.id === engineId ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]'}`}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-hover)] text-[var(--ink)]"><Icon className="h-4 w-4" /></span>
+                <span className="min-w-0">
+                  <span className="block truncate text-heading text-[var(--ink)]">{e.name}</span>
+                  <span className="block text-label text-[var(--ink-muted)]">{ENGINE_META[e.key || '']?.account || 'Your sign-in'}</span>
+                </span>
+              </button>;
+            })}
+          </div>
+        </div>
+        {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className="[grid-area:1/1] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>}
+      </div>
+    </div>
+    {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      <Button size="lg" variant="accent" trailing={starting ? 'spinner' : 'arrowRight'} disabled={!ready || starting} onClick={() => void start()}>Start together</Button>
+    </div>
+  </SetupFrame>;
+}

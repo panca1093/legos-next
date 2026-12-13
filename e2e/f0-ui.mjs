@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { startCodex, addTestRepo } from './onboarding.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -28,7 +29,7 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [
   [{ text: 'Welcome to ' }, { permission: { kind: 'execute', title: 'Run test command' } }, { text: 'the F0 test space.' }],
   [{ text: 'Session reply. ' }, { permission: { kind: 'execute', title: 'Run session command' } }, { sleep_ms: 300 }, { text: 'Done after approval.' }],
 ] }));
-const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), LEGOS_FAKE_PROMPT_LOG: join(dir, 'prompts') };
+const env = { ...process.env, SHELL: '/usr/bin/false', HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), LEGOS_FAKE_PROMPT_LOG: join(dir, 'prompts') };
 
 const repo = join(dir, 'repo');
 mkdirSync(repo);
@@ -62,7 +63,6 @@ try {
   page = await (await browser.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
   await page.goto(`http://127.0.0.1:${webPort}/`);
 
-  // Onboarding follows the prototype: hand-off, connect, engines, first space (the lead engine's implicit agent is named after the engine).
   await page.getByRole('heading', { name: 'Hand off the work. Keep the decisions.' }).waitFor();
   await page.screenshot({ path: join(shots, 'f0-ui-onboarding-welcome.png') });
   await page.getByRole('button', { name: 'I have a pairing code' }).click();
@@ -75,26 +75,17 @@ try {
   step('a wrong pairing code is refused with a visible error');
   await page.getByLabel('Code character 1').fill(code);
   await page.getByRole('button', { name: /^Pair/ }).click();
-  await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
-  await page.getByText('Detected').first().waitFor();
-  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-engines.png') });
-  step('pairing code → engines found');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('heading', { name: 'Open a space' }).waitFor();
-  await page.getByRole('button', { name: /A repo/ }).click();
-  await page.getByLabel('Repository path').fill(repo);
-  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-space.png') });
-  await page.getByRole('button', { name: 'Create space' }).click();
-  await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await page.screenshot({ path: join(shots, 'f0-ui-onboarding-ready.png') });
-  step('space → engine test → ready');
-  await page.getByRole('button', { name: /^Open Codex/ }).click();
+  await startCodex(page);
+  await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('the F0 test space.').first().waitFor();
   assert.match(await page.locator('time').first().innerText(), /^\d\d:\d\d$/);
   await page.screenshot({ path: join(shots, 'f0-ui-chat-light.png') });
-  step('agent chat shows the streamed welcome with a 24 h timestamp; read-only chats reject permissions');
+  step('agent chat shows a streamed reply with a 24 h timestamp; read-only chats reject permissions');
 
-  // New session: prototype's full form, then an approval round trip.
+  await addTestRepo(page, repo);
+  await page.reload();
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
   await page.getByRole('heading', { name: 'Start a new session' }).waitFor();
   await page.getByText('Branch / worktree').waitFor();
@@ -117,12 +108,14 @@ try {
   step('repo card → worktree modes → new worktree session → approval card → allow once → reply completes');
 
   const reopen = async () => {
+    await page.getByRole('button', { name: 'Sessions & code' }).click();
     const tree = page.getByRole('complementary', { name: 'Workspace tree' });
     const expand = tree.getByRole('button', { name: /^Expand conversations/ }).first();
     const row = tree.getByRole('button', { name: /run the session command/ }).first();
     await expand.or(row).first().waitFor();
     if (await expand.count()) await expand.click();
     await row.click();
+    await page.locator('.user-message').getByText('run the session command', { exact: true }).waitFor();
     await page.getByText('the F0 test space.').waitFor();
   };
   await page.reload();

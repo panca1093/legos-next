@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
+import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
@@ -59,6 +60,7 @@ type TriBool = 'inherit' | 'true' | 'false';
 type DraftAgent = {
   id?: string;
   name: string;
+  character: CharacterId;
   role: string;
   title: string;
   reports_to: string;
@@ -124,6 +126,7 @@ function toDraft(ag: Agent, fallbackEngine: string): DraftAgent {
   return {
     id: ag.id,
     name: ag.name || '',
+    character: characterFor(ag).id,
     role: ag.role || 'builder',
     title: ag.title || '',
     reports_to: ag.reports_to || 'human',
@@ -161,6 +164,7 @@ export function AgentsView({
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting' | 'completed'>('all');
   const [editing, setEditing] = useState<EditingState | null>(null);
+  const builtIn = editing && !editing.isNew && agents.some((a) => a.id === editing.draft.id && a.implicit_engine);
   const [drawerError, setDrawerError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -402,6 +406,7 @@ export function AgentsView({
     const defaultManager = topTierAgents[0]?.id || 'human';
     const draft: DraftAgent = {
       name: '',
+      character: 'mechanic',
       role: 'builder',
       title: 'Engineer',
       reports_to: defaultManager,
@@ -454,6 +459,7 @@ export function AgentsView({
       if (isNew) {
         const payload: Record<string, unknown> = {
           name: draft.name.trim(),
+          character: draft.character,
           role: draft.role.trim() || 'builder',
           title: draft.title.trim(),
           reports_to: draft.reports_to || 'human',
@@ -472,6 +478,7 @@ export function AgentsView({
       } else if (draft.id) {
         const patch: Record<string, unknown> = {};
         if (draft.name.trim() !== initial.name) patch.name = draft.name.trim();
+        if (draft.character !== initial.character) patch.character = draft.character;
         if (draft.title.trim() !== initial.title) patch.title = draft.title.trim();
         if (draft.reports_to !== initial.reports_to) patch.reports_to = draft.reports_to || 'human';
         if (draft.soul.trim() !== initial.soul) patch.soul = draft.soul.trim();
@@ -616,13 +623,13 @@ export function AgentsView({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
-                <span
+                {agent.character ? <AgentIcon agent={agent} size="md" /> : <span
                   className={`font-display flex shrink-0 items-center justify-center font-semibold ${avatarTone(agent)} ${
                     isTop ? 'h-10 w-10 rounded-ds-md text-body' : 'h-8 w-8 rounded-ds-md text-label'
                   }`}
                 >
                   {(agent.name || '?')[0]?.toUpperCase()}
-                </span>
+                </span>}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-display truncate text-body font-semibold text-[var(--ink)]">
@@ -1175,11 +1182,11 @@ export function AgentsView({
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span
+                        {ag.character ? <AgentIcon agent={ag} size="md" /> : <span
                           className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-ds-md text-title font-semibold ${avatarTone(ag)}`}
                         >
                           {(ag.name || '?')[0]?.toUpperCase()}
-                        </span>
+                        </span>}
                         <div className="min-w-0">
                           <h2 className="font-display truncate text-title font-semibold text-[var(--ink)]">
                             {ag.name}
@@ -1340,6 +1347,11 @@ export function AgentsView({
                 </p>
               ) : null}
 
+              <div className="space-y-1">
+                <span className="text-label font-medium text-[var(--ink-muted)]">Character</span>
+                <CharacterPicker value={editing.draft.character} onChange={(character) => setEditing({ ...editing, draft: { ...editing.draft, character } })} />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-label font-medium text-[var(--ink-muted)]">Name</span>
@@ -1499,6 +1511,7 @@ export function AgentsView({
                     return (
                       <button
                         key={eid}
+                        disabled={!!builtIn}
                         type="button"
                         onClick={() =>
                           setEditing({
@@ -1594,7 +1607,7 @@ export function AgentsView({
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
-              {!editing.isNew ? (
+              {!editing.isNew && !builtIn ? (
                 <button
                   type="button"
                   disabled={saving}

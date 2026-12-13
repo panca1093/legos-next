@@ -50,12 +50,14 @@ pub(crate) async fn engine_ready(db: &mut SqliteConnection, engine: &acp::Engine
 async fn engine_view(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
     let probe = probe_result(db, engine).await?;
     let exists = installed(engine);
-    Ok(
-        json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
+    let mut view = json!({"id":engine.id(),"key":engine.key,"name":engine.name,"command":engine.command,"args":engine.args,"installed":exists,
         "status":if !exists {"missing"} else if probe["ok"] == false {"degraded"} else {"ready"},
         "status_note":probe["detail"],"install_hint":engine.install_hint(),"driver":"acp","max_processes":2,"custom":engine.custom,
-        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}}),
-    )
+        "capabilities":{"read_only_mode":engine.read_only(),"mcp_http":probe["mcp_http"],"load_session":probe["agent_capabilities"]["loadSession"]}});
+    if let Some(prepare) = crate::install::last(&engine.key) {
+        view["prepare"] = prepare;
+    }
+    Ok(view)
 }
 
 async fn probe_result(db: &mut SqliteConnection, engine: &acp::Engine) -> Result<Value> {
@@ -113,6 +115,27 @@ async fn prepare_engine(
     ))
 }
 
+async fn probe_session(
+    engine: &acp::Engine,
+    path: &Path,
+    skill_dirs: &[PathBuf],
+) -> anyhow::Result<(acp::Peer, Value, Value)> {
+    let at = Instant::now();
+    let mut peer = acp::Peer::spawn(engine, path, false)?;
+    let spawn = at.elapsed().as_millis();
+    let at = Instant::now();
+    let caps = peer.initialize(path, false).await?;
+    let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
+    let dirs = if peer.supports_additional_directories() {
+        skill_dirs
+    } else {
+        &[]
+    };
+    peer.session(engine, path, false, json!([]), dirs, None)
+        .await?;
+    Ok((peer, caps, timings))
+}
+
 async fn test_engine(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -143,24 +166,9 @@ async fn test_engine(
     let skill_dirs = crate::skills::skill_dirs(&daemon.config.data, &skill_refs);
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
-        let at = Instant::now();
-        let mut peer = acp::Peer::spawn(engine, tmp.path(), false)?;
-        let spawn = at.elapsed().as_millis();
-        let at = Instant::now();
-        let caps = peer.initialize(tmp.path(), false).await?;
-        let initialize = at.elapsed().as_millis();
+        let (mut peer, caps, timings) = probe_session(engine, tmp.path(), &skill_dirs).await?;
         let supports_dirs = peer.supports_additional_directories();
-        let active_skill_dirs = if supports_dirs { &skill_dirs[..] } else { &[] };
-        peer.session(
-            engine,
-            tmp.path(),
-            false,
-            json!([]),
-            active_skill_dirs,
-            None,
-        )
-        .await?;
-        let commands = if !active_skill_dirs.is_empty() {
+        let commands = if supports_dirs && !skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
                 .await
         } else {
@@ -174,8 +182,9 @@ async fn test_engine(
             "agent_capabilities": agent_caps,
             "mcp_http": agent_caps["mcpCapabilities"]["http"] == true,
             "available_commands": commands,
+            "models": peer.models.response(),
             "skills": listed,
-            "timings_ms": {"spawn": spawn, "initialize": initialize},
+            "timings_ms": timings,
             "welcome_started": false,
         }))
     }
@@ -254,7 +263,8 @@ async fn validate_agent(
     daemon: &Daemon,
     data: &mut Value,
 ) -> Result<()> {
-    required(data, "name", 32)?;
+    required(data, "name", 40)?;
+    validate_character(data)?;
     budget::validate_usd(data, "budget_monthly_usd")?;
     required(data, "role", 48)?;
     if let Some(title) = data.get("title") {
@@ -361,7 +371,20 @@ const AGENT_FIELDS: &[&str] = &[
     "can_receive",
     "budget_monthly_usd",
     "color",
+    "character",
 ];
+
+fn validate_character(data: &Value) -> Result<()> {
+    match &data["character"] {
+        Value::Null => Ok(()),
+        Value::String(c) if matches!(c.as_str(), "mechanic" | "planner" | "flyer" | "maker") => {
+            Ok(())
+        }
+        _ => Err(Error::invalid(
+            "character must be mechanic, planner, flyer or maker",
+        )),
+    }
+}
 
 pub const DEFAULT_SOUL: &str = "Ask what done looks like. Propose the smallest useful plan and concrete checks. Ask before consequential actions and report the evidence.";
 
@@ -425,9 +448,33 @@ async fn engine_agent(
         Value::String(space) => Some(space.clone()),
         _ => return Err(Error::invalid("space_id must be a string")),
     };
+    // Verify the model before taking SQLite's writer lock or changing an existing teammate.
+    let selected = if input.get("model_id").is_some() {
+        let wanted = required(&input, "model_id", 256)?;
+        let tmp = tempfile::tempdir_in(&daemon.config.data)?;
+        let (mut peer, _, _) = probe_session(engine, tmp.path(), &[])
+            .await
+            .map_err(|err| Error::engine(err.to_string()))?;
+        crate::model::select(&mut peer, wanted).await?;
+        Some((wanted, peer.models.response()))
+    } else {
+        None
+    };
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let mut data = ensure_engine_agent(&mut tx, engine).await?;
+    let before = data.clone();
+    if input.get("name").is_some() {
+        data["name"] = json!(required(&input, "name", 40)?);
+    }
+    if let Some(character) = input.get("character") {
+        data["character"] = character.clone();
+        validate_character(&data)?;
+    }
+    if data != before {
+        store::save(&mut tx, &data).await?;
+        hub::emit(&mut tx, "node", "agent.updated", &data).await?;
+    }
     if let Some(space) = space {
         get_space(&mut tx, &space).await?;
         let before = data.clone();
@@ -440,7 +487,18 @@ async fn engine_agent(
             store::save(&mut tx, &data).await?;
         }
     }
+    let reservation = if let Some((wanted, models)) = selected {
+        let chat = chat::ensure(&mut tx, chat::Kind::Agent, field(&data, "id")).await?;
+        let reservation = daemon.turns.reserve(&chat, &data, engine)?;
+        crate::model::save_selection(&mut tx, &chat, &data, wanted, &models).await?;
+        Some(reservation)
+    } else {
+        None
+    };
     tx.commit().await?;
+    if let Some(reservation) = reservation {
+        daemon.peers.evict(&reservation);
+    }
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,
