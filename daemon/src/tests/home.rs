@@ -1,0 +1,711 @@
+use std::time::{Duration, Instant};
+
+use axum::http::Method;
+use serde_json::{Value, json};
+
+use super::{Env, server, set_fake_script, wait_for};
+use crate::{
+    chat::{self, Kind},
+    mcp, store,
+};
+
+async fn teammate(env: &Env) -> String {
+    let agent = env
+        .call(
+            Method::POST,
+            "/engines/eng_fake/agent",
+            Some(json!({"name":"Mira","character":"planner"})),
+            200,
+        )
+        .await;
+    agent["id"].as_str().unwrap().to_owned()
+}
+
+async fn items(env: &Env, path: &str) -> Vec<Value> {
+    let list = env.call(Method::GET, path, None, 200).await;
+    list["items"].as_array().cloned().unwrap_or_default()
+}
+
+async fn messages(env: &Env, agent: &str) -> Vec<Value> {
+    items(env, &format!("/agents/{agent}/chat/messages")).await
+}
+
+fn cards(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|m| m["parts"].as_array().cloned().unwrap_or_default())
+        .filter_map(|part| part["card"].as_str().map(str::to_owned))
+        .collect()
+}
+
+async fn no_work(env: &Env, agents: usize) {
+    assert!(items(env, "/spaces").await.is_empty());
+    assert!(items(env, "/goals").await.is_empty());
+    assert!(items(env, "/handoffs").await.is_empty());
+    assert_eq!(items(env, "/agents").await.len(), agents);
+}
+
+async fn send(env: &Env, agent: &str, text: &str) {
+    let key = store::id("idem");
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/agents/{agent}/chat/messages"),
+            Some(json!({"text": text})),
+            &[("Idempotency-Key", &key)],
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+}
+
+async fn settle(env: &Env, chat_id: &str) {
+    wait_for(
+        || async { !env.daemon.turns.busy(chat_id) },
+        "home turn to finish",
+    )
+    .await;
+}
+
+async fn drivers_idle(env: &Env) {
+    wait_for(
+        || async { env.daemon.drivers.lock().unwrap().is_empty() },
+        "goal drivers to stop",
+    )
+    .await;
+}
+
+fn scope_args(kind: &str, payload: Value) -> Value {
+    let title = payload["title"].as_str().or(payload["name"].as_str());
+    json!({"kind":kind,"title":title,"payload":payload})
+}
+
+fn doc_goal(title: &str) -> Value {
+    json!({"title":title,"outcome":"A one page brief","scope":"The brief only",
+        "done_criteria":["One page","Names the risks"],"type":"doc"})
+}
+
+async fn scope_for(env: &Env, kind: Kind, external: &str, agent: &str) -> mcp::Scope {
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = chat::ensure(&mut db, kind, external).await.unwrap();
+            mcp::Scope {
+                chat,
+                agent: agent.to_owned(),
+            }
+        })
+        .await
+}
+
+async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params: Value) -> Value {
+    let token = store::id("tok");
+    env.daemon
+        .mcp
+        .lock()
+        .unwrap()
+        .insert(crate::http::device::hash(&token), scope);
+    let reply: Value = env
+        .client
+        .post(format!("{}/mcp", env.base.trim_end_matches("/api/v1")))
+        .bearer_auth(token)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    reply["result"].clone()
+}
+
+fn tool_names(result: &Value) -> Vec<String> {
+    result["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn draft(env: &Env, agent: &str, args: Value) -> Value {
+    let scope = scope_for(env, Kind::Agent, agent, agent).await;
+    let made = env
+        .app
+        .scope(async || crate::draft::propose(&env.daemon, &scope, &args).await)
+        .await
+        .unwrap();
+    env.call(
+        Method::GET,
+        &format!("/drafts/{}", made["draft_id"].as_str().unwrap()),
+        None,
+        200,
+    )
+    .await
+}
+
+async fn accept(env: &Env, draft: &Value, want: u16) -> Value {
+    env.call(
+        Method::POST,
+        &format!("/drafts/{}/accept", draft["id"].as_str().unwrap()),
+        Some(json!({"revision":draft["revision"]})),
+        want,
+    )
+    .await
+}
+
+fn script_done(turns: usize) -> Value {
+    let turn = json!([{"mcp":"issue_report","args":{"status":"done","summary":"Done"}}]);
+    json!({"Mira": vec![turn; turns]})
+}
+
+#[tokio::test]
+async fn g5_home_seeds_once_without_engine_turn_or_usage() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let _script = set_fake_script(json!({"Mira":[[{"text":"unexpected"}]]}));
+    let log = tempfile::tempdir().unwrap();
+    let prompt_log = log.path().join("prompts.log");
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log) };
+    let started = Instant::now();
+    let (a, b) = tokio::join!(
+        env.call(Method::GET, "/home", None, 200),
+        env.call(Method::GET, "/home", None, 200)
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(a, b);
+    assert_eq!(a["agent_id"], agent);
+    assert_eq!(a["state"], "intro");
+    assert_eq!(a["mode"], "none");
+    assert!(a["preferred_name"].is_null() && a["suggested_name"].is_null());
+    let chat_id = a["chat_id"].as_str().unwrap().to_owned();
+    for _ in 0..2 {
+        env.call(Method::GET, "/home", None, 200).await;
+    }
+    let seeded = messages(&env, &agent).await;
+    assert_eq!(cards(&seeded), ["home_intro", "home_name"]);
+    assert!(seeded.iter().all(|m| m["author"]["kind"] == "agent"));
+
+    for bad in [
+        json!({"name":"  "}),
+        json!({"name":"x".repeat(41)}),
+        json!({}),
+    ] {
+        env.call(Method::PUT, "/home/name", Some(bad), 400).await;
+    }
+    for name in [" Saiful ", "Panca"] {
+        let home = env
+            .call(Method::PUT, "/home/name", Some(json!({"name":name})), 200)
+            .await;
+        assert_eq!(home["state"], "entries");
+    }
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    assert_eq!(home["preferred_name"], "Panca");
+    assert_eq!(
+        cards(&messages(&env, &agent).await),
+        ["home_intro", "home_name", "home_entries"]
+    );
+
+    assert!(!env.daemon.turns.busy(&chat_id));
+    assert!(!prompt_log.exists());
+    assert!(
+        items(&env, &format!("/runs?agent_id={agent}"))
+            .await
+            .is_empty()
+    );
+    no_work(&env, 1).await;
+}
+
+#[tokio::test]
+async fn g5_home_agent_is_stable_and_existing_chats_only_get_the_name_question() {
+    let env = server().await;
+    env.call(Method::GET, "/home", None, 409).await;
+    env.call(
+        Method::POST,
+        "/agents",
+        Some(json!({"name":"Plain","role":"Builder","engine_id":"eng_other"})),
+        201,
+    )
+    .await;
+    let agent = teammate(&env).await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = chat::ensure(&mut db, Kind::Agent, &agent).await.unwrap();
+            let parts = json!([{"type":"text","text":"hello from G4"}]);
+            chat::write_message(&mut db, &chat, json!({"kind":"user"}), parts, "completed")
+                .await
+                .unwrap();
+        })
+        .await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    assert_eq!(home["agent_id"], agent);
+    assert_eq!(cards(&messages(&env, &agent).await), ["home_name"]);
+    env.call(
+        Method::POST,
+        "/agents",
+        Some(
+            json!({"name":"Earlier","role":"Builder","engine_id":"eng_other","character":"maker",
+            "space_ids":[]}),
+        ),
+        201,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/engines/eng_other/agent",
+        Some(json!({"name":"Rhea","character":"flyer"})),
+        200,
+    )
+    .await;
+    for _ in 0..2 {
+        let again = env.call(Method::GET, "/home", None, 200).await;
+        assert_eq!(again["agent_id"], agent);
+    }
+}
+
+#[tokio::test]
+async fn g5_ten_turns_and_entries_create_no_work() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let _script = set_fake_script(json!({"Mira": vec![json!([{"text":"Tell me more."}]); 10]}));
+    let log = tempfile::tempdir().unwrap();
+    let prompt_log = log.path().join("prompts.log");
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log) };
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    let chat_id = home["chat_id"].as_str().unwrap().to_owned();
+    env.call(
+        Method::PUT,
+        "/home/name",
+        Some(json!({"name":"Panca"})),
+        200,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        "/home/entry",
+        Some(json!({"entry":"nope"})),
+        400,
+    )
+    .await;
+    for (entry, reply) in [
+        (
+            "plan",
+            "What do you want to orchestrate? I'll break it into goals.",
+        ),
+        ("task", "Tell me, or just brainstorm with me first."),
+        ("brainstorm", "propose anything until you ask"),
+    ] {
+        let home = env
+            .call(
+                Method::POST,
+                "/home/entry",
+                Some(json!({"entry":entry})),
+                200,
+            )
+            .await;
+        assert_eq!(home["mode"], entry);
+        let last = messages(&env, &agent).await.pop().unwrap();
+        assert!(last["parts"][0]["text"].as_str().unwrap().contains(reply));
+    }
+    assert!(!prompt_log.exists());
+    env.call(
+        Method::POST,
+        "/home/entry",
+        Some(json!({"entry":"plan"})),
+        200,
+    )
+    .await;
+    for n in 0..10 {
+        send(&env, &agent, &format!("thought {n}")).await;
+        settle(&env, &chat_id).await;
+    }
+    let prompts = std::fs::read_to_string(&prompt_log).unwrap();
+    assert_eq!(prompts.lines().count(), 10);
+    assert!(prompts.contains("Mode plan"));
+    assert!(prompts.contains("draft_propose"));
+    no_work(&env, 1).await;
+}
+
+#[tokio::test]
+async fn g5_typing_without_choosing_starts_a_task() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let _script = set_fake_script(json!({"Mira":[[{"text":"ok"}]]}));
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    send(&env, &agent, "Fix my invoice export").await;
+    settle(&env, home["chat_id"].as_str().unwrap()).await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    assert_eq!(home["mode"], "task");
+}
+
+#[tokio::test]
+async fn g5_home_chat_only_drafts_and_other_chats_keep_their_tools() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    let chat_id = home["chat_id"].as_str().unwrap().to_owned();
+    let _script = set_fake_script(json!({"Mira":[[
+        {"mcp":"draft_propose","args":scope_args("goal", doc_goal("Write brief"))},
+        {"mcp":"goal_propose","args":{"title":"Sneaky","issues":[{"key":"a","agent":"Mira","title":"x"}]}},
+        {"mcp":"handoff","args":{"engine":"other","title":"Sneaky","brief":"x"}},
+        {"text":"done"}
+    ]]}));
+    send(&env, &agent, "Write a brief").await;
+    settle(&env, &chat_id).await;
+    let reply = json!(messages(&env, &agent).await).to_string();
+    assert!(reply.contains("draft_id"), "{reply}");
+    assert!(reply.contains("only propose drafts"), "{reply}");
+    let drafts = items(&env, &format!("/drafts?chat_id={chat_id}")).await;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0]["state"], "proposed");
+    assert_eq!(drafts[0]["revision"], 1);
+    assert!(cards(&messages(&env, &agent).await).contains(&"draft".to_owned()));
+    no_work(&env, 1).await;
+
+    let scope = scope_for(&env, Kind::Agent, &agent, &agent).await;
+    let listed = mcp_call(&env, scope, "tools/list", json!({})).await;
+    let names = tool_names(&listed);
+    assert!(names.contains(&"draft_propose".to_owned()));
+    for banned in [
+        "goal_propose",
+        "handoff",
+        "a2a_send",
+        "issue_create",
+        "ask_user",
+    ] {
+        assert!(!names.contains(&banned.to_owned()), "{banned}");
+    }
+
+    let other = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name":"Zed","role":"lead","engine_id":"eng_fake"})),
+            201,
+        )
+        .await;
+    let other_id = other["id"].as_str().unwrap();
+    let scope = scope_for(&env, Kind::Agent, other_id, other_id).await;
+    let listed = mcp_call(&env, scope, "tools/list", json!({})).await;
+    assert!(tool_names(&listed).contains(&"handoff".to_owned()));
+
+    let (space_id, kai, _, session) = super::setup_proposal_session(&env).await;
+    let scope = scope_for(&env, Kind::Session, &session, &kai).await;
+    let listed = mcp_call(&env, scope.clone(), "tools/list", json!({})).await;
+    let names = tool_names(&listed);
+    assert!(names.contains(&"goal_propose".to_owned()) && names.contains(&"handoff".to_owned()));
+    let made = mcp_call(
+        &env,
+        scope,
+        "tools/call",
+        json!({"name":"goal_propose","arguments":{"title":"Normal","issues":[{"key":"a","agent":"Kai",
+            "kind":"read","title":"Look"}]}}),
+    )
+    .await;
+    assert!(made["isError"].is_null(), "{made}");
+    assert_eq!(
+        items(&env, &format!("/spaces/{space_id}/goals"))
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn g5_accept_is_single_replay_safe_and_guarded() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(3));
+    let made = draft(&env, &agent, scope_args("goal", doc_goal("Write brief"))).await;
+    env.call(
+        Method::POST,
+        &format!("/drafts/{}/accept", made["id"].as_str().unwrap()),
+        Some(json!({"revision":2})),
+        409,
+    )
+    .await;
+    assert_eq!(items(&env, "/goals").await.len(), 0);
+    let (a, b) = tokio::join!(accept(&env, &made, 200), accept(&env, &made, 200));
+    assert_eq!(a["result"], b["result"]);
+    assert_eq!(a["state"], "accepted");
+    let again = accept(&env, &made, 200).await;
+    assert_eq!(again["result"], a["result"]);
+    let goals = items(&env, "/goals").await;
+    assert_eq!(goals.len(), 1);
+    assert_eq!(a["result"]["goal_ids"], json!([goals[0]["id"]]));
+    assert_eq!(a["result"]["started_goal_ids"], a["result"]["goal_ids"]);
+    assert_eq!(goals[0]["origin"]["home_chat_id"], home["chat_id"]);
+    assert_eq!(items(&env, "/spaces").await.len(), 1);
+    drivers_idle(&env).await;
+    assert_eq!(items(&env, "/goals").await.len(), 1);
+    assert_eq!(
+        items(&env, &format!("/runs?agent_id={agent}")).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn g5_declined_stale_and_invalid_targets_create_nothing() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let declined = draft(&env, &agent, scope_args("goal", doc_goal("No thanks"))).await;
+    let path = format!("/drafts/{}", declined["id"].as_str().unwrap());
+    env.call(Method::POST, &format!("{path}/decline"), None, 200)
+        .await;
+    let again = env
+        .call(Method::POST, &format!("{path}/decline"), None, 200)
+        .await;
+    assert_eq!(again["state"], "declined");
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("{path}/accept"),
+            Some(json!({"revision":1})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("draft_declined"))
+    );
+
+    let first = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    let args = json!({"kind":"goal","title":"Brief v2","draft_id":first["id"],"payload":doc_goal("Brief v2")});
+    let scope = scope_for(&env, Kind::Agent, &agent, &agent).await;
+    env.app
+        .scope(async || crate::draft::propose(&env.daemon, &scope, &args).await)
+        .await
+        .unwrap();
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/drafts/{}/accept", first["id"].as_str().unwrap()),
+            Some(json!({"revision":1})),
+            &[],
+        )
+        .await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("stale_draft")));
+    let drafts = items(&env, "/drafts").await;
+    assert_eq!(
+        drafts.iter().filter(|d| d["state"] == "superseded").count(),
+        1
+    );
+
+    let mut missing = doc_goal("Elsewhere");
+    missing["space_id"] = json!("spc_missing");
+    let missing = draft(&env, &agent, scope_args("goal", missing)).await;
+    accept(&env, &missing, 422).await;
+    let mut code = doc_goal("Code it");
+    code["type"] = json!("code");
+    let code = draft(&env, &agent, scope_args("goal", code)).await;
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("/drafts/{}/accept", code["id"].as_str().unwrap()),
+            Some(json!({"revision":1})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (422, Some("repo_required"))
+    );
+
+    let mut late = doc_goal("Second fails");
+    late["type"] = json!("code");
+    let plan = draft(
+        &env,
+        &agent,
+        scope_args(
+            "plan",
+            json!({"title":"Plan","goals":[doc_goal("First works"), late]}),
+        ),
+    )
+    .await;
+    accept(&env, &plan, 422).await;
+    no_work(&env, 1).await;
+    let stored = env
+        .call(
+            Method::GET,
+            &format!("/drafts/{}", plan["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(stored["state"], "proposed");
+    let mira = env
+        .call(Method::GET, &format!("/agents/{agent}"), None, 200)
+        .await;
+    assert_eq!(mira["space_ids"], json!([]));
+}
+
+#[tokio::test]
+async fn g5_plan_starts_only_the_first_goal_and_continue_advances_one_step() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(3));
+    let plan = draft(
+        &env,
+        &agent,
+        scope_args(
+            "plan",
+            json!({"title":"Launch","goals":[doc_goal("One"), doc_goal("Two"), doc_goal("Three")]}),
+        ),
+    )
+    .await;
+    let accepted = accept(&env, &plan, 200).await;
+    let ids = accepted["result"]["goal_ids"].as_array().unwrap().clone();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(accepted["result"]["started_goal_ids"], json!([ids[0]]));
+    drivers_idle(&env).await;
+    let status = |id: &Value| {
+        let env = &env;
+        let id = id.as_str().unwrap().to_owned();
+        async move {
+            env.call(Method::GET, &format!("/goals/{id}"), None, 200)
+                .await
+        }
+    };
+    assert_ne!(status(&ids[0]).await["status"], "proposed");
+    assert_eq!(status(&ids[1]).await["status"], "proposed");
+    assert_eq!(status(&ids[2]).await["status"], "proposed");
+    let path = format!("/drafts/{}/continue", plan["id"].as_str().unwrap());
+    let (code, body, _) = env.call_raw(Method::POST, &path, None, &[]).await;
+    assert_eq!(
+        (code, body["code"].as_str()),
+        (409, Some("nothing_to_continue"))
+    );
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let (mut goal, _) = store::get(&mut db, "goal", ids[0].as_str().unwrap())
+                .await
+                .unwrap();
+            goal["status"] = json!("done");
+            store::save(&mut db, &goal).await.unwrap();
+        })
+        .await;
+    let next = env.call(Method::POST, &path, None, 200).await;
+    assert_eq!(next["result"]["started_goal_ids"], json!([ids[0], ids[1]]));
+    drivers_idle(&env).await;
+    assert_eq!(status(&ids[2]).await["status"], "proposed");
+    env.call(Method::POST, &path, None, 409).await;
+    assert_eq!(accept(&env, &plan, 200).await["result"], next["result"]);
+}
+
+#[tokio::test]
+async fn g5_restart_between_commit_and_spawn_is_recovered_by_goal_recovery() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(2));
+    let made = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    let accepted = accept(&env, &made, 200).await;
+    drivers_idle(&env).await;
+    let id = accepted["result"]["goal_ids"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let (mut goal, _) = store::get(&mut db, "goal", &id).await.unwrap();
+            goal["status"] = json!("running");
+            goal["phase"] = json!("working");
+            store::save(&mut db, &goal).await.unwrap();
+            crate::goal::recover().await.unwrap();
+        })
+        .await;
+    let goal = env
+        .call(Method::GET, &format!("/goals/{id}"), None, 200)
+        .await;
+    assert_eq!(goal["status"], "running");
+    assert_eq!(goal["phase"], "blocked");
+    assert_eq!(goal["reason"], "interrupted by a daemon restart");
+    assert_eq!(accept(&env, &made, 200).await["result"], accepted["result"]);
+    assert_eq!(items(&env, "/goals").await.len(), 1);
+}
+
+#[tokio::test]
+async fn g5_agent_draft_creates_one_agent_and_never_runs_a_turn() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let spec = json!({"name":"Rhea","purpose":"Independent reviewer","why":"A second pair of eyes",
+        "engine_id":"eng_other"});
+    let made = draft(&env, &agent, scope_args("agent", spec)).await;
+    assert_eq!(items(&env, "/agents").await.len(), 1);
+    let accepted = accept(&env, &made, 200).await;
+    let again = accept(&env, &made, 200).await;
+    assert_eq!(accepted["result"]["agent_id"], again["result"]["agent_id"]);
+    let agents = items(&env, "/agents").await;
+    assert_eq!(agents.len(), 2);
+    let new_id = accepted["result"]["agent_id"].as_str().unwrap();
+    assert!(
+        items(&env, &format!("/runs?agent_id={new_id}"))
+            .await
+            .is_empty()
+    );
+    assert!(items(&env, "/goals").await.is_empty());
+    assert!(items(&env, "/spaces").await.is_empty());
+}
+
+#[tokio::test]
+async fn g5_revise_supersedes_and_sends_the_reason_to_the_home_chat() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    let chat_id = home["chat_id"].as_str().unwrap().to_owned();
+    let _script = set_fake_script(json!({"Mira":[[{"text":"Revising."}]]}));
+    env.call(Method::POST, "/engines/eng_fake/test", Some(json!({})), 200)
+        .await;
+    let log = tempfile::tempdir().unwrap();
+    let prompt_log = log.path().join("prompts.log");
+    unsafe { std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log) };
+    let made = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    let path = format!("/drafts/{}", made["id"].as_str().unwrap());
+    env.call(
+        Method::POST,
+        &format!("{path}/revise"),
+        Some(json!({"reason":""})),
+        400,
+    )
+    .await;
+    let revised = env
+        .call(
+            Method::POST,
+            &format!("{path}/revise"),
+            Some(json!({"reason":"Make it shorter"})),
+            202,
+        )
+        .await;
+    assert_eq!(revised["state"], "superseded");
+    assert_eq!(revised["revise_reason"], "Make it shorter");
+    settle(&env, &chat_id).await;
+    let last_user = messages(&env, &agent)
+        .await
+        .into_iter()
+        .rfind(|m| m["author"]["kind"] == "user")
+        .unwrap();
+    assert_eq!(last_user["parts"][0]["text"], "Make it shorter");
+    let prompts = std::fs::read_to_string(&prompt_log).unwrap();
+    assert!(prompts.contains(&format!("draft_id {}", made["id"].as_str().unwrap())));
+    env.call(
+        Method::POST,
+        &format!("{path}/revise"),
+        Some(json!({"reason":"again"})),
+        409,
+    )
+    .await;
+    env.call(Method::POST, &format!("{path}/continue"), None, 409)
+        .await;
+    no_work(&env, 1).await;
+}

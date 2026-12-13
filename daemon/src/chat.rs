@@ -513,6 +513,7 @@ async fn send_to(
         if is_queued { "queued" } else { "completed" },
     )
     .await?;
+    crate::home::typed(&mut tx, &chat).await?;
     let has_files = !files.is_empty();
     attachments::save(&mut tx, field(&message, "id"), files).await?;
     if let Some(reply) = command.or(goal_reply) {

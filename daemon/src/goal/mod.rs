@@ -25,7 +25,8 @@ pub mod handoff;
 mod plan;
 
 pub(crate) use drive::limit_reached;
-pub use plan::{propose, report};
+pub(crate) use plan::create_goal;
+pub use plan::{normalize, propose, report};
 use {deliver::busy, drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
@@ -437,7 +438,7 @@ impl Drop for Release {
     }
 }
 
-pub(super) async fn begin(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
+pub(crate) async fn begin(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
     transition(&goal, "running")?;
     let before = goal.clone();
     goal["status"] = json!("running");

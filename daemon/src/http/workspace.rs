@@ -391,21 +391,30 @@ pub const DEFAULT_SOUL: &str = "Ask what done looks like. Propose the smallest u
 async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let input = body(&req)?;
-    let mut data = json!({"id":store::id("agt"),"role":"lead","title":"","reports_to":"human","soul":DEFAULT_SOUL,
-        "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,"space_ids":[],"created_at":store::now()});
-    pick(&mut data, &input, AGENT_FIELDS);
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    validate_agent(&mut tx, &daemon, &mut data).await?;
-    store::add(&mut tx, "agent", "", &data).await?;
-    link_agent(&mut tx, &data, None).await?;
-    hub::emit(&mut tx, "node", "agent.created", &data).await?;
+    let data = create_agent_in(&mut tx, &daemon, &input).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::CREATED,
         agent_view(&mut db, &daemon, data).await?,
     ))
+}
+
+pub(crate) async fn create_agent_in(
+    tx: &mut SqliteConnection,
+    daemon: &Daemon,
+    input: &Value,
+) -> Result<Value> {
+    let mut data = json!({"id":store::id("agt"),"role":"lead","title":"","reports_to":"human","soul":DEFAULT_SOUL,
+        "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,"space_ids":[],"created_at":store::now()});
+    pick(&mut data, input, AGENT_FIELDS);
+    validate_agent(tx, daemon, &mut data).await?;
+    store::add(tx, "agent", "", &data).await?;
+    link_agent(tx, &data, None).await?;
+    hub::emit(tx, "node", "agent.created", &data).await?;
+    Ok(data)
 }
 
 pub(crate) async fn ensure_engine_agent(
@@ -702,19 +711,24 @@ const SPACE_FIELDS: &[&str] = &[
 async fn create_space(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let input = body(&req)?;
-    let mut value = json!({"id":store::id("spc"),"icon":"","agent_ids":[],"lead_agent_id":null});
-    pick(&mut value, &input, SPACE_FIELDS);
-    required(&value, "name", 64)?;
-    budget::validate_usd(&value, "budget_monthly_usd")?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    value["lead_agent_id"] = find_lead(&mut tx, &value, value["lead_agent_id"].as_str()).await?;
-    store::add(&mut tx, "space", "", &value).await?;
-    link_space(&mut tx, &value, &json!({"agent_ids":[]})).await?;
-    hub::emit(&mut tx, "node", "space.created", &value).await?;
+    let value = create_space_in(&mut tx, &input).await?;
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(json_response(StatusCode::CREATED, value))
+}
+
+pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) -> Result<Value> {
+    let mut value = json!({"id":store::id("spc"),"icon":"","agent_ids":[],"lead_agent_id":null});
+    pick(&mut value, input, SPACE_FIELDS);
+    required(&value, "name", 64)?;
+    budget::validate_usd(&value, "budget_monthly_usd")?;
+    value["lead_agent_id"] = find_lead(tx, &value, value["lead_agent_id"].as_str()).await?;
+    store::add(tx, "space", "", &value).await?;
+    link_space(tx, &value, &json!({"agent_ids":[]})).await?;
+    hub::emit(tx, "node", "space.created", &value).await?;
+    Ok(value)
 }
 
 async fn link_space(db: &mut SqliteConnection, space: &Value, previous: &Value) -> Result<()> {

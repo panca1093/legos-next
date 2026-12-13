@@ -4882,6 +4882,7 @@ mod access;
 mod askmode;
 mod cutover;
 mod handoff;
+mod home;
 mod login;
 mod network;
 mod onboarding;
