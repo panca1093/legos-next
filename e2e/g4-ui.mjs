@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // G4 first-teammate UI verification: fresh isolated daemon, fakeengine engines, fake login CLIs, no real tokens.
-// Usage: node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--proto-url http://127.0.0.1:PORT]
+// Usage: node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--reuse] [--proto-url http://127.0.0.1:PORT]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -88,6 +88,7 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({ 'Claude Code': [[{ text:
 
 const env = {
   ...process.env,
+  SHELL: '/usr/bin/false',
   HOME: home,
   PATH: `${bin}:/usr/bin:/bin`,
   LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
@@ -110,8 +111,41 @@ await waitUrl(`http://127.0.0.1:${webPort}/`);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
 try {
+  for (const tokenAvailable of [true, false]) {
+    const desktop = await browser.newPage();
+    await desktop.addInitScript((available) => {
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (cmd) => {
+          if (cmd !== 'read_local_token') return null;
+          if (!available) throw new Error('Missing token');
+          return 'fixture';
+        },
+      };
+    }, tokenAvailable);
+    await desktop.route('http://127.0.0.1:7420/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const json = path.endsWith('/pair/local') ? { token: 'fixture', device: { id: 'test' } } : { items: [] };
+      await route.fulfill({ json });
+    });
+    await desktop.routeWebSocket(/127\.0\.0\.1:7420/, () => {});
+    await desktop.goto(`http://127.0.0.1:${webPort}/`);
+    await desktop.getByRole('button', { name: /^Get started/ }).click();
+    if (tokenAvailable) {
+      await desktop.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+      assert.equal(await desktop.getByLabel('Code character 1').count(), 0);
+    } else {
+      await desktop.getByText(/Could not read your local credentials/).waitFor();
+      await desktop.getByLabel('Code character 1').waitFor();
+    }
+    await desktop.close();
+  }
+  pass('simulated desktop skips pairing UI with a token and offers code recovery without it');
+
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
+  await page.route('http://127.0.0.1:7420/**', (route) => route.abort());
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('heading', { name: 'Hand off the work. Keep the decisions.' }).waitFor();
   await shotBoth(page, 'web-00-welcome');
@@ -119,8 +153,8 @@ try {
   await page.getByRole('heading', { name: 'Where should agents run?' }).waitFor();
   await page.getByRole('button', { name: 'Remote server' }).click();
   await page.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
-  await page.getByLabel('Code character 1').fill(pairCode);
   await shotBoth(page, 'web-01-connect');
+  await page.getByLabel('Code character 1').fill(pairCode);
   await page.getByRole('button', { name: /^Pair/ }).click();
   await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
   await shotBoth(page, 'web-02-pick');
@@ -181,29 +215,64 @@ try {
   assert.deepEqual(await page.getByLabel('Model').locator('option').allInnerTexts(), ['GPT Fast', 'GPT Deep']);
   pass('device-code sign-in completes and lists that engine\'s models');
 
-  // Start with Claude Code, a renamed teammate, another character and a non-default model
+  const changeTo = async (name) => {
+    await page.getByRole('button', { name: 'Change engine' }).click();
+    await page.getByRole('button', { name }).click();
+  };
+  await changeTo(/^Claude Code/);
+  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  await model.locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
+  await changeTo(/^Codex/);
+  await setup('Codex').getByText('Codex is signed in.').waitFor();
+  writeFileSync(join(bin, 'claude.state'), 'out');
+  await changeTo(/^Claude Code/);
+  await setup('Claude Code').getByText('Sign in to Claude Code to continue.').waitFor();
+  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
+  assert.equal(await model.count(), 0);
+  writeFileSync(join(bin, 'claude.state'), 'in');
+  await changeTo(/^Codex/);
+  pass('current login overrides stale prepare after sign-in and external sign-out');
+
+  const post = async (path, data) => {
+    const response = await fetch(base + path, { method: 'POST', headers: { Authorization: `Bearer ${active.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    assert.ok(response.ok, path);
+    return response.json();
+  };
+  const reused = process.argv.includes('--reuse') ? await post('/engines/eng_claude/agent', {}) : null;
+  if (reused) await post(`/agents/${reused.id}/chat/model`, { model_id: 'opus' });
   await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Claude Code/ }).click();
   await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
   await page.getByRole('textbox', { name: /^Name/ }).fill('Mira');
   await page.getByRole('group', { name: 'Character' }).getByRole('button', { name: /^Maker/i }).click();
-  await page.getByLabel('Model').selectOption('opus');
+  const chosen = reused ? 'sonnet' : 'opus';
+  await model.selectOption(chosen);
   await shotBoth(page, 'web-05-ready');
   await page.getByRole('button', { name: /Start together/ }).click();
-  await page.getByText('Mira').first().waitFor();
+  await page.getByLabel('Direct agents').getByText('Mira').waitFor();
   await sleep(800);
+  assert.equal(await page.locator('.inspector-content').count(), 0);
   await shotBoth(page, 'web-06-standing-chat');
 
   const agents = (await get('/agents')).items;
   assert.equal(agents.length, 1, 'exactly one agent');
   const [agent] = agents;
+  if (reused) assert.equal(agent.id, reused.id);
   assert.equal(agent.name, 'Mira');
   assert.equal(agent.character, 'maker');
   assert.equal(agent.engine_id, 'eng_claude');
   assert.equal(agent.implicit_engine, 'eng_claude');
   assert.equal((await get('/spaces')).items.length, 0, 'no space created');
-  assert.equal((await get(`/agents/${agent.id}/chat/model`)).current_model_id, 'opus');
-  pass('Start lands in the standing chat with Mira, maker, Claude Code, Opus and no space');
+  assert.equal((await get(`/agents/${agent.id}/chat/model`)).current_model_id, chosen);
+  await page.getByRole('button', { name: 'Org chart & A2A' }).click();
+  await page.getByText('Mira', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  const drawer = page.getByLabel('Edit Mira');
+  await drawer.waitFor();
+  assert.equal(await drawer.getByRole('button', { name: 'Remove' }).count(), 0);
+  assert.ok(await drawer.getByRole('button', { name: /^Codex/ }).isDisabled());
+  pass('personalized agent can be edited without changing or deleting its engine');
+  pass(`Start lands in the standing chat with Mira, maker, Claude Code, ${chosen} and no space`);
 } catch (error) {
   failed = true;
   console.error(error);
@@ -212,13 +281,13 @@ try {
     try {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const proto = await ctx.newPage();
-      for (const [state, name] of [['name', 'proto-name'], ['signed-in', 'proto-signed-in']]) {
+      for (const [state, name] of [['welcome', 'proto-welcome'], ['connect', 'proto-connect'], ['name', 'proto-name'], ['signed-in', 'proto-signed-in']]) {
         await proto.goto(`${protoUrl}/?onboarding=v0.3&state=${state}`);
         await sleep(1200);
         await shotBoth(proto, name);
       }
       await ctx.close();
-    } catch (error) { console.error('prototype capture failed', error); }
+    } catch (error) { failed = true; console.error('prototype capture failed', error); }
   }
   await browser.close();
   cleanup();
