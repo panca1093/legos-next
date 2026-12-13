@@ -1539,6 +1539,95 @@ paths:
         "200": {$ref: "#/components/responses/ChatModels"}
         "409": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+  /home:
+    get:
+      tags: [agents]
+      operationId: getHome
+      description: |
+        The node's home chat (G5, D37). Resolves the stable home agent (kept on the node; a G4 install adopts its personalised teammate without renaming it) and, on the first call, seeds the fixed introduction and the name question in one transaction. Idempotent and safe from concurrent clients. Admits no engine turn and records no usage. `409` when no agent is set up.
+      responses:
+        "200": {description: Home, content: {application/json: {schema: {$ref: "#/components/schemas/Home"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /home/name:
+    put:
+      tags: [agents]
+      operationId: setHomeName
+      description: Saves what the agent calls the user, then posts the confirmation and the three entries (or Your work once goals exist) exactly once. Re-saving only updates the name. No engine turn.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, minLength: 1, maxLength: 40}}}}}}
+      responses:
+        "200": {description: Home, content: {application/json: {schema: {$ref: "#/components/schemas/Home"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /home/entry:
+    post:
+      tags: [agents]
+      operationId: chooseHomeEntry
+      description: |
+        Records an entry choice from the entries card as a user message and posts the agent's fixed reply, without an engine turn. `plan` and `task` set the home chat's mode for the next free-form turn; `brainstorm` sets brainstorm mode (nothing is proposed until the user asks). Typing instead of choosing sets `task`.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [entry], properties: {entry: {type: string, enum: [plan, task, brainstorm]}}}}}}
+      responses:
+        "200": {description: Home, content: {application/json: {schema: {$ref: "#/components/schemas/Home"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+  /drafts:
+    get:
+      tags: [goals]
+      operationId: listDrafts
+      parameters:
+        - {name: chat_id, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string, enum: [proposed, accepted, declined, superseded]}}
+      responses:
+        "200": {description: Drafts, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: "#/components/schemas/Draft"}}}}}}}
+  /drafts/{draft_id}:
+    parameters: [{name: draft_id, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [goals]
+      operationId: getDraft
+      responses:
+        "200": {description: Draft, content: {application/json: {schema: {$ref: "#/components/schemas/Draft"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /drafts/{draft_id}/accept:
+    parameters: [{name: draft_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: acceptDraft
+      description: |
+        The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [revision], properties: {revision: {type: integer, minimum: 1}}}}}}
+      responses:
+        "200": {description: Accepted draft with its result ids, content: {application/json: {schema: {$ref: "#/components/schemas/Draft"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+  /drafts/{draft_id}/decline:
+    parameters: [{name: draft_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: declineDraft
+      description: Creates nothing. Declining a declined draft is a no-op; an accepted draft is `409`.
+      responses:
+        "200": {description: Declined draft, content: {application/json: {schema: {$ref: "#/components/schemas/Draft"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /drafts/{draft_id}/revise:
+    parameters: [{name: draft_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: reviseDraft
+      description: Marks the draft superseded and sends `reason` to the home chat as a user message so the agent drafts the next revision (passing `draft_id` to `draft_propose`). Creates nothing else. `409` unless the draft is `proposed`.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [reason], properties: {reason: {type: string, minLength: 1, maxLength: 2000}}}}}}
+      responses:
+        "202": {description: Revision requested, content: {application/json: {schema: {$ref: "#/components/schemas/Draft"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /drafts/{draft_id}/continue:
+    parameters: [{name: draft_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [goals]
+      operationId: continueDraftPlan
+      description: Explicitly starts the next waiting goal of an accepted plan, only when the previous goal is done. One call advances one step. `409 nothing_to_continue` when no step is eligible.
+      responses:
+        "200": {description: Plan draft with the started goal id appended to `result.started_goal_ids`, content: {application/json: {schema: {$ref: "#/components/schemas/Draft"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /handoffs:
     get:
       tags: [goals]
@@ -2297,7 +2386,7 @@ components:
         extra: {type: string, examples: ["+22"]}
         output: {type: string}
         exit_code: {type: integer, description: Exit code when supplied by the engine for a failed command}
-        card: {type: string, enum: [goal_proposal, permission, review, goal_result, cost, agent_form, question, sources, budget, handoff]}
+        card: {type: string, enum: [goal_proposal, permission, review, goal_result, cost, agent_form, question, sources, budget, handoff, draft, home_intro, home_name, home_entries, home_work]}
         ref: {type: string}
     Message:
       type: object
@@ -2867,6 +2956,46 @@ components:
         spend:
           allOf: [{$ref: "#/components/schemas/Spend"}]
           readOnly: true
+    Home:
+      type: object
+      required: [agent_id, chat_id, state, mode]
+      properties:
+        agent_id: {type: string, description: "Stable home agent of this node, independent of tab state or array order"}
+        chat_id: {type: string}
+        preferred_name: {type: [string, "null"], description: What the agent calls the user}
+        suggested_name: {type: [string, "null"], description: Prefill from sign-in display data when available}
+        state: {type: string, enum: [intro, entries, work], description: "intro until the name is saved; entries for a user without goals; work once goals exist"}
+        mode: {type: string, enum: [none, plan, task, brainstorm]}
+    DraftResult:
+      type: object
+      properties:
+        space_id: {type: [string, "null"]}
+        goal_ids: {type: array, items: {type: string}}
+        started_goal_ids: {type: array, items: {type: string}}
+        session_id: {type: [string, "null"], description: "Actual session of the first started goal when it exists"}
+        agent_id: {type: [string, "null"]}
+    DraftPayload:
+      type: object
+      description: |
+        `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id, model_id?}.
+        `space_id` must name an existing space; creating a space needs a repo and belongs to G6, so a draft without one is accepted into a goal-only space (documents) or refused with `422 repo_required` for code.
+      additionalProperties: true
+    Draft:
+      type: object
+      required: [id, chat_id, kind, revision, state, title, payload, created_at]
+      properties:
+        id: {type: string}
+        chat_id: {type: string}
+        kind: {type: string, enum: [goal, plan, agent]}
+        revision: {type: integer, minimum: 1}
+        state: {type: string, enum: [proposed, accepted, declined, superseded]}
+        title: {type: string}
+        payload: {$ref: "#/components/schemas/DraftPayload"}
+        supersedes_id: {type: [string, "null"]}
+        revise_reason: {type: [string, "null"]}
+        result: {$ref: "#/components/schemas/DraftResult"}
+        created_at: {type: string, format: date-time}
+        resolved_at: {type: [string, "null"], format: date-time}
     Handoff:
       type: object
       required: [id, chat_id, chat_kind, chat_external_id, engine_id, engine_name, title, brief, state, created_at]
