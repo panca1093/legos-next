@@ -37,6 +37,6 @@ Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-
 
 ## Gotchas
 
-- G5: a home-chat agent cannot hand off; `e2e/f13-ui.mjs` requests its MCP handoff from the personalised teammate's home chat and is expected to fail until step 4 moves to a non-home chat (see PR notes).
+- G5: the home chat only drafts (no `handoff`), so `e2e/f13-ui.mjs` requests its MCP handoff from the non-home Claude Code chat to Codex.
 - `fakeengine` scripts turns by agent name (`Rhea`); if you send more turns than scripted in `turns.json`, `fakeengine` returns its default reply.
 - Always check `GET /api/v1/sessions/$session_id/messages` as a read-only second view to prove persistence, not only the `POST` response.
