@@ -19,8 +19,8 @@ export function StageBar({ goal }: { goal: Goal }) {
 }
 
 /** Renders a goal_proposal or goal_result card using the design system's GoalCard. */
-export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
-  goal?: Goal; agents: Schema['Agent'][]; result?: boolean; onAction: (id: string, action: GoalAction) => Promise<void>;
+export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onRevise }: {
+  goal?: Goal; agents: Schema['Agent'][]; result?: boolean; criteria?: string[]; onAction: (id: string, action: GoalAction) => Promise<void>;
   onDiff: (goal: Goal) => void;
   onRevise?: (goal: Goal) => void;
 }) {
@@ -79,6 +79,9 @@ export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
     };
   }) : undefined;
 
+  const done = criteria?.map((item) => ({ text: item, state: (goal.status === 'done' ? 'met' : 'pending') as 'met' | 'pending', by: '' }));
+  const doneWhen = checks?.length ? checks : done;
+
   const showNeed = Boolean(need && (result || goal.status !== 'review'));
   const summary = showNeed
     ? `${TYPE_NAME[type]} · ${need}`
@@ -119,7 +122,7 @@ export function GoalCard({ goal, agents, result, onAction, onDiff, onRevise }: {
       state={state}
       stateLabel={stateLabel}
       summary={summary}
-      checks={checks}
+      checks={doneWhen}
       jobs={jobs}
       actions={actions}
     />

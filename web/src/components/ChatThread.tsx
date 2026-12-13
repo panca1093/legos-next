@@ -480,7 +480,9 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                     ? <HomeWorkCard key={id} ctx={home} goals={goals} agents={agents} /> : null;
                   if (part.card === 'draft' && part.ref && !seenDrafts.has(part.ref)) {
                     seenDrafts.add(part.ref);
-                    return <DraftCard key={part.ref} draft={home.drafts.find((value) => value.id === part.ref)} goals={goals} agents={agents} ctx={home} onGoal={onGoal} onDiff={onDiff} />;
+                    return <DraftCard key={part.ref} draft={home.drafts.find((value) => value.id === part.ref)} goals={goals} agents={agents} ctx={home} onGoal={onGoal} onDiff={onDiff}
+                      approvals={(issueIds) => permissions.filter((value) => value.state === 'pending' && issueIds.includes(value.issue_id || value.session_id || ''))
+                        .map((value) => <PermissionCard key={value.id} value={value} agents={agents} onAnswer={onAnswer} />)} />;
                   }
                   return null;
                 }
@@ -497,7 +499,10 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         })}
         {home?.showWork && <article className="message agent-message">
           {lead && <AgentIcon agent={lead} size="md" showTooltip={false} />}
-          <div className="message-body"><HomeWorkCard ctx={home} goals={goals} agents={agents} /></div>
+          <div className="message-body">
+            {home.home.preferred_name && <p className="message-text">Here is your work, {home.home.preferred_name}.</p>}
+            <HomeWorkCard ctx={home} goals={goals} agents={agents} />
+          </div>
         </article>}
       </div>
     </div>

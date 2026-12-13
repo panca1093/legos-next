@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}. The Nth prompt runs the Nth turn; the last repeats.
+// Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}; "<agent name>/home" scripts that agent's home chat (G5) instead. The Nth prompt runs the Nth turn; the last repeats.
 // LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
 // Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
-//	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} {"stop":"end_turn"} {"usage":{"totalTokens":N}}
+//	{"permission":{"kind":"execute","title":"…"}} {"mcp":"tool","args":{…}} ("$last_draft_id" in args = the draft id the previous mcp call returned) {"stop":"end_turn"} {"usage":{"totalTokens":N}}
 type step struct {
 	Text       string                          `json:"text"`
 	Write      *struct{ Path, Content string } `json:"write"`
@@ -67,7 +67,8 @@ func runScripted() {
 	var mcpURL, mcpAuth string
 	var skillDirs []string
 	var turns [][]step
-	prompts, cwd, cumulative := 0, "", 0.0
+	agent := ""
+	prompts, cwd, cumulative, lastDraft := 0, "", 0.0, ""
 	cwd, _ = os.Getwd()
 	models, currentModel := loadFakeModels()
 	configOptions := func() []map[string]any {
@@ -167,18 +168,36 @@ func runScripted() {
 					f.Close()
 				}
 			}
+			var p struct{ Prompt []struct{ Text string } }
+			_ = json.Unmarshal(msg.Params, &p)
+			var text strings.Builder
+			for _, part := range p.Prompt {
+				text.WriteString(part.Text)
+			}
 			if prompts == 0 {
-				var p struct{ Prompt []struct{ Text string } }
-				_ = json.Unmarshal(msg.Params, &p)
-				if len(p.Prompt) > 0 {
-					if m := agentName.FindStringSubmatch(p.Prompt[0].Text); m != nil {
-						turns = script[m[1]]
+				if m := agentName.FindStringSubmatch(text.String()); m != nil {
+					agent, turns = m[1], script[m[1]]
+					if home := script[m[1]+"/home"]; home != nil && strings.Contains(text.String(), "user's home chat") {
+						turns = home
 					}
 				}
 			}
 			var steps []step
 			if len(turns) > 0 {
 				steps = turns[min(prompts, len(turns)-1)]
+			}
+			// "<agent>/home if <text>": the turn whose text the user's message contains wins, so a restarted engine process still answers the right message.
+			user := text.String()
+			if i := strings.LastIndex(user, "\nTask\n"); i >= 0 {
+				user = user[i+len("\nTask\n"):]
+			}
+			for key, keyed := range script {
+				if rest, ok := strings.CutPrefix(key, agent+"/home if "); ok && agent != "" && len(keyed) > 0 && strings.Contains(user, rest) {
+					steps = keyed[0]
+				}
+			}
+			if id := draftID.FindString(user); id != "" {
+				lastDraft = id
 			}
 			prompts++
 			reason := "end_turn"
@@ -220,7 +239,11 @@ func runScripted() {
 						}
 					}
 				case s.MCP != "":
-					update(callMCP(mcpURL, mcpAuth, s.MCP, s.Args))
+					reply := callMCP(mcpURL, mcpAuth, s.MCP, withDraftID(s.Args, lastDraft))
+					if m := draftID.FindString(reply); m != "" {
+						lastDraft = m
+					}
+					update(reply)
 				case s.Skills:
 					update("skills:" + strings.Join(skillDirs, ","))
 				case s.Absent != "":
@@ -248,6 +271,16 @@ func runScripted() {
 			}
 		}
 	}
+}
+
+var draftID = regexp.MustCompile(`drf_[A-Za-z0-9_]+`)
+
+// withDraftID lets a script revise the draft its previous call created: the string "$last_draft_id" becomes that id.
+func withDraftID(args any, last string) any {
+	raw, _ := json.Marshal(args)
+	var out any
+	_ = json.Unmarshal(bytes.ReplaceAll(raw, []byte("$last_draft_id"), []byte(last)), &out)
+	return out
 }
 
 func callMCP(url, auth, name string, args any) string {

@@ -111,8 +111,8 @@ export function planProgress(draft: Draft, goals: Goal[]) {
   return { total: ids.length, started: started.length, canContinue: draft.kind === 'plan' && started.length > 0 && started.length < ids.length && startedDone };
 }
 
-export function DraftCard({ draft, goals, agents, ctx, onGoal, onDiff }: {
-  draft?: Draft; goals: Goal[]; agents: Schema['Agent'][]; ctx: HomeContext;
+export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff }: {
+  draft?: Draft; goals: Goal[]; agents: Schema['Agent'][]; ctx: HomeContext; approvals: (issueIds: string[]) => React.ReactNode;
   onGoal: (id: string, action: GoalAction) => Promise<void>; onDiff: (goal: Goal) => void;
 }) {
   const [revising, setRevising] = useState(false);
@@ -162,9 +162,10 @@ export function DraftCard({ draft, goals, agents, ctx, onGoal, onDiff }: {
       {ids.map((id, index) => {
         const goal = goals.find((item) => item.id === id);
         return goal && goal.status && goal.status !== 'proposed' && goal.status !== 'discarded'
-          ? <GoalCard key={id} goal={goal} agents={agents} onAction={onGoal} onDiff={onDiff} />
+          ? <GoalCard key={id} goal={goal} agents={agents} criteria={lines(steps.length ? steps[index]?.done_criteria : draft.payload.done_criteria)} onAction={onGoal} onDiff={onDiff} />
           : <p key={id} className="lx-muted">{goal?.status === 'discarded' ? 'Discarded' : 'Waiting'} · goal {index + 1} of {ids.length}{goal?.title ? ` · ${goal.title}` : ''}</p>;
       })}
+      {approvals(goals.filter((goal) => goal.id && ids.includes(goal.id)).flatMap((goal) => (goal.issues || []).map((issue) => issue.id || '')))}
       <div className="flex flex-wrap items-center gap-2">
         {plan.canContinue && <Button variant="accent" size="sm" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'continue'))}>Continue plan</Button>}
         <Button variant="quiet" size="sm" onClick={() => ctx.onStudio({ goal: goals.find(({ id }) => id === draft.result?.started_goal_ids?.[0]), sessionId: draft.result?.session_id, spaceId: draft.result?.space_id })}>Go to studio</Button>

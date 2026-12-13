@@ -318,7 +318,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       if (!alive || tabRef.current) return;
       const first = agents.find((agent) => agent.id === current?.agent_id) || (current ? undefined : agents[0]);
       const direct = first && agentTab(first);
-      if (direct) { setTabs([direct]); setActive(direct.key); if (current?.state === 'intro') setView('sessions'); }
+      if (direct) { setTabs([direct]); setActive(direct.key); if (current?.state === 'intro') setView('sessions'); if (current?.state === 'work') setShowWork(true); }
     }).catch((error) => { if (alive) setError(errorText(error)); });
     return () => { alive = false; };
   }, [loadWorkspace, refreshHome]);
