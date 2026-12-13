@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { startCodex } from './onboarding.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -98,7 +99,7 @@ writeFileSync(join(dirA, 'turns.json'), JSON.stringify({
   ],
 }));
 const envA = {
-  ...process.env,
+  ...process.env, SHELL: '/usr/bin/false',
   HOME: join(dirA, 'home'),
   PATH: `${join(dirA, 'bin')}:/usr/bin:/bin`,
   LEGOS_FAKE_SCRIPT: join(dirA, 'turns.json'),
@@ -125,7 +126,7 @@ writeFileSync(join(dirB, 'turns.json'), JSON.stringify({
   ],
 }));
 const envB = {
-  ...process.env,
+  ...process.env, SHELL: '/usr/bin/false',
   HOME: join(dirB, 'home'),
   PATH: `${join(dirB, 'bin')}:/usr/bin:/bin`,
   LEGOS_FAKE_SCRIPT: join(dirB, 'turns.json'),
@@ -137,7 +138,7 @@ mkdirSync(join(dirC, 'home'), { recursive: true });
 mkdirSync(join(dirC, 'bin'), { recursive: true });
 symlinkSync(fakeengine, join(dirC, 'bin/codex-acp'));
 const envC = {
-  ...process.env,
+  ...process.env, SHELL: '/usr/bin/false',
   HOME: join(dirC, 'home'),
   PATH: `${join(dirC, 'bin')}:/usr/bin:/bin`,
 };
@@ -220,14 +221,7 @@ try {
   await page.getByLabel('Server address').fill(originA);
   await page.getByLabel('Code character 1').fill(codeA);
   await page.getByRole('button', { name: /^Pair/ }).click();
-  await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
-  // fakeengine keys turns by `Agent: (\S+) (`, which cannot match "Claude Code", so Codex leads.
-  await page.getByRole('switch', { name: 'Use Claude Code' }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByRole('heading', { name: 'Open a space' }).waitFor();
-  await page.getByRole('button', { name: /^Create (empty )?space/ }).click();
-  await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await page.getByRole('button', { name: /^Open Codex/ }).click();
+  await startCodex(page);
   await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from Local node.').first().waitFor();
@@ -334,7 +328,7 @@ try {
   await statusBar.getByRole('button', { name: /VPS Staging/ }).waitFor();
 
   await page.reload();
-  await page.getByRole('heading', { name: 'Engines we found' }).waitFor();
+  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
   const setupBar = page.getByRole('contentinfo', { name: 'Status bar' });
   await setupBar.getByRole('button', { name: /VPS Staging/ }).click();
   await hostDialog.waitFor();

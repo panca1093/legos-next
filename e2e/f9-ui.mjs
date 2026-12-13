@@ -112,8 +112,10 @@ try {
   symlinkSync(fakeengine, join(binB, 'codex-acp'));
   writeScript(binB, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
   writeScript(binB, 'codex', '#!/bin/sh\necho "Logged in using ChatGPT"\nexit 0\n');
+  writeFileSync(join(dir, 'turns.json'), '{}');
   const envB = {
     ...process.env, SHELL: '/usr/bin/false',
+    LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
     HOME: homeB,
     PATH: `${binB}:/usr/bin:/bin`,
   };
@@ -198,7 +200,7 @@ try {
   assert.equal((await pairLocal(localToken)).status, 201);
   pass('local.token pairs without a code; wrong token and foreign Origin are refused');
   const agentsB = await (await fetch(`${base}/agents`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
-  assert.ok(agentsB.items.length >= 1 && agentsB.items.every((agent) => agent.implicit_engine), 'onboarding creates only implicit engine agents');
+  assert.ok(agentsB.items.length === 1 && agentsB.items[0].ready && agentsB.items[0].implicit_engine, 'onboarding creates only implicit engine agents');
   pass('onboarding created no custom agent, only the implicit engine agent');
   await ctxB.close();
   daemonB.kill();

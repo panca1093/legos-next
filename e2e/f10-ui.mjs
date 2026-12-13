@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// F10 cutover UI: onboarding to streamed welcome, cross-surface Needs-you equality, quick session without a new branch.
+// F10 cutover UI: onboarding to first reply, cross-surface Needs-you equality, quick session without a new branch.
 // Usage: node e2e/f10-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots e2e/screenshots]
 import assert from 'node:assert/strict';
+import { startCodex } from './onboarding.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -53,7 +54,7 @@ function makeEnv(name, turns) {
   symlinkSync(fakeengine, join(bin, 'codex-acp'));
   writeScript(bin, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
   writeFileSync(join(dir, `turns-${name}.json`), JSON.stringify(turns));
-  return { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, `turns-${name}.json`) };
+  return { ...process.env, SHELL: '/usr/bin/false', HOME: home, PATH: `${bin}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, `turns-${name}.json`) };
 }
 async function startDaemon(env) {
   const port = await freePort();
@@ -68,38 +69,22 @@ const git = (cwd, env, ...args) => execFileSync('git', ['-c', 'user.name=E2E', '
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
 
-  // --- 1. Fresh HOME onboarding (4 steps) to streamed welcome ---
   {
-    const env = makeEnv('onboard', { Codex: [[{ text: 'Welcome to My first space! Ready when you are.' }]] });
+    const env = makeEnv('onboard', { Codex: [[{ text: 'Welcome to your first chat!' }]] });
     const d = await startDaemon(env);
-    const repo = join(dir, 'onboard-repo');
-    mkdirSync(repo);
-    git(repo, env, 'init', '-b', 'main');
-    git(repo, env, 'commit', '--allow-empty', '-m', 'init');
     const context = await browser.newContext({ viewport });
     page = await context.newPage();
     await page.goto(web);
-    await page.getByRole('button', { name: /^Get started/ }).click();
-    await page.getByText('Step 1 of 4').waitFor();
-    await page.getByRole('button', { name: /^Continue/ }).click();
-    await page.getByText('Step 2 of 4').waitFor();
-    await page.getByRole('button', { name: 'Remote server' }).click();
+    await page.getByRole('button', { name: 'I have a pairing code' }).click();
     await page.getByLabel('Server address').fill(d.origin);
     await page.getByLabel('Code character 1').fill(d.code);
     await page.getByRole('button', { name: /^Pair/ }).click();
-    await page.getByText('Step 3 of 4').waitFor();
-    await page.getByRole('switch', { name: 'Use Codex' }).waitFor();
-    await page.getByRole('button', { name: /^Continue/ }).click();
-    await page.getByText('Step 4 of 4').waitFor();
-    await page.getByRole('button', { name: /A repo/ }).click();
-    await page.getByLabel('Repository path').fill(repo);
-    await shot('onboarding-step4');
-    await page.getByRole('button', { name: /^Create space/ }).click();
-    await page.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-    await page.getByRole('button', { name: /^Open Codex/ }).click();
-    await page.getByText('Welcome to My first space! Ready when you are.').first().waitFor();
+    await startCodex(page);
+    await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await page.getByText('Welcome to your first chat!').first().waitFor();
     await shot('onboarding-welcome');
-    pass('fresh HOME: 4-step wizard ends in a streamed welcome');
+    pass('fresh HOME: first message gets a streamed reply');
     await context.close();
   }
 

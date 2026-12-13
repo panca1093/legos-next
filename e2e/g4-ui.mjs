@@ -115,9 +115,12 @@ try {
     const desktop = await browser.newPage();
     await desktop.addInitScript((failures) => {
       window.isTauri = true;
+      let pairing = null;
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
-        invoke: async (cmd) => {
+        invoke: async (cmd, args) => {
+          if (cmd === 'save_pairing') pairing = args.value;
+          if (cmd === 'load_pairing') return pairing;
           if (cmd !== 'read_local_token') return null;
           if (failures-- > 0) throw new Error('Missing token');
           return 'fixture';
@@ -190,7 +193,13 @@ try {
   assert.ok(existsSync(join(dir, 'opened.log')), 'daemon opened the sign-in URL through the stubbed open');
 
   await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
+  await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }), { times: 1 });
   await page.getByRole('button', { name: /^Claude Code/ }).click();
+  await setup('Claude Code').getByText(/Engine test failed/).waitFor();
+  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
+  await shotBoth(page, 'web-probe-failed');
+  await setup('Claude Code').getByRole('button', { name: 'Try again' }).click();
+  pass('a failed engine test blocks Start until a successful retry');
   await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
   await setup('Claude Code').getByText('As t@x.dev.').waitFor();
   const model = page.getByLabel('Model');
@@ -251,6 +260,16 @@ try {
   const chosen = reused ? 'sonnet' : 'opus';
   await model.selectOption(chosen);
   await shotBoth(page, 'web-05-ready');
+  const identities = async () => (await get('/agents')).items.map(a => [a.id, a.name, a.character]);
+  const beforeStart = await identities();
+  await page.route('**/engines/eng_claude/agent', route => route.continue({
+    postData: JSON.stringify({ ...route.request().postDataJSON(), model_id: 'removed-model' }),
+  }), { times: 1 });
+  await page.getByRole('button', { name: /Start together/ }).click();
+  await page.getByRole('alert').filter({ hasText: 'Choose a model advertised by the engine' }).waitFor();
+  assert.deepEqual(await identities(), beforeStart);
+  if (reused) assert.equal((await get(`/agents/${reused.id}/chat/model`)).current_model_id, 'opus');
+  pass('a rejected model leaves the agent and model unchanged before retry');
   await page.getByRole('button', { name: /Start together/ }).click();
   await page.getByLabel('Direct agents').getByText('Mira').waitFor();
   await sleep(800);
@@ -267,6 +286,18 @@ try {
   assert.equal(agent.implicit_engine, 'eng_claude');
   assert.equal((await get('/spaces')).items.length, 0, 'no space created');
   assert.equal((await get(`/agents/${agent.id}/chat/model`)).current_model_id, chosen);
+  const second = await browser.newPage();
+  await second.goto(`http://127.0.0.1:${webPort}/`);
+  await second.getByRole('button', { name: 'I have a pairing code' }).click();
+  await second.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
+  await second.getByLabel('Code character 1').fill((await post('/pairing-codes', {})).code);
+  await second.getByRole('button', { name: /^Pair/ }).click();
+  await second.getByRole('button', { name: 'Sessions & code' }).click();
+  await second.getByLabel('Direct agents').getByText('Mira').waitFor();
+  assert.deepEqual(await identities(), [[agent.id, 'Mira', 'maker']]);
+  await second.close();
+  pass('a second device opens the existing workspace without repeating teammate setup');
+
   await page.getByRole('button', { name: 'Org chart & A2A' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();

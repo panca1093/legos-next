@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { startCodex, addTestRepo } from './onboarding.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -37,7 +38,7 @@ chmodSync(join(bin, 'gh'), 0o755);
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [
   [{ text: 'Starting on the phone task. ' }, { permission: { kind: 'execute', title: 'Run phone command' } }, { sleep_ms: 300 }, { text: 'Phone approval done.' }],
 ] }));
-const env = { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
+const env = { ...process.env, SHELL: '/usr/bin/false', HOME: home, PATH: `${bin}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
 
 const repo = join(dir, 'repo');
 mkdirSync(repo);
@@ -100,16 +101,8 @@ try {
   assert.equal(await desktop.getByLabel('Server address').inputValue(), base);
   await desktop.getByLabel('Code character 1').fill(code);
   await desktop.getByRole('button', { name: /^Pair/ }).click();
-  await desktop.getByText('Step 3 of 4').waitFor();
-  await desktop.getByText('Detected').first().waitFor();
-  await desktop.getByRole('button', { name: /^Continue/ }).click();
-  await desktop.getByText('Step 4 of 4').waitFor();
-  await desktop.getByRole('button', { name: /A repo/ }).click();
-  await desktop.getByLabel('Repository path').fill(repo);
-  await desktop.getByRole('button', { name: /^Create space/ }).click();
-  await desktop.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await desktop.getByRole('button', { name: /^Open Codex/ }).click();
-  await desktop.getByLabel('Workspace inspector').or(desktop.getByRole('complementary', { name: 'Workspace tree' })).first().waitFor();
+  await startCodex(desktop);
+  await addTestRepo(desktop, repo);
   const dtoken = await storedToken(desktop);
   const dapi = (path, init = {}) => fetch(`${base}/api/v1${path}`, { ...init, headers: { Authorization: `Bearer ${dtoken}`, 'Content-Type': 'application/json', ...init.headers } });
   pass('desktop paired with the printed code over the LAN address and finished onboarding');
@@ -138,21 +131,12 @@ try {
   await card.getByRole('button', { name: 'Approve' }).click();
   await desktop.getByText('No devices are waiting').waitFor();
   await badge.first().waitFor({ state: 'detached' });
-  await phone.getByRole('heading', { name: 'Engines we found' }).waitFor();
+  await phone.locator('.nav-rail, nav').first().waitFor();
   const ptoken = await storedToken(phone);
   assert.ok(ptoken);
-  pass(`phone showed code ${phoneCode}, desktop card matched, approved, phone landed on Engines with a stored token`);
-
-  await phone.getByText('Detected').first().waitFor();
-  await phone.getByRole('button', { name: /^Continue/ }).click();
-  await phone.getByRole('heading', { name: 'Open a space' }).waitFor();
-  await phone.getByLabel('Space name').fill('Phone space');
-  await phone.getByRole('button', { name: /^Create (empty )?space/ }).click();
-  await phone.getByRole('heading', { name: 'Your studio is set up.' }).waitFor();
-  await phone.getByRole('button', { name: /^Open Codex/ }).click();
-  await phone.locator('.nav-rail, nav').first().waitFor();
+  assert.equal(await phone.getByText('Meet your teammate').count(), 0);
   await shotBoth(phone, 'phone-home');
-  pass('phone finished onboarding with its own space');
+  pass('approved phone opened the configured workspace without repeating onboarding');
 
   const devices = await (await dapi('/devices')).json();
   const phoneDevice = devices.items.find((d) => !d.permissions?.includes('terminal') && !d.revoked_at);
