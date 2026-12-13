@@ -42,3 +42,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Sessions and chat](./sessions-and-chat.md) covers creating sessions, warm multi-turn chat, engine/model picker, and MCP handoff.
 - [Goals and board](./goals-and-board.md) covers proposing/running goals, budget caps, transient retry recovery, and Board views.
 - [App updates](./app-updates.md) covers the floating `UpdateCard`, per-version dismiss, Settings `UpdateRow`, and error states.
+- [Engine install](./engine-install.md) covers `POST /engines/{id}/prepare`, `engine.prepare` node events, managed installs under `~/.legos/engines`, checksum refusal, and `studio doctor` Node checks.

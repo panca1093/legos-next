@@ -721,9 +721,25 @@ pub async fn diagnose(
             message: "memory model downloads on first serve (118 MB)".into(),
         });
     }
+    let (status, message) = crate::install::doctor_line().await;
+    checks.push(DoctorCheck {
+        id: "node".into(),
+        status,
+        message,
+    });
     let mut installed = false;
     for engine in engines {
-        if executable(Path::new(&engine.command)).is_none() {
+        if crate::install::resolve(&engine.command).is_none() {
+            if let Some(acp::Install::Npm { node_min, .. }) =
+                engine.registry_entry().map(|e| e.install)
+                && let Some((_, problem)) = crate::install::node_problem(node_min).await
+            {
+                checks.push(DoctorCheck {
+                    id: format!("engine_node:{}", engine.key),
+                    status: "warn",
+                    message: format!("{} cannot be set up: {problem}", engine.name),
+                });
+            }
             if probe_engines {
                 checks.push(DoctorCheck {
                     id: format!("engine:{}", engine.key),

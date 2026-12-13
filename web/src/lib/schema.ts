@@ -283,6 +283,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engines/{engine_id}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Starts making the engine usable and returns at once. The daemon resolves the engine (managed `~/.legos/engines/<key>` first, then `PATH`),
+         *     installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and stops after ACP `initialize`:
+         *     no login is needed and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
+         *     `state` is `preparing`, then `ready` or `failed`; `needs_login` is reserved for the sign-in step. `cause` is set only on `failed`:
+         *     `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
+         *     Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
+         */
+        post: operations["prepareEngine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engines/{engine_id}/test": {
         parameters: {
             query?: never;
@@ -3732,6 +3758,32 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    prepareEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        state: "preparing";
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
         };
     };
     testEngine: {

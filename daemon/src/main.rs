@@ -13,6 +13,7 @@ mod goal;
 mod harness;
 mod http;
 mod hub;
+mod install;
 mod mcp;
 mod mcp_proxy;
 mod mcp_transport;
@@ -256,6 +257,7 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || node::revoke(&id).await).await
         }
         "doctor" => {
+            install::init(&config.data, false).await;
             let daemon = app.resolve::<Daemon>().await;
             app.scope(async || node::doctor(&config, &daemon.engines).await)
                 .await
@@ -266,6 +268,7 @@ async fn run() -> anyhow::Result<()> {
             }
             node::ensure_local_token(&config.data)?;
             node::ensure_proxy_token(&config.data)?;
+            install::init(&config.data, true).await;
             if !ip.is_loopback() {
                 println!(
                     "listening on {ip} (other private candidates: {:?}; pass --addr to choose)",

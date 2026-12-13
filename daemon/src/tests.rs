@@ -824,6 +824,35 @@ async fn test_engine_test_reports_listed_skills() {
 }
 
 #[tokio::test]
+async fn prepare_engine_emits_preparing_then_ready_without_a_session() {
+    let env = server().await;
+    let res = env
+        .call(Method::POST, "/engines/eng_fake/prepare", None, 202)
+        .await;
+    assert_eq!(res["state"], "preparing");
+    env.call(Method::POST, "/engines/eng_nope/prepare", None, 404)
+        .await;
+    wait_for(
+        || async {
+            env.app
+                .scope(async || {
+                    let mut db = store::connection().await.unwrap();
+                    let states: Vec<String> = sqlx::query_scalar(
+                        "SELECT json_extract(data, '$.state') FROM events WHERE type = 'engine.prepare' ORDER BY seq",
+                    )
+                    .fetch_all(&mut *db)
+                    .await
+                    .unwrap();
+                    states == ["preparing", "ready"]
+                })
+                .await
+        },
+        "engine.prepare events",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn test_skill_import_from_pinned_git_commit() {
     let env = server().await;
     let repo = write_skill_dir("Pinned", "v1", &[]);

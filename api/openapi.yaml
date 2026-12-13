@@ -232,6 +232,21 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/prepare:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: prepareEngine
+      description: |
+        Starts making the engine usable and returns at once. The daemon resolves the engine (managed `~/.legos/engines/<key>` first, then `PATH`),
+        installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and stops after ACP `initialize`:
+        no login is needed and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
+        `state` is `preparing`, then `ready` or `failed`; `needs_login` is reserved for the sign-in step. `cause` is set only on `failed`:
+        `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
+        Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
+      responses:
+        "202": {description: Accepted, content: {application/json: {schema: {type: object, required: [state], properties: {state: {type: string, enum: [preparing]}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}/test:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     post:
