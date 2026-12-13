@@ -416,9 +416,30 @@ async fn cancel(
 
 async fn emit(daemon: &Daemon, data: Value) {
     if let Ok(mut db) = crate::store::connection().await {
+        let mut data = data;
+        if let Some(obj) = data.as_object_mut() {
+            obj.remove("url");
+            obj.remove("code");
+        }
         let _ = hub::emit(&mut db, "node", "engine.login", &data).await;
         hub::notify(daemon);
     }
+}
+
+/// Re-attaches the in-memory url/code to a stored `waiting` event for live stream delivery; they are never persisted.
+pub(crate) fn reveal(daemon: &Daemon, data: &mut Value) {
+    let Some(id) = data["engine_id"]
+        .as_str()
+        .filter(|_| data["state"] == "waiting")
+    else {
+        return;
+    };
+    let Some(active) = daemon.logins.active.lock().unwrap().get(id).cloned() else {
+        return;
+    };
+    let info = active.info.lock().unwrap();
+    data["url"] = json!(info.url);
+    data["code"] = json!(info.code);
 }
 
 async fn open_browser(url: &str) {

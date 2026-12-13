@@ -383,3 +383,62 @@ async fn managed_install_dir_is_found_for_status() {
     );
     fs::remove_dir_all(engines.join("codex-key")).ok();
 }
+
+#[tokio::test]
+async fn login_url_and_code_reach_live_subscribers_but_never_the_events_table() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let env = server().await;
+    let start = head(&env).await;
+    set_state(&env, "codex", "out");
+    let ticket = env
+        .call(
+            Method::POST,
+            "/stream-tickets",
+            Some(json!({"target":"stream"})),
+            201,
+        )
+        .await;
+    let url = format!(
+        "{}/stream?ticket={}",
+        env.base.replacen("http:", "ws:", 1),
+        store::field(&ticket, "ticket")
+    );
+    let (mut socket, _) = connect_async(url).await.unwrap();
+    socket
+        .send(Message::text(
+            json!({"op":"subscribe","topics":["node"]}).to_string(),
+        ))
+        .await
+        .unwrap();
+    env.call(
+        Method::POST,
+        "/engines/eng_codex/login",
+        Some(json!({})),
+        202,
+    )
+    .await;
+    let live = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let Message::Text(text) = socket.next().await.unwrap().unwrap() else {
+                continue;
+            };
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "engine.login" && frame["data"]["state"] == "waiting" {
+                return frame["data"].clone();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(live["code"], "ABCD-12345");
+    assert_eq!(live["url"], "https://auth.openai.com/codex/device");
+    let active = get(&env, "codex").await;
+    assert_eq!(active["active"]["code"], "ABCD-12345");
+    let stored = events(&env, "codex", start).await;
+    assert_eq!(last_state(&stored), Some("waiting"));
+    let blob = serde_json::to_string(&stored).unwrap();
+    assert!(!blob.contains("ABCD-12345") && !blob.contains("auth.openai.com"));
+    env.call(Method::DELETE, "/engines/eng_codex/login", None, 204)
+        .await;
+}
