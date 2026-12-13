@@ -115,6 +115,27 @@ async fn prepare_engine(
     ))
 }
 
+async fn probe_session(
+    engine: &acp::Engine,
+    path: &Path,
+    skill_dirs: &[PathBuf],
+) -> anyhow::Result<(acp::Peer, Value, Value)> {
+    let at = Instant::now();
+    let mut peer = acp::Peer::spawn(engine, path, false)?;
+    let spawn = at.elapsed().as_millis();
+    let at = Instant::now();
+    let caps = peer.initialize(path, false).await?;
+    let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
+    let dirs = if peer.supports_additional_directories() {
+        skill_dirs
+    } else {
+        &[]
+    };
+    peer.session(engine, path, false, json!([]), dirs, None)
+        .await?;
+    Ok((peer, caps, timings))
+}
+
 async fn test_engine(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -145,24 +166,9 @@ async fn test_engine(
     let skill_dirs = crate::skills::skill_dirs(&daemon.config.data, &skill_refs);
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
-        let at = Instant::now();
-        let mut peer = acp::Peer::spawn(engine, tmp.path(), false)?;
-        let spawn = at.elapsed().as_millis();
-        let at = Instant::now();
-        let caps = peer.initialize(tmp.path(), false).await?;
-        let initialize = at.elapsed().as_millis();
+        let (mut peer, caps, timings) = probe_session(engine, tmp.path(), &skill_dirs).await?;
         let supports_dirs = peer.supports_additional_directories();
-        let active_skill_dirs = if supports_dirs { &skill_dirs[..] } else { &[] };
-        peer.session(
-            engine,
-            tmp.path(),
-            false,
-            json!([]),
-            active_skill_dirs,
-            None,
-        )
-        .await?;
-        let commands = if !active_skill_dirs.is_empty() {
+        let commands = if supports_dirs && !skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
                 .await
         } else {
@@ -178,7 +184,7 @@ async fn test_engine(
             "available_commands": commands,
             "models": peer.models.response(),
             "skills": listed,
-            "timings_ms": {"spawn": spawn, "initialize": initialize},
+            "timings_ms": timings,
             "welcome_started": false,
         }))
     }
@@ -442,6 +448,18 @@ async fn engine_agent(
         Value::String(space) => Some(space.clone()),
         _ => return Err(Error::invalid("space_id must be a string")),
     };
+    // Verify the model before taking SQLite's writer lock or changing an existing teammate.
+    let selected = if input.get("model_id").is_some() {
+        let wanted = required(&input, "model_id", 256)?;
+        let tmp = tempfile::tempdir_in(&daemon.config.data)?;
+        let (mut peer, _, _) = probe_session(engine, tmp.path(), &[])
+            .await
+            .map_err(|err| Error::engine(err.to_string()))?;
+        crate::model::select(&mut peer, wanted).await?;
+        Some((wanted, peer.models.response()))
+    } else {
+        None
+    };
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let mut data = ensure_engine_agent(&mut tx, engine).await?;
@@ -469,7 +487,18 @@ async fn engine_agent(
             store::save(&mut tx, &data).await?;
         }
     }
+    let reservation = if let Some((wanted, models)) = selected {
+        let chat = chat::ensure(&mut tx, chat::Kind::Agent, field(&data, "id")).await?;
+        let reservation = daemon.turns.reserve(&chat, &data, engine)?;
+        crate::model::save_selection(&mut tx, &chat, &data, wanted, &models).await?;
+        Some(reservation)
+    } else {
+        None
+    };
     tx.commit().await?;
+    if let Some(reservation) = reservation {
+        daemon.peers.evict(&reservation);
+    }
     hub::notify(&daemon);
     Ok(json_response(
         StatusCode::OK,

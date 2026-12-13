@@ -274,6 +274,7 @@ export interface paths {
          * @description Returns the implicit agent that backs direct chats on this engine (D20), creating it on first use. Idempotent. With `space_id`
          *     the agent is also added to that space; the first lead-capable agent added to a space leads its goals chat, so linking the
          *     ready engines in order makes the first ready engine the lead. `400` for a malformed body or non-string `space_id`; `409` when the engine is not installed.
+         *     With `model_id`, the daemon verifies the model in a prompt-free session before saving the identity and standing chat selection together. A rejected model leaves both unchanged.
          *     The agent cannot be deleted (`409`) or moved to another engine (`409`); other fields may be patched.
          */
         post: operations["ensureEngineAgent"];
@@ -3926,6 +3927,7 @@ export interface operations {
                     space_id?: string;
                     /** @description Trimmed; blank is 400. Renames the agent in place */
                     name?: string;
+                    model_id?: string;
                     /**
                      * @description Else 400
                      * @enum {string}
@@ -3947,6 +3949,8 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     prepareEngine: {

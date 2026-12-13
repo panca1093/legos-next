@@ -209,6 +209,10 @@ impl Turns {
 #[derive(Default)]
 pub struct Peers(Mutex<HashMap<Key, IdlePeer>>);
 impl Peers {
+    pub(crate) fn evict(&self, reservation: &Reservation) {
+        self.0.lock().unwrap().remove(&reservation.key);
+    }
+
     pub fn clear(&self) {
         if let Ok(mut map) = self.0.lock() {
             map.clear();

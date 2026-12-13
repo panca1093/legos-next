@@ -99,8 +99,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
       patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
     } catch (err) {
       if (loadingModels.current.get(id) !== request) return;
-      patch(id, { models: { items: [] } });
-      if (engineRef.current === id) setError(`Couldn't load models: ${errorText(err)}`);
+      patch(id, { panel: { s: 'failed', message: `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
     } finally {
       if (loadingModels.current.get(id) === request) loadingModels.current.delete(id);
     }
@@ -255,8 +254,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     setStarting(true);
     setError('');
     try {
-      const { data: agent } = await api.request<Schema['Agent']>(`/engines/${engineId}/agent`, 'POST', { name: name.trim(), character });
-      if (modelId) await api.request(`/agents/${agent.id}/chat/model`, 'POST', { model_id: modelId });
+      const { data: agent } = await api.request<Schema['Agent']>(`/engines/${engineId}/agent`, 'POST', { name: name.trim(), character, model_id: modelId || undefined });
       await onFinish(pairing, agent.id);
     } catch (err) {
       setError(errorText(err));

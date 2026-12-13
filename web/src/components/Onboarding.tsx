@@ -15,6 +15,7 @@ type Props = {
   dark: boolean;
   onToggleDark: () => void;
   initial: PairedNode | null;
+  onPaired: () => void;
   nodes?: PairedNode[];
   onSwitchNode?: (nodeId: string) => void;
   onAddNode?: (node: PairedNode) => Promise<void>;
@@ -27,9 +28,8 @@ const kicker = 'font-mono text-[length:var(--type-overline-size)] leading-[var(-
 const heading = 'font-display text-[length:var(--type-display-size)] font-semibold leading-[var(--type-display-line)] tracking-tight focus-visible:outline-none!';
 const lead = 'text-[length:var(--type-body-size)] leading-[var(--type-body-line)] text-[var(--ink-secondary)]';
 
-export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, onAddNode, onFinish }: Props) {
+export function Onboarding({ dark, onToggleDark, initial, onPaired, nodes, onSwitchNode, onAddNode, onFinish }: Props) {
   const desktop = isTauri();
-  const [pairing, setPairing] = useState<Pairing | null>(initial);
   const [step, setStep] = useState(0);
   const [where, setWhere] = useState<'local' | 'remote'>('local');
   const [probe, setProbe] = useState<'checking' | 'found' | 'missing'>('checking');
@@ -113,7 +113,7 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
 
   async function finishPairing(credentials: PairedNode) {
     await savePairing(credentials);
-    setPairing(credentials);
+    onPaired();
   }
 
   async function connectLocal() {
@@ -142,11 +142,11 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
     }
   }
 
-  if (pairing) {
+  if (initial) {
     return (
       <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
-        <FirstAgent pairing={pairing} dark={dark} onToggleDark={onToggleDark} onFinish={onFinish} />
-        {initial && nodes && nodes.length > 1 && onSwitchNode && onAddNode && (
+        <FirstAgent pairing={initial} dark={dark} onToggleDark={onToggleDark} onFinish={onFinish} />
+        {nodes && nodes.length > 1 && onSwitchNode && onAddNode && (
           <footer role="contentinfo" aria-label="Status bar" className="status-bar">
             <NodeSwitcher
               nodes={nodes}

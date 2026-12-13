@@ -49,6 +49,10 @@ const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 
 const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
+function hasSetup(agent: Schema['Agent']) {
+  return Boolean(agent.ready || (agent.implicit_engine && agent.character));
+}
+
 export default function App() {
   const [nodeStore, setNodeStore] = useState<NodeStore | null>(null);
   const [starting, setStarting] = useState(true);
@@ -62,6 +66,7 @@ export default function App() {
   const activeNode = nodeStore?.nodes.find((node) => node.id === nodeStore.activeId) || null;
 
   useEffect(() => {
+    if (!starting) return;
     let alive = true;
     let stored: NodeStore | null = null;
     loadNodes().then(async (loaded) => {
@@ -81,7 +86,7 @@ export default function App() {
       }
       if (!alive) return;
       setNodeStore(nextStore);
-      setWizard(!data.items?.some((agent) => agent.ready));
+      setWizard(!data.items?.some(hasSetup));
     }).catch(async (reason) => {
       if (!alive) return;
       if (reason instanceof ApiError && reason.status === 401 && stored) {
@@ -96,7 +101,7 @@ export default function App() {
       setError(errorText(reason));
     }).finally(() => { if (alive) setStarting(false); });
     return () => { alive = false; };
-  }, []);
+  }, [starting]);
 
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -114,7 +119,7 @@ export default function App() {
     if (wizard) {
       try {
         const { data } = await new Client(target.origin, target.token).request<Page<Schema['Agent']>>('/agents');
-        nextWizard = !data.items?.some((agent) => agent.ready);
+        nextWizard = !data.items?.some(hasSetup);
       } catch (reason) {
         nextWizard = false;
         nextError = errorText(reason);
@@ -147,6 +152,7 @@ export default function App() {
       dark={dark}
       onToggleDark={() => setDark(!dark)}
       initial={activeNode}
+      onPaired={() => setStarting(true)}
       nodes={nodeStore?.nodes}
       onSwitchNode={(id) => void switchNode(id)}
       onAddNode={addNode}

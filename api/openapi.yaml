@@ -222,6 +222,7 @@ paths:
         Returns the implicit agent that backs direct chats on this engine (D20), creating it on first use. Idempotent. With `space_id`
         the agent is also added to that space; the first lead-capable agent added to a space leads its goals chat, so linking the
         ready engines in order makes the first ready engine the lead. `400` for a malformed body or non-string `space_id`; `409` when the engine is not installed.
+        With `model_id`, the daemon verifies the model in a prompt-free session before saving the identity and standing chat selection together. A rejected model leaves both unchanged.
         The agent cannot be deleted (`409`) or moved to another engine (`409`); other fields may be patched.
       requestBody:
         content:
@@ -231,12 +232,15 @@ paths:
               properties:
                 space_id: {type: string}
                 name: {type: string, minLength: 1, maxLength: 40, description: "Trimmed; blank is 400. Renames the agent in place"}
+                model_id: {type: string, minLength: 1, maxLength: 256}
                 character: {type: string, enum: [mechanic, planner, flyer, maker], description: "Else 400"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
   /engines/{engine_id}/prepare:
     parameters: [{$ref: "#/components/parameters/EngineId"}]
     post:
