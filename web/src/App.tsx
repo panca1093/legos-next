@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Moon, Settings, Sun, X } from 'lucide-react';
+import { CircleAlert, Compass, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -16,6 +16,8 @@ import type { ReviewNote } from './components/CodeEditor';
 import { Explorer } from './components/Explorer';
 import { BoardView } from './components/BoardView';
 import type { GoalAction } from './components/GoalCard';
+import type { Draft, DraftAction, HomeContext } from './components/HomeCards';
+import { StudioTour } from './components/StudioTour';
 import { NavRail, type View } from './components/NavRail';
 import { ResizeHandle } from './components/ResizeHandle';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
@@ -41,7 +43,7 @@ import {
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, upsert, type Goal } from './lib/goals';
-import { usePhone } from './lib/pwa';
+import { isPhone, usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
@@ -57,7 +59,6 @@ export default function App() {
   const [nodeStore, setNodeStore] = useState<NodeStore | null>(null);
   const [starting, setStarting] = useState(true);
   const [wizard, setWizard] = useState(true);
-  const [preferred, setPreferred] = useState('');
   const [dark, setDark] = useState(() => localStorage.getItem('legos.theme') === 'dark');
   const [error, setError] = useState('');
   const nodeGen = useRef(0);
@@ -129,7 +130,6 @@ export default function App() {
     await saveNodes(next);
     if (gen !== nodeGen.current) return;
     setNodeStore(next);
-    setPreferred('');
     setWizard(nextWizard);
     setError(nextError);
   }
@@ -139,7 +139,6 @@ export default function App() {
     const next = await upsertNode(node);
     if (gen !== nodeGen.current) return;
     setNodeStore(next);
-    setPreferred('');
     setWizard(false);
     setError('');
   }
@@ -156,12 +155,11 @@ export default function App() {
       nodes={nodeStore?.nodes}
       onSwitchNode={(id) => void switchNode(id)}
       onAddNode={addNode}
-      onFinish={async (value, agent) => {
+      onFinish={async (value) => {
         const gen = ++nodeGen.current;
         const next = await upsertNode(normalizeNode(value));
         if (gen !== nodeGen.current) return;
         setNodeStore(next);
-        setPreferred(agent || '');
         setWizard(false);
         setError('');
       }}
@@ -169,7 +167,7 @@ export default function App() {
     <AppUpdateCard u={update} />
   </>;
   return <>
-    <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} preferred={preferred} dark={dark}
+    <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} dark={dark}
       update={update}
       toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
       disconnect={async () => {
@@ -187,7 +185,6 @@ export default function App() {
 type WorkbenchProps = {
   node: PairedNode;
   nodes: PairedNode[];
-  preferred: string;
   dark: boolean;
   update: AppUpdate;
   toggleTheme: () => void;
@@ -197,7 +194,7 @@ type WorkbenchProps = {
 };
 type SpaceModal = { defaultSpaceId?: string };
 
-function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
+function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [trees, setTrees] = useState<Tree[]>([]);
   const [agents, setAgents] = useState<Schema['Agent'][]>([]);
@@ -215,7 +212,11 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
   const packetSeqRef = useRef(0);
-  const [view, setView] = useState<View>('home');
+  const [view, setView] = useState<View>(() => isPhone() ? 'home' : 'sessions');
+  const [home, setHome] = useState<Schema['Home']>();
+  const [drafts, setDrafts] = useState<Schema['Draft'][]>([]);
+  const [showWork, setShowWork] = useState(false);
+  const [tour, setTour] = useState<{ view: View; active: string; left: boolean; right: boolean }>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
@@ -226,7 +227,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
   const [left, setLeft] = useState(true);
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
-  const [right, setRight] = useState(() => !preferred && window.innerWidth >= 1280);
+  const [right, setRight] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
   const terminalRequest = useRef(0);
@@ -297,6 +298,15 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     }
     return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq, ...trees.map(({ seq }) => seq)), agents: agentSnapshot.data.items || [] };
   }, [api]);
+  const refreshHome = useCallback(async () => {
+    const { data } = await api.request<Schema['Home']>('/home');
+    const { data: page } = await api.request<Page<Schema['Draft']>>(`/drafts?chat_id=${encodeURIComponent(data.chat_id)}`);
+    setHome(data);
+    setDrafts(page.items || []);
+    return data;
+  }, [api]);
+  const homeTopic = useRef('');
+  homeTopic.current = home ? `agent:${home.agent_id}` : '';
   const spaceTopics = [...trees.flatMap(({ space }) => space?.id ? [`space:${space.id}`] : []),
     ...goals.filter((goal) => goal.status && ['proposed', 'running', 'review'].includes(goal.status)).map((goal) => `goal:${goal.id}`)].join(',');
   const workspaceTopics = useRef(spaceTopics);
@@ -304,14 +314,14 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
 
   useEffect(() => {
     let alive = true;
-    loadWorkspace().then(({ agents }) => {
+    Promise.all([loadWorkspace(), refreshHome().catch(() => undefined)]).then(([{ agents }, current]) => {
       if (!alive || tabRef.current) return;
-      const first = agents.find((agent) => agent.id === preferred) || agents[0];
+      const first = agents.find((agent) => agent.id === current?.agent_id) || (current ? undefined : agents[0]);
       const direct = first && agentTab(first);
-      if (direct) { setTabs([direct]); setActive(direct.key); if (preferred) setView('sessions'); }
+      if (direct) { setTabs([direct]); setActive(direct.key); if (current?.state === 'intro') setView('sessions'); }
     }).catch((error) => { if (alive) setError(errorText(error)); });
     return () => { alive = false; };
-  }, [loadWorkspace, preferred]);
+  }, [loadWorkspace, refreshHome]);
 
   const toggleTerminal = useCallback(() => {
     if (!terminalAvailable) return;
@@ -388,6 +398,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
       });
     }
     const reload = async () => {
+      void refreshHome().catch(() => undefined);
       const [needs, current, workspace, board, handoffSnapshot, usageSnapshot, budgetSeq, packetSnapshot, terminalSeq] = await Promise.all([
         api.request<Page<Schema['PermissionRequest']>>('/permissions?state=all'),
         path ? api.request<Page<Message>>(`${path}?limit=200&latest=true`) : undefined,
@@ -469,6 +480,9 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
         if (frame.type === 'message.created' || frame.type === 'message.completed') {
           const message = frame.data as Message;
           setMessages((items) => mergeMessage(items, message));
+          if (frame.type === 'message.completed' || message.parts.some((part) => part.type === 'card')) {
+            if (channel === homeTopic.current) void refreshHome().catch(() => undefined);
+          }
           if (message.state === 'streaming') setBusy(true);
         }
         if (frame.type === 'message.delta') setMessages((items) => applyDelta(items, frame.data as Parameters<typeof applyDelta>[1]));
@@ -502,7 +516,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
       void stream.connect();
     }).catch((error) => { if (alive) { setError(errorText(error)); setConnection('offline'); } });
     return () => { alive = false; stream?.close(); streamRef.current = undefined; };
-  }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal]);
+  }, [api, channel, path, loadWorkspace, streamTopics, refreshTerminal, refreshHome]);
 
   useEffect(() => {
     if (phone && active) {
@@ -564,6 +578,11 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
       if (tabRef.current?.key === current) {
         setMessages((items) => items.some((item) => item.id === data.message.id) ? items : mergeMessage(items, data.message));
       }
+      if (home && conversation.kind === 'agent' && conversation.id === home.agent_id) {
+        setShowWork(false);
+        if (home.state === 'entries' && home.mode === 'none') setHome({ ...home, mode: 'task' });
+        void refreshHome().catch(() => undefined);
+      }
       return true;
     } catch (error) { setError(errorText(error)); return false; }
   }
@@ -603,10 +622,70 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     } catch (error) { setError(errorText(error)); }
   }
 
-  function openGoal(goal: Goal) {
-    const lead = agents.find((agent) => agent.id === goal.proposed_by);
+  function openStudio({ goal, sessionId, spaceId }: Parameters<HomeContext['onStudio']>[0]) {
+    const id = goal?.session_id || sessionId;
+    const space = goal?.space_id || spaceId;
+    if (id) {
+      const known = sessions.find((session) => session.id === id);
+      setView('sessions');
+      open((known && sessionTab(known)) || { key: `session:${id}`, id, kind: 'session', label: goal?.title || 'Session', agentId: goal?.proposed_by });
+    } else if (space) {
+      setView('sessions');
+      setSessionTarget({ spaceId: space });
+    }
+  }
+  const openGoal = (goal: Goal) => openStudio({ goal });
+
+  async function saveName(name: string) {
+    const { data } = await api.request<Schema['Home']>('/home/name', 'PUT', { name });
+    setHome(data);
+  }
+
+  async function chooseEntry(entry: 'plan' | 'task') {
+    const { data } = await api.request<Schema['Home']>('/home/entry', 'POST', { entry });
+    setHome(data);
+    setShowWork(false);
+  }
+
+  async function draftAction(draft: Draft, action: DraftAction, reason?: string) {
+    const path = `/drafts/${draft.id}/${action}`;
+    try {
+      const { data } = await api.request<Draft>(path, 'POST',
+        action === 'accept' ? { revision: draft.revision } : action === 'revise' ? { reason } : undefined);
+      setDrafts((items) => items.some((item) => item.id === data.id) ? items.map((item) => item.id === data.id ? data : item) : [...items, data]);
+      if (action === 'accept' || action === 'continue') {
+        const board = await api.request<Page<Goal>>('/goals');
+        setGoals(board.data.items || []);
+        void loadWorkspace().catch((reason) => setError(errorText(reason)));
+      }
+      setShowWork(false);
+    } catch (reason) {
+      if (action === 'accept' && reason instanceof ApiError && reason.status === 409) {
+        await refreshHome().catch(() => undefined);
+        throw new Error('This proposal changed, so nothing was created. Review the current revision.');
+      }
+      throw reason;
+    }
+  }
+
+  function startTour() {
+    const direct = agents.find((agent) => agent.id === home?.agent_id);
+    const homeTab = direct && agentTab(direct);
+    setTour({ view, active, left, right });
+    setAccount(false);
     setView('sessions');
-    open({ key: `goals:${goal.space_id}`, id: goal.space_id || '', kind: 'goals', label: 'Goals chat', agentId: lead?.id });
+    setSessionTarget(undefined);
+    if (homeTab) {
+      setTabs((items) => items.some((item) => item.key === homeTab.key) ? items : [...items, homeTab]);
+      setActive(homeTab.key);
+    }
+    setLeft(true);
+    setRight(false);
+  }
+
+  function endTour() {
+    if (tour) { setView(tour.view); setActive(tour.active); setLeft(tour.left); setRight(tour.right); }
+    setTour(undefined);
   }
 
   async function answer(id: string, option: string, remember?: boolean) {
@@ -659,8 +738,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     if (latest) {
       open(sessionTab(latest));
     } else {
-      const space = trees.find((tree) => tree.space?.id === spaceId)?.space;
-      open({ key: `goals:${spaceId}`, id: spaceId, kind: 'goals', label: 'Goals chat', agentId: space?.lead_agent_id || undefined });
+      setSessionTarget({ spaceId });
     }
   }
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
@@ -673,6 +751,9 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
     conversation?.kind === 'session' ? { session_id: conversation.id } : conversation?.kind === 'agent' ? { agent_id: conversation.id } :
       conversation?.kind === 'goals' ? { space_id: conversation.id } : {}
   ).toString() }), [conversation?.kind, conversation?.id]);
+  const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
+    ? { home, drafts, showWork, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio }
+    : undefined;
   const customAgents = agents.filter(isCustomAgent);
   const activeSpaceId = conversation?.kind === 'goals' ? conversation.id
     : conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id)?.space_id
@@ -845,6 +926,10 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
             Settings, MCP &amp; skills
             {pair.items.length > 0 && <span className="nav-badge" aria-label={`${pair.items.length} pending device approval`}>{pair.items.length}</span>}
           </button>
+          <button className="account-action" type="button" disabled={!home} onClick={startTour}>
+            <Compass size={15} aria-hidden />
+            Show me around
+          </button>
           <button className="account-action" type="button" onClick={() => { toggleTheme(); setAccount(false); }}>
             {dark ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
             {dark ? 'Light theme' : 'Dark theme'}
@@ -954,7 +1039,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
               {conversation && <div className="conversation" hidden={Boolean(sessionTarget) || isCodeTab(tab)}>
-                <ChatThread key={conversation.key} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
+                <ChatThread key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
                   kind={conversation.kind} lead={lead} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
                   messages={messages} agents={agents} permissions={permissions} goals={goals} handoffs={handoffs}
                   busy={busy}
@@ -1069,6 +1154,7 @@ function Workbench({ node, nodes, preferred, dark, update, toggleTheme, onSwitch
       />
       {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
     </div>
+    {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={customAgents} defaultSpaceId={spaceModal.defaultSpaceId}

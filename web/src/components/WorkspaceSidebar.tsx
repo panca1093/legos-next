@@ -59,7 +59,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
     + (tree.repos || []).reduce((subtotal, repo) => subtotal
       + (repo.worktrees || []).reduce((number, worktree) => number + (worktree.sessions?.length || 0), 0), 0), 0);
 
-  return <aside className="workspace-sidebar" style={{ width }} aria-label="Workspace tree">
+  return <aside className="workspace-sidebar" data-tour="sidebar" style={{ width }} aria-label="Workspace tree">
     <div className="sidebar-toolbar">
       <label className="tree-search">
         <Search size={14} aria-hidden />
