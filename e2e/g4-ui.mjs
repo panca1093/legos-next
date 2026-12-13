@@ -111,19 +111,19 @@ await waitUrl(`http://127.0.0.1:${webPort}/`);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
 try {
-  for (const tokenAvailable of [true, false]) {
+  for (const missingReads of [0, 1, 2]) {
     const desktop = await browser.newPage();
-    await desktop.addInitScript((available) => {
+    await desktop.addInitScript((failures) => {
       window.isTauri = true;
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (cmd) => {
           if (cmd !== 'read_local_token') return null;
-          if (!available) throw new Error('Missing token');
+          if (failures-- > 0) throw new Error('Missing token');
           return 'fixture';
         },
       };
-    }, tokenAvailable);
+    }, missingReads);
     await desktop.route('http://127.0.0.1:7420/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       const json = path.endsWith('/pair/local') ? { token: 'fixture', device: { id: 'test' } } : { items: [] };
@@ -131,17 +131,20 @@ try {
     });
     await desktop.routeWebSocket(/127\.0\.0\.1:7420/, () => {});
     await desktop.goto(`http://127.0.0.1:${webPort}/`);
+    await desktop.getByRole('button', { name: /^Get started/ }).waitFor();
+    if (missingReads === 0) await shotBoth(desktop, 'desktop-welcome');
     await desktop.getByRole('button', { name: /^Get started/ }).click();
-    if (tokenAvailable) {
-      await desktop.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+    if (missingReads === 2) {
+      await desktop.getByText(/Still waiting for local credentials/).waitFor();
       assert.equal(await desktop.getByLabel('Code character 1').count(), 0);
-    } else {
-      await desktop.getByText(/Could not read your local credentials/).waitFor();
-      await desktop.getByLabel('Code character 1').waitFor();
+      await shotBoth(desktop, 'desktop-retry');
+      await desktop.getByRole('button', { name: 'Try again' }).click();
     }
+    await desktop.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+    assert.equal(await desktop.getByLabel('Code character 1').count(), 0);
     await desktop.close();
   }
-  pass('simulated desktop skips pairing UI with a token and offers code recovery without it');
+  pass('desktop pairs without a code, retries slow startup and recovers on Welcome');
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();

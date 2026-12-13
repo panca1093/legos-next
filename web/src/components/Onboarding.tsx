@@ -39,7 +39,6 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [localTokenFailed, setLocalTokenFailed] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [approval, setApproval] = useState<{ code: string } | null>(null);
   const approvalAbort = useRef<AbortController | undefined>(undefined);
@@ -83,8 +82,8 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
   }, [initial]);
 
   const codeFull = code.every(Boolean);
-  const needsCode = step === 1 && (where === 'remote' || !isTauri() || localTokenFailed);
-  const canContinue = !approval && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && (!needsCode || codeFull);
+  const localDesktop = desktop && (step === 0 || where === 'local');
+  const canContinue = !approval && (where === 'local' ? probe === 'found' : Boolean(address.trim())) && (localDesktop || codeFull);
 
   function typeCode(i: number, value: string) {
     const chars = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -117,18 +116,26 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
     setPairing(credentials);
   }
 
+  async function connectLocal() {
+    try {
+      return await pairLocal(LOCAL);
+    } catch (err) {
+      if (!(err instanceof LocalTokenError)) throw err;
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
+      return pairLocal(LOCAL);
+    }
+  }
+
   async function next() {
     setError('');
     setPending(true);
     try {
-      const credentials = needsCode ? await pairNode(where === 'local' ? LOCAL : address, code.join('')) : await pairLocal(LOCAL);
+      const credentials = localDesktop ? await connectLocal() : await pairNode(where === 'local' ? LOCAL : address, code.join(''));
       await finishPairing(credentials);
     } catch (err) {
-      if (!needsCode) {
-        setWhere('local');
-        setStep(1);
-        setLocalTokenFailed(true);
-        setError(err instanceof LocalTokenError ? 'Could not read your local credentials. Use a pairing code or approve from another device.' : errorText(err));
+      if (localDesktop) {
+        setStep(0);
+        setError(err instanceof LocalTokenError ? 'Still waiting for local credentials. Try again or restart Legos Studio.' : 'Could not connect to Legos on this Mac. Try again or restart Legos Studio.');
       } else setError(errorText(err));
     } finally {
       setPending(false);
@@ -169,7 +176,7 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
         <p className={lead}>Start with one teammate. Talk through a rough idea, challenge a plan, or give them a task to run.</p>
         <div className="mt-3 flex flex-col items-start gap-3">
           <Button size="lg" variant="accent" disabled={pending} trailing={pending ? 'spinner' : 'arrowRight'}
-            onClick={() => desktop ? void next() : openPairing('local')}>{pending ? 'Connecting…' : 'Get started'}</Button>
+            onClick={() => desktop ? void next() : openPairing('local')}>{pending ? 'Connecting…' : desktop && error ? 'Try again' : 'Get started'}</Button>
           <p className="text-body-sm text-[var(--ink-muted)]">{desktop ? 'Runs on this Mac using your local sign-ins.' : 'Pair this browser with a computer running Legos.'}</p>
           <button type="button" disabled={pending} className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => openPairing('remote')}>{desktop ? 'Connect to a remote server' : 'I have a pairing code'}</button>
         </div>
@@ -203,7 +210,7 @@ export function Onboarding({ dark, onToggleDark, initial, nodes, onSwitchNode, o
           ) : (
             <fieldset disabled={pending || !!approval}><Field label="Server address" mono value={address} onChange={(e) => setAddress(e.target.value)} /></fieldset>
           )}
-          {needsCode && <div>
+          {!localDesktop && <div>
             <p className="mb-2 text-label font-medium text-[var(--ink-secondary)]">Pairing code</p>
             <div className="flex gap-2">
               {code.map((c, i) => (

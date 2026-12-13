@@ -6,7 +6,7 @@ Users initialize a local Legos Studio node, verify prerequisites via `studio doc
 
 - `ONB-1` `studio doctor` reports missing engine or missing `gh` auth as one fail line each, and exits `0` when clean.
 - `ONB-2` Local pairing succeeds with `local.token` and refuses invalid tokens or foreign `Origin` headers.
-- `ONB-3` Get started pairs locally on desktop, with code recovery on failure. Browser and remote clients pair by code or approval. Start opens the personalized engine agent’s standing chat with the sidebar visible and inspector closed on desktop.
+- `ONB-3` Get started pairs locally on desktop, with an automatic retry for late credentials and inline recovery on Welcome. Browser and remote clients pair by code or approval. Start opens the personalized engine agent’s standing chat with the sidebar visible and inspector closed on desktop.
 - `ONB-4` (G4) First teammate screen: no agent exists until Start; models come from `POST /engines/{id}/test`; per-engine prepare and sign-in state survives switching engines and a reload (resynced from `GET /engines/{id}` `prepare` and `GET /engines/{id}/login`); Start creates one agent with the chosen name, character and model and no space.
 
 ## How to get to it (user POV)
