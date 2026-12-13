@@ -30,6 +30,7 @@ pub struct QueuedTurn {
     pub engine: acp::Engine,
     pub message_id: String,
     pub text: String,
+    pub has_files: bool,
 }
 struct Active {
     engine: String,
@@ -325,12 +326,38 @@ async fn run_loop(
     }
 }
 
-async fn next_queued(
+pub async fn mark_queued(
+    tx: &mut SqliteConnection,
+    chat: &Chat,
+    items: &[QueuedTurn],
+    state: &str,
+    error: Option<&str>,
+) {
+    for item in items {
+        if let Ok(Some((seq, raw))) =
+            sqlx::query_as::<_, (i64, String)>("SELECT seq, data FROM messages WHERE id = ?")
+                .bind(&item.message_id)
+                .fetch_optional(&mut *tx)
+                .await
+            && let Ok(mut msg) = store::parse(&raw)
+        {
+            msg["seq"] = json!(seq);
+            msg["state"] = json!(state);
+            if let Some(error) = error {
+                msg["error"] = json!(error);
+            }
+            let _ = chat::save_message(tx, &msg).await;
+            let _ = hub::emit(tx, &chat.topic(), "message.completed", &msg).await;
+        }
+    }
+}
+
+pub(crate) async fn next_queued(
     daemon: &Arc<Daemon>,
     chat: &Chat,
     agent_id: &str,
 ) -> Option<(Reservation, String, String)> {
-    let items = daemon.turns.take_queued(chat.id(), agent_id);
+    let mut items = daemon.turns.take_queued(chat.id(), agent_id);
     if items.is_empty() {
         return None;
     }
@@ -340,23 +367,17 @@ async fn next_queued(
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await.ok()?;
     match daemon.turns.admit(&mut tx, chat, &agent, &engine).await {
         Ok(reservation) => {
-            for item in &items {
-                if let Ok(Some((seq, raw))) = sqlx::query_as::<_, (i64, String)>(
-                    "SELECT seq, data FROM messages WHERE id = ?",
-                )
-                .bind(&item.message_id)
-                .fetch_optional(&mut *tx)
-                .await
-                    && let Ok(mut msg) = store::parse(&raw)
-                {
-                    msg["seq"] = json!(seq);
-                    msg["state"] = json!("completed");
-                    let _ = chat::save_message(&mut tx, &msg).await;
-                    let _ = hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await;
-                }
-            }
+            // Only the trigger message's files are delivered, so a file-bearing item ends the batch.
+            let rest = match items.iter().position(|item| item.has_files) {
+                Some(last) => items.split_off(last + 1),
+                None => vec![],
+            };
+            mark_queued(&mut tx, chat, &items, "completed", None).await;
             if tx.commit().await.is_err() {
                 return None;
+            }
+            for item in rest {
+                let _ = daemon.turns.enqueue(item);
             }
             hub::notify(daemon);
             let combined = items
@@ -370,26 +391,17 @@ async fn next_queued(
                 .unwrap_or_default();
             Some((reservation, combined, trigger))
         }
+        Err(error) if error.0 == StatusCode::CONFLICT => {
+            for item in items {
+                let _ = daemon.turns.enqueue(item);
+            }
+            None
+        }
         Err(error) => {
             if error.1 == "budget_exhausted" {
                 let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
             }
-            for item in &items {
-                if let Ok(Some((seq, raw))) = sqlx::query_as::<_, (i64, String)>(
-                    "SELECT seq, data FROM messages WHERE id = ?",
-                )
-                .bind(&item.message_id)
-                .fetch_optional(&mut *tx)
-                .await
-                    && let Ok(mut msg) = store::parse(&raw)
-                {
-                    msg["seq"] = json!(seq);
-                    msg["state"] = json!("failed");
-                    msg["error"] = json!(error.2);
-                    let _ = chat::save_message(&mut tx, &msg).await;
-                    let _ = hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await;
-                }
-            }
+            mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
             let _ = tx.commit().await;
             hub::notify(daemon);
             None
@@ -405,7 +417,8 @@ pub async fn side_question(
     quote: Option<&str>,
     history: &[(String, String)],
 ) -> Result<String> {
-    can_start(engine, false)?;
+    // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
+    can_start(engine, true)?;
     let cwd = daemon.config.data.join("scratch").join("side-question");
     tokio::fs::create_dir_all(&cwd).await?;
     let spawn_read_only = engine.read_only();

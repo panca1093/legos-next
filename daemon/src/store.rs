@@ -243,7 +243,7 @@ pub async fn recover() -> Result<()> {
     let mut db = connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("UPDATE entities SET data = json_set(data, '$.state', 'resolved', '$.outcome', 'cancelled') WHERE kind = 'permission' AND json_extract(data, '$.state') = 'pending'").execute(&mut *tx).await?;
-    sqlx::query("UPDATE messages SET data = json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state') = 'streaming'")
+    sqlx::query("UPDATE messages SET data = json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state') IN ('streaming','queued')")
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -279,4 +279,48 @@ pub async fn in_app<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> 
         body().await
     })
     .await;
+}
+
+#[cfg(test)]
+mod recover_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn recover_cancels_streaming_and_queued_messages() {
+        in_app(async || {
+            let mut db = connection().await.unwrap();
+            add(&mut db, "session", "", &json!({"id": "ses_r"}))
+                .await
+                .unwrap();
+            for (id, state) in [
+                ("msg_s", "streaming"),
+                ("msg_q", "queued"),
+                ("msg_c", "completed"),
+            ] {
+                sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)")
+                    .bind(id)
+                    .bind("ses_r")
+                    .bind(json!({"id": id, "state": state}).to_string())
+                    .execute(&mut *db)
+                    .await
+                    .unwrap();
+            }
+            recover().await.unwrap();
+            let rows: Vec<(String, String)> = sqlx::query_as(
+                "SELECT id, json_extract(data,'$.state') FROM messages ORDER BY seq",
+            )
+            .fetch_all(&mut *db)
+            .await
+            .unwrap();
+            assert_eq!(
+                rows,
+                vec![
+                    ("msg_s".into(), "cancelled".into()),
+                    ("msg_q".into(), "cancelled".into()),
+                    ("msg_c".into(), "completed".into())
+                ]
+            );
+        })
+        .await;
+    }
 }

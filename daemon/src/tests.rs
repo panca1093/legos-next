@@ -6049,3 +6049,265 @@ async fn g1_6_side_question_answers_without_mutating_session_or_blocking() {
     );
     assert!(!msgs.to_string().contains("What does this mean?"));
 }
+
+fn prompt_lines(log: &std::path::Path) -> Vec<String> {
+    fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn g1_6_interrupt_with_queued_items_sends_one_followup_turn() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"sleep_ms": 400}, {"text": "merged reply"}]
+        ]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+
+    send_session_body(
+        &env,
+        &session_id,
+        "g16-iq-1",
+        json!({"text": "long running"}),
+    )
+    .await;
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+    let queued = send_session_body(
+        &env,
+        &session_id,
+        "g16-iq-2",
+        json!({"text": "queued A", "delivery": "queue"}),
+    )
+    .await;
+    assert_eq!(queued["queued"], json!(true));
+    let steer = send_session_body(
+        &env,
+        &session_id,
+        "g16-iq-3",
+        json!({"text": "steer B", "delivery": "interrupt"}),
+    )
+    .await;
+    assert_eq!(steer["queued"], json!(false));
+
+    wait_for_session_text(&env, &session_id, "merged reply").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+    let msgs = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{session_id}/messages"),
+            None,
+            200,
+        )
+        .await;
+    let items = msgs["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|m| m["state"] != "failed" && m["state"] != "queued"),
+        "{msgs}"
+    );
+    let merged: Vec<String> = prompt_lines(&prompt_log)
+        .into_iter()
+        .filter(|line| line.contains("queued A"))
+        .collect();
+    assert_eq!(merged.len(), 1, "queued A must be sent exactly once");
+    assert!(merged[0].contains("steer B"), "{}", merged[0]);
+}
+
+#[tokio::test]
+async fn g1_6_queue_stops_coalescing_at_first_item_with_attachments() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [
+            [{"sleep_ms": 400}, {"text": "first done"}],
+            [{"text": "second done"}],
+            [{"text": "third done"}]
+        ]
+    }));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+
+    send_session_body(&env, &session_id, "g16-qa-1", json!({"text": "start"})).await;
+    wait_for(
+        || async { env.daemon.turns.busy(&session_id) },
+        "session busy",
+    )
+    .await;
+    for (key, body) in [
+        (
+            "g16-qa-2",
+            json!({"text": "plain one", "delivery": "queue"}),
+        ),
+        (
+            "g16-qa-3",
+            json!({"text": "with file", "delivery": "queue", "attachments": [
+                {"name": "notes.txt", "kind": "file", "files": [{"path": "notes.txt", "data": "aGVsbG8="}]}
+            ]}),
+        ),
+        (
+            "g16-qa-4",
+            json!({"text": "plain three", "delivery": "queue"}),
+        ),
+    ] {
+        send_session_body(&env, &session_id, key, body).await;
+    }
+
+    wait_for_session_text(&env, &session_id, "third done").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+    let lines = prompt_lines(&prompt_log);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[1].contains("plain one") && lines[1].contains("with file"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[1].contains("notes.txt"),
+        "trigger must carry the attachment: {}",
+        lines[1]
+    );
+    assert!(!lines[1].contains("plain three"));
+    assert!(lines[2].contains("plain three"), "{}", lines[2]);
+}
+
+#[tokio::test]
+async fn g1_6_next_queued_requeues_on_conflict_instead_of_failing() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "unused"}]]}));
+    probe_proposal_engines(&env).await;
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let mut tx = laravel::db::sqlx::Connection::begin_with(&mut *db, "BEGIN IMMEDIATE")
+                .await
+                .unwrap();
+            let chat = crate::chat::ensure(&mut tx, crate::chat::Kind::Session, &session_id)
+                .await
+                .unwrap();
+            let (agent, _) = store::get(&mut tx, "agent", &kai_id).await.unwrap();
+            let engine = env.daemon.engine("eng_fake").unwrap().clone();
+            let mut ids = vec![];
+            for text in ["one", "two"] {
+                let msg = crate::chat::write_message(
+                    &mut tx,
+                    &chat,
+                    json!({"kind":"user"}),
+                    json!([{"type":"text","text":text}]),
+                    "queued",
+                )
+                .await
+                .unwrap();
+                ids.push(store::field(&msg, "id").to_owned());
+                env.daemon
+                    .turns
+                    .enqueue(crate::turn::QueuedTurn {
+                        chat: chat.clone(),
+                        agent: agent.clone(),
+                        engine: engine.clone(),
+                        message_id: store::field(&msg, "id").to_owned(),
+                        text: text.into(),
+                        has_files: false,
+                    })
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+            drop(db);
+
+            let slot = env.daemon.turns.reserve(&chat, &agent, &engine).unwrap();
+            assert!(
+                crate::turn::next_queued(&env.daemon, &chat, &kai_id)
+                    .await
+                    .is_none()
+            );
+            drop(slot);
+
+            let back = env.daemon.turns.take_queued(chat.id(), &kai_id);
+            assert_eq!(
+                back.iter()
+                    .map(|item| item.message_id.clone())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            let msgs = env
+                .call(
+                    Method::GET,
+                    &format!("/sessions/{session_id}/messages"),
+                    None,
+                    200,
+                )
+                .await;
+            assert!(
+                msgs["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|m| m["state"] == "queued"),
+                "{msgs}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn g1_6_side_question_requires_read_only_engine() {
+    let env = server().await;
+    let (space_id, _kai_id, _tess_id, _session_id) = setup_proposal_session(&env).await;
+    let weak = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name": "Weak", "role": "lead", "engine_id": "eng_askmode", "can_lead": true, "space_ids": [space_id]})),
+            201,
+        )
+        .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"title": "weak", "mode": "none", "lead_agent_id": weak["id"]})),
+            201,
+        )
+        .await;
+    let (st, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!(
+                "/sessions/{}/side-question",
+                session["id"].as_str().unwrap()
+            ),
+            Some(json!({"question": "anything?"})),
+            &[],
+        )
+        .await;
+    assert_eq!(st, 422, "{body}");
+    assert_eq!(body["code"], json!("engine_unsupported"), "{body}");
+}

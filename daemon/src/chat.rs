@@ -413,12 +413,22 @@ async fn send_to(
     }
     let chat = ensure(&mut tx, kind, external).await?;
     let mut targets = pick_targets(&mut tx, &chat, text).await?;
+    let mut carried: Vec<turn::QueuedTurn> = vec![];
+    let mut held: Vec<turn::QueuedTurn> = vec![];
     if delivery == Delivery::Interrupt
         && targets
             .iter()
             .any(|agent| daemon.turns.is_busy_for(&chat, field(agent, "id")))
     {
         drop(tx);
+        // Taken before stop so the stop-triggered drain cannot take the slot from the steer turn.
+        carried = targets
+            .iter()
+            .flat_map(|agent| daemon.turns.take_queued(chat.id(), field(agent, "id")))
+            .collect();
+        if let Some(first_file) = carried.iter().position(|item| item.has_files) {
+            held = carried.split_off(first_file);
+        }
         daemon.turns.stop(chat.id());
         for _ in 0..80 {
             if !targets
@@ -435,6 +445,7 @@ async fn send_to(
         {
             return Ok(replayed);
         }
+        turn::mark_queued(&mut tx, &chat, &carried, "completed", None).await;
     }
     let command = if files.is_empty() && text.starts_with('/') {
         Some(slash(&mut tx, &daemon, &chat, targets.first(), text).await?)
@@ -502,6 +513,7 @@ async fn send_to(
         if is_queued { "queued" } else { "completed" },
     )
     .await?;
+    let has_files = !files.is_empty();
     attachments::save(&mut tx, field(&message, "id"), files).await?;
     if let Some(reply) = command.or(goal_reply) {
         write_message(
@@ -557,12 +569,20 @@ async fn send_to(
         crate::goal::spawn(std::sync::Arc::from(daemon.clone()), goal);
     }
     let trigger = field(&message, "id").to_owned();
+    for item in held {
+        daemon.turns.enqueue(item)?;
+    }
     for reservation in reservations {
+        let queued_text = carried
+            .iter()
+            .filter(|item| field(&item.agent, "id") == reservation.agent)
+            .map(|item| format!("{}\n\n", item.text))
+            .collect::<String>();
         turn::launch(
             &daemon,
             chat.clone(),
             reservation,
-            prompt_text.clone(),
+            format!("{queued_text}{prompt_text}"),
             trigger.clone(),
         );
     }
@@ -574,6 +594,7 @@ async fn send_to(
             engine,
             message_id: trigger.clone(),
             text: prompt_text.clone(),
+            has_files,
         })?;
         if !daemon.turns.is_busy_for(&chat, &agent_id) {
             turn::spawn_drain(&daemon, chat.clone(), agent_id);
