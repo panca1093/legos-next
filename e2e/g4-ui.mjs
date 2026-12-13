@@ -142,6 +142,7 @@ try {
   pass('prepare failure shows a plain message; Try again recovers to the sign-in prompt');
 
   // codex: sign-in in progress (device code), then switch engines without losing it
+  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Codex/ }).click();
   await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
   await setup('Codex').getByRole('button', { name: 'Sign in' }).click();
@@ -151,6 +152,7 @@ try {
   pass('device-code sign-in state shows the code and link');
   assert.ok(existsSync(join(dir, 'opened.log')), 'daemon opened the sign-in URL through the stubbed open');
 
+  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Claude Code/ }).click();
   await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
   await setup('Claude Code').getByText('As t@x.dev.').waitFor();
@@ -162,6 +164,7 @@ try {
   assert.equal((await get('/agents')).items.length, 0, 'no agent exists before Start');
   pass('no agent created while preparing, signing in or listing models');
 
+  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Codex/ }).click();
   await setup('Codex').getByText('ABCD-12345').waitFor();
   pass('switching engines keeps the other engine\'s in-progress sign-in');
@@ -179,6 +182,7 @@ try {
   pass('device-code sign-in completes and lists that engine\'s models');
 
   // Start with Claude Code, a renamed teammate, another character and a non-default model
+  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Claude Code/ }).click();
   await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
   await page.getByRole('textbox', { name: /^Name/ }).fill('Mira');

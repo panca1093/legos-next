@@ -352,22 +352,29 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
           <Field label="Name" value={name} maxLength={40} placeholder="Name your teammate" onChange={(e) => setName(e.target.value)}
             trailing={<IconButton icon="refresh" label="Suggest another name" onClick={() => setName(NAMES[(NAMES.indexOf(name) + 1) % NAMES.length])} />} />
           <div className="space-y-2">
-            <h3 className="text-heading">Choose an engine</h3>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {engines.map((e) => {
-                const Icon = ENGINE_META[e.key || '']?.icon || Server;
-                return <button key={e.id} type="button" aria-pressed={e.id === engineId} onClick={() => void select(e.id!)}
-                  className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${e.id === engineId ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]'}`}>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-hover)] text-[var(--ink)]"><Icon className="h-4 w-4" /></span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-heading text-[var(--ink)]">{e.name}</span>
-                    <span className="block text-label text-[var(--ink-muted)]">{ENGINE_META[e.key || '']?.account || 'Your sign-in'}</span>
-                  </span>
-                </button>;
-              })}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-heading">{engine ? `Set up ${engine.name}` : 'Choose an engine'}</h3>
+              {engine && <button type="button" className={linkClass} onClick={() => { engineRef.current = ''; setEngineId(''); setError(''); }}>Change engine</button>}
+            </div>
+            <div className="grid min-h-60">
+              <div aria-hidden={!!engine} className={`[grid-area:1/1] ${engine ? 'invisible' : ''}`}>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {engines.map((e) => {
+                    const Icon = ENGINE_META[e.key || '']?.icon || Server;
+                    return <button key={e.id} type="button" aria-pressed={e.id === engineId} onClick={() => void select(e.id!)}
+                      className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${e.id === engineId ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]'}`}>
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-hover)] text-[var(--ink)]"><Icon className="h-4 w-4" /></span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-heading text-[var(--ink)]">{e.name}</span>
+                        <span className="block text-label text-[var(--ink-muted)]">{ENGINE_META[e.key || '']?.account || 'Your sign-in'}</span>
+                      </span>
+                    </button>;
+                  })}
+                </div>
+              </div>
+              {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className="[grid-area:1/1] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>}
             </div>
           </div>
-          {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>}
           {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
           <div className="flex flex-wrap items-center justify-end gap-3">
             <Button size="lg" variant="accent" trailing={starting ? 'spinner' : 'arrowRight'} disabled={!ready || starting} onClick={() => void start()}>Start together</Button>
