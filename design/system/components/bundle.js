@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -293,27 +293,49 @@
   }
 
   function ComposerChip(p) {
-    return h("button", { type: "button", className: "lx-chip", onClick: p.onClick, title: p.title, "aria-haspopup": p.menu ? "menu" : undefined },
+    return h("button", { type: "button", className: "lx-chip", onClick: p.onClick, title: p.title, disabled: p.disabled, "aria-label": p.ariaLabel, "aria-expanded": p.expanded, "aria-haspopup": p.menu ? "menu" : undefined },
       p.icon && h(Icon, { name: p.icon, size: 15 }),
       h("span", { className: "lx-chip-label" }, p.label),
       p.detail && h("span", { className: "lx-chip-detail" }, p.detail),
       p.menu && h(Icon, { name: "chevronDown", size: 13 }));
   }
 
+  function ComposerMenu(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
+    R.useEffect(function () {
+      if (!open) return;
+      function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+      function key(e) { if (e.key === "Escape") setOpen(false); }
+      document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
+      return function () { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+    }, [open]);
+    return h("div", { ref: ref, className: "lx-menu-root" },
+      h(ComposerChip, { icon: p.icon, label: p.label, detail: p.detail, menu: true, disabled: p.disabled, ariaLabel: p.title, expanded: open, onClick: function () { setOpen(!open); } }),
+      open && h("div", { role: "menu", "aria-label": p.title, className: cx("lx-menu", p.align === "right" && "lx-menu-right") }, p.options.map(function (o) {
+        return h("button", { key: o.id, type: "button", role: "menuitemradio", "aria-checked": p.value === o.id, disabled: o.disabled, className: "lx-menu-item", onClick: function () { p.onChange(o.id); setOpen(false); } },
+          h("span", { className: "lx-menu-main" }, h("span", null, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
+          p.value === o.id && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
+      })));
+  }
+
   function Composer(p) {
     var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0];
     function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
-    function send() { if (!v.trim()) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
+    function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
+    var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
+    var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
+    var access = typeof p.access === "string" ? h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
     return h("div", { className: "lx-composer" },
-      p.context && p.context.length > 0 && h("div", { className: "lx-composer-ctx" }, p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); })),
+      ctx && h("div", { className: "lx-composer-ctx" }, ctx),
       h("div", { className: "lx-composer-card" },
-        h("textarea", { value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.rows || 2, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }, "aria-label": "Message" }),
+        h("textarea", { value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
         h("div", { className: "lx-composer-bar" },
-          p.onAttach !== null && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
-          p.model && h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }),
+          p.onAttach !== null && p.onAttach !== undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
+          p.onAttach === undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
+          model,
           h("span", { style: { flex: 1 } }),
-          p.access && h(ComposerChip, { icon: "shield", label: p.access, menu: true }),
-          h("button", { className: "lx-send", disabled: !v.trim(), onClick: send, "aria-label": "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 })))));
+          access,
+          h("button", { className: "lx-send", type: "button", disabled: !v.trim() || p.disabled, onClick: send, "aria-label": p.sendLabel || "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 })))));
   }
 
   function Stepper(p) {
@@ -360,5 +382,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();

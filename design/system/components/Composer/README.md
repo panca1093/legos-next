@@ -6,3 +6,4 @@ The message box: a context row on a `surface-2` tray (where the work runs: machi
 - `ComposerChip` is the quiet control every slot uses: icon, label, muted detail, a chevron only when it opens a menu. Chips shrink and truncate; the send button never does.
 - Context shows only what is attached to this conversation. Access is the chat's level (Plan, Accept edits, Full access) or its guardrail.
 - One composer for every chat: the orchestrator's home chat, agent chats and session chats.
+- Slots take React nodes as well as config: `context`, `model` and `access` can be `ComposerMenu` (a chip that opens a menu of options: `options`, `value`, `onChange`) or a disabled `ComposerChip`. Extra props: `disabled`, `maxLength`, `autoFocus`, `ariaLabel`, `sendLabel`.

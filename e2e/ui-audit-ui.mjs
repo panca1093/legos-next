@@ -114,9 +114,9 @@ try {
 
   await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
   await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
-  assert.equal(await page.getByLabel('Branch', { exact: true }).inputValue(), 'feat/LOAN-2608');
+  assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /feat\/LOAN-2608/);
   await shot('new-session-existing-branch');
-  assert.equal(await page.getByLabel('Worktree mode').inputValue(), 'existing');
+  assert.match(await page.getByRole('button', { name: 'Worktree mode' }).innerText(), /Existing branch/);
   await shot('new-session-form-existing-branch');
   step('"+" on a branch row opens a session on that existing branch');
 

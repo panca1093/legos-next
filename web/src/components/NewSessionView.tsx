@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { NewThreadLanding } from 'virtual:legos-design-system';
-import { ArrowUp, FolderGit2, MessageSquare } from 'lucide-react';
+import { Composer, ComposerChip, ComposerMenu, NewThreadLanding } from 'virtual:legos-design-system';
+import { FolderGit2, MessageSquare } from 'lucide-react';
 import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
 import { sessionTab, type Tree } from './WorkspaceSidebar';
@@ -108,7 +108,6 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
   }
 
   const locked = saving || !!created;
-  const select = 'engine-picker-select';
   const repo = repos.find(({ source }) => source?.id === sourceId)?.source;
   const spaceName = tree?.space?.name || '';
   const flying = branches.filter((item) => item.worktree_id).length;
@@ -122,41 +121,27 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
       { label: 'Make a plan', sample: 'Plan the next two weeks of research', icon: 'target' as const }];
 
   const composer = (
-    <form className="composer" onSubmit={(event) => void submit(event)}>
-      <div className="composer-toolbar flex-wrap" role="group" aria-label="Where this runs">
-        <select data-ds-raw="native select in the composer context row" className={select} aria-label="Repository or space" disabled={locked}
-          value={`${spaceId}:${sourceId}`}
-          onChange={(event) => {
-            const item = presets.find(({ key }) => key === event.target.value);
+    <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
+      maxLength={20_000} autoFocus onAttach={null} disabled={submitDisabled}
+      context={<>
+        <ComposerMenu icon="folder" title="Repository or space" label={repo?.name || spaceName} disabled={locked} value={`${spaceId}:${sourceId}`}
+          options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
+          onChange={(key) => {
+            const item = presets.find((preset) => preset.key === key);
             if (!item) return;
             if (item.spaceId !== spaceId) { setSpaceId(item.spaceId); setLeadId(''); }
             switchSource(item.sourceId);
-          }}>
-          {presets.map((item) => <option key={item.key} value={item.key}>{item.label}{item.sourceId ? ` · ${item.detail}` : ''}</option>)}
-        </select>
+          }} />
         {sourceId && catalog && <>
-          <select data-ds-raw="native select in the composer context row" className={select} aria-label="Worktree mode" disabled={locked} value={mode} onChange={(event) => switchMode(event.target.value as Mode)}>
-            {modes.map(([id, text, off]) => <option key={id} value={id} disabled={off}>{text}</option>)}
-          </select>
-          <select data-ds-raw="native select in the composer context row" className={select} aria-label={mode === 'branch' ? 'Base branch' : 'Branch'} disabled={locked} value={branch} onChange={(event) => setBranch(event.target.value)}>
-            {options.map(({ name }) => <option key={name} value={name}>{name}</option>)}
-          </select>
+          <ComposerMenu icon="branch" title="Worktree mode" label={modes.find(([id]) => id === mode)?.[1] || ''} disabled={locked} value={mode}
+            options={modes.map(([id, text, off]) => ({ id, label: text, disabled: off }))} onChange={(id) => switchMode(id as Mode)} />
+          <ComposerMenu title={mode === 'branch' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
+            options={options.map(({ name }) => ({ id: name || '', label: name || '' }))} onChange={setBranch} />
         </>}
-      </div>
-      <textarea data-ds-raw="multiline composer needing onKeyDown" autoFocus rows={2} value={prompt} maxLength={20_000} aria-label="First message" placeholder="What’s on your mind?"
-        onChange={(event) => setPrompt(event.target.value)}
-        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!submitDisabled) void submit(); } }} />
-      <div className="composer-toolbar">
-        <span className="flex-1" />
-        <select data-ds-raw="native select in the composer toolbar" className={select} aria-label="Lead agent" disabled={locked || !leads.length} value={lead} onChange={(event) => setLeadId(event.target.value)}>
-          {leads.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-          {!leads.length && <option value="">Add a lead agent to this space</option>}
-        </select>
-        <button type="submit" className="send-button" aria-label={created ? 'Retry message' : 'Start session'} disabled={submitDisabled || (!created && !prompt.trim())}>
-          <ArrowUp size={16} strokeWidth={2.2} aria-hidden />
-        </button>
-      </div>
-    </form>
+      </>}
+      model={<ComposerMenu title="Lead agent" label={leads.find((agent) => agent.id === lead)?.name || 'No lead agent'} disabled={locked || !leads.length} value={lead}
+        options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))} onChange={setLeadId} />}
+      access={<ComposerChip label="Ask before starting" disabled />} />
   );
 
   return (
