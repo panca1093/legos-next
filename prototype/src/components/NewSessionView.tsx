@@ -83,12 +83,15 @@ export function NewSessionView({ spaces, agents, initialTarget, onOpenAddSpace, 
   const finalBranch = !place.repoName ? undefined : branch === NEW_WORKTREE || !branches.includes(branch) ? worktree : branch;
 
   const starters = place.repoName ? repo(place.repoName) : place.spaceId === 'direct' ? direct : research;
-  const headline = place.repoName ? `What should ${agent.name} do in ${place.repoName}?`
-    : place.spaceId === 'direct' ? 'What are we working on, Panca?'
-    : `What should we look into in ${place.label.replace(' · research', '')}?`;
-  const sub = place.repoName ? 'Describe the task. I will work in an isolated worktree and stop for your review.'
-    : place.spaceId === 'direct' ? 'Bring a rough idea or a specific task. We can figure out the rest together.'
-    : 'Share links or questions. I will use the space memory and keep notes here.';
+  const space = spaces.find((s) => s.id === place.spaceId);
+  const rp = space?.repos.find((r) => r.name === place.repoName);
+  const headline = place.repoName ? `What’s next for ${place.repoName}?`
+    : space ? `What should we look into in ${space.name}?`
+    : 'What are we working on, Panca?';
+  const sub = rp ? `Base ${rp.defaultBranch} · ${rp.activeWorktrees.length} worktrees in flight. ${agent.name} works in an isolated worktree and stops for your review.`
+    : space ? `${space.docCount} docs · ${space.linkCount} links. Share links or questions and ${agent.name} will use the space memory.`
+    : 'Bring a rough idea or a specific task. We can figure out the rest together.';
+  const eyebrow = rp ? `${space?.name} · repo` : space ? 'Space' : `${agent.name} · ${ENGINES[agent.engine].name}`;
 
   const send = (raw: string) => {
     const text = raw.trim();
@@ -111,9 +114,11 @@ export function NewSessionView({ spaces, agents, initialTarget, onOpenAddSpace, 
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8">
       <div className="mx-auto my-auto w-full min-w-0 max-w-chat space-y-6">
         <div className="flex items-center gap-4">
-          <AgentFigure outfit={agent.character} className="h-24 w-24 rounded-full bg-[var(--accent-tint)]" />
+          {space
+            ? <span aria-hidden className="flex h-24 w-24 shrink-0 items-center justify-center rounded-ds-lg bg-[var(--accent-tint)] text-[var(--accent)]">{place.repoName ? <FolderGit2 className="h-10 w-10" /> : <MessageSquare className="h-10 w-10" />}</span>
+            : <AgentFigure outfit={agent.character} className="h-24 w-24 rounded-full bg-[var(--accent-tint)]" />}
           <div>
-            <p className="mb-1 text-heading text-[var(--accent)]">{agent.name} · {ENGINES[agent.engine].name}</p>
+            <p className="mb-1 text-heading text-[var(--accent)]">{eyebrow}</p>
             <h1 className="text-display">{headline}</h1>
             <p className="mt-1 text-body text-[var(--muted)]">{sub}</p>
           </div>
