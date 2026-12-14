@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-14T16:00:00+07:00",
+    "at": "2026-12-14T20:00:00+07:00",
     "via": "Claude Code",
-    "note": "Emblem color tokens (teal, blue, indigo, orange, slate + emblem-ink); NewThreadLanding, ComposerMenu and Composer slots"
+    "note": "Composer autoGrow (one line, grows to eight) for running conversations; QuickReplies sit 12px above the Composer"
   },
   "layout": "files",
   "libraries": [

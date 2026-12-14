@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
-import { ArrowUpRight, Compass, ListChecks, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Compass, FolderGit2, ListChecks, Wrench } from 'lucide-react';
 import { Button, Checklist, Field, Status } from 'virtual:legos-design-system';
-import { errorText, type Schema } from '../lib/client';
+import { ApiError, errorText, type Schema } from '../lib/client';
 import { column, needsText, type Goal } from '../lib/goals';
 import type { Message } from '../lib/conversations';
 import { GoalCard, type GoalAction } from './GoalCard';
@@ -16,7 +16,9 @@ export type HomeContext = {
   onEntry: (entry: 'plan' | 'task' | 'brainstorm') => Promise<void>;
   onTour: () => void;
   onWork: () => void;
-  onDraft: (draft: Draft, action: DraftAction, reason?: string) => Promise<void>;
+  onDraft: (draft: Draft, action: DraftAction, value?: string) => Promise<void>;
+  chooseFolder?: () => Promise<string | null>;
+  onRemote: (path: string) => Promise<{ ok: boolean; message: string } | undefined>;
   onStudio: (target: { goal?: Goal; sessionId?: string | null; spaceId?: string | null }) => void;
 };
 
@@ -98,6 +100,44 @@ function AgentBody({ value }: { value: Record<string, unknown> }) {
   </dl>;
 }
 
+function RepoSection({ plan, repo, onRepo, ctx, open }: { plan: boolean; repo: string; onRepo?: (path: string) => void; ctx: HomeContext; open: boolean }) {
+  const [path, setPath] = useState('');
+  const [remote, setRemote] = useState<{ ok: boolean; message: string }>();
+  const [checking, setChecking] = useState(false);
+  const { pending, error, run } = useAction();
+  useEffect(() => {
+    setRemote(undefined);
+    if (!repo || !open) return;
+    let cancelled = false;
+    setChecking(true);
+    ctx.onRemote(repo).then((check) => { if (!cancelled) setRemote(check); }).catch(() => undefined).finally(() => { if (!cancelled) setChecking(false); });
+    return () => { cancelled = true; };
+  }, [repo, open]);
+  const noun = plan ? 'This plan' : 'This goal';
+  return <Section title="Repo">
+    {repo ? <div className="grid gap-1">
+      <div className="flex items-center gap-2">
+        <FolderGit2 className="h-4 w-4 text-[var(--muted)]" aria-hidden />
+        <span className="text-mono">{repo}</span>
+        {open && onRepo && <Button variant="ghost" size="sm" onClick={() => onRepo('')}>Change</Button>}
+      </div>
+      {checking && <p className="lx-muted text-label">Checking remote…</p>}
+      {remote && <p className={remote.ok ? 'lx-muted text-label' : 'form-error'}>{remote.message}</p>}
+    </div> : ctx.chooseFolder ? <div className="flex flex-wrap items-center gap-3">
+      <p>{noun} changes code. Which folder is the repo?</p>
+      <Button variant="quiet" size="sm" icon="folder" disabled={pending} onClick={() => void run(async () => { const folder = await ctx.chooseFolder?.(); if (folder) onRepo?.(folder); })}>Choose folder</Button>
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </div> : <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); if (path.trim()) onRepo?.(path.trim()); }}>
+      <p>{noun} changes code. Where is the repo?</p>
+      <div className="flex items-end gap-2">
+        <Field className="min-w-0 flex-1" label="Repo path" value={path} placeholder="~/code/billing-service" maxLength={4096}
+          hint="A folder on the machine the daemon runs on." onChange={(event) => setPath(event.target.value)} />
+        <Button variant="quiet" size="sm" type="submit" disabled={!path.trim()}>Use path</Button>
+      </div>
+    </form>}
+  </Section>;
+}
+
 const statusOf = (draft: Draft) => draft.state === 'proposed' ? <Status state="needs">Proposed</Status>
   : draft.state === 'accepted' ? <Status state="done">Accepted</Status>
   : draft.state === 'declined' ? <Status state="failed">Declined</Status> : <Status state="queued">Superseded</Status>;
@@ -118,9 +158,12 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
 }) {
   const [revising, setRevising] = useState(false);
   const [reason, setReason] = useState('');
+  const [repo, setRepo] = useState('');
+  const [repoRequired, setRepoRequired] = useState(false);
   const { pending, error, run } = useAction();
   if (!draft) return <div className="lx-card"><div className="lx-card-body"><p className="lx-muted">Loading proposal…</p></div></div>;
   const proposed = draft.state === 'proposed';
+  const askRepo = Boolean(draft.needs_repo) || repoRequired;
   const ids = draft.result?.goal_ids || [];
   const plan = planProgress(draft, goals);
   const steps = Array.isArray(draft.payload.goals) ? draft.payload.goals.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
@@ -140,6 +183,8 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
             <strong className="text-heading">{index + 1}. {text(step.title)}</strong><GoalBody value={step} />
           </li>)}</ol>
         </>}
+        {proposed && askRepo && <RepoSection plan={draft.kind === 'plan'} repo={repo} onRepo={setRepo} ctx={ctx} open />}
+        {draft.state === 'accepted' && draft.result?.repo_path && <RepoSection plan={draft.kind === 'plan'} repo={draft.result.repo_path} ctx={ctx} open={false} />}
         {draft.revise_reason && <p className="lx-muted">Revised: {draft.revise_reason}</p>}
         {error && <p role="alert" className="form-error">{error}</p>}
       </div>}
@@ -152,7 +197,14 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
           <Button variant="accent" size="sm" type="submit" disabled={pending || !reason.trim()}>Send revision</Button>
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => setRevising(false)}>Cancel</Button>
         </form> : <>
-          <Button variant="accent" size="sm" icon="check" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'accept'))}>{acceptLabel(draft)}</Button>
+          <Button variant="accent" size="sm" icon="check" disabled={pending || (askRepo && !repo)} aria-describedby={askRepo && !repo ? `repo-hint-${draft.id}` : undefined}
+            onClick={() => void run(async () => {
+              try { await ctx.onDraft(draft, 'accept', repo); } catch (reason) {
+                if (reason instanceof ApiError && reason.problem.code === 'repo_required') setRepoRequired(true);
+                throw reason;
+              }
+            })}>{acceptLabel(draft)}</Button>
+          {askRepo && !repo && <span id={`repo-hint-${draft.id}`} className="lx-muted text-label">Choose the repo to accept.</span>}
           <Button variant="quiet" size="sm" disabled={pending} onClick={() => setRevising(true)}>Revise</Button>
           <span className="flex-1" />
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'decline'))}>Decline</Button>

@@ -67,6 +67,8 @@ export class Client {
 
 const PAIRING_KEY = 'legos.pairing';
 
+export const chooseFolder = () => invoke<string | null>('plugin:dialog|open', { options: { directory: true, title: 'Choose the repo folder' } });
+
 export function attachRepository(api: Client, spaceId: string, path: string, name = '') {
   const root = path.trim();
   return api.request<Schema['Source']>(`/spaces/${spaceId}/sources`, 'POST', {

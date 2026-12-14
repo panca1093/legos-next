@@ -410,7 +410,7 @@ try {
     const n2 = await boot('n2', {});
     await n2.pair();
     await n2.teammate();
-    // An existing attached repo (G6 owns repo selection): code goals only run against it.
+    // An existing attached repo: code goals against that space need no folder from the card.
     const repo = join(n2.dir, 'repo');
     mkdirSync(repo);
     const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: repo, env: n2.env, stdio: 'ignore' });
@@ -626,22 +626,51 @@ try {
       assert.equal((await n2.items('/handoffs')).length, 0);
     });
 
-    await check('a code draft without a repo is refused with repo_required and creates nothing', async () => {
+    await check('G6: a code draft asks for its repo in the card, attaches it on accept and starts the goal', async () => {
+      assert.equal(await p2.getByLabel('Repo path').count(), 0, 'no repo field before a proposal needs one');
       await say(p2, 'Fix the export code');
       const card = draftCard(p2, 'Fix the export');
       await card.waitFor({ timeout: 30000 });
-      const counts = await n2.counts();
-      await card.getByRole('button', { name: 'Accept and start' }).click();
-      await card.getByRole('alert').waitFor();
-      assert.match(await card.getByRole('alert').innerText(), /repo/i);
       const d = (await n2.items('/drafts')).find((x) => x.title === 'Fix the export');
-      assert.equal(d.state, 'proposed');
-      assert.deepEqual(await n2.counts(), counts);
+      assert.equal(d.needs_repo, true);
+      const counts = await n2.counts();
+      const accept = card.getByRole('button', { name: 'Accept and start' });
+      assert.equal(await accept.isDisabled(), true);
+      await card.getByText('Choose the repo to accept.').waitFor();
+      await card.getByText('A folder on the machine the daemon runs on.').waitFor();
+      await shotBoth(p2, 'g6-01-repo-request');
       const res = await fetch(`${n2.origin}/api/v1/drafts/${d.id}/accept`, { method: 'POST', headers: { authorization: `Bearer ${n2.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
       assert.equal(res.status, 422);
       assert.equal((await res.json()).code, 'repo_required');
+      assert.deepEqual(await n2.counts(), counts);
+
+      const bare = join(n2.dir, 'origin.git');
+      execFileSync('git', ['init', '--bare', bare], { stdio: 'ignore' });
+      const work = join(n2.dir, 'export-service');
+      mkdirSync(work);
+      const wgit = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: work, env: n2.env, stdio: 'ignore' });
+      wgit('init', '-b', 'main'); wgit('commit', '--allow-empty', '-m', 'init'); wgit('remote', 'add', 'origin', bare);
+      await card.getByLabel('Repo path').fill(work);
+      await card.getByRole('button', { name: 'Use path' }).click();
+      await card.getByText(work).waitFor();
+      await card.getByRole('button', { name: 'Change' }).waitFor();
+      await card.getByText(/remote export-service .* reachable/).waitFor();
+      assert.equal(await accept.isEnabled(), true);
+      await shotBoth(p2, 'g6-02-repo-chosen');
+      await accept.click();
+      await card.getByText('Accepted', { exact: true }).first().waitFor();
+      const done = (await n2.items('/drafts')).find((x) => x.id === d.id);
+      assert.equal(done.state, 'accepted');
+      assert.equal(done.result.started_goal_ids.length, 1);
+      const sources = await n2.items(`/spaces/${done.result.space_id}/sources`);
+      assert.equal(sources.length, 1);
+      assert.equal(sources[0].kind, 'repo');
+      assert.equal(sources[0].path, execFileSync('realpath', [work], { encoding: 'utf8' }).trim());
+      const goal = await n2.api(`/goals/${done.result.goal_ids[0]}`);
+      assert.equal(goal.type, 'code');
+      assert.equal((await n2.counts()).spaces, counts.spaces + 1);
       await card.scrollIntoViewIfNeeded();
-      await shotBoth(p2, 'g5-17-repo-required');
+      await shotBoth(p2, 'g6-03-accepted');
     });
 
     await check('a stale revision is refused with a plain message and creates nothing', async () => {

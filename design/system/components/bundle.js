@@ -321,16 +321,17 @@
   }
 
   function Composer(p) {
-    var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0];
+    var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
+    R.useLayoutEffect(function () { var el = area.current; if (p.autoGrow && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow]);
     function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
     function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
     var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
     var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
     var access = typeof p.access === "string" ? h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
-    return h("div", { className: "lx-composer" },
+    return h("div", { className: cx("lx-composer", p.autoGrow && "lx-composer-grow") },
       ctx && h("div", { className: "lx-composer-ctx" }, ctx),
       h("div", { className: "lx-composer-card" },
-        h("textarea", { value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
+        h("textarea", { ref: area, value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.autoGrow ? 1 : p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
         h("div", { className: "lx-composer-bar" },
           p.onAttach !== null && p.onAttach !== undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
           p.onAttach === undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
