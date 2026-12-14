@@ -634,7 +634,7 @@ code { font-family: var(--font-mono); }
 .ghost-button { padding: var(--space-2) var(--space-3); border-radius: var(--ds-radius-radius-md); color: var(--muted); font-size: var(--type-body-sm-size); font-weight: 500; }
 .ghost-button:hover:not(:disabled) { background: var(--surface); color: var(--danger); }
 .composer-region { padding: 0 var(--space-6) var(--space-4); }
-.composer-wrap { position: relative; max-width: var(--chat-measure); margin-inline: auto; }
+.composer-wrap { position: relative; display: flex; flex-direction: column; gap: var(--space-3); max-width: var(--chat-measure); margin-inline: auto; }
 .composer-toolbar { position: relative; display: flex; align-items: center; min-height: var(--control-md); gap: var(--space-1); }
 .attachment-toggle { padding-inline: var(--space-1); }
 .composer-engine { display: flex; align-items: center; gap: var(--space-1); color: var(--muted); font-family: var(--font-mono); font-size: var(--type-mono-sm-size); }

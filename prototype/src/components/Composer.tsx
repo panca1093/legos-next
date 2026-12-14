@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
 import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
 
 // A function, not a const: OnboardingV3 imports this file through OrchestratorChat, so FOCUS is not ready at load.
@@ -72,7 +73,7 @@ export function QuickReplies({ options }: { options: { label: string; onClick: (
   );
 }
 
-export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef }: {
+export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -83,7 +84,16 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   model?: ReactNode;
   access?: ReactNode;
   textareaRef?: Ref<HTMLTextAreaElement>;
+  autoGrow?: boolean;
 }) {
+  const area = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (autoGrow && el) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [value, autoGrow]);
   return (
     <div data-tour="composer" className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
       {context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
@@ -91,8 +101,13 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
         <label>
           <span className="sr-only">{label}</span>
           <textarea
-            ref={textareaRef}
-            rows={2}
+            ref={(node) => {
+              area.current = node;
+              if (typeof textareaRef === 'function') textareaRef(node);
+              else if (textareaRef) (textareaRef as MutableRefObject<HTMLTextAreaElement | null>).current = node;
+            }}
+            rows={autoGrow ? 1 : 2}
+            style={autoGrow ? { maxHeight: 'calc(var(--space-6) * 7)' } : undefined}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {

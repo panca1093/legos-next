@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderOpen, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
 import { Button, ChatCorner, ComposerChip, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
@@ -192,6 +192,12 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft]);
   const threadRef = useRef<HTMLElement>(null);
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const sideQuestionInputRef = useRef<HTMLInputElement>(null);
@@ -605,7 +611,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
           </div>
         )}
         {replies.length > 0 && <QuickReplies options={replies} />}
-        <form className="lx-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+        <form className="lx-composer lx-composer-grow" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           <div className="lx-composer-ctx">
             {kind === 'agent' && lead ? (
               <ComposerChip icon="chat" label={`Direct · ${lead.name}`} />
@@ -640,7 +646,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             )}
             <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
               placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
-              rows={2} maxLength={20_000} onKeyDown={(event) => {
+              rows={1} maxLength={20_000} onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
                     event.preventDefault();
