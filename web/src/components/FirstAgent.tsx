@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, Loader2, Orbit, Pi, Server, XCircle } from 'lucide-react';
+import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AgentCharacter, Button, Field, IconButton } from 'virtual:legos-design-system';
 import { Client, errorText, type Page, type Pairing, type Schema } from '../lib/client';
@@ -30,6 +30,10 @@ const ENGINE_META: Record<string, { icon: LucideIcon; account: string }> = {
   claude: { icon: Asterisk, account: 'Claude subscription' },
   codex: { icon: CodeXml, account: 'ChatGPT subscription' },
   antigravity: { icon: Orbit, account: 'Google account' },
+  gemini: { icon: Sparkles, account: 'Google account' },
+  kimi: { icon: MoonStar, account: 'Kimi account' },
+  copilot: { icon: Github, account: 'GitHub account' },
+  opencode: { icon: SquareTerminal, account: 'ChatGPT subscription' },
   pi: { icon: Pi, account: 'Your API keys' },
 };
 
@@ -39,6 +43,7 @@ const PREPARE_FAILURE: Record<string, (engine: string) => string> = {
   node_missing: (engine) => `Legos needs Node.js to set up ${engine}. Install it from nodejs.org, then try again.`,
   node_too_old: (engine) => `Legos needs a newer Node.js to set up ${engine}. Update it from nodejs.org, then try again.`,
 };
+const PI_SETUP = 'Set up a provider in Pi, then try again.';
 const LOGIN_FAILURE: Record<string, string> = {
   code_rejected: 'The sign-in page did not accept that code.',
   timeout: 'The sign-in code expired.',
@@ -99,7 +104,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
       patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
     } catch (err) {
       if (loadingModels.current.get(id) !== request) return;
-      patch(id, { panel: { s: 'failed', message: `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
+      patch(id, { panel: { s: 'failed', message: id === 'eng_pi' && errorText(err).includes('Authentication required') ? PI_SETUP : `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
     } finally {
       if (loadingModels.current.get(id) === request) loadingModels.current.delete(id);
     }
@@ -107,7 +112,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
 
   function needsLogin(id: string) {
     loadingModels.current.delete(id);
-    patch(id, { panel: { s: 'needs_login' }, models: undefined, modelId: '' });
+    patch(id, { panel: id === 'eng_pi' ? { s: 'failed', message: PI_SETUP } : { s: 'needs_login' }, models: undefined, modelId: '' });
   }
 
   function prepareFailed(id: string, cause?: string | null) {
@@ -120,7 +125,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     const before = slotsRef.current[id]?.panel;
     const [eng, login] = await Promise.all([
       api.request<Schema['Engine']>(`/engines/${id}`).then((r) => r.data).catch(() => undefined),
-      api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data).catch(() => undefined),
+      api.request<Schema['EngineLogin']>(`/engines/${id}/login${adopt ? '?active_only=true' : ''}`).then((r) => r.data).catch(() => undefined),
     ]);
     const current = slotsRef.current[id]?.panel;
     if (current !== before && !(current?.s === 'preparing' && before?.s === 'preparing')) return false;
@@ -212,7 +217,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
       return;
     }
     patch(id, { panel: { s: 'preparing', slow: false } });
-    const login = await api.request<Schema['EngineLogin']>(`/engines/${id}/login`).then((r) => r.data).catch(() => undefined);
+    const login = await api.request<Schema['EngineLogin']>(`/engines/${id}/login?active_only=true`).then((r) => r.data).catch(() => undefined);
     if (login?.state === 'in_progress') await resync(id);
     else await prepare(id);
   }
@@ -275,7 +280,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     body = <Row icon={spinner}>Checking sign-in…</Row>;
   } else if (panel.s === 'needs_login') {
     body = <Row icon={<ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" />}>
-      <p className="text-body text-[var(--ink)]">Sign in to {engineName} to continue.</p>
+      <p className="text-body text-[var(--ink)]">Sign in to {engineName}{engine?.key === 'opencode' ? ' with ChatGPT' : ''} to continue.</p>
       <Button variant="accent" onClick={() => void signIn()}>Sign in</Button>
     </Row>;
   } else if (panel.s === 'login') {

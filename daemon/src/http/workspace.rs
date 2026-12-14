@@ -115,7 +115,7 @@ async fn prepare_engine(
     ))
 }
 
-async fn probe_session(
+pub(crate) async fn probe_session(
     engine: &acp::Engine,
     path: &Path,
     skill_dirs: &[PathBuf],

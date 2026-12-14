@@ -83,6 +83,46 @@ script(bin, 'claude', LOGIN_CLI('claude'));
 script(bin, 'codex', LOGIN_CLI('codex'));
 // agy fails ACP initialize until agy.ok exists, so Antigravity gives the failure and Try again path.
 script(bin, 'agy', `#!/bin/sh\nd=$(dirname "$0")\ncase "$*" in "login --status") echo '{"loggedIn":false}'; exit 1;; esac\n[ -f "$d/agy.ok" ] && exec "${fakeengine}" "$@"\nexit 1\n`);
+const wave = [
+  ['gemini', 'Gemini CLI', '--acp', '--skip-trust', 'accounts.google.com'],
+  ['kimi', 'Kimi Code', 'acp', 'login --region global', 'www.kimi.ai'],
+  ['copilot', 'GitHub Copilot', '--acp --stdio', 'login --device-code', 'github.com'],
+  ['opencode', 'OpenCode', 'acp', 'auth login openai --method chatgpt-headless --standalone', 'auth.openai.com'],
+];
+for (const [key, , acp, login, host] of wave) {
+  script(bin, key, `#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "${acp}")
+    if [ -f "$d/${key}.ok" ] || [ "${key}" = opencode ]; then exec "${fakeengine}"; fi
+    read -r init
+    echo '{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":1}}'
+    read -r session || exit 0
+    echo '{"jsonrpc":"2.0","id":"2","error":{"code":-32000,"message":"Authentication required"}}';;
+  "auth list --format json --standalone")
+    if [ -f "$d/${key}.ok" ]; then echo '[{"connections":[{"type":"oauth"}]}]'; else echo '[]'; fi;;
+  "${login}")
+    if [ "${key}" = gemini ]; then
+      [ "$NO_BROWSER" = true ] || exit 1
+      echo '1. Sign in with Google'; read -r choice
+      echo "https://${host}/auth"; read -r code
+      [ "$code" = good ] || exit 1
+    else
+      echo "Visit https://${host}/device and enter ABCD-1234"
+      while [ ! -f "$d/${key}.approve" ]; do sleep 0.1; done
+    fi
+    touch "$d/${key}.ok";;
+  *) exit 1;;
+esac
+`);
+}
+script(bin, 'pi-acp', `#!/bin/sh
+[ -f "$(dirname "$0")/pi.ok" ] && exec "${fakeengine}"
+read -r init
+echo '{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":1}}'
+read -r session || exit 0
+echo '{"jsonrpc":"2.0","id":"2","error":{"code":-32000,"message":"Authentication required"}}'
+`);
 writeFileSync(join(bin, 'claude.state'), 'in');
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({ 'Claude Code': [[{ text: 'ok' }]], Codex: [[{ text: 'ok' }]] }));
 
@@ -171,6 +211,38 @@ try {
   const base = `http://127.0.0.1:${daemonPort}/api/v1`;
   const get = async (path) => (await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
   const setup = (engine) => page.getByRole('region', { name: `${engine} setup` });
+
+  for (const [key, name, , , host] of wave) {
+    await page.getByRole('button', { name: new RegExp('^' + name) }).click();
+    await setup(name).getByRole('button', { name: 'Sign in' }).click();
+    const link = setup(name).getByRole('link', { name: /Open sign-in page/ });
+    await link.waitFor();
+    assert.equal(new URL(await link.getAttribute('href')).hostname, host);
+    await shotBoth(page, 'web-' + key);
+    if (key === 'gemini') {
+      await setup(name).getByPlaceholder('Paste here').fill('good');
+      await setup(name).getByRole('button', { name: 'Continue' }).click();
+    } else {
+      await setup(name).getByText('ABCD-1234').waitFor();
+      writeFileSync(join(bin, key + '.approve'), '');
+    }
+    await setup(name).getByText(name + ' is signed in.').waitFor();
+    await setup(name).getByText('Default').waitFor();
+    assert.equal((await get('/engines/eng_' + key + '/login')).state, 'signed_in');
+    await page.getByRole('button', { name: 'Change engine' }).click();
+    pass(name + ' login and ACP readiness');
+  }
+  await page.getByRole('button', { name: /^Pi / }).click();
+  await setup('Pi').getByText('Set up a provider in Pi, then try again.').waitFor();
+  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
+  writeFileSync(join(bin, 'pi.ok'), '');
+  await setup('Pi').getByRole('button', { name: 'Try again' }).click();
+  await setup('Pi').getByText('Pi is ready.').waitFor();
+  await setup('Pi').getByText('Default').waitFor();
+  assert.equal(await setup('Pi').getByText('Use a different account').count(), 0);
+  await shotBoth(page, 'web-pi');
+  await page.getByRole('button', { name: 'Change engine' }).click();
+  pass('Pi uses existing provider credentials');
 
   // failure and Try again (Antigravity fails initialize until agy.ok exists)
   await page.getByRole('button', { name: /^Antigravity/ }).click();
@@ -315,7 +387,7 @@ try {
     try {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const proto = await ctx.newPage();
-      for (const [state, name] of [['welcome', 'proto-welcome'], ['connect', 'proto-connect'], ['name', 'proto-name'], ['signed-in', 'proto-signed-in']]) {
+      for (const [state, name] of [['welcome', 'proto-welcome'], ['connect', 'proto-connect'], ['name', 'proto-name'], ['pick', 'proto-pick'], ['codex-code', 'proto-device'], ['claude-paste', 'proto-paste'], ['signed-in', 'proto-signed-in']]) {
         await proto.goto(`${protoUrl}/?onboarding=v0.3&state=${state}`);
         await sleep(1200);
         await shotBoth(proto, name);

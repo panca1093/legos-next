@@ -43,7 +43,21 @@ pub(crate) struct Recipe {
     hosts: &'static [&'static str],
 }
 
+impl Recipe {
+    pub(crate) fn uses_acp_status(&self) -> bool {
+        self.status.is_empty()
+    }
+}
+
 pub(crate) fn recipe(key: &str) -> Option<Recipe> {
+    const OPENCODE_LOGIN: &[&str] = &[
+        "auth",
+        "login",
+        "openai",
+        "--method",
+        "chatgpt-headless",
+        "--standalone",
+    ];
     Some(match key {
         "claude" => Recipe {
             bin: "claude",
@@ -76,6 +90,42 @@ pub(crate) fn recipe(key: &str) -> Option<Recipe> {
             headless_kind: "browser_code",
             hosts: &["https://accounts.google.com/"],
         },
+        "gemini" => Recipe {
+            bin: "gemini",
+            status: &[],
+            login: &["--skip-trust"],
+            headless: &["--skip-trust"],
+            kind: "browser_code",
+            headless_kind: "browser_code",
+            hosts: &["https://accounts.google.com/"],
+        },
+        "kimi" => Recipe {
+            bin: "kimi",
+            status: &[],
+            login: &["login", "--region", "global"],
+            headless: &["login", "--region", "global"],
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://www.kimi.ai/"],
+        },
+        "copilot" => Recipe {
+            bin: "copilot",
+            status: &[],
+            login: &["login", "--device-code"],
+            headless: &["login", "--device-code"],
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://github.com/"],
+        },
+        "opencode" => Recipe {
+            bin: "opencode",
+            status: &["auth", "list", "--format", "json", "--standalone"],
+            login: OPENCODE_LOGIN,
+            headless: OPENCODE_LOGIN,
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://auth.openai.com/"],
+        },
         _ => return None,
     })
 }
@@ -95,6 +145,17 @@ pub(crate) enum Status {
 }
 
 pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
+    if recipe.uses_acp_status() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return Status::Unknown;
+        };
+        let probe = crate::http::workspace::probe_session(engine, dir.path(), &[]);
+        return match tokio::time::timeout(STATUS_TIMEOUT, probe).await {
+            Ok(Ok(_)) => Status::In(None),
+            Ok(Err(err)) if err.is::<acp::AuthRequired>() => Status::Out,
+            _ => Status::Unknown,
+        };
+    }
     let mut cmd = Command::new(crate::usage::resolve_binary(engine, recipe.bin));
     cmd.args(recipe.status)
         .current_dir(std::env::temp_dir())
@@ -108,11 +169,31 @@ pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
     let Ok(Ok(out)) = tokio::time::timeout(STATUS_TIMEOUT, cmd.output()).await else {
         return Status::Unknown;
     };
+    if recipe.bin == "opencode" {
+        return opencode_status(out.status.success(), &out.stdout);
+    }
     classify(
         out.status.code(),
         &String::from_utf8_lossy(&out.stdout),
         &String::from_utf8_lossy(&out.stderr),
     )
+}
+
+fn opencode_status(success: bool, stdout: &[u8]) -> Status {
+    let Ok(providers) = serde_json::from_slice::<Vec<Value>>(stdout) else {
+        return Status::Unknown;
+    };
+    if !success {
+        return Status::Unknown;
+    }
+    if providers
+        .iter()
+        .any(|p| p["connections"].as_array().is_some_and(|c| !c.is_empty()))
+    {
+        Status::In(None)
+    } else {
+        Status::Out
+    }
 }
 
 fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> Status {
@@ -273,13 +354,12 @@ async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -
             view("in_progress", &Status::Out, Some(&active)),
         ));
     }
-    let Some(recipe) = recipe(&engine.key) else {
-        return Ok(json_response(
-            StatusCode::OK,
-            view("unknown", &Status::Unknown, None),
-        ));
+    let status = match recipe(&engine.key) {
+        Some(recipe) if crate::http::query(&req, "active_only").as_deref() != Some("true") => {
+            status(engine, &recipe).await
+        }
+        _ => Status::Unknown,
     };
-    let status = status(engine, &recipe).await;
     let state = match status {
         Status::In(_) => "signed_in",
         Status::Out => "signed_out",
@@ -318,10 +398,14 @@ async fn start(
         ("PATH", crate::install::spawn_path()),
     ];
     env.extend(engine.env().iter().map(|&(key, value)| (key, value.into())));
+    let cwd = tempfile::tempdir()?;
+    if recipe.bin == "gemini" {
+        env.push(("NO_BROWSER", "true".into()));
+    }
     let (pty, child) = Pty::spawn_exec(
         &crate::usage::resolve_binary(&engine, recipe.bin),
         &args,
-        &std::env::temp_dir(),
+        cwd.path(),
         Size {
             cols: 1000,
             rows: 40,
@@ -360,7 +444,15 @@ async fn start(
         json!({"engine_id":id,"state":"starting","kind":kind}),
     )
     .await;
-    laravel::task::spawn(run(daemon.into(), engine, recipe, active, child));
+    laravel::task::spawn(run(
+        daemon.into(),
+        engine,
+        recipe,
+        active,
+        child,
+        cwd,
+        force,
+    ));
     Ok(json_response(
         StatusCode::ACCEPTED,
         json!({"state":"starting","kind":kind}),
@@ -466,6 +558,8 @@ async fn run(
     recipe: Recipe,
     active: Arc<Active>,
     mut child: Child,
+    _cwd: tempfile::TempDir,
+    force: bool,
 ) {
     let id = engine.id();
     let needs_code = active.kind == "device_code";
@@ -483,6 +577,8 @@ async fn run(
     let timeout = tokio::time::sleep(limit);
     tokio::pin!(timeout);
     let mut exited = false;
+    let mut choose_google = recipe.bin == "gemini";
+    let mut switch_google = choose_google && force;
     let end = loop {
         let n = tokio::select! {
             _ = &mut timeout => break "timeout",
@@ -501,6 +597,34 @@ async fn run(
             raw.drain(..raw.len() - TAIL);
         }
         let text = strip_ansi(&raw);
+        if recipe.bin == "gemini" {
+            if switch_google
+                && text.contains("Type your message")
+                && !text.contains("1. Sign in with Google")
+            {
+                switch_google = false;
+                raw.clear();
+                if active.pty.write(b"/auth login\r").await.is_err() {
+                    break "exited";
+                }
+                continue;
+            }
+            if choose_google && text.contains("1. Sign in with Google") {
+                choose_google = false;
+                switch_google = false;
+                raw.clear();
+                if active.pty.write(b"\r").await.is_err() {
+                    break "exited";
+                }
+                continue;
+            }
+            if active.info.lock().unwrap().state == "finishing"
+                && (text.contains("Type your message")
+                    || text.contains("Failed to authenticate with user code"))
+            {
+                break "exited";
+            }
+        }
         let url = find_url(&text, recipe.hosts);
         let code = needs_code.then(|| find_code(&text)).flatten();
         let ready = url.is_some() && (!needs_code || code.is_some());
@@ -542,7 +666,9 @@ async fn run(
         let verified = status(&engine, &recipe).await;
         match verified {
             Status::In(account) => json!({"state":"signed_in","account":account}),
-            Status::Unknown if exited => json!({"state":"signed_in"}),
+            Status::Unknown if exited && !recipe.uses_acp_status() && recipe.bin != "opencode" => {
+                json!({"state":"signed_in"})
+            }
             _ => json!({"state":"failed","cause": if submitted {"code_rejected"} else {"exited"}}),
         }
     } else {
@@ -574,6 +700,17 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_checks_connections_instead_of_exit_code() {
+        assert_eq!(opencode_status(true, b"[]"), Status::Out);
+        assert_eq!(
+            opencode_status(true, br#"[{"connections":[{"type":"oauth"}]}]"#),
+            Status::In(None)
+        );
+        assert_eq!(opencode_status(false, b"[]"), Status::Unknown);
+        assert_eq!(opencode_status(true, b"invalid"), Status::Unknown);
+    }
 
     #[test]
     fn parses_url_and_code_through_ansi() {

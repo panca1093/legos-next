@@ -16,6 +16,17 @@ use crate::node::Config;
 const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
 const STDERR_CAP: usize = 8 * 1024;
 
+#[derive(Debug)]
+pub(crate) struct AuthRequired;
+
+impl std::fmt::Display for AuthRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Authentication required")
+    }
+}
+
+impl std::error::Error for AuthRequired {}
+
 pub enum IncomingReply {
     None,
     Result(Value),
@@ -61,7 +72,7 @@ impl SessionMetaPolicy {
 pub enum Install {
     Npm {
         packages: &'static [&'static str],
-        node_min: u32,
+        node_min: (u32, u32),
     },
     Tarball {
         base: &'static str,
@@ -109,7 +120,7 @@ pub const REGISTRY: &[RegistryEntry] = &[
                 "@agentclientprotocol/claude-agent-acp@0.117.1",
                 "@anthropic-ai/claude-code@2.1.341",
             ],
-            node_min: 22,
+            node_min: (22, 0),
         },
         env: &[],
         read_only_env: &[],
@@ -130,7 +141,7 @@ pub const REGISTRY: &[RegistryEntry] = &[
                 "@agentclientprotocol/codex-acp@2.14.0",
                 "@openai/codex@0.176.1",
             ],
-            node_min: 16,
+            node_min: (16, 0),
         },
         env: &[],
         read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
@@ -160,7 +171,67 @@ pub const REGISTRY: &[RegistryEntry] = &[
         install_hint: "npm i -g pi-acp",
         install: Install::Npm {
             packages: &["pi-acp@0.0.36", "@mariozechner/pi-coding-agent@0.73.1"],
-            node_min: 20,
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "gemini",
+        name: "Gemini CLI",
+        command: "gemini",
+        args: &["--acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @google/gemini-cli@0.73.0",
+        install: Install::Npm {
+            packages: &["@google/gemini-cli@0.73.0"],
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "kimi",
+        name: "Kimi Code",
+        command: "kimi",
+        args: &["acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @moonshot-ai/kimi-code@2.10.0",
+        install: Install::Npm {
+            packages: &["@moonshot-ai/kimi-code@2.10.0"],
+            node_min: (24, 15),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "copilot",
+        name: "GitHub Copilot",
+        command: "copilot",
+        args: &["--acp", "--stdio"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @github/copilot@1.0.125",
+        install: Install::Npm {
+            packages: &["@github/copilot@1.0.125"],
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "opencode",
+        name: "OpenCode",
+        command: "opencode",
+        args: &["acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @opencode/cli@2.4.3",
+        install: Install::Npm {
+            packages: &["@opencode/cli@2.4.3"],
+            node_min: (20, 0),
         },
         env: &[],
         read_only_env: &[],
@@ -493,6 +564,9 @@ impl Peer {
                 }
             } else if frame["id"] == id {
                 if let Some(error) = frame.get("error") {
+                    if method == "session/new" && error["code"] == -32000 {
+                        return Err(AuthRequired.into());
+                    }
                     bail!(
                         "{method} rejected by engine (ACP {}): {}",
                         error["code"],

@@ -110,27 +110,26 @@ fn which(name: &str) -> Option<PathBuf> {
     resolve(name)
 }
 
-async fn node_major(node: &Path) -> Option<u32> {
+async fn node_version(node: &Path) -> Option<(u32, u32)> {
     let out = Command::new(node).arg("--version").output().await.ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
-        .next()?
-        .parse()
-        .ok()
+    let version = String::from_utf8_lossy(&out.stdout);
+    let mut parts = version.trim().trim_start_matches('v').split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 /// Why npm installs cannot run, as a cause code and a message for `studio doctor`.
-pub async fn node_problem(node_min: u32) -> Option<(&'static str, String)> {
+pub async fn node_problem(node_min: (u32, u32)) -> Option<(&'static str, String)> {
     let (Some(node), Some(_)) = (which("node"), which("npm")) else {
         return Some(("node_missing", "node or npm is not on PATH".into()));
     };
-    match node_major(&node).await {
-        Some(major) if major >= node_min => None,
-        Some(major) => Some((
+    match node_version(&node).await {
+        Some(version) if version >= node_min => None,
+        Some((major, minor)) => Some((
             "node_too_old",
-            format!("node {major} is below the required {node_min}"),
+            format!(
+                "node {major}.{minor} is below the required {}.{}",
+                node_min.0, node_min.1
+            ),
         )),
         None => Some(("node_missing", "could not read the node version".into())),
     }
@@ -138,13 +137,13 @@ pub async fn node_problem(node_min: u32) -> Option<(&'static str, String)> {
 
 pub async fn doctor_line() -> (&'static str, String) {
     match (which("node"), which("npm")) {
-        (Some(node), Some(_)) => match node_major(&node).await {
-            Some(major) => ("ok", format!("node {major} and npm found")),
+        (Some(node), Some(_)) => match node_version(&node).await {
+            Some((major, _)) => ("ok", format!("node {major} and npm found")),
             None => ("warn", "could not read the node version".into()),
         },
         _ => (
             "warn",
-            "node or npm missing; Legos needs Node.js to set up Claude Code, Codex and Pi".into(),
+            "node or npm missing; Legos needs Node.js to install npm engines".into(),
         ),
     }
 }
@@ -187,7 +186,7 @@ fn swap(stage: &Path, target: &Path) -> Result<(), Failure> {
 async fn install_npm(
     key: &str,
     packages: &[&str],
-    node_min: u32,
+    node_min: (u32, u32),
     dir: &Path,
 ) -> Result<(), Failure> {
     if let Some((code, detail)) = node_problem(node_min).await {
@@ -360,14 +359,25 @@ async fn install(engine: &Engine, dir: &Path) -> Result<(), Failure> {
     }
 }
 
-async fn initialize(engine: &Engine, data: &Path) -> Result<(), Failure> {
+async fn needs_login(engine: &Engine, data: &Path) -> Result<bool, Failure> {
     let cwd = tempfile::tempdir_in(data).map_err(|e| Failure("install_failed", e.to_string()))?;
     let mut peer = acp::Peer::spawn(engine, cwd.path(), true)
         .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
     peer.initialize(cwd.path(), true)
         .await
-        .map(drop)
-        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))
+        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
+    if engine.key == "pi" || crate::login::recipe(&engine.key).is_some_and(|r| r.uses_acp_status())
+    {
+        return match peer
+            .session(engine, cwd.path(), true, json!([]), &[], None)
+            .await
+        {
+            Ok(()) => Ok(false),
+            Err(err) if err.is::<acp::AuthRequired>() => Ok(true),
+            Err(_) => fail("initialize_failed", "could not check provider readiness"),
+        };
+    }
+    Ok(signed_out(engine).await)
 }
 
 /// Latest `engine.prepare` payload since daemon start, so clients that missed the event can resync.
@@ -442,8 +452,7 @@ pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
             if resolve(&engine.command).is_none() {
                 install(&engine, &dir).await?;
             }
-            initialize(&engine, &daemon.config.data).await?;
-            Ok(signed_out(&engine).await)
+            needs_login(&engine, &daemon.config.data).await
         }
         .await;
         match run {
@@ -677,24 +686,29 @@ mod tests {
         );
         let old = std::env::var_os("PATH").unwrap_or_default();
         let path =
-            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old))).unwrap();
+            std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&old)))
+                .unwrap();
         // SAFETY: no other test in this binary reads or writes PATH concurrently with this one.
         unsafe { std::env::set_var("PATH", path) };
         let engines = tmp.path().join("engines");
-        install_npm("codex", &["codex-acp@1"], 16, &engines)
+        install_npm("codex", &["codex-acp@1"], (16, 0), &engines)
             .await
             .unwrap();
         assert!(engines.join("codex/node_modules/.bin/codex-acp").is_file());
         assert_eq!(leftovers(&engines), ["codex"]);
-        let Err(Failure(code, _)) = install_npm("pi", &["boom"], 20, &engines).await else {
+        let Err(Failure(code, _)) = install_npm("pi", &["boom"], (20, 0), &engines).await else {
             panic!("failing npm was accepted");
         };
         assert_eq!(code, "offline");
         assert_eq!(leftovers(&engines), ["codex"]);
-        let Err(Failure(code, _)) = install_npm("claude", &["x"], 99, &engines).await else {
+        let Err(Failure(code, _)) = install_npm("claude", &["x"], (99, 0), &engines).await else {
             panic!("old node was accepted");
         };
         assert_eq!(code, "node_too_old");
+        script("node", "echo v24.14.1");
+        assert_eq!(node_problem((24, 15)).await.unwrap().0, "node_too_old");
+        script("node", "echo v24.15.0");
+        assert!(node_problem((24, 15)).await.is_none());
         unsafe { std::env::set_var("PATH", old) };
     }
 }

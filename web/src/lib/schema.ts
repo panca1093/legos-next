@@ -342,14 +342,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Runs the engine's own read-only status command (`claude auth status`, `codex login status`, `agy login --status`) and reports
-         *     whether the real home (`~/.claude`, `~/.codex`, `~/.gemini`) holds a login. A timeout or network error is `unknown`, never `signed_out`.
+         * @description Checks the CLI's status or OpenCode's configured connections. Gemini CLI, Kimi Code and GitHub Copilot
+         *     check authentication with an empty ACP session, without a model prompt. Timeout and network errors return unknown.
          *     While a sign-in is running the state is `in_progress` and `active` carries what to show. Engines without a recipe report `unknown`.
          */
         get: operations["getEngineLogin"];
         put?: never;
         /**
-         * @description Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
+         * @description Gemini uses a Google browser code. Kimi (global), Copilot and OpenCode (ChatGPT) use device codes.
+         *     Pi uses existing provider credentials checked by the engine test.
+         *     Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
          *     emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
          *     `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
          *     `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
@@ -4191,7 +4193,10 @@ export interface operations {
     };
     getEngineLogin: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description On reconnect, return unknown unless a login is active. Skips provider probes. */
+                active_only?: boolean;
+            };
             header?: never;
             path: {
                 engine_id: components["parameters"]["EngineId"];
