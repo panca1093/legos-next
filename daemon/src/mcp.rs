@@ -219,7 +219,7 @@ fn tools(kind: Kind) -> Vec<Value> {
             "title":{"type":"string"},
             "brief":{"type":"string"}}}});
     let mut list = match kind {
-        Kind::Session | Kind::Goals => vec![propose, ask, handoff],
+        Kind::Session => vec![propose, ask, handoff],
         Kind::Issue => vec![report],
         Kind::Agent => vec![handoff],
     };

@@ -75,7 +75,9 @@ export function WorkbenchBar({
               <button type="button" className="tab-label" role="tab" aria-selected={selected} title={label(tab)}
                 onClick={() => { onOpen(tab); setPicker(false); }}>
                 {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
-                  : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" /> : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden /> : <Target size={14} aria-hidden />}
+                  : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
+                    : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
+                      : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}
                 <span className="truncate">{label(tab)}</span>
                 {needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
               </button>

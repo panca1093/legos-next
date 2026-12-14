@@ -91,8 +91,6 @@ pub async fn select(peer: &mut acp::Peer, model: &str) -> Result<()> {
 pub fn routes(route: &mut Router) {
     route.get("/agents/{id}/chat/model", agent_get);
     route.post("/agents/{id}/chat/model", agent_post);
-    route.get("/spaces/{id}/goals-chat/model", goals_get);
-    route.post("/spaces/{id}/goals-chat/model", goals_post);
     route.get("/sessions/{id}/model", session_get);
     route.post("/sessions/{id}/model", session_post);
 }
@@ -110,20 +108,6 @@ async fn agent_post(
     req: Request,
 ) -> Result<Response> {
     model(daemon, req, Kind::Agent, id, true).await
-}
-async fn goals_get(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    model(daemon, req, Kind::Goals, id, false).await
-}
-async fn goals_post(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    model(daemon, req, Kind::Goals, id, true).await
 }
 async fn session_get(
     daemon: Inject<Daemon>,

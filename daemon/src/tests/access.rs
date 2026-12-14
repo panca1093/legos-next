@@ -145,36 +145,38 @@ async fn chat_access_overrides_the_workspace_default() {
     let handoff =
         json!({"id": "goal_agent", "space_id": space_id, "agent_chat_agent_id": agent_id});
     assert_eq!(goal_level(handoff).await, "plan");
-    env.call(
-        Method::POST,
-        &format!("/spaces/{space_id}/goals-chat/access"),
-        Some(json!({"level": "full-access"})),
-        200,
-    )
-    .await;
-    let goals = json!({"id": "goal_goals", "space_id": space_id});
-    assert_eq!(goal_level(goals).await, "full-access");
+    let no_chat = json!({"id": "goal_no_chat", "space_id": space_id});
+    assert_eq!(goal_level(no_chat).await, "accept-edits");
     let orphan =
         json!({"id": "goal_orphan", "space_id": space_id, "agent_chat_agent_id": "agt_gone"});
     assert_eq!(goal_level(orphan).await, "accept-edits");
 }
 
 #[tokio::test]
-async fn agent_and_goals_chats_have_their_own_access() {
+async fn agent_and_session_chats_have_their_own_access() {
     let env = server().await;
     let agent_id = env.new_skill_agent(&[]).await;
     let space = env
         .call(
             Method::POST,
             "/spaces",
-            Some(json!({"name": "access-chats"})),
+            Some(json!({"name": "access-chats", "agent_ids": [&agent_id], "lead_agent_id": &agent_id})),
             201,
         )
         .await;
     let space_id = space["id"].as_str().unwrap();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "title": "Access session", "lead_agent_id": &agent_id})),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap();
     for path in [
         format!("/agents/{agent_id}/chat/access"),
-        format!("/spaces/{space_id}/goals-chat/access"),
+        format!("/sessions/{session_id}/access"),
     ] {
         let got = env.call(Method::GET, &path, None, 200).await;
         assert_eq!(got["source"], "default");

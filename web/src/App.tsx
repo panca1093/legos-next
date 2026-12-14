@@ -11,7 +11,7 @@ import { ChatThread, PermissionCard } from './components/ChatThread';
 import { AccessPicker } from './components/AccessPicker';
 import { EngineModelPicker } from './components/EngineModelPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
-import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
+import { HistoryPanel, HomeDashboard, SessionHistoryPanel, type HistoryTarget } from './components/HomeDashboard';
 import type { ReviewNote } from './components/CodeEditor';
 import { Explorer } from './components/Explorer';
 import { BoardView } from './components/BoardView';
@@ -48,6 +48,7 @@ import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
 const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 'Terminal' } as const;
+const newSessionTab = { kind: 'new', id: 'new', key: 'new', label: 'New session' } as const;
 const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
@@ -220,6 +221,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
+  const [tabScope, setTabScope] = useState('direct');
+  const closedWhileLive = useRef<Set<string>>(new Set());
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -259,7 +262,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
-  const [explorerChoice, setExplorerChoice] = useState<Record<string, string>>({});
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
@@ -528,12 +530,89 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
   }, [phone, active]);
 
+  const sessions = useMemo(() => trees.flatMap((tree) => [
+    ...(tree.loose_sessions || []),
+    ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
+  ]), [trees]);
+  const worktrees = useMemo(() => trees.flatMap(({ space, repos }) => (repos || []).flatMap(({ source, worktrees }) =>
+    (worktrees || []).flatMap((tree) => tree.id && tree.state === 'active' ? [{
+      worktree: { id: tree.id, repo: source?.name || 'Repository', branch: tree.branch || undefined, path: tree.path, external: tree.external },
+      spaceId: space?.id, sourceId: source?.id, sessions: tree.sessions,
+    }] : []))), [trees]);
+  const scopeOf = useCallback((item: Tab): string | null => {
+    if (item.kind === 'new' || item.kind === 'terminal') return null;
+    if (item.kind === 'agent') return 'direct';
+    if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
+    return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
+  }, [sessions, worktrees]);
+  const activeTabScope = tab ? scopeOf(tab) : null;
+  useEffect(() => {
+    if (activeTabScope) setTabScope(activeTabScope);
+  }, [activeTabScope]);
+  const visibleTabs = useMemo(() => tabs.filter((item) => {
+    const scope = scopeOf(item);
+    return scope === null || scope === tabScope;
+  }), [tabs, scopeOf, tabScope]);
+
+  const setSessionInHistory = useCallback((sessionId: string, inHistory: boolean) => {
+    setTrees((prev) => prev.map((tree) => ({
+      ...tree,
+      loose_sessions: (tree.loose_sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: inHistory } : s),
+      repos: (tree.repos || []).map((repo) => ({
+        ...repo,
+        worktrees: (repo.worktrees || []).map((wt) => ({
+          ...wt,
+          sessions: (wt.sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: inHistory } : s),
+        })),
+      })),
+    })));
+    void api.request(`/sessions/${sessionId}`, 'PATCH', { in_history: inHistory })
+      .catch((reason) => setError(errorText(reason)));
+  }, [api]);
+
+  function openNewSession(target: SessionTarget) {
+    setSessionTarget(target);
+    if (target.spaceId) setTabScope(target.spaceId);
+    setTabs((items) => items.some((item) => item.key === newSessionTab.key) ? items : [...items, newSessionTab]);
+    if (active && active !== newSessionTab.key) setBack((items) => [...items, active]);
+    setForward([]);
+    setActive(newSessionTab.key);
+  }
+
   function open(next: Tab | null) {
     if (!next) return;
-    setSessionTarget(undefined);
+    if (next.kind === 'new') {
+      if (!sessionTarget) {
+        const spaceId = (tabScope !== 'direct' ? tabScope : trees[0]?.space?.id) || '';
+        if (spaceId) setSessionTarget({ spaceId });
+      }
+    } else {
+      setSessionTarget(undefined);
+    }
+    if (next.kind === 'session') {
+      closedWhileLive.current.delete(next.id);
+      if (sessions.find((s) => s.id === next.id)?.in_history) {
+        setSessionInHistory(next.id, false);
+      }
+    }
+    const scope = scopeOf(next);
+    if (scope) setTabScope(scope);
     if (next.key === active) return;
     setTabs((items) => items.some((item) => item.key === next.key) ? items : [...items, next]);
     if (active) setBack((items) => [...items, active]);
+    setForward([]);
+    setActive(next.key);
+  }
+
+  function handleSessionCreated(next: Tab) {
+    setSessionTarget(undefined);
+    const scope = scopeOf(next);
+    if (scope) setTabScope(scope);
+    setTabs((items) => {
+      const withoutNew = items.filter((item) => item.key !== newSessionTab.key);
+      return withoutNew.some((item) => item.key === next.key) ? withoutNew : [...withoutNew, next];
+    });
+    if (active && active !== newSessionTab.key) setBack((items) => [...items, active]);
     setForward([]);
     setActive(next.key);
   }
@@ -549,10 +628,39 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
 
   function close(key: string) {
+    const closing = tabs.find((item) => item.key === key);
+    if (closing?.kind === 'new') setSessionTarget(undefined);
+    if (closing?.kind === 'session') {
+      const sess = sessions.find((s) => s.id === closing.id);
+      const live = Boolean(sess?.busy || needsSessions.has(closing.id) || (conversation?.key === closing.key && busy));
+      if (live) {
+        closedWhileLive.current.add(closing.id);
+      } else {
+        setSessionInHistory(closing.id, true);
+      }
+    }
+    const scope = closing ? scopeOf(closing) : null;
     const next = tabs.filter((item) => item.key !== key);
     if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
-    setTabs(next);
-    if (key === active) setActive(next.at(-1)?.key || '');
+    if (key === active) {
+      const pick = [...next].reverse().find((item) => scope !== null && scopeOf(item) === scope)
+        ?? [...next].reverse().find((item) => scopeOf(item) === null);
+      if (pick) {
+        setTabs(next);
+        setActive(pick.key);
+        if (pick.kind === 'new' && !sessionTarget) {
+          const targetSpace = (scope && scope !== 'direct' ? scope : trees[0]?.space?.id) || '';
+          if (targetSpace) setSessionTarget({ spaceId: targetSpace });
+        }
+      } else {
+        const targetSpace = (scope && scope !== 'direct' ? scope : trees[0]?.space?.id) || '';
+        if (targetSpace) setSessionTarget({ spaceId: targetSpace });
+        setTabs([...next, newSessionTab]);
+        setActive(newSessionTab.key);
+      }
+    } else {
+      setTabs(next);
+    }
   }
 
   async function send(
@@ -588,7 +696,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
 
   async function cancelQueued(messageId: string) {
-    if (!conversation || conversation.kind === 'goals') return;
+    if (!conversation) return;
     const current = conversation.key;
     const queuePath = conversation.kind === 'agent'
       ? `/agents/${conversation.id}/chat/queue/${messageId}`
@@ -603,7 +711,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
 
   async function askSideQuestion(input: Schema['SideQuestionInput']): Promise<{ answer: string }> {
-    if (!conversation || conversation.kind === 'goals') {
+    if (!conversation) {
       throw new Error('Side questions are only available in sessions and direct chats.');
     }
     const sidePath = conversation.kind === 'agent'
@@ -628,10 +736,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     if (id) {
       const known = sessions.find((session) => session.id === id);
       setView('sessions');
-      open((known && sessionTab(known)) || { key: `session:${id}`, id, kind: 'session', label: goal?.title || 'Session', agentId: goal?.proposed_by });
+      open((known && sessionTab(known)) || { key: `session:${id}`, id, kind: 'session', label: goal?.title || 'Session', agentId: goal?.proposed_by, spaceId: space || undefined });
     } else if (space) {
       setView('sessions');
-      setSessionTarget({ spaceId: space, sourceId: goal?.candidate?.source_id || undefined, branch: goal?.candidate?.branch || undefined });
+      openNewSession({ spaceId: space, sourceId: goal?.candidate?.source_id || undefined, branch: goal?.candidate?.branch || undefined });
     }
   }
   const openGoal = (goal: Goal) => openStudio({ goal });
@@ -723,46 +831,57 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const target = spaceId || trees[0]?.space?.id;
     if (!target) { setSpaceModal({}); return; }
     setView('sessions');
-    setSessionTarget({ spaceId: target });
+    openNewSession({ spaceId: target });
   }
-  const needsSessions = new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : []));
+  const needsSessions = useMemo(() => new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : [])), [needs]);
+  useEffect(() => {
+    if (!closedWhileLive.current.size) return;
+    for (const id of [...closedWhileLive.current]) {
+      const key = `session:${id}`;
+      if (tabs.some((item) => item.key === key)) {
+        closedWhileLive.current.delete(id);
+        continue;
+      }
+      const sess = sessions.find((s) => s.id === id);
+      if (!sess || sess.in_history) {
+        closedWhileLive.current.delete(id);
+        continue;
+      }
+      const live = Boolean(sess.busy || needsSessions.has(id) || (conversation?.key === key && busy));
+      if (!live) {
+        closedWhileLive.current.delete(id);
+        setSessionInHistory(id, true);
+      }
+    }
+  }, [sessions, needsSessions, tabs, conversation?.key, busy, setSessionInHistory]);
   const defaultWidth = (token: string) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
-  const sessions = trees.flatMap((tree) => [
-    ...(tree.loose_sessions || []),
-    ...(tree.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
-  ]);
   function openHomeSpace(spaceId: string) {
     setView('sessions');
-    const latest = sessions.filter((session) => session.space_id === spaceId).sort((a, b) =>
+    const latest = sessions.filter((session) => session.space_id === spaceId && !session.in_history).sort((a, b) =>
       (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
     if (latest) {
       open(sessionTab(latest));
     } else {
-      setSessionTarget({ spaceId });
+      openNewSession({ spaceId });
     }
   }
   const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
   const memoryTarget: MemoryScope | undefined = conversation?.kind === 'agent' ? { scope: 'agent', id: conversation.id, label: 'Agent memory' }
-    : conversation?.kind === 'goals' ? { scope: 'space', id: conversation.id, label: 'Space memory' }
     : conversation?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
-  const sessionHistory = useMemo(() => ({ label: 'Session history', search: new URLSearchParams(
-    conversation?.kind === 'session' ? { session_id: conversation.id } : conversation?.kind === 'agent' ? { agent_id: conversation.id } :
-      conversation?.kind === 'goals' ? { space_id: conversation.id } : {}
-  ).toString() }), [conversation?.kind, conversation?.id]);
   const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
     ? { home, drafts, showWork, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio }
     : undefined;
   const customAgents = agents.filter(isCustomAgent);
-  const activeSpaceId = conversation?.kind === 'goals' ? conversation.id
-    : conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id)?.space_id
-      : memoryTarget?.scope === 'space' ? memoryTarget.id : trees[0]?.space?.id;
-  const activeAgentId = conversation?.kind === 'goals'
-    ? (trees.find((tree) => tree.space?.id === conversation.id)?.space?.lead_agent_id || conversation.agentId)
-    : conversation?.kind === 'session'
-      ? (sessions.find((session) => session.id === conversation.id)?.lead_agent_id || conversation.agentId)
-      : conversation?.id;
+  const activeSession = conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id) : undefined;
+  const activeSpaceId = activeSession?.space_id
+    || (tabScope !== 'direct' ? tabScope : undefined)
+    || (memoryTarget?.scope === 'space' ? memoryTarget.id : undefined)
+    || trees[0]?.space?.id;
+  const activeAgentId = conversation?.kind === 'session'
+    ? (activeSession?.lead_agent_id || conversation.agentId)
+    : conversation?.id;
   const lead = agents.find((agent) => agent.id === activeAgentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
   const selectChatEngine = async (engineId: string) => {
@@ -777,15 +896,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       open(agentTab(ensured));
       return;
     }
-    if (conversation.kind === 'goals') {
-      const { etag } = await api.request<Schema['Space']>(`/spaces/${conversation.id}`);
-      await api.request(
-        `/spaces/${conversation.id}`,
-        'PATCH',
-        { lead_agent_id: ensured.id },
-        etag ? { 'If-Match': etag } : undefined,
-      );
-    } else if (conversation.kind === 'session') {
+    if (conversation.kind === 'session') {
       await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: ensured.id });
     }
     await loadWorkspace();
@@ -797,16 +908,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       if (target) open(agentTab(target));
       return;
     }
-    if (conversation.kind === 'goals') {
-      const { data: space, etag } = await api.request<Schema['Space']>(`/spaces/${conversation.id}`);
-      const ids = Array.from(new Set([...(space.agent_ids || []), agentId]));
-      await api.request(
-        `/spaces/${conversation.id}`,
-        'PATCH',
-        { agent_ids: ids, lead_agent_id: agentId },
-        etag ? { 'If-Match': etag } : undefined,
-      );
-    } else if (conversation.kind === 'session') {
+    if (conversation.kind === 'session') {
       await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
     }
     await loadWorkspace();
@@ -834,19 +936,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/decline`, 'POST');
     setHandoffs((items) => items.map((item) => item.id === data.id ? data : item));
   };
-  const worktrees = trees.flatMap(({ space, repos }) => (repos || []).flatMap(({ source, worktrees }) =>
-    (worktrees || []).flatMap((tree) => tree.id && tree.state === 'active' ? [{
-      worktree: { id: tree.id, repo: source?.name || 'Repository', branch: tree.branch || undefined, path: tree.path, external: tree.external },
-      spaceId: space?.id, sourceId: source?.id, sessions: tree.sessions,
-    }] : [])));
   const activeCheckout = conversation?.kind === 'session'
     ? worktrees.find(({ sessions }) => sessions?.some(({ id }) => id === conversation.id))?.worktree : undefined;
-  const choices = !isCodeTab(tab) && conversation?.kind === 'goals'
-    ? worktrees.filter(({ spaceId }) => spaceId === conversation.id).map(({ worktree }) => worktree)
-    : [];
   const worktree = isCodeTab(tab)
     ? worktrees.find(({ worktree }) => worktree.id === tab.id)?.worktree || tab.worktree
-    : activeCheckout || choices.find(({ id }) => id === explorerChoice[conversation?.id || '']) || choices[0];
+    : activeCheckout;
   const terminalTargets: TerminalTarget[] = [
     ...worktrees.map(({ worktree, spaceId }): TerminalTarget => ({
       id: worktree.id, label: [worktree.repo, worktree.branch].filter(Boolean).join(' · '), kind: 'worktree_id', spaceId,
@@ -876,7 +970,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   function openFile(path: string) {
     if (!worktree) return;
     open({ kind: 'file', id: worktree.id, key: `file:${worktree.id}:${path}`,
-      path, label: path.split('/').at(-1) || path, worktree, origin: isCodeTab(tab) ? tab.origin : tab?.key });
+      path, label: path.split('/').at(-1) || path, worktree, spaceId: explorerEntry?.spaceId || activeSpaceId, origin: isCodeTab(tab) ? tab.origin : tab?.key });
   }
 
   function openDiff(goal: Goal) {
@@ -884,7 +978,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     if (!goal.id || !id) return;
     const checkout = worktrees.find(({ worktree }) => worktree.id === id)?.worktree;
     const source = trees.flatMap(({ repos }) => repos || []).find(({ source }) => source?.id === goal.candidate?.source_id)?.source;
-    open({ kind: 'diff', id, key: `diff:${id}`, goalId: goal.id, label: 'Diff', origin: tab?.key,
+    open({ kind: 'diff', id, key: `diff:${id}`, goalId: goal.id, label: 'Diff', spaceId: goal.space_id || activeSpaceId, origin: tab?.key,
       worktree: checkout || { id, repo: source?.name || 'Repository', branch: goal.candidate?.branch } });
   }
 
@@ -1012,7 +1106,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
-          <WorkbenchBar agents={agents} engines={engines} tabs={tabs} active={active} sidebarOpen={left} inspectorOpen={right}
+          <WorkbenchBar agents={agents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
@@ -1022,7 +1116,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           <div className="workbench-body">
             {left && <>
               <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions} visible={view === 'sessions'}
-                onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { setSessionTarget(target); if (phone) setLeft(false); }}
+                onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
@@ -1031,7 +1125,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
               {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents} engines={engines} onAddSpace={() => setSpaceModal({})}
-                target={sessionTarget} onClose={() => setSessionTarget(undefined)} onCreated={open} />}
+                target={sessionTarget} onClose={() => close(newSessionTab.key)} onCreated={handleSessionCreated} />}
               {!sessionTarget && isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
                   refresh={codeTick} diff={diff?.data} notes={reviewNotes} onBack={origin && (() => open(origin))} />
@@ -1046,19 +1140,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
-                      : conversation.kind === 'goals'
-                        ? `/spaces/${conversation.id}/goals-chat/access`
-                        : `/sessions/${conversation.id}/access`} />}
-                  onSend={send} onCancelQueued={conversation.kind !== 'goals' ? cancelQueued : undefined}
-                  onSideQuestion={conversation.kind !== 'goals' ? askSideQuestion : undefined}
+                      : `/sessions/${conversation.id}/access`} />}
+                  onSend={send} onCancelQueued={cancelQueued}
+                  onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
                   engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
                     modelPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/model`
-                      : conversation.kind === 'goals'
-                        ? `/spaces/${conversation.id}/goals-chat/model`
-                        : `/sessions/${conversation.id}/model`}
+                      : `/sessions/${conversation.id}/model`}
                     engines={engines} agents={agents} activeEngine={engine} activeAgent={lead} busy={busy}
                     onSelectEngine={selectChatEngine} onSelectAgent={selectChatAgent} onOfferHandoff={offerHandoff} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
@@ -1081,10 +1171,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   {inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content">
-                  {inspectorTab === 'history' ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget || sessionHistory} />
+                  {inspectorTab === 'history' ? (historyTarget
+                    ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
+                    : <SessionHistoryPanel sessions={sessions} agents={agents} engines={engines}
+                      activeSession={activeSession} activeSpaceId={activeSpaceId}
+                      onOpen={(session) => open(sessionTab(session))} />)
                   : inspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
-                    refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
-                    onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
+                    refresh={codeTick} selected={reviewPath} choices={[]} otherSources={otherSources} onOpen={openFile}
+                    onChoose={() => undefined} />
                     : <p>Open a repository session to browse its files.</p>
                   : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
@@ -1104,9 +1198,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                         <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
                     </button>)}
                     {pendingHandoffs.map((item) => <button type="button" className="inspector-approval" key={item.id} onClick={() => {
-                      if (item.chat_kind === 'goals') {
-                        open({ key: `goals:${item.chat_external_id}`, id: item.chat_external_id, kind: 'goals', label: 'Goals chat' });
-                      } else if (item.chat_kind === 'agent') {
+                      if (item.chat_kind === 'agent') {
                         const target = agents.find((a) => a.id === item.chat_external_id);
                         if (target) open(agentTab(target));
                       } else {

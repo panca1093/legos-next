@@ -120,7 +120,8 @@ try {
     await request('/agents', { method: 'POST', body: { name, role, engine_id: 'eng_codex', can_lead: true, space_ids: [space.id] }, expect: 201 });
   }
   await request('/engines/eng_codex/test', { method: 'POST', body: {} });
-  await request(`/spaces/${space.id}/goals-chat/messages`, { method: 'POST', body: { text: 'Plan a review of the platform notes' }, headers: { 'idempotency-key': 'f10-goal' }, expect: 202 });
+  const f10Session = await request(`/spaces/${space.id}/sessions`, { method: 'POST', body: { mode: 'none', title: 'Platform review' }, expect: 201 });
+  await request(`/sessions/${f10Session.id}/messages`, { method: 'POST', body: { text: 'Plan a review of the platform notes' }, headers: { 'idempotency-key': 'f10-goal' }, expect: 202 });
   const [goal] = await waitFor(async () => (await request(`/spaces/${space.id}/goals`)).items, (items) => items.length, 'goal did not appear');
   await request(`/goals/${goal.id}/start`, { method: 'POST', expect: 202 });
   await waitFor(async () => request(`/goals/${goal.id}`), (item) => item.status === 'review', 'goal did not reach review');

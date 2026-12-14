@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// F1 UI acceptance in system Chrome: goals chat proposal card → start → review → accept → PR, then the Board, in light and dark.
+// F1 UI acceptance in system Chrome: session goal proposal card → start → review → accept → PR, then the Board, in light and dark.
 // Usage: node e2e/f1-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -50,7 +50,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);
@@ -79,6 +79,7 @@ await api('/agents', 'POST', { name: 'Kai', role: 'Builder', engine_id: 'eng_cod
 await api('/agents', 'POST', { name: 'Iris', role: 'Reviewer', engine_id: 'eng_codex', space_ids: [space] });
 await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space });
 await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'fixture', path: repo });
+await api(`/spaces/${space}/sessions`, 'POST', { mode: 'none', title: 'Hello goal', lead_agent_id: lead });
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
@@ -94,22 +95,23 @@ try {
   page = await context.newPage();
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
-  await page.getByRole('button', { name: 'Goals chat' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Goals chat' }).count(), 0, 'no Goals chat row in sidebar');
+  await page.getByRole('button', { name: 'Hello goal' }).click();
 
   await page.getByRole('textbox', { name: 'Message' }).fill('Propose a hello file goal');
   await page.getByRole('button', { name: 'Send message' }).click();
   const card = page.getByRole('region', { name: 'Add a hello file' }).first();
-const result = page.getByRole('region', { name: 'Add a hello file' }).filter({ hasText: 'Result' });
+  const result = page.getByRole('region', { name: 'Add a hello file' }).filter({ hasText: 'Result' });
   await card.getByRole('button', { name: 'Start goal' }).waitFor();
   assert.equal(await card.getByText('Proposed goal').count(), 1);
   assert.equal(await card.getByText('test -f hello.txt').count(), 1);
-  await shot('goals-chat-proposal');
-  step('the lead proposes a goal in the goals chat as a card with its checks and issues');
+  await shot('session-proposal');
+  step('the lead proposes a goal in the session as a card with its checks and issues');
 
   await card.getByRole('button', { name: 'Start goal' }).click();
   await result.getByRole('button', { name: 'Accept and open PR' }).waitFor({ timeout: 60000 });
-  assert.equal(await card.getByLabel('passed').count(), 2);
-  await shot('goals-chat-review');
+  assert.equal(await card.getByLabel('met').count(), 2);
+  await shot('session-review');
   step('start → the goal waits in review with both checks passed; nothing was pushed');
 
   await page.getByRole('button', { name: 'Board · all goals' }).click();
@@ -118,7 +120,7 @@ const result = page.getByRole('region', { name: 'Add a hello file' }).filter({ h
   await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Add a hello file' }).click();
   await result.getByRole('button', { name: 'Accept and open PR' }).click();
   await result.getByText('PR #42 opened').waitFor();
-  await shot('goals-chat-done');
+  await shot('session-done');
   step('accept → done with PR #42 on the card');
 
   await page.getByRole('button', { name: 'Board · all goals' }).click();

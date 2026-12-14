@@ -767,9 +767,341 @@ fn g5_only_later_plan_steps_are_locked_for_generic_start() {
     use crate::goal::plan_locked;
     assert!(!plan_locked(&json!({"origin":null})));
     assert!(!plan_locked(
-        &json!({"origin":{"goals_chat_message_id":"m"}})
+        &json!({"origin":{"agent_chat_message_id":"m"}})
     ));
     assert!(!plan_locked(&json!({"origin":{"draft_id":"d","step":0}})));
     assert!(plan_locked(&json!({"origin":{"draft_id":"d","step":1}})));
     assert!(plan_locked(&json!({"origin":{"draft_id":"d","step":2}})));
+}
+
+#[tokio::test]
+async fn g10_goals_chat_endpoints_removed() {
+    let env = server().await;
+    let space = env
+        .call(Method::POST, "/spaces", Some(json!({"name": "G10"})), 201)
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    for (method, path) in [
+        (Method::GET, format!("/spaces/{space_id}/goals-chat")),
+        (
+            Method::GET,
+            format!("/spaces/{space_id}/goals-chat/messages"),
+        ),
+        (
+            Method::POST,
+            format!("/spaces/{space_id}/goals-chat/messages"),
+        ),
+        (Method::GET, format!("/spaces/{space_id}/goals-chat/access")),
+        (
+            Method::POST,
+            format!("/spaces/{space_id}/goals-chat/access"),
+        ),
+        (Method::GET, format!("/spaces/{space_id}/goals-chat/model")),
+        (Method::POST, format!("/spaces/{space_id}/goals-chat/model")),
+    ] {
+        let (st, _, _) = env.call_raw(method, &path, None, &[]).await;
+        assert_eq!(st, 404, "{path} must return 404");
+    }
+}
+
+#[tokio::test]
+async fn g10_session_in_history_flag_persists_and_reopens() {
+    let env = server().await;
+    let agent = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name":"Rhea","role":"Lead","engine_id":"eng_fake","can_lead":true,"space_ids":[]})),
+            201,
+        )
+        .await;
+    let agent_id = agent["id"].as_str().unwrap();
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"History Space","agent_ids":[agent_id],"lead_agent_id":agent_id})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode":"none","title":"Close me","lead_agent_id":agent_id})),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap();
+    assert_eq!(session["in_history"], json!(false));
+
+    // Reject non-boolean in_history.
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{session_id}"),
+        Some(json!({"in_history":"yes"})),
+        400,
+    )
+    .await;
+
+    // Move to history.
+    let closed = env
+        .call(
+            Method::PATCH,
+            &format!("/sessions/{session_id}"),
+            Some(json!({"in_history":true})),
+            200,
+        )
+        .await;
+    assert_eq!(closed["in_history"], json!(true));
+
+    let fetched = env
+        .call(Method::GET, &format!("/sessions/{session_id}"), None, 200)
+        .await;
+    assert_eq!(fetched["in_history"], json!(true));
+
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    assert_eq!(tree["loose_sessions"][0]["in_history"], json!(true));
+
+    // Reopen from history.
+    let reopened = env
+        .call(
+            Method::PATCH,
+            &format!("/sessions/{session_id}"),
+            Some(json!({"in_history":false})),
+            200,
+        )
+        .await;
+    assert_eq!(reopened["in_history"], json!(false));
+}
+
+#[tokio::test]
+async fn g10_create_new_repo_supports_worktrees() {
+    let env = server().await;
+    let agent = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name":"Rhea","role":"Lead","engine_id":"eng_fake","can_lead":true,"space_ids":[]})),
+            201,
+        )
+        .await;
+    let agent_id = agent["id"].as_str().unwrap();
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Fresh Space","agent_ids":[agent_id],"lead_agent_id":agent_id})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"repo","mode":"create","name":"fresh-app","base_branch":"main"})),
+            201,
+        )
+        .await;
+    assert_eq!(source["base_branch"], json!("main"));
+    let repo_path = std::path::Path::new(source["path"].as_str().unwrap());
+    assert!(repo_path.join(".git").is_dir());
+    assert!(repo_path.join("README.md").is_file());
+
+    // Creating a branch worktree session must work immediately because of the initial commit.
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({
+                "mode":"branch",
+                "source_id":source["id"],
+                "from_branch":"main",
+                "title":"First feature",
+                "lead_agent_id":agent_id
+            })),
+            201,
+        )
+        .await;
+    assert!(session["worktree_id"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn g10_clone_url_guards_and_redaction() {
+    use crate::http::workspace::{redact_credentials, redact_url, validate_clone_url};
+
+    for bad in [
+        "",
+        "   ",
+        "-u/bin/sh",
+        "ext::sh -c touch /tmp/pwn",
+        "EXT::sh -c id",
+        "fd::1",
+        "file:///tmp/repo",
+        "ftp://example.com/repo.git",
+        "/local/path/repo",
+    ] {
+        assert!(validate_clone_url(bad).is_err(), "must reject {bad}");
+    }
+    for good in [
+        "https://github.com/org/repo.git",
+        "http://127.0.0.1:8080/repo.git",
+        "ssh://git@github.com/org/repo.git",
+        "git://example.com/repo.git",
+        "git@github.com:org/repo.git",
+    ] {
+        assert!(validate_clone_url(good).is_ok(), "must accept {good}");
+    }
+
+    assert_eq!(
+        redact_url("https://user:ghp_secret123@github.com/org/repo.git"),
+        "https://github.com/org/repo.git"
+    );
+    assert_eq!(
+        redact_url("https://ghp_token@github.com/org/repo.git"),
+        "https://github.com/org/repo.git"
+    );
+    let cleaned = redact_credentials(
+        "fatal: repository 'https://user:topsecret@example.com/a/b.git/' not found",
+    );
+    assert!(!cleaned.contains("topsecret"), "leaked secret: {cleaned}");
+    assert!(cleaned.contains("[REDACTED]@example.com/a/b.git/"));
+}
+
+#[tokio::test]
+async fn g10_guarded_clone_via_http_and_size_limit() {
+    use crate::http::workspace::guarded_git_clone;
+
+    // Prepare a bare repo with update-server-info so dumb HTTP clone works offline.
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    let bare = tmp.path().join("sample.git");
+    std::fs::create_dir_all(&work).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&work, &["init", "-b", "main"]);
+    std::fs::write(work.join("hello.txt"), "hello world\n").unwrap();
+    run_git(&work, &["add", "hello.txt"]);
+    run_git(
+        &work,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "-m",
+            "init",
+        ],
+    );
+    run_git(
+        tmp.path(),
+        &[
+            "clone",
+            "--bare",
+            work.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    run_git(&bare, &["update-server-info"]);
+
+    let env = server().await;
+    // Serve the bare repo over 127.0.0.1 HTTP.
+    use axum::response::IntoResponse;
+    let bare_root = bare.clone();
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let root = bare_root.clone();
+        async move {
+            let rel = uri.path().trim_start_matches('/');
+            let file = root.join(rel);
+            match tokio::fs::read(&file).await {
+                Ok(bytes) => (axum::http::StatusCode::OK, bytes).into_response(),
+                Err(_) => axum::http::StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    env.app
+        .scope(async || {
+            drop(laravel::task::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            }));
+        })
+        .await;
+
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Clone Space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+
+    // Reject ext:: via HTTP API.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sources"),
+        Some(json!({"kind":"repo","mode":"clone","name":"bad","url":"ext::sh -c true"})),
+        400,
+    )
+    .await;
+
+    // Clone with embedded token: succeeds, and remote_url is redacted.
+    let url_with_token = format!("http://user:tok_secret123@127.0.0.1:{}/", addr.port());
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"repo","mode":"clone","name":"sample","url":url_with_token})),
+            201,
+        )
+        .await;
+    assert_eq!(source["base_branch"], json!("main"));
+    let stored_remote = source["remote_url"].as_str().unwrap();
+    assert!(
+        !stored_remote.contains("tok_secret123"),
+        "token leaked in remote_url: {stored_remote}"
+    );
+    assert!(
+        std::path::Path::new(source["path"].as_str().unwrap())
+            .join("hello.txt")
+            .is_file()
+    );
+
+    // Size limit enforcement removes partial directory.
+    let tiny_dest = tmp.path().join("tiny");
+    let err = env
+        .app
+        .scope(async || {
+            guarded_git_clone(
+                &format!("http://127.0.0.1:{}/", addr.port()),
+                &tiny_dest,
+                30,
+                16,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(err.2.contains("size limit"), "unexpected err: {err:?}");
+    assert!(!tiny_dest.exists(), "partial clone dir must be cleaned up");
 }

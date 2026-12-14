@@ -22,13 +22,10 @@ fn engine(read_only: bool) -> acp::Engine {
 fn issue_chats_stay_strict_on_engines_without_read_only() {
     let weak = engine(false);
     let agent = chat(Kind::Agent, json!({"id": "a"}));
-    let goals = chat(Kind::Goals, json!({"id": "g"}));
     let review = chat(Kind::Issue, json!({"id": "i", "kind": "review"}));
     let edit = chat(Kind::Issue, json!({"id": "i", "kind": "edit"}));
-    for ask in [&agent, &goals] {
-        assert!(!crate::turn::strict_read_only(ask, &weak, false));
-        assert!(crate::turn::ask_mode(ask, &weak));
-    }
+    assert!(!crate::turn::strict_read_only(&agent, &weak, false));
+    assert!(crate::turn::ask_mode(&agent, &weak));
     assert!(crate::turn::strict_read_only(&review, &weak, false));
     assert!(!crate::turn::ask_mode(&review, &weak));
     assert!(!crate::turn::strict_read_only(&edit, &weak, false));

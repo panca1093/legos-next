@@ -198,7 +198,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const request = useRef<{ signature: string; key: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const canQueue = kind !== 'goals';
+  const canQueue = true;
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
   const visibleMessages = canQueue ? messages.filter((message) => !(message.author.kind === 'user' && message.state === 'queued')) : messages;
   const latestHomeCard = new Map<string, string>();
@@ -408,7 +408,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
       <div className="flex min-w-0 items-center gap-3">
         <h1 className="truncate">{label}</h1>
         <span className="text-[var(--line-strong)]" aria-hidden>/</span>
-        <span className="thread-context">{kind === 'goals' ? 'Space goals' : 'Exploration · no goal'}</span>
+        <span className="thread-context">Exploration · no goal</span>
       </div>
       <div className="flex items-center gap-2">
         {lead && <AgentIcon agent={lead} size="sm" />}
@@ -637,24 +637,22 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             </li>)}
           </ul>}
           <div className="composer-toolbar">
-            {kind !== 'goals' && <>
-              <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
-              <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
-              <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
-                disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
-                <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
+            <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
+            <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
+            <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
+              disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
+              <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
+            </button>
+            {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
+              if (event.key === 'Escape') setAttachmentsOpen(false);
+            }}>
+              <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
+                <Paperclip size={14} aria-hidden />Attach files
               </button>
-              {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
-                if (event.key === 'Escape') setAttachmentsOpen(false);
-              }}>
-                <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
-                  <Paperclip size={14} aria-hidden />Attach files
-                </button>
-                <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
-                  <FolderOpen size={14} aria-hidden />Attach a folder
-                </button>
-              </div>}
-            </>}
+              <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
+                <FolderOpen size={14} aria-hidden />Attach a folder
+              </button>
+            </div>}
             {accessControl}
             <span className="flex-1" />
             {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
@@ -679,7 +677,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
           {kind === 'agent' && lead ? <><AgentIcon agent={lead} size="xs" showTooltip={false} /> Direct · {lead.name}</>
             : repo ? <><FolderGit2 size={13} aria-hidden />{repo}
               {branch && <><GitBranch size={13} aria-hidden />{branch}</>}</>
-              : kind === 'session' ? 'No worktree' : 'Space goals'}
+              : 'No worktree'}
         </div>
       </div>
     </div>

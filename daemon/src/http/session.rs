@@ -41,6 +41,9 @@ pub(super) async fn summary(
         .bind(&id).fetch_one(db).await?;
     row["needs"] = json!(needs);
     row["busy"] = json!(daemon.turns.busy(&id));
+    if row["in_history"].is_null() {
+        row["in_history"] = json!(false);
+    }
     Ok(row)
 }
 
@@ -329,7 +332,7 @@ async fn commit_session(
     let mode = field(input, "mode");
     let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead(&space,input["lead_agent_id"].as_str())?,
         "worktree_id":null,"participants":space["agent_ids"],"goal_id":null,"updated_at":store::now(),
-        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty()});
+        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty(),"in_history":false});
     if let (Some(source), Some(prepared)) = (source, prepared) {
         let source_id = field(source, "id");
         let current = repository(&mut tx, id, source_id).await?;
@@ -411,6 +414,12 @@ async fn update(
     if input.get("title").is_some() {
         data["title"] = json!(required(&input, "title", 120)?);
         data["derived_title"] = json!(false);
+    }
+    if let Some(in_history) = input.get("in_history") {
+        let flag = in_history
+            .as_bool()
+            .ok_or_else(|| Error::invalid("in_history must be a boolean"))?;
+        data["in_history"] = json!(flag);
     }
     data["updated_at"] = json!(store::now());
     store::save(&mut tx, &data).await?;

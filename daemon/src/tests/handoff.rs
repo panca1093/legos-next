@@ -264,7 +264,7 @@ async fn f13_handoff_decline_creates_nothing() {
 }
 
 #[tokio::test]
-async fn f13_engine_without_models_shows_default_only_and_goals_chat_model() {
+async fn f13_engine_without_models_shows_default_only_and_session_model() {
     let env = server().await;
     let space = env
         .call(
@@ -284,6 +284,17 @@ async fn f13_engine_without_models_shows_default_only_and_goals_chat_model() {
         )
         .await;
     let fake_agent_id = fake_agent["id"].as_str().unwrap().to_owned();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(
+                json!({"mode": "none", "title": "Model session", "lead_agent_id": &fake_agent_id}),
+            ),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap().to_owned();
 
     let _script = set_fake_script(json!({"Fake": [[{"text": "ok"}]]}));
     env.daemon.invalidate_peers();
@@ -299,22 +310,22 @@ async fn f13_engine_without_models_shows_default_only_and_goals_chat_model() {
     assert_eq!(agent_models["items"], json!([]));
     assert_eq!(agent_models["current_model_id"], "");
 
-    let goals_models = env
+    let session_models = env
         .call(
             Method::GET,
-            &format!("/spaces/{space_id}/goals-chat/model"),
+            &format!("/sessions/{session_id}/model"),
             None,
             200,
         )
         .await;
-    assert_eq!(goals_models["items"], json!([]));
-    assert_eq!(goals_models["current_model_id"], "");
+    assert_eq!(session_models["items"], json!([]));
+    assert_eq!(session_models["current_model_id"], "");
 
     // Selecting an invented model must be rejected with 400.
     let (st, _, _) = env
         .call_raw(
             Method::POST,
-            &format!("/spaces/{space_id}/goals-chat/model"),
+            &format!("/sessions/{session_id}/model"),
             Some(json!({"model_id": "invented-model"})),
             &[],
         )

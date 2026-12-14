@@ -840,6 +840,292 @@ async fn sources(Params(id): Params<String>, req: Request) -> Result<Response> {
     ))
 }
 
+const CLONE_TIMEOUT_SECS: u64 = 120;
+const CLONE_MAX_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
+
+pub(crate) fn validate_clone_url(raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(char::is_whitespace)
+        || trimmed.contains('\0')
+    {
+        return Err(Error::invalid("Enter a valid Git SSH or HTTPS URL"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("ext::") || lower.contains("fd::") || lower.starts_with("file:") {
+        return Err(Error::invalid(
+            "Only HTTPS, HTTP, SSH, and git:// repository URLs are allowed",
+        ));
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if matches!(parsed.scheme(), "https" | "http" | "ssh" | "git") && parsed.has_host() {
+            return Ok(());
+        }
+        return Err(Error::invalid(
+            "Only HTTPS, HTTP, SSH, and git:// repository URLs are allowed",
+        ));
+    }
+    // SCP-style SSH syntax: [user@]host:owner/repo(.git)
+    if let Some((host_part, path_part)) = trimmed.split_once(':') {
+        let valid_host = !host_part.is_empty()
+            && !host_part.contains('/')
+            && !host_part.starts_with('-')
+            && !path_part.is_empty()
+            && !path_part.starts_with(':');
+        if valid_host {
+            return Ok(());
+        }
+    }
+    Err(Error::invalid("Enter a valid Git SSH or HTTPS URL"))
+}
+
+pub(crate) fn redact_url(raw: &str) -> String {
+    if let Ok(mut parsed) = url::Url::parse(raw.trim())
+        && (!parsed.username().is_empty() || parsed.password().is_some())
+    {
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+        return parsed.to_string();
+    }
+    raw.trim().to_owned()
+}
+
+pub(crate) fn redact_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let scheme_end = pos + 3;
+        out.push_str(&rest[..scheme_end]);
+        rest = &rest[scheme_end..];
+        let token_end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ')' | ']' | '>'))
+            .unwrap_or(rest.len());
+        let segment = &rest[..token_end];
+        let slash = segment.find('/').unwrap_or(segment.len());
+        if let Some(at) = segment[..slash].rfind('@') {
+            out.push_str("[REDACTED]@");
+            out.push_str(&segment[at + 1..]);
+        } else {
+            out.push_str(segment);
+        }
+        rest = &rest[token_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn expand_home_path(raw: &str) -> Result<PathBuf> {
+    let path = match raw.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(
+            std::env::var_os("HOME").ok_or_else(|| Error::invalid("HOME is not set"))?,
+        )
+        .join(rest),
+        None => PathBuf::from(raw),
+    };
+    if !path.is_absolute() {
+        return Err(Error::invalid("The source path must be absolute"));
+    }
+    Ok(path)
+}
+
+fn sanitize_repo_slug(name: &str) -> String {
+    let slug: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches(|c| c == '-' || c == '.');
+    if slug.is_empty() {
+        "repo".to_owned()
+    } else {
+        slug.to_owned()
+    }
+}
+
+async fn resolve_new_repo_dest(daemon: &Daemon, input: &Value, name: &str) -> Result<PathBuf> {
+    if let Some(raw) = input["path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        if raw.chars().count() > 4096 {
+            return Err(Error::invalid("path is too long"));
+        }
+        let dest = expand_home_path(raw)?;
+        if dest.exists() {
+            return Err(Error::conflict("Destination path already exists"));
+        }
+        if let Some(parent) = dest.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|_| Error::invalid("Cannot create destination parent directory"))?;
+        }
+        return Ok(dest);
+    }
+    let root = daemon.config.data.join("repos");
+    tokio::fs::create_dir_all(&root).await?;
+    let slug = sanitize_repo_slug(name);
+    let candidate = root.join(&slug);
+    if !candidate.exists() {
+        return Ok(candidate);
+    }
+    Ok(root.join(format!("{slug}-{}", store::id("r"))))
+}
+
+pub(crate) async fn guarded_git_clone(
+    url: &str,
+    dest: &Path,
+    timeout_secs: u64,
+    max_bytes: u64,
+) -> Result<()> {
+    validate_clone_url(url)?;
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.args([
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "protocol.http.allow=always",
+        "-c",
+        "protocol.ssh.allow=always",
+        "-c",
+        "protocol.git.allow=always",
+        "clone",
+        "--no-recurse-submodules",
+        "--",
+        url,
+    ])
+    .arg(dest)
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GIT_ASKPASS", "")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| Error::invalid(format!("Failed to start git clone: {err}")))?;
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_task = laravel::task::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(ref mut pipe) = stderr_pipe {
+            use tokio::io::AsyncReadExt;
+            let _ = pipe.take(64 * 1024).read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let deadline = Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    break Err(Error::invalid("Git clone timed out"));
+                }
+                if dest.exists() && dir_size_bytes(dest) > max_bytes {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    break Err(Error::invalid("Repository exceeds the clone size limit"));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(err) => {
+                let _ = child.kill().await;
+                break Err(Error::invalid(format!("Git clone failed: {err}")));
+            }
+        }
+    };
+    let raw_stderr = stderr_task.await.unwrap_or_default();
+    let status = match status {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = tokio::fs::remove_dir_all(dest).await;
+            return Err(err);
+        }
+    };
+    if !status.success() {
+        let _ = tokio::fs::remove_dir_all(dest).await;
+        let clean = redact_credentials(raw_stderr.trim());
+        return Err(Error::invalid(if clean.is_empty() {
+            "Git clone failed".to_owned()
+        } else {
+            clean
+        }));
+    }
+    if dir_size_bytes(dest) > max_bytes {
+        let _ = tokio::fs::remove_dir_all(dest).await;
+        return Err(Error::invalid("Repository exceeds the clone size limit"));
+    }
+    let clean_url = redact_url(url);
+    if clean_url != url.trim() {
+        let _ = git(dest, &["remote", "set-url", "origin", &clean_url]).await;
+    }
+    Ok(())
+}
+
+async fn create_new_repo(dest: &Path, name: &str, branch: &str) -> Result<()> {
+    tokio::fs::create_dir_all(dest)
+        .await
+        .map_err(|_| Error::invalid("Cannot create repository directory"))?;
+    let res: Result<()> = async {
+        git(dest, &["init", "-b", branch]).await?;
+        tokio::fs::write(dest.join("README.md"), format!("# {name}\n")).await?;
+        git(dest, &["add", "README.md"]).await?;
+        git(
+            dest,
+            &[
+                "-c",
+                "user.name=Legos Studio",
+                "-c",
+                "user.email=studio@legos.local",
+                "commit",
+                "-m",
+                "Initial commit",
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+    .await;
+    if res.is_err() {
+        let _ = tokio::fs::remove_dir_all(dest).await;
+    }
+    res
+}
+
 async fn attach_source(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -849,27 +1135,64 @@ async fn attach_source(
     let input = body(&req)?;
     let kind = required(&input, "kind", 16)?;
     let name = required(&input, "name", 128)?;
+    let mode = input["mode"].as_str().unwrap_or("local");
+    if kind == "repo" && !matches!(mode, "local" | "clone" | "create") {
+        return Err(Error::invalid("mode must be local, clone, or create"));
+    }
+    {
+        let mut db = store::connection().await?;
+        get_space(&mut db, &id).await?;
+    }
     let mut data = json!({"id":store::id("src"),"kind":kind,"name":name,"space_id":id});
+    let mut created_dir: Option<PathBuf> = None;
     match kind {
+        "repo" if mode == "clone" => {
+            let url = required(&input, "url", 4096)?;
+            validate_clone_url(url)?;
+            let dest = resolve_new_repo_dest(&daemon, &input, name).await?;
+            guarded_git_clone(url, &dest, CLONE_TIMEOUT_SECS, CLONE_MAX_BYTES).await?;
+            created_dir = Some(dest.clone());
+            let path = dest
+                .canonicalize()
+                .map_err(|_| Error::invalid("Cloned repository path does not exist"))?;
+            data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
+            data["remote_url"] = json!(redact_url(url));
+            data["path"] = json!(path);
+        }
+        "repo" if mode == "create" => {
+            let branch = input["base_branch"]
+                .as_str()
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .unwrap_or("main");
+            if branch.starts_with('-') || branch.len() > 255 {
+                return Err(Error::invalid("Invalid branch name"));
+            }
+            let dest = resolve_new_repo_dest(&daemon, &input, name).await?;
+            create_new_repo(&dest, name, branch).await?;
+            created_dir = Some(dest.clone());
+            let path = dest
+                .canonicalize()
+                .map_err(|_| Error::invalid("Created repository path does not exist"))?;
+            data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
+            data["remote_url"] = Value::Null;
+            data["path"] = json!(path);
+        }
         "repo" | "folder" | "doc" => {
             let path = required(&input, "path", 4096)?;
-            let mut path = match path.strip_prefix("~/") {
-                Some(rest) => PathBuf::from(
-                    std::env::var_os("HOME").ok_or_else(|| Error::invalid("HOME is not set"))?,
-                )
-                .join(rest),
-                None => PathBuf::from(path),
-            };
-            if !path.is_absolute() {
-                return Err(Error::invalid("The source path must be absolute"));
-            }
+            let mut path = expand_home_path(path)?;
             path = path
                 .canonicalize()
                 .map_err(|_| Error::invalid("Source path does not exist"))?;
             if kind == "repo" {
                 path = PathBuf::from(git(&path, &["rev-parse", "--show-toplevel"]).await?);
                 data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
-                data["remote_url"] = json!(git(&path, &["remote", "get-url", "origin"]).await.ok());
+                data["remote_url"] = json!(
+                    git(&path, &["remote", "get-url", "origin"])
+                        .await
+                        .ok()
+                        .map(|u| redact_url(&u))
+                );
             } else if (kind == "folder" && !path.is_dir()) || (kind == "doc" && !path.is_file()) {
                 return Err(Error::invalid("The source path has the wrong file type"));
             }
@@ -886,7 +1209,12 @@ async fn attach_source(
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    get_space(&mut tx, &id).await?;
+    if let Err(err) = get_space(&mut tx, &id).await {
+        if let Some(dir) = created_dir {
+            let _ = tokio::fs::remove_dir_all(dir).await;
+        }
+        return Err(err);
+    }
     store::add(&mut tx, "source", &id, &data).await?;
     hub::emit(&mut tx, &format!("space:{id}"), "source.attached", &data).await?;
     tx.commit().await?;

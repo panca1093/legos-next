@@ -188,7 +188,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
     detail: { label: actionName(activity.action), activity } as Detail,
   }));
   const runRows = (data?.runs || []).map((run) => ({
-    id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : run.chat_kind === 'goals_chat' ? 'Goals chat' : 'Chat turn',
+    id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : 'Chat turn',
     owner: agentDisplayName(agentFor(run.agent_id), engines) || 'Agent', agent: agentFor(run.agent_id), space: run.space_id,
     at: run.created_at, status: run.session_id && pendingSessions.has(run.session_id) && runStatus(run) === 'In progress'
       ? 'Needs approval' : runStatus(run), cost: run.cost, tokens: run.usage?.total_tokens,
@@ -512,5 +512,55 @@ export function HistoryPanel({ api, target, refresh }: { api: Client; target: Hi
       <small>{date(run.created_at)} · {usd(run.cost)} · {number(run.usage?.total_tokens)} tokens</small>
       <small>{run.engine} {run.stop_reason && `· ${run.stop_reason}`}</small>
     </article>)}
+  </div>;
+}
+
+export function SessionHistoryPanel({ sessions, agents, engines, activeSession, activeSpaceId, onOpen }: {
+  sessions: Schema['SessionSummary'][];
+  agents: Schema['Agent'][];
+  engines: Schema['Engine'][];
+  activeSession?: Schema['SessionSummary'];
+  activeSpaceId?: string;
+  onOpen: (session: Schema['SessionSummary']) => void;
+}) {
+  const [scope, setScope] = useState<'worktree' | 'space' | 'all'>('space');
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const closed = sessions.filter((session) => session.in_history);
+  const scoped = closed.filter((session) => {
+    if (scope === 'worktree') {
+      return Boolean(activeSession?.worktree_id && session.worktree_id === activeSession.worktree_id);
+    }
+    if (scope === 'space') {
+      return !activeSpaceId || session.space_id === activeSpaceId;
+    }
+    return true;
+  }).filter((session) => !q || (session.title || '').toLowerCase().includes(q) || (session.snippet || '').toLowerCase().includes(q))
+    .sort((a, b) => (b.last_message_at || b.updated_at || '').localeCompare(a.last_message_at || a.updated_at || ''));
+
+  return <div className="space-y-3" aria-label="Session history">
+    <Segmented label="History scope" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[
+      { value: 'worktree', label: 'Worktree' },
+      { value: 'space', label: 'Space' },
+      { value: 'all', label: 'All' },
+    ]} />
+    <Field label="Search past sessions" icon="search" value={query} placeholder="Search past sessions…"
+      onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} />
+    <p className="text-label text-[var(--muted)]">{scoped.length} {scoped.length === 1 ? 'session' : 'sessions'}</p>
+    {scoped.length === 0 ? <p className="text-body-sm text-[var(--muted)]">No closed sessions in this scope.</p> : (
+      <div className="space-y-2">
+        {scoped.map((session) => {
+          const agent = agents.find((item) => item.id === session.lead_agent_id);
+          const agentName = agentDisplayName(agent, engines) || 'Agent';
+          const engine = engines.find((item) => item.id === agent?.engine_id)?.name;
+          return <button key={session.id} type="button" className="home-history-row w-full text-left"
+            onClick={() => onOpen(session)}>
+            <strong className="block truncate">{session.title || 'Session'}</strong>
+            <small className="block truncate">{session.snippet || 'Session started.'}</small>
+            <small className="block">{agentName}{engine ? ` · ${engine}` : ''} · {session.messages ?? 0} msgs · {date(session.last_message_at || session.updated_at)}</small>
+          </button>;
+        })}
+      </div>
+    )}
   </div>;
 }

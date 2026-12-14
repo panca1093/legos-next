@@ -99,7 +99,8 @@ try {
     }
     throw new Error(label);
   }
-  await request(`/spaces/${spaceIds[1]}/goals-chat/messages`, { method: 'POST', body: { text: 'Plan a review of the platform notes' },
+  const platformSession = (await request(`/spaces/${spaceIds[1]}/sessions`, { method: 'POST', body: { mode: 'none', title: 'Platform goal' }, expect: 201 })).data;
+  await request(`/sessions/${platformSession.id}/messages`, { method: 'POST', body: { text: 'Plan a review of the platform notes' },
     headers: { 'idempotency-key': 'f6-platform-goal' }, expect: 202 });
   const [goal] = await waitFor(async () => (await request(`/spaces/${spaceIds[1]}/goals`)).data.items, (items) => items.length, 'fixture goal did not appear');
   await request(`/goals/${goal.id}/start`, { method: 'POST', expect: 202 });
@@ -108,11 +109,12 @@ try {
   const { etag } = await request('/workspace/settings');
   await request('/workspace/settings', { method: 'PATCH', headers: { 'if-match': etag },
     body: { monthly_spend_limit_usd: 100, token_budget: 80000 } });
-  await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status' },
+  const paymentsSession = (await request(`/spaces/${spaceIds[0]}/sessions`, { method: 'POST', body: { mode: 'none', title: 'Status' }, expect: 201 })).data;
+  await request(`/sessions/${paymentsSession.id}/messages`, { method: 'POST', body: { text: 'Record project status' },
     headers: { 'idempotency-key': 'f6-first' }, expect: 202 });
   await waitFor(async () => (await request('/questions')).data.items,
     (items) => items.some((item) => item.kind === 'budget'), 'budget card did not appear');
-  await request(`/spaces/${spaceIds[0]}/goals-chat/messages`, { method: 'POST', body: { text: 'Record project status again' },
+  await request(`/sessions/${paymentsSession.id}/messages`, { method: 'POST', body: { text: 'Record project status again' },
     headers: { 'idempotency-key': 'f6-second' }, expect: 402 });
 
   browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -169,7 +171,7 @@ try {
   await scopedHistory.getByText('1,600 tokens', { exact: false }).waitFor();
   assert.equal(await scopedHistory.locator('.home-history-row').count(), 1);
   await home.click();
-  const run = homeRegion.getByRole('row').filter({ hasText: 'Payments' }).getByRole('button', { name: 'Goals chat', exact: true });
+  const run = homeRegion.getByRole('row').filter({ hasText: 'Payments' }).getByRole('button', { name: 'Chat turn', exact: true });
   await run.focus();
   await page.keyboard.press('Enter');
   const inspector = page.getByRole('complementary', { name: 'Workspace inspector' });
