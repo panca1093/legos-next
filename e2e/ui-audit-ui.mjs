@@ -125,6 +125,33 @@ try {
   await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
   await shot('add-space-folder-picker');
   step('the add-space dialog browses the daemon machine for a repository');
+
+  const modal = page.getByRole('dialog', { name: 'Create workspace space' });
+  await modal.getByText('Spaces scope shared memory').waitFor();
+  await modal.getByLabel('Space name').waitFor();
+  await modal.getByLabel('Monthly cap (USD)').waitFor();
+  await modal.getByText('Repository configuration').waitFor();
+  await modal.getByRole('group', { name: 'Assigned agents' }).waitFor();
+  await shot('add-space-new-space');
+  await modal.getByRole('button', { name: 'Add Repo to Space' }).click();
+  await page.getByRole('dialog', { name: 'Connect git repository' }).getByLabel('Target space').waitFor();
+  await page.getByRole('textbox', { name: 'Default branch' }).waitFor();
+  await shot('add-space-add-repo');
+  step('the add-space dialog follows the prototype for a new space and for a repo in an existing space');
+
+  await page.getByRole('dialog').getByRole('button', { name: 'New Space' }).click();
+  await page.getByRole('dialog', { name: 'Create workspace space' }).getByLabel('Space name').fill('Dialog space');
+  await page.getByLabel('Repository name').fill('dialog-repo');
+  await page.getByLabel('Local daemon path').fill(repo);
+  await page.getByRole('button', { name: 'Create space' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  const made = (await api('/spaces')).items.find((item) => item.name === 'Dialog space');
+  assert.ok(made, 'the space exists');
+  assert.ok((made.agent_ids || []).length > 0, 'assigned agents were saved');
+  const attached = (await api(`/spaces/${made.id}/sources`)).items;
+  assert.equal(attached.length, 1, 'one repository attached');
+  assert.equal(attached[0].name, 'dialog-repo');
+  step('the dialog creates a space with its assigned agents and an initial repository');
 } catch (error) {
   failed = true;
   console.error(error);

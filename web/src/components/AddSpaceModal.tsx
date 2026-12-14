@@ -46,14 +46,16 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [spaceId, setSpaceId] = useState(defaultSpaceId || trees[0]?.space?.id || '');
   const [spaceName, setSpaceName] = useState('');
   const [budget, setBudget] = useState('');
+  const [withRepo, setWithRepo] = useState(true);
   const [repoPath, setRepoPath] = useState('');
   const [repoName, setRepoName] = useState('');
-  const leads = agents.filter((agent) => agent.can_lead);
-  const [leadId, setLeadId] = useState(leads.find((agent) => agent.ready)?.id || leads[0]?.id || '');
+  const [baseBranch, setBaseBranch] = useState('main');
+  const [picked, setPicked] = useState<string[]>(() => agents.filter((agent) => agent.ready).map((agent) => agent.id || ''));
   const [created, setCreated] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const leadId = agents.find((agent) => agent.can_lead && agent.id && picked.includes(agent.id))?.id || '';
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -70,7 +72,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
           const { data } = await api.request<Schema['Space'] & { id: string }>('/spaces', 'POST', {
             name: spaceName.trim(),
             budget_monthly_usd: readUsdLimit(budget),
-            agent_ids: leadId ? [leadId] : [],
+            agent_ids: picked.filter(Boolean),
             lead_agent_id: leadId || undefined,
           });
           target = data.id;
@@ -78,8 +80,8 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
           onSaved();
         }
       }
-      if (repoPath.trim()) {
-        await attachRepository(api, target, repoPath, repoName);
+      if (repoPath.trim() && (mode === 'repo' || withRepo)) {
+        await attachRepository(api, target, repoPath, repoName, baseBranch);
         onSaved();
       }
       onClose();
@@ -87,13 +89,9 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
     finally { setSaving(false); }
   }
 
-  const browse = <FieldBrowse browsing={browsing} onToggle={() => setBrowsing(!browsing)} />;
-  const picker = browsing && <FolderPicker api={api} start={repoPath} onPick={(path) => { setRepoPath(path); setBrowsing(false); }} />;
-  const repoField = (required: boolean) => <>
-    <Field mono label={required ? 'Repository path on the daemon' : 'Repository path (optional)'} value={repoPath} placeholder="~/projects/my-repo"
-      trailing={browse} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoPath(event.target.value)} />
-    {picker}
-  </>;
+  const showRepo = mode === 'repo' || withRepo || !!created;
+  const locked = !!created || saving;
+  const pickerPanel = browsing && <FolderPicker api={api} start={repoPath} onPick={(path) => { setRepoPath(path); setBrowsing(false); }} />;
 
   return <dialog ref={dialog} className="workspace-dialog" onCancel={(event) => {
     event.preventDefault();
@@ -101,40 +99,55 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   }} aria-labelledby="workspace-dialog-title">
     <form onSubmit={submit}>
       <header className="workspace-dialog-header">
-        <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace space' : 'Connect git repository'}</h2>
+        <div>
+          <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace space' : 'Connect git repository'}</h2>
+          <p className="workspace-dialog-sub">Spaces scope shared memory, repositories, agent access and monthly spend caps.</p>
+        </div>
         <IconButton icon="x" label="Close modal" onClick={() => { if (!saving) onClose(); }} />
       </header>
       <div className="workspace-dialog-fields">
         <Segmented label="Creation mode" value={mode} onChange={(value: string) => { if (!saving && !created && (value === 'space' || trees.length)) setMode(value as 'space' | 'repo'); }}
-          options={[{ value: 'space', label: 'New Space', icon: 'plus' }, { value: 'repo', label: 'Add Repo to Space', icon: 'branch' }]} />
+          options={[{ value: 'space', label: 'New Space' }, { value: 'repo', label: 'Add Repo to Space' }]} />
         {mode === 'space' ? <>
-          <fieldset disabled={!!created || saving}>
-            <Field label="Space name" value={spaceName} maxLength={64}
+          <fieldset className="dialog-row" disabled={locked}>
+            <Field label="Space name" value={spaceName} maxLength={64} placeholder="e.g. Billing Core"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSpaceName(event.target.value)} />
-          </fieldset>
-          <fieldset disabled={!!created || saving}>
             <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
           </fieldset>
-          {leads.length > 0 && <label>Lead agent<select value={leadId} disabled={!!created} onChange={(event) => setLeadId(event.target.value)}>
-            <option value="">Assign later</option>
-            {leads.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-          </select></label>}
+          {!created && <label className="dialog-check">
+            <input type="checkbox" checked={withRepo} onChange={(event) => setWithRepo(event.target.checked)} />
+            Connect an initial git repository now
+          </label>}
         </> : <label>Target space<select value={spaceId} required onChange={(event) => setSpaceId(event.target.value)}>
           {trees.map(({ space }) => <option key={space?.id} value={space?.id}>{space?.name}</option>)}
         </select></label>}
-        {mode === 'space' && !created && repoField(false)}
-        {(mode === 'repo' || created) && <fieldset className="repository-fields">
-          <div className="repository-heading"><Icon name="branch" size={14} /> Repository configuration</div>
-          <Field label="Repository name (optional)" value={repoName} maxLength={128}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoName(event.target.value)} />
-          {repoField(true)}
+        {showRepo && <fieldset className="repository-fields">
+          <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
+          <div className="dialog-row dialog-row-wide">
+            <Field mono label="Repository name" value={repoName} maxLength={128} placeholder="e.g. billing-worker"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoName(event.target.value)} />
+            <Field mono label="Default branch" icon="branch" value={baseBranch} maxLength={128}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBaseBranch(event.target.value)} />
+          </div>
+          <Field mono label="Local daemon path" value={repoPath} placeholder="~/code/billing-worker"
+            trailing={<FieldBrowse browsing={browsing} onToggle={() => setBrowsing(!browsing)} />}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoPath(event.target.value)} />
+          {pickerPanel}
+          <p className="dialog-note">Worktree isolation is on: agents check out branches in their own worktrees automatically.</p>
         </fieldset>}
+        {mode === 'space' && !created && agents.length > 0 && <div className="dialog-agents">
+          <span className="dialog-label">Assigned agents</span>
+          <div className="dialog-chips" role="group" aria-label="Assigned agents">
+            {agents.map((agent) => <button data-ds-raw="toggle chip" key={agent.id} type="button" aria-pressed={picked.includes(agent.id || '')}
+              onClick={() => setPicked(picked.includes(agent.id || '') ? picked.filter((id) => id !== agent.id) : [...picked, agent.id || ''])}>{agent.name}</button>)}
+          </div>
+        </div>}
         {error && <p role="alert" className="form-error">{error}</p>}
       </div>
       <footer className="workspace-dialog-footer">
         <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="primary" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoPath.trim())}>
+        <Button type="submit" variant="accent" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoPath.trim())}>
           {mode === 'repo' || created ? 'Connect repository' : 'Create space'}
         </Button>
       </footer>

@@ -739,6 +739,20 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
   border: 1px solid var(--line);
   border-radius: var(--ds-radius-radius-md);
 }
+.workspace-dialog-sub { margin-top: var(--space-1); color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.workspace-dialog-fields > [role="group"] { width: 100%; }
+.workspace-dialog-fields .lx-seg { display: grid; grid-template-columns: 1fr 1fr; border-radius: var(--ds-radius-radius-md); }
+.workspace-dialog-fields .lx-seg button { height: var(--control-sm); border-radius: var(--ds-radius-radius-sm); }
+.dialog-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3); }
+.dialog-row-wide { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.dialog-check { display: flex; align-items: center; gap: var(--space-2); font-weight: 500; color: var(--ink); cursor: pointer; }
+.dialog-note { color: var(--muted); font-size: var(--type-label-size); }
+.dialog-label { font-size: var(--type-label-size); font-weight: 500; color: var(--ink-2); }
+.dialog-agents { display: grid; gap: var(--space-2); }
+.dialog-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dialog-chips button { padding: var(--space-1) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--ds-radius-radius-md); font-size: var(--type-label-size); color: var(--ink-2); }
+.dialog-chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); font-weight: 500; }
+@media (max-width: 640px) { .dialog-row, .dialog-row-wide { grid-template-columns: minmax(0, 1fr); } }
 .repository-heading { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; }
 .repository-fields input { background: var(--surface); }
 .creation-mode {

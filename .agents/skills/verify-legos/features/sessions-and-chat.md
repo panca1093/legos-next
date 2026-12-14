@@ -14,6 +14,7 @@ Users open a session in a space, exchange multi-turn messages with an ACP engine
 ## How to get to it (user POV)
 
 - Click `Sessions & code` in the left navigation rail, pick a space (`Payments`), and start a new session or open an existing session tab.
+- The add-space dialog (`Add space or repository`) has two tabs, New Space and Add Repo to Space: name and monthly cap, an optional initial repository (name, default branch, local daemon path with Browse), and assigned agents. `e2e/ui-audit-ui.mjs` creates a space through it and reads the agents and the repository back from the API.
 - A new session opens on the new-thread landing (`NewThreadLanding`): a repo shows "What's next for <repo>?", a space without a repo "What should we look into in <space>?". Where it runs (repo or space, worktree mode, branch) and the lead agent are selects in the composer; a starter card or Enter creates the session and sends the first message.
 - Open the engine/model picker in the session composer or trigger a handoff card from chat.
 

@@ -67,10 +67,11 @@ export class Client {
 
 const PAIRING_KEY = 'legos.pairing';
 
-export function attachRepository(api: Client, spaceId: string, path: string, name = '') {
+export function attachRepository(api: Client, spaceId: string, path: string, name = '', baseBranch = '') {
   const root = path.trim();
   return api.request<Schema['Source']>(`/spaces/${spaceId}/sources`, 'POST', {
     kind: 'repo', path: root, name: name.trim() || root.split('/').filter(Boolean).at(-1) || root,
+    ...(baseBranch.trim() && { base_branch: baseBranch.trim() }),
   });
 }
 
