@@ -631,7 +631,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       open((known && sessionTab(known)) || { key: `session:${id}`, id, kind: 'session', label: goal?.title || 'Session', agentId: goal?.proposed_by });
     } else if (space) {
       setView('sessions');
-      setSessionTarget({ spaceId: space });
+      setSessionTarget({ spaceId: space, sourceId: goal?.candidate?.source_id || undefined, branch: goal?.candidate?.branch || undefined });
     }
   }
   const openGoal = (goal: Goal) => openStudio({ goal });
