@@ -246,7 +246,9 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
       <footer className="workspace-dialog-footer">
         <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="accent" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
-          {mode === 'repo' || created ? 'Connect repository' : 'Create space'}
+          {saving
+            ? (showRepo && sourceMode === 'clone' ? 'Cloning repository…' : showRepo && sourceMode === 'create' ? 'Creating repository…' : 'Saving…')
+            : (mode === 'repo' || created ? 'Connect repository' : 'Create space')}
         </Button>
       </footer>
     </form>

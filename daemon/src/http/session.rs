@@ -403,6 +403,7 @@ async fn update(
     let (mut data, _) = store::get(&mut tx, "session", &id).await?;
     let space_id = field(&data, "space_id").to_owned();
     let (space, _) = workspace::get_space(&mut tx, &space_id).await?;
+    let mut bump_updated = false;
     if let Some(agent) = input["lead_agent_id"].as_str() {
         if daemon.turns.busy(&id) {
             return Err(Error::conflict(
@@ -410,18 +411,27 @@ async fn update(
             ));
         }
         data["lead_agent_id"] = json!(lead(&space, Some(agent))?);
+        bump_updated = true;
     }
     if input.get("title").is_some() {
         data["title"] = json!(required(&input, "title", 120)?);
         data["derived_title"] = json!(false);
+        bump_updated = true;
     }
     if let Some(in_history) = input.get("in_history") {
         let flag = in_history
             .as_bool()
             .ok_or_else(|| Error::invalid("in_history must be a boolean"))?;
+        if flag && daemon.turns.busy(&id) {
+            return Err(Error::conflict(
+                "A running session stays in the sidebar until it finishes",
+            ));
+        }
         data["in_history"] = json!(flag);
     }
-    data["updated_at"] = json!(store::now());
+    if bump_updated {
+        data["updated_at"] = json!(store::now());
+    }
     store::save(&mut tx, &data).await?;
     hub::emit(
         &mut tx,

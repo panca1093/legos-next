@@ -11,7 +11,8 @@ import { ChatThread, PermissionCard } from './components/ChatThread';
 import { AccessPicker } from './components/AccessPicker';
 import { EngineModelPicker } from './components/EngineModelPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
-import { HistoryPanel, HomeDashboard, SessionHistoryPanel, type HistoryTarget } from './components/HomeDashboard';
+import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
+import { SessionHistoryPanel } from './components/SessionHistoryPanel';
 import type { ReviewNote } from './components/CodeEditor';
 import { Explorer } from './components/Explorer';
 import { BoardView } from './components/BoardView';
@@ -556,19 +557,23 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }), [tabs, scopeOf, tabScope]);
 
   const setSessionInHistory = useCallback((sessionId: string, inHistory: boolean) => {
-    setTrees((prev) => prev.map((tree) => ({
+    const patchTree = (flag: boolean) => setTrees((prev) => prev.map((tree) => ({
       ...tree,
-      loose_sessions: (tree.loose_sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: inHistory } : s),
+      loose_sessions: (tree.loose_sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: flag } : s),
       repos: (tree.repos || []).map((repo) => ({
         ...repo,
         worktrees: (repo.worktrees || []).map((wt) => ({
           ...wt,
-          sessions: (wt.sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: inHistory } : s),
+          sessions: (wt.sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: flag } : s),
         })),
       })),
     })));
+    patchTree(inHistory);
     void api.request(`/sessions/${sessionId}`, 'PATCH', { in_history: inHistory })
-      .catch((reason) => setError(errorText(reason)));
+      .catch((reason) => {
+        patchTree(!inHistory);
+        setError(errorText(reason));
+      });
   }, [api]);
 
   function openNewSession(target: SessionTarget) {
@@ -1177,8 +1182,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 <div className="inspector-content">
                   {inspectorTab === 'history' ? (historyTarget
                     ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
-                    : <SessionHistoryPanel sessions={sessions} agents={agents} engines={engines}
-                      activeSession={activeSession} activeSpaceId={activeSpaceId}
+                    : <SessionHistoryPanel sessions={sessions} trees={trees} agents={agents} engines={engines}
+                      activeSession={activeSession}
+                      activeSpaceId={activeSession?.space_id || (tabScope !== 'direct' ? tabScope : undefined)}
                       onOpen={(session) => open(sessionTab(session))} />)
                   : inspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
                     refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}

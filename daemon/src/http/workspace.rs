@@ -1000,6 +1000,25 @@ async fn resolve_new_repo_dest(daemon: &Daemon, input: &Value, name: &str) -> Re
     Ok(root.join(format!("{slug}-{}", store::id("r"))))
 }
 
+struct DirCleanup(Option<PathBuf>);
+
+impl DirCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for DirCleanup {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 pub(crate) async fn guarded_git_clone(
     url: &str,
     dest: &Path,
@@ -1007,6 +1026,10 @@ pub(crate) async fn guarded_git_clone(
     max_bytes: u64,
 ) -> Result<()> {
     validate_clone_url(url)?;
+    if dest.exists() {
+        return Err(Error::conflict("Destination path already exists"));
+    }
+    let mut cleanup = DirCleanup::new(dest.to_path_buf());
     let mut cmd = tokio::process::Command::new("git");
     cmd.args([
         "-c",
@@ -1030,9 +1053,12 @@ pub(crate) async fn guarded_git_clone(
     .env("GIT_TERMINAL_PROMPT", "0")
     .env("GIT_ASKPASS", "")
     .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::piped())
     .kill_on_drop(true);
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
     let mut child = cmd
         .spawn()
         .map_err(|err| Error::invalid(format!("Failed to start git clone: {err}")))?;
@@ -1041,24 +1067,48 @@ pub(crate) async fn guarded_git_clone(
         let mut buf = Vec::new();
         if let Some(ref mut pipe) = stderr_pipe {
             use tokio::io::AsyncReadExt;
-            let _ = pipe.take(64 * 1024).read_to_end(&mut buf).await;
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                if buf.len() < 64 * 1024 {
+                    let take = n.min(64 * 1024 - buf.len());
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+            }
         }
         String::from_utf8_lossy(&buf).into_owned()
     });
     let deadline = Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    let mut next_size_check = Instant::now() + std::time::Duration::from_secs(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) => {
-                if Instant::now() >= deadline {
+                let now = Instant::now();
+                if now >= deadline {
                     let _ = child.kill().await;
                     let _ = child.wait().await;
                     break Err(Error::invalid("Git clone timed out"));
                 }
-                if dest.exists() && dir_size_bytes(dest) > max_bytes {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    break Err(Error::invalid("Repository exceeds the clone size limit"));
+                if now >= next_size_check {
+                    next_size_check = now + std::time::Duration::from_secs(1);
+                    let probe = dest.to_path_buf();
+                    let size = tokio::task::spawn_blocking(move || {
+                        if probe.exists() {
+                            dir_size_bytes(&probe)
+                        } else {
+                            0
+                        }
+                    })
+                    .await
+                    .unwrap_or(0);
+                    if size > max_bytes {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        break Err(Error::invalid("Repository exceeds the clone size limit"));
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
@@ -1069,15 +1119,8 @@ pub(crate) async fn guarded_git_clone(
         }
     };
     let raw_stderr = stderr_task.await.unwrap_or_default();
-    let status = match status {
-        Ok(status) => status,
-        Err(err) => {
-            let _ = tokio::fs::remove_dir_all(dest).await;
-            return Err(err);
-        }
-    };
+    let status = status?;
     if !status.success() {
-        let _ = tokio::fs::remove_dir_all(dest).await;
         let clean = redact_credentials(raw_stderr.trim());
         return Err(Error::invalid(if clean.is_empty() {
             "Git clone failed".to_owned()
@@ -1085,45 +1128,61 @@ pub(crate) async fn guarded_git_clone(
             clean
         }));
     }
-    if dir_size_bytes(dest) > max_bytes {
-        let _ = tokio::fs::remove_dir_all(dest).await;
+    let probe = dest.to_path_buf();
+    let final_size = tokio::task::spawn_blocking(move || dir_size_bytes(&probe))
+        .await
+        .unwrap_or(0);
+    if final_size > max_bytes {
         return Err(Error::invalid("Repository exceeds the clone size limit"));
     }
     let clean_url = redact_url(url);
     if clean_url != url.trim() {
         let _ = git(dest, &["remote", "set-url", "origin", &clean_url]).await;
     }
+    cleanup.disarm();
     Ok(())
 }
 
 async fn create_new_repo(dest: &Path, name: &str, branch: &str) -> Result<()> {
+    let mut cleanup = DirCleanup::new(dest.to_path_buf());
     tokio::fs::create_dir_all(dest)
         .await
         .map_err(|_| Error::invalid("Cannot create repository directory"))?;
-    let res: Result<()> = async {
-        git(dest, &["init", "-b", branch]).await?;
-        tokio::fs::write(dest.join("README.md"), format!("# {name}\n")).await?;
-        git(dest, &["add", "README.md"]).await?;
-        git(
-            dest,
-            &[
-                "-c",
-                "user.name=Legos Studio",
-                "-c",
-                "user.email=studio@legos.local",
-                "commit",
-                "-m",
-                "Initial commit",
-            ],
-        )
-        .await?;
-        Ok(())
+    git(dest, &["init", "-b", branch]).await?;
+    tokio::fs::write(dest.join("README.md"), format!("# {name}\n")).await?;
+    git(dest, &["add", "README.md"]).await?;
+    git(
+        dest,
+        &[
+            "-c",
+            "user.name=Legos Studio",
+            "-c",
+            "user.email=studio@legos.local",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--no-verify",
+            "-m",
+            "Initial commit",
+        ],
+    )
+    .await?;
+    cleanup.disarm();
+    Ok(())
+}
+
+async fn detect_base_branch(repo: &Path) -> String {
+    if let Ok(branch) = git(repo, &["branch", "--show-current"]).await
+        && !branch.is_empty()
+    {
+        return branch;
     }
-    .await;
-    if res.is_err() {
-        let _ = tokio::fs::remove_dir_all(dest).await;
+    if let Ok(branch) = git(repo, &["symbolic-ref", "--short", "HEAD"]).await
+        && !branch.is_empty()
+    {
+        return branch;
     }
-    res
+    "main".to_owned()
 }
 
 async fn attach_source(
@@ -1144,18 +1203,18 @@ async fn attach_source(
         get_space(&mut db, &id).await?;
     }
     let mut data = json!({"id":store::id("src"),"kind":kind,"name":name,"space_id":id});
-    let mut created_dir: Option<PathBuf> = None;
+    let mut created_cleanup: Option<DirCleanup> = None;
     match kind {
         "repo" if mode == "clone" => {
             let url = required(&input, "url", 4096)?;
             validate_clone_url(url)?;
             let dest = resolve_new_repo_dest(&daemon, &input, name).await?;
             guarded_git_clone(url, &dest, CLONE_TIMEOUT_SECS, CLONE_MAX_BYTES).await?;
-            created_dir = Some(dest.clone());
+            created_cleanup = Some(DirCleanup::new(dest.clone()));
             let path = dest
                 .canonicalize()
                 .map_err(|_| Error::invalid("Cloned repository path does not exist"))?;
-            data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
+            data["base_branch"] = json!(detect_base_branch(&path).await);
             data["remote_url"] = json!(redact_url(url));
             data["path"] = json!(path);
         }
@@ -1170,11 +1229,11 @@ async fn attach_source(
             }
             let dest = resolve_new_repo_dest(&daemon, &input, name).await?;
             create_new_repo(&dest, name, branch).await?;
-            created_dir = Some(dest.clone());
+            created_cleanup = Some(DirCleanup::new(dest.clone()));
             let path = dest
                 .canonicalize()
                 .map_err(|_| Error::invalid("Created repository path does not exist"))?;
-            data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
+            data["base_branch"] = json!(detect_base_branch(&path).await);
             data["remote_url"] = Value::Null;
             data["path"] = json!(path);
         }
@@ -1186,7 +1245,7 @@ async fn attach_source(
                 .map_err(|_| Error::invalid("Source path does not exist"))?;
             if kind == "repo" {
                 path = PathBuf::from(git(&path, &["rev-parse", "--show-toplevel"]).await?);
-                data["base_branch"] = json!(git(&path, &["branch", "--show-current"]).await?);
+                data["base_branch"] = json!(detect_base_branch(&path).await);
                 data["remote_url"] = json!(
                     git(&path, &["remote", "get-url", "origin"])
                         .await
@@ -1209,15 +1268,13 @@ async fn attach_source(
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    if let Err(err) = get_space(&mut tx, &id).await {
-        if let Some(dir) = created_dir {
-            let _ = tokio::fs::remove_dir_all(dir).await;
-        }
-        return Err(err);
-    }
+    get_space(&mut tx, &id).await?;
     store::add(&mut tx, "source", &id, &data).await?;
     hub::emit(&mut tx, &format!("space:{id}"), "source.attached", &data).await?;
     tx.commit().await?;
+    if let Some(ref mut guard) = created_cleanup {
+        guard.disarm();
+    }
     hub::notify(&daemon);
     Ok(json_response(StatusCode::CREATED, data))
 }

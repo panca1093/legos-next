@@ -57,9 +57,16 @@ def wait(studio, path, done, seconds=60):
     raise AssertionError(f"timed out waiting on {path}: {json.dumps(data)[:1500]}")
 
 
-def propose(studio, space, text, key):
+def ensure_session(studio, space, sessions_by_space):
+    if space not in sessions_by_space:
+        sessions_by_space[space] = studio.call(f"/spaces/{space}/sessions", "POST", {"mode": "none", "title": "Goal session"}, 201)[1]["id"]
+    return sessions_by_space[space]
+
+
+def propose(studio, space, text, key, sessions_by_space):
     before = len(studio.call(f"/spaces/{space}/goals")[1]["items"])
-    studio.call(f"/spaces/{space}/goals-chat/messages", "POST", {"text": text}, 202, key=key)
+    sid = ensure_session(studio, space, sessions_by_space)
+    studio.call(f"/sessions/{sid}/messages", "POST", {"text": text}, 202, key=key)
     goals = wait(studio, f"/spaces/{space}/goals", lambda data: len(data["items"]) > before)["items"]
     return goals[-1]
 
@@ -108,17 +115,19 @@ def acceptance(studio, directory):
         nowhere = studio.call(f"/spaces/{target}/sources", "POST", {"kind": "repo", "name": "local", "path": str(local)}, 201)[1]
         assert nowhere["remote_url"] is None
     gh_log = Path(studio.env["GH_LOG"])
+    sessions_by_space = {}
 
-    goal = propose(studio, space, "Propose the hello goal", "propose-1")
+    goal = propose(studio, space, "Propose the hello goal", "propose-1", sessions_by_space)
+    sid = sessions_by_space[space]
     assert goal["status"] == "proposed" and goal["type"] == "code" and [i["status"] for i in goal["issues"]] == ["todo"]
     assert [c["kind"] for c in goal["checks"]] == ["command", "review"]
-    cards = [part for msg in studio.call(f"/spaces/{space}/goals-chat/messages")[1]["items"] for part in msg["parts"] if part["type"] == "card"]
+    cards = [part for msg in studio.call(f"/sessions/{sid}/messages")[1]["items"] for part in msg["parts"] if part["type"] == "card"]
     assert {"card": "goal_proposal", "type": "card", "ref": goal["id"]} in cards
     studio.call(f"/goals/{goal['id']}", "PATCH", {"title": "Add hello", "checks": goal["checks"], "issues": goal["issues"]},
                 412)
-    print("PASS lead proposes a goal in the goals chat; it waits as `proposed` with its issue and checks", flush=True)
+    print("PASS lead proposes a goal in the session; it waits as `proposed` with its issue and checks", flush=True)
 
-    answer = studio.call(f"/spaces/{space}/goals-chat/messages", "POST", {"text": "go"}, 202, key="go-1")[1]
+    answer = studio.call(f"/sessions/{sid}/messages", "POST", {"text": "go"}, 202, key="go-1")[1]
     assert answer["answered_card"] == goal["id"] and answer["routed_to"] == []
     reviewed = wait(studio, f"/goals/{goal['id']}", lambda data: data["status"] in ("review", "discarded") or data["phase"] == "blocked")
     assert reviewed["status"] == "review" and reviewed["phase"] is None, reviewed
@@ -145,12 +154,12 @@ def acceptance(studio, directory):
     assert not any("merge" in call for call in calls)
     studio.call(f"/goals/{goal['id']}/accept", "POST", expected=409, key="accept-2")
     studio.call(f"/goals/{goal['id']}/publish", "POST", expected=409, key="publish-2")
-    texts = [part["text"] for msg in studio.call(f"/spaces/{space}/goals-chat/messages")[1]["items"] for part in msg["parts"] if part["type"] == "text"]
+    texts = [part["text"] for msg in studio.call(f"/sessions/{sid}/messages")[1]["items"] for part in msg["parts"] if part["type"] == "text"]
     assert any("Opened PR #42" in text for text in texts) and any(text.startswith("Started: Add hello") for text in texts)
     print("PASS a failed PR creation keeps the goal in `review`; publish retries, opens PR #42, ends `done`; nothing merges", flush=True)
 
     space = spaces[1]
-    second = propose(studio, space, "Propose the local goal", "propose-2")
+    second = propose(studio, space, "Propose the local goal", "propose-2", sessions_by_space)
     studio.call(f"/goals/{second['id']}/start", "POST", expected=202)
     reviewed = wait(studio, f"/goals/{second['id']}", lambda data: data["status"] in ("review", "discarded") or data["phase"] == "blocked")
     assert reviewed["status"] == "review"
@@ -166,7 +175,7 @@ def acceptance(studio, directory):
     print("PASS a failing check opens one auto-fix issue and passes on the next round; a repo with no remote ends `branch_ready`, no PR", flush=True)
 
     space = spaces[2]
-    third = propose(studio, space, "Propose one to discard", "propose-3")
+    third = propose(studio, space, "Propose one to discard", "propose-3", sessions_by_space)
     declined = studio.call(f"/goals/{third['id']}/decline", "POST")[1]
     assert declined["status"] == "discarded" and declined["outcome"] == "declined"
     board = studio.call("/goals")[1]["items"]
@@ -176,7 +185,7 @@ def acceptance(studio, directory):
     print("PASS decline discards a proposal and the Board list filters by status", flush=True)
 
     running = lambda data: data["issues"][0]["status"] == "in_progress"
-    started = lambda index, text, key: (propose(studio, spaces[index], text, key), None)[0]
+    started = lambda index, text, key: (propose(studio, spaces[index], text, key, sessions_by_space), None)[0]
 
     cancelled = started(3, "Propose the cancel goal", "propose-4")
     studio.call(f"/goals/{cancelled['id']}/start", "POST", expected=202)

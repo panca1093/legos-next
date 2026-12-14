@@ -278,10 +278,11 @@ async def acceptance(studio):
     assert all(session["title"] != "Detached fixture" for session in studio.call(sessions)[1]["items"])
     print("PASS source detached during Git work discards the uncommitted session and removes its branch", flush=True)
 
-    goals = f"/spaces/{space['id']}/goals-chat/messages"
+    second_session = studio.call(sessions, "POST", {"mode": "none", "title": "Goal discussion"}, 201)[1]
+    goals = f"/sessions/{second_session['id']}/messages"
     studio.call(goals, "POST", {"text": "Discuss the next goal"}, 202, key="goals-one")
     goal_seq = int(studio.call(goals)[2]["X-Event-Seq"])
-    ws = await studio.subscribe(studio.ticket(), [f"goals:{space['id']}"], goal_seq)
+    ws = await studio.subscribe(studio.ticket(), [f"session:{second_session['id']}"], goal_seq)
     try:
         if not any(msg.get("state") == "completed" and msg["author"]["kind"] == "agent" for msg in studio.call(goals)[1]["items"]):
             await events_until(ws, lambda event: event["type"] == "message.completed")
@@ -295,7 +296,7 @@ async def acceptance(studio):
     assert any(text_of(msg) == "Welcome to Permission rejected.the F0 test space." for msg in studio.call(api)[1]["items"])
     assert any(text_of(msg) == "Welcome to the F0 test space." for msg in studio.call(path)[1]["items"])
     assert "Fake test notes" in (studio.directory / "prompts").read_text()
-    assert any(text_of(msg) == "Welcome to Permission rejected.the F0 test space." for msg in studio.call(goals)[1]["items"])
+    assert any(text_of(msg) == "Welcome to the F0 test space." for msg in studio.call(goals)[1]["items"])
     assert not studio.call("/permissions")[1]["items"]
     print("PASS all three histories survive restart, read-only chats keep permission gates closed", flush=True)
 
