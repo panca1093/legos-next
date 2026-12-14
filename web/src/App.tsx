@@ -262,6 +262,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
+  const [explorerChoice, setExplorerChoice] = useState<Record<string, string>>({});
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
@@ -938,9 +939,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   };
   const activeCheckout = conversation?.kind === 'session'
     ? worktrees.find(({ sessions }) => sessions?.some(({ id }) => id === conversation.id))?.worktree : undefined;
+  const choices = !isCodeTab(tab) && conversation?.kind === 'session' && activeSpaceId
+    ? worktrees.filter(({ spaceId }) => spaceId === activeSpaceId).map(({ worktree }) => worktree)
+    : [];
   const worktree = isCodeTab(tab)
     ? worktrees.find(({ worktree }) => worktree.id === tab.id)?.worktree || tab.worktree
-    : activeCheckout;
+    : choices.find(({ id }) => id === explorerChoice[conversation?.id || '']) || activeCheckout || choices[0];
   const terminalTargets: TerminalTarget[] = [
     ...worktrees.map(({ worktree, spaceId }): TerminalTarget => ({
       id: worktree.id, label: [worktree.repo, worktree.branch].filter(Boolean).join(' · '), kind: 'worktree_id', spaceId,
@@ -1177,8 +1181,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                       activeSession={activeSession} activeSpaceId={activeSpaceId}
                       onOpen={(session) => open(sessionTab(session))} />)
                   : inspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
-                    refresh={codeTick} selected={reviewPath} choices={[]} otherSources={otherSources} onOpen={openFile}
-                    onChoose={() => undefined} />
+                    refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
+                    onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
                     : <p>Open a repository session to browse its files.</p>
                   : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
