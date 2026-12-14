@@ -729,7 +729,7 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
 .workspace-dialog-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); padding: var(--space-5) var(--space-6); }
 .workspace-dialog-fields > *, .repository-fields > * { min-width: 0; }
 .workspace-dialog-fields fieldset { border: 0; margin: 0; padding: 0; }
-.workspace-dialog-fields label { font-size: var(--type-label-size); font-weight: 500; line-height: 16px; color: var(--ink-2); }
+.workspace-dialog-fields label { font-size: var(--type-label-size); font-weight: 500; line-height: 16px; color: var(--muted); }
 .workspace-dialog-fields label select { min-height: var(--control-md); font-size: var(--type-body-size); }
 .repository-fields {
   display: grid;
@@ -740,22 +740,29 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
   border: 1px solid var(--line);
   border-radius: var(--ds-radius-radius-md);
 }
-.workspace-dialog-sub { margin-top: var(--space-1); color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.workspace-dialog-sub { margin-top: var(--space-1); color: var(--muted); font-size: var(--type-label-size); font-weight: 500; line-height: var(--type-label-line); }
+.workspace-dialog h2 { font-weight: var(--type-title-weight); line-height: var(--type-title-line); letter-spacing: var(--type-title-tracking); }
+.workspace-dialog-fields .lx-field-label { color: var(--muted); }
+.workspace-dialog-fields .lx-input { height: auto; padding: var(--space-2) var(--space-3); border-color: var(--line); border-radius: var(--ds-radius-radius-md); background: var(--surface-2); }
+.workspace-dialog-fields .lx-input input { height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.workspace-dialog-fields .lx-input-mono input { font-size: var(--type-mono-size); line-height: var(--type-mono-line); }
+.workspace-dialog-fields .repository-fields .lx-input { background: var(--surface); }
 .workspace-dialog-fields > [role="group"] { width: 100%; }
 .workspace-dialog-fields .lx-seg { display: grid; grid-template-columns: 1fr 1fr; padding: var(--space-1); border-radius: var(--ds-radius-radius-md); }
 .workspace-dialog-fields .lx-seg button { height: var(--control-md); border-radius: var(--ds-radius-radius-md); }
 .workspace-dialog-fields .repository-fields { padding: var(--space-4); gap: var(--space-3); }
 .dialog-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); }
 .dialog-row-wide { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3); }
-.dialog-check { display: flex; align-items: center; gap: var(--space-2); font-weight: 500; color: var(--ink); cursor: pointer; }
+.workspace-dialog-fields .dialog-check { display: flex; align-items: center; gap: var(--space-3); color: var(--ink); cursor: pointer; }
 .dialog-note { color: var(--muted); font-size: var(--type-label-size); }
-.dialog-label { font-size: var(--type-label-size); font-weight: 500; color: var(--ink-2); }
+.dialog-label { font-size: var(--type-label-size); font-weight: 500; line-height: 16px; color: var(--muted); }
 .dialog-agents { display: grid; gap: var(--space-2); }
 .dialog-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .dialog-chips button { padding: var(--space-1) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--ds-radius-radius-md); font-size: var(--type-label-size); color: var(--ink-2); }
 .dialog-chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); font-weight: 500; }
 @media (max-width: 640px) { .dialog-row, .dialog-row-wide { grid-template-columns: minmax(0, 1fr); } }
-.repository-heading { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; }
+.repository-heading { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-label-size); font-weight: 600; line-height: 16px; color: var(--ink); }
+.repository-heading svg { color: var(--accent); }
 .repository-fields input { background: var(--surface); }
 .creation-mode {
   display: grid;
