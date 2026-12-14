@@ -164,7 +164,7 @@ try {
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   const tree = page.getByRole('complementary', { name: 'Workspace tree' });
   await tree.getByRole('button', { name: 'New session on main in fixture-repo' }).click();
-  await page.getByRole('heading', { name: 'New session' }).waitFor();
+  await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
   await page.getByLabel('First message').fill('Say hello from the quick session');
   await shot('quick-session');
   await page.getByRole('button', { name: 'Start session' }).click();

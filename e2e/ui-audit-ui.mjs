@@ -113,11 +113,10 @@ try {
   step('the tree shows worktree and default branches, the rest behind "N other branches"');
 
   await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
-  await page.getByRole('heading', { name: 'New session' }).waitFor();
-  await page.getByText('feat/LOAN-2608').first().waitFor();
+  await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
+  assert.equal(await page.getByLabel('Branch', { exact: true }).inputValue(), 'feat/LOAN-2608');
   await shot('new-session-existing-branch');
-  await page.getByRole('button', { name: 'Change' }).click();
-  assert.equal(await page.getByRole('tab', { name: 'Existing branch' }).getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByLabel('Worktree mode').inputValue(), 'existing');
   await shot('new-session-form-existing-branch');
   step('"+" on a branch row opens a session on that existing branch');
 

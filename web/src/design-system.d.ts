@@ -30,6 +30,7 @@ declare module 'virtual:legos-design-system' {
   export const ComposerChip: Component<import('../../design/system/components').ComposerChipProps>;
   export const GoalCard: Component<import('../../design/system/components').GoalCardProps>;
   export const Kbd: Component<import('../../design/system/components').KbdProps>;
+  export const NewThreadLanding: Component<import('../../design/system/components').NewThreadLandingProps>;
   export const PromptBar: Component<import('../../design/system/components').PromptBarProps>;
   export const StatusBar: Component<import('../../design/system/components').StatusBarProps>;
   export const Stepper: Component<import('../../design/system/components').StepperProps>;

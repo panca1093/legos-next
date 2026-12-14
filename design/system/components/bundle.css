@@ -236,7 +236,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-char-md { width: 40px; height: 40px; border-radius: var(--radius-md); }
 .lx-char-lg { width: 96px; height: 96px; border-radius: var(--radius-lg); }
 
-.lx-landing { display: flex; flex-direction: column; gap: var(--space-6); width: 100%; max-width: var(--chat-max, 720px); margin: 0 auto; }
+.lx-landing { display: flex; flex-direction: column; gap: var(--space-6); width: 100%; max-width: var(--chat-measure, 720px); margin: 0 auto; }
 .lx-landing-head { display: flex; align-items: center; gap: var(--space-4); }
 .lx-landing-tile { flex: none; display: flex; align-items: center; justify-content: center; width: 96px; height: 96px; border-radius: var(--radius-lg); background: var(--accent-tint); color: var(--accent); }
 .lx-landing-eyebrow { margin: 0 0 var(--space-1); font-size: 13.5px; line-height: 20px; font-weight: 600; color: var(--accent); }

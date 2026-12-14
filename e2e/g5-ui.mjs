@@ -696,7 +696,8 @@ try {
         // Draft goals are sessionless (they run in the space's goals chat), so the destination is the goal's space.
         const space = (await n2.items('/spaces')).find((x) => x.id === goal.space_id);
         assert.equal(goal.session_id ?? null, null);
-        await p2.locator('form[aria-labelledby="new-session-title"]').getByText(space.name).first().waitFor();
+        await p2.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
+        await p2.locator('.lx-landing', { hasText: space.name }).waitFor();
         assert.equal(await p2.locator('section.chat-thread').isHidden(), true, `left the home chat for ${title}`);
         await shotBoth(p2, `g5-19-go-to-studio-${i}`);
         await p2.reload();
