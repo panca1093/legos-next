@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search } from 'lucide-react';
 import { AgentMark, Status } from 'virtual:legos-design-system';
 import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -20,7 +20,7 @@ export function sessionTab(session: Session): Tab | null {
 function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) {
   if (waiting) return <Status state="needs" compact />;
   if (busy) return <Status state="working" compact />;
-  return <Circle size={11} className="text-[var(--muted)]" aria-label="Idle" />;
+  return null;
 }
 
 export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace }: {
@@ -48,10 +48,11 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
     const tab = sessionTab(session);
     if (!tab) return null;
     const agent = agents.find((item) => item.id === session.lead_agent_id);
+    const waiting = needs.has(tab.id);
     return <button key={tab.key} type="button" className="tree-row" aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-      <SessionStatus waiting={needs.has(tab.id)} busy={session.busy} />
-      {agent ? <AgentIcon agent={agent} size="xs" /> : <MessageSquare size={13} aria-hidden />}
+      {agent ? <AgentIcon agent={agent} size="xs" working={Boolean(session.busy)} /> : <MessageSquare size={13} aria-hidden />}
       <span className="truncate">{tab.label}</span>
+      {waiting && <span className="ml-auto"><Status state="needs" compact /></span>}
     </button>;
   }
 
