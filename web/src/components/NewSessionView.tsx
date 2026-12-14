@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Composer, ComposerChip, ComposerMenu, NewThreadLanding } from 'virtual:legos-design-system';
+import { Button, Composer, ComposerChip, ComposerMenu, NewThreadLanding } from 'virtual:legos-design-system';
 import { FolderGit2, MessageSquare } from 'lucide-react';
 import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
@@ -7,8 +7,8 @@ import { sessionTab, type Tree } from './WorkspaceSidebar';
 
 type Mode = 'branch' | 'existing' | 'reuse' | 'checkout';
 
-export function NewSessionView({ api, trees, agents, target, onClose, onCreated }: {
-  api: Client; trees: Tree[]; agents: Schema['Agent'][]; target: SessionTarget;
+export function NewSessionView({ api, trees, agents, engines, target, onAddSpace, onClose, onCreated }: {
+  api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; onAddSpace: () => void;
   onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
@@ -120,11 +120,13 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
       { label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
       { label: 'Make a plan', sample: 'Plan the next two weeks of research', icon: 'target' as const }];
 
+  const leadAgent = leads.find((agent) => agent.id === lead);
+  const spaceInfo = [tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
   const composer = (
     <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
       maxLength={20_000} autoFocus onAttach={null} disabled={submitDisabled}
       context={<>
-        <ComposerMenu icon="folder" title="Repository or space" label={repo?.name || spaceName} disabled={locked} value={`${spaceId}:${sourceId}`}
+        <ComposerMenu icon={repo ? 'folder' : 'chat'} title="Repository or space" label={repo?.name || spaceName} detail={repo ? undefined : 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
           options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
           onChange={(key) => {
             const item = presets.find((preset) => preset.key === key);
@@ -139,7 +141,7 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
             options={options.map(({ name }) => ({ id: name || '', label: name || '' }))} onChange={setBranch} />
         </>}
       </>}
-      model={<ComposerMenu title="Lead agent" label={leads.find((agent) => agent.id === lead)?.name || 'No lead agent'} disabled={locked || !leads.length} value={lead}
+      model={<ComposerMenu title="Lead agent" label={leadAgent?.name || 'No lead agent'} detail={engines.find((engine) => engine.id === leadAgent?.engine_id)?.name} disabled={locked || !leads.length} value={lead}
         options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))} onChange={setLeadId} />}
       access={<ComposerChip label="Ask before starting" disabled />} />
   );
@@ -150,12 +152,12 @@ export function NewSessionView({ api, trees, agents, target, onClose, onCreated 
         <NewThreadLanding subject={repo ? 'repo' : 'space'}
           eyebrow={repo ? `${spaceName} · repo` : 'Space'}
           title={repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
-          sub={repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} worktrees in flight. The lead agent works in an isolated worktree and stops for your review.` : 'Share links or questions. The lead agent uses the space memory.'}
+          sub={repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} worktrees in flight. The lead agent works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
           avatar={undefined}
           composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
           starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(undefined, sample); } }))}
-          footer={<><span>Space memory, MCP servers and approval guardrails attach automatically.</span><button type="button" className="ghost-button" disabled={saving} onClick={close}>Cancel</button></>} />
+          footer={<><Button variant="ghost" icon="plus" onClick={onAddSpace}>Add space / repo</Button><span>Space memory, MCP servers and approval guardrails attach automatically.</span></>} />
       </div>
     </div>
   );

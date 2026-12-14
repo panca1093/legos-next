@@ -20,6 +20,7 @@
     pause: "M8 5v14M16 5v14",
     branch: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
     merge: "M6 21V9a9 9 0 0 0 9 9M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
     terminal: "M4 17l6-5-6-5M12 19h8",
@@ -259,7 +260,7 @@
 
   function NewThreadLanding(p) {
     var subject = p.subject || "agent";
-    var avatar = p.avatar || h("span", { className: "lx-landing-tile", "aria-hidden": "true" }, h(Icon, { name: subject === "repo" ? "branch" : "folder", size: 40 }));
+    var avatar = p.avatar || h("span", { className: "lx-landing-tile", "aria-hidden": "true" }, h(Icon, { name: subject === "repo" ? "folder" : "chat", size: 40 }));
     return h("div", { className: cx("lx-landing", p.className), style: p.style },
       h("div", { className: "lx-landing-head" }, avatar,
         h("div", { className: "lx-landing-text" },
