@@ -374,6 +374,10 @@ export default function App() {
         openTab(existing.id);
         return;
       }
+      if (forceNew) {
+        openNewSession({ spaceId: 'direct', agentId });
+        return;
+      }
       const ag = agents.find((a) => a.id === agentId) || agents[0];
       const count = sessions.filter(
         (s) => s.spaceId === 'direct' && s.leadAgentId === agentId
@@ -399,7 +403,7 @@ export default function App() {
       setSessions((prev) => [newDirect, ...prev]);
       openTab(id);
     },
-    [agents, openTab, sessions]
+    [agents, openNewSession, openTab, sessions]
   );
 
   // Closing a chat tab moves its session to history; opening it from there brings it back to the sidebar.
@@ -880,7 +884,9 @@ export default function App() {
             id: `a-${Date.now() + 1}`,
             sender: 'agent',
             agentId: config.leadAgentId,
-            text: config.repoName
+            text: config.spaceId === 'direct'
+              ? 'Direct thread open. Ask me anything or attach a repo from the composer if you want me to inspect code.'
+              : config.repoName
               ? `Ready in ${config.repoName} on ${config.branch}. Loaded ${memories.length} space memory notes and ${mcpServers.filter((m) => m.enabled).length} MCP servers. I will pause before running any shell commands.`
               : `Session open in ${spaceObj?.name || 'this space'} with ${memories.length} memory notes loaded. Share links or questions and I will synthesize them here.`,
             time: nowTime(),
