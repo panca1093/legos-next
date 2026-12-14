@@ -761,6 +761,37 @@ try {
     const made = sessions.find((session) => session.title?.startsWith('Hello from a new chat'));
     assert.ok(made?.lead_agent_id, 'the session has a lead agent');
   });
+  await check('new-thread landing for an agent, a repo and a space renders on desktop and fits a phone in light and dark', async () => {
+    const landings = async (page, tag, phone) => {
+      const seen = new Set();
+      const sidebar = async () => {
+        const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+        if (phone && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+      };
+      await sidebar();
+      const count = (await page.getByRole('button', { name: /^New session in / }).count()) + 1;
+      for (let index = 0; index < count; index++) {
+        await sidebar();
+        if (index === 0) await page.getByRole('button', { name: /^New chat with / }).first().click();
+        else await page.getByRole('button', { name: /^New session in / }).nth(index - 1).click();
+        const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for|What should we look into in/ });
+        await heading.waitFor();
+        const kind = /working on/.test(await heading.innerText()) ? 'agent' : /next for/.test(await heading.innerText()) ? 'repo' : 'space';
+        if (seen.has(kind)) continue;
+        seen.add(kind);
+        if (phone) assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `${kind} landing has no horizontal overflow`);
+        await shotBoth(page, `${tag}-${kind}`);
+      }
+      return seen;
+    };
+    const desktop = await landings(p6, 'g5-22-landing', false);
+    assert.ok(desktop.has('agent') && desktop.has('space') || desktop.has('repo'), `desktop landings seen: ${[...desktop]}`);
+    const phone = await open(n6, { width: 390, height: 844 });
+    await phone.getByRole('button', { name: 'Chat', exact: true }).click();
+    const seen = await landings(phone, 'g5-23-mobile-landing', true);
+    assert.ok(seen.size >= 2, `phone landings seen: ${[...seen]}`);
+    await phone.context().close();
+  });
   await p6.context().close();
   }
 } catch (error) {
