@@ -1206,13 +1206,13 @@ mod tests {
 
             // 2. Peer emitting periodic frames resets the idle timer and succeeds even when total > idle.
             let chatty_script = r#"read line
-sleep 0.06
+sleep 0.2
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
-sleep 0.06
+sleep 0.2
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
-sleep 0.06
+sleep 0.2
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}\n'
-sleep 0.06
+sleep 0.2
 printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
 "#;
             let mut chatty = Peer::spawn(&sh_engine(chatty_script), tmp.path(), false).unwrap();
@@ -1220,7 +1220,7 @@ printf '{"jsonrpc":"2.0","id":"1","result":{"stopReason":"end_turn"}}\n'
                 .call_with_idle_timeout(
                     "session/prompt",
                     json!({}),
-                    Some(Duration::from_millis(150)),
+                    Some(Duration::from_millis(500)),
                     setup,
                 )
                 .await

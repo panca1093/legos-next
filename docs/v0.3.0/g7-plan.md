@@ -4,7 +4,7 @@
 
 The sections below are the implementation handoff written before the review. Where they differ from this status, this status wins. The plan row is in [plan.md](plan.md) (G7).
 
-**On the branch ([PR #54](https://github.com/panca1093/legos-next/pull/54), draft):** Gemini CLI 0.73.0, Kimi Code 2.10.0, GitHub Copilot 1.0.125 and OpenCode 2.4.3 as managed npm registry entries; Pi readiness; local browser sign-in with code fallbacks; three square onboarding cards and all eight engines in Hire agent; macOS Keychain API key sign-in for Claude Code, Antigravity, Gemini CLI and OpenCode (§5 asked for the three onboarding engines; Codex is left out and Gemini and OpenCode were added).
+**Merged ([PR #54](https://github.com/panca1093/legos-next/pull/54)); the open items below still stand.** What it contains: Gemini CLI 0.73.0, Kimi Code 2.10.0, GitHub Copilot 1.0.125 and OpenCode 2.4.3 as managed npm registry entries; Pi readiness; local browser sign-in with code fallbacks; three square onboarding cards and all eight engines in Hire agent; macOS Keychain API key sign-in for Claude Code, Antigravity, Gemini CLI and OpenCode (§5 asked for the three onboarding engines; Codex is left out and Gemini and OpenCode were added).
 
 **Opus review (2026-12-14), fixed on the branch:** a locked or unreadable Keychain now counts as "no key" unless a key is known to exist for that engine; the web resyncs `api_key_supported` from the daemon after sign-in; a non-auth session error during prepare leaves the engine ready but unverified; the second hand-written HTTP client in `src-tauri` is gone and the web calls the two routes through the API client; `AuthRequired` carries a redacted message and the web matches the `auth_required` code; one login lock per engine; leaving a login panel cancels its login; the card grid is two columns on narrow screens. The fake engine now records what reached it (ACP `authenticate` for Antigravity, an environment variable for the others).
 
@@ -15,7 +15,7 @@ The sections below are the implementation handoff written before the review. Whe
 
 **Not verified yet (owner-run, spends tokens or needs real accounts):** sign-in for each new engine and one chat turn each; Gemini and OpenCode may ignore the environment key (Gemini picks its auth type from its settings; an existing ChatGPT login may win in OpenCode); the real macOS Keychain, including prompts after the app is re-signed (the daemon reads the four supported engines once at boot); Kimi needs Node 24.15 or later and the app uses the user's installed Node, so `node_too_old` can block it (reported by another agent's review, not checked here).
 
-**Left out on purpose:** §3 (OpenCode v2 executable resolution and provider choice) stays a separate change; OpenCode still uses ChatGPT sign-in. Do not merge PR #54 before the owner-run checks above.
+**Left out on purpose:** §3 (OpenCode v2 executable resolution and provider choice) stays a separate change; OpenCode still uses ChatGPT sign-in. PR #54 was merged before the owner-run checks above; run them next.
 
 **Implementation handoff only.** Baseline [draft PR #54](https://github.com/panca1093/legos-next/pull/54), branch `codex/g7-engines-wave-1`, commit `63b73ac`. Recheck the PR and working tree before starting. If still open, continue in the G7 worktree. Read AGENTS.md, plan G7, ADR D30–D35 and spec §§2–4, 7. Keep this local planning file out of the feature PR.
 

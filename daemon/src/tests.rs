@@ -2557,7 +2557,7 @@ async fn test_mcp_http_and_legacy_sse_lifecycle_and_acp_capabilities() {
                                 }
                             }
                             let _ = wr
-                                .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+                                .write_all(b"HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                                 .await;
                             let _ = wr.flush().await;
                         }
@@ -3280,7 +3280,7 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
                             }
                             let ack = r#"{"status":"accepted"}"#;
                             let resp = format!(
-                                "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
                                 ack.len(),
                                 ack
                             );
@@ -3381,7 +3381,7 @@ async fn test_mcp_legacy_sse_json_ack_and_direct_rpc_error() {
                                 _ => String::new(),
                             };
                             let resp = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
                                 payload.len(),
                                 payload
                             );
