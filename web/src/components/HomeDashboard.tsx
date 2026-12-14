@@ -397,7 +397,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
                   <button type="button" className="home-space-name home-plain" aria-pressed={spaceFilter === id}
                     title={spaceFilter === id ? `Clear ${space.name} filter` : `Filter activity by ${space.name}`}
                     onClick={() => setSpaceFilter(spaceFilter === id ? undefined : id)}>
-                    <span className="home-space-mark home-badge" data-tone={badgeTone(id)} aria-hidden>{initial(space.name, 'S')}</span>
+                    <span className="home-space-mark home-badge" data-tone={badgeTone(id)} data-emblem={space.color} aria-hidden>{initial(space.name, 'S')}</span>
                     <span className="home-space-detail">
                       <span><strong>{space.name}</strong> <small data-active={active}>{active ? 'Active' : 'Idle'}</small></span>
                       <small className="home-muted">{count(repos.length, 'repo')} · {count(chats, 'chat')}</small>

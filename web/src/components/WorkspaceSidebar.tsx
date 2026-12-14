@@ -92,7 +92,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
         })}
       </div>}
       <div className="sidebar-group-heading">
-        <h2>Spaces &amp; repos{count > 0 && ` · ${count}`}</h2>
+        <h2>Workspace{count > 0 && ` · ${count}`}</h2>
         <button type="button" className="icon-button" aria-label="Add space or repository" onClick={() => onSpace()}><Plus size={14} aria-hidden /></button>
       </div>
       {trees.map(({ space, repos, loose_sessions }) => {
@@ -109,9 +109,9 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
             .filter((session) => session.id && needs.has(session.id)).length;
         return <section key={id} className="sidebar-space">
           <div className="space-row">
-            <button type="button" className="tree-row flex-1" aria-expanded={open}
+            <button type="button" className="tree-row flex-1" aria-expanded={open} title={space.description || undefined}
               onClick={() => setCollapsed((previous) => ({ ...previous, [id]: !previous[id] }))}>
-              <span className="space-mark" aria-hidden>{space.icon || space.name.trim().at(0)?.toUpperCase()}</span>
+              <span className="space-mark" data-emblem={space.color} aria-hidden>{space.icon || space.name.trim().at(0)?.toUpperCase()}</span>
               <strong className="truncate">{space.name}</strong>
               {spaceNeeds > 0 && <span className="text-[var(--warn)]" aria-label={`${spaceNeeds} sessions need you`}>{spaceNeeds}</span>}
               <ChevronRight size={13} className={`ml-auto ${open ? 'rotate-90' : ''}`} aria-hidden />

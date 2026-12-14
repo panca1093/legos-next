@@ -774,6 +774,8 @@ try {
         if (phone && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
       };
       await sidebar();
+      await page.getByRole('button', { name: /^New chat with / }).first().waitFor();
+      await page.getByRole('button', { name: /^New session in / }).first().waitFor();
       const count = (await page.getByRole('button', { name: /^New session in / }).count()) + 1;
       for (let index = 0; index < count; index++) {
         await sidebar();

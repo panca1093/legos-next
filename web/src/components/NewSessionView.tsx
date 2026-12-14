@@ -132,7 +132,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
       { label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
       { label: 'Make a plan', sample: 'Plan the next two weeks of research', icon: 'target' as const }];
 
-  const spaceInfo = [tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
+  const spaceInfo = [tree?.space?.description, tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
   const composer = (
     <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
       maxLength={20_000} autoFocus onAttach={null} disabled={submitDisabled}

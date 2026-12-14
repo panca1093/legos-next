@@ -2717,6 +2717,14 @@ export interface components {
         SpaceInput: {
             name: string;
             icon?: string;
+            /** @description What the space covers; shown in the new-session landing and the sidebar tooltip. */
+            description?: string;
+            /**
+             * @description Emblem colour of the space mark; a name, never a hex value.
+             * @default teal
+             * @enum {string}
+             */
+            color: "teal" | "blue" | "amber" | "green" | "slate";
             agent_ids?: string[];
             lead_agent_id?: string | null;
             /** @description Monthly USD limit. null clears. */

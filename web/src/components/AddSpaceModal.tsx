@@ -37,6 +37,8 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
   </div>;
 }
 
+const emblems = ['teal', 'blue', 'amber', 'green', 'slate'] as const;
+
 const sources = [
   { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine', ready: true },
   { id: 'clone', icon: 'link', title: 'Clone from URL', note: 'A Git SSH or HTTPS address', ready: false },
@@ -63,13 +65,14 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [spaceId, setSpaceId] = useState(defaultSpaceId || trees[0]?.space?.id || '');
   const [spaceName, setSpaceName] = useState('');
   const [budget, setBudget] = useState('');
+  const [description, setDescription] = useState('');
+  const [color, setColor] = useState<(typeof emblems)[number]>('teal');
   const [withRepo, setWithRepo] = useState(true);
   const [repoPath, setRepoPath] = useState('');
   const [picked, setPicked] = useState<string[]>(() => agents.filter((agent) => agent.ready).map((agent) => agent.id || ''));
   const [created, setCreated] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [browsing, setBrowsing] = useState(false);
   const leadId = agents.find((agent) => agent.can_lead && agent.id && picked.includes(agent.id))?.id || '';
 
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -86,6 +89,8 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         if (!target) {
           const { data } = await api.request<Schema['Space'] & { id: string }>('/spaces', 'POST', {
             name: spaceName.trim(),
+            description: description.trim(),
+            color,
             budget_monthly_usd: readUsdLimit(budget),
             agent_ids: picked.filter(Boolean),
             lead_agent_id: leadId || undefined,
@@ -106,7 +111,6 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
 
   const showRepo = mode === 'repo' || withRepo || !!created;
   const locked = !!created || saving;
-  const pickerPanel = browsing && <FolderPicker api={api} start={repoPath} onPick={(path) => { setRepoPath(path); setBrowsing(false); }} />;
 
   return <dialog ref={dialog} className="workspace-dialog" onCancel={(event) => {
     event.preventDefault();
@@ -115,7 +119,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
     <form onSubmit={submit}>
       <header className="workspace-dialog-header">
         <div>
-          <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace space' : 'Connect git repository'}</h2>
+          <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace' : 'Connect git repository'}</h2>
           <p className="workspace-dialog-sub">Spaces scope shared memory, repositories, agent access and monthly spend caps.</p>
         </div>
         <IconButton icon="x" label="Close modal" onClick={() => { if (!saving) onClose(); }} />
@@ -130,20 +134,37 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
             <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
           </fieldset>
+          <fieldset className="dialog-row" disabled={locked}>
+            <Field label="Description" value={description} maxLength={280} placeholder="Scope of repos, docs, and memory"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value)} />
+            <div className="dialog-agents">
+              <span className="dialog-label">Emblem color</span>
+              <div className="emblem-swatches" role="radiogroup" aria-label="Emblem color">
+                {emblems.map((name) => <button data-ds-raw="color swatch" key={name} type="button" role="radio" aria-checked={color === name} aria-label={name}
+                  data-emblem={name} onClick={() => setColor(name)} />)}
+              </div>
+            </div>
+          </fieldset>
           {!created && <label className="dialog-check">
             <input type="checkbox" checked={withRepo} onChange={(event) => setWithRepo(event.target.checked)} />
             Connect an initial git repository now
           </label>}
-        </> : <label>Target space<select value={spaceId} required onChange={(event) => setSpaceId(event.target.value)}>
-          {trees.map(({ space }) => <option key={space?.id} value={space?.id}>{space?.name}</option>)}
-        </select></label>}
+        </> : <label className="lx-field">
+          <span className="lx-field-label">Target space</span>
+          <span className="lx-input">
+            <select data-ds-raw="native select inside the design-system field frame" value={spaceId} required onChange={(event) => setSpaceId(event.target.value)}>
+              {trees.map(({ space }) => <option key={space?.id} value={space?.id}>{space?.name}</option>)}
+            </select>
+            <Icon name="chevronDown" size={14} />
+          </span>
+        </label>}
         {showRepo && <fieldset className="repository-fields">
           <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
           <SourceCards />
-          <Field mono label="Local daemon path" value={repoPath} placeholder="~/code/billing-worker"
-            trailing={<FieldBrowse browsing={browsing} onToggle={() => setBrowsing(!browsing)} />}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoPath(event.target.value)} />
-          {pickerPanel}
+          {repoPath
+            ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
+              <Button size="sm" variant="ghost" onClick={() => setRepoPath('')}>Change</Button></div>
+            : <FolderPicker api={api} start="" onPick={setRepoPath} />}
           <p className="dialog-note">Worktree isolation is on: agents check out branches in their own worktrees automatically.</p>
         </fieldset>}
         {mode === 'space' && !created && agents.length > 0 && <div className="dialog-agents">
@@ -163,8 +184,4 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
       </footer>
     </form>
   </dialog>;
-}
-
-function FieldBrowse({ browsing, onToggle }: { browsing: boolean; onToggle: () => void }) {
-  return <Button size="sm" variant="ghost" icon="folder" onClick={onToggle}>{browsing ? 'Close' : 'Browse'}</Button>;
 }

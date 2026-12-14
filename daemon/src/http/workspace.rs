@@ -700,9 +700,28 @@ async fn space(Params(id): Params<String>, req: Request) -> Result<Response> {
     Ok(snapshot(space, seq, Some(version)))
 }
 
+const EMBLEM_COLORS: &[&str] = &["teal", "blue", "amber", "green", "slate"];
+
+fn validate_look(space: &Value) -> Result<()> {
+    if space["description"]
+        .as_str()
+        .is_some_and(|text| text.chars().count() > 280)
+    {
+        return Err(Error::invalid("description is limited to 280 characters"));
+    }
+    match space["color"].as_str() {
+        Some(color) if !EMBLEM_COLORS.contains(&color) => Err(Error::invalid(
+            "color must be teal, blue, amber, green or slate",
+        )),
+        _ => Ok(()),
+    }
+}
+
 const SPACE_FIELDS: &[&str] = &[
     "name",
     "icon",
+    "description",
+    "color",
     "agent_ids",
     "lead_agent_id",
     "budget_monthly_usd",
@@ -720,9 +739,10 @@ async fn create_space(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
 }
 
 pub(crate) async fn create_space_in(tx: &mut SqliteConnection, input: &Value) -> Result<Value> {
-    let mut value = json!({"id":store::id("spc"),"icon":"","agent_ids":[],"lead_agent_id":null});
+    let mut value = json!({"id":store::id("spc"),"icon":"","description":"","color":"teal","agent_ids":[],"lead_agent_id":null});
     pick(&mut value, input, SPACE_FIELDS);
     required(&value, "name", 64)?;
+    validate_look(&value)?;
     budget::validate_usd(&value, "budget_monthly_usd")?;
     value["lead_agent_id"] = find_lead(tx, &value, value["lead_agent_id"].as_str()).await?;
     store::add(tx, "space", "", &value).await?;
@@ -769,6 +789,7 @@ async fn update_space(
     let mut after = before.clone();
     pick(&mut after, &input, SPACE_FIELDS);
     required(&after, "name", 64)?;
+    validate_look(&after)?;
     budget::validate_usd(&after, "budget_monthly_usd")?;
     let explicit = input["lead_agent_id"].as_str().or_else(|| {
         let current = &before["lead_agent_id"];

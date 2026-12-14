@@ -709,3 +709,31 @@ async fn g5_revise_supersedes_and_sends_the_reason_to_the_home_chat() {
         .await;
     no_work(&env, 1).await;
 }
+
+#[tokio::test]
+async fn space_keeps_description_and_emblem_color_and_rejects_bad_values() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Look","description":"Billing repos","color":"blue"})),
+            201,
+        )
+        .await;
+    assert_eq!(space["description"], "Billing repos");
+    assert_eq!(space["color"], "blue");
+    let plain = env
+        .call(Method::POST, "/spaces", Some(json!({"name":"Plain"})), 201)
+        .await;
+    assert_eq!(
+        (plain["description"].as_str(), plain["color"].as_str()),
+        (Some(""), Some("teal"))
+    );
+    for bad in [
+        json!({"name":"x","color":"#ff0000"}),
+        json!({"name":"x","description":"a".repeat(281)}),
+    ] {
+        env.call(Method::POST, "/spaces", Some(bad), 400).await;
+    }
+}
