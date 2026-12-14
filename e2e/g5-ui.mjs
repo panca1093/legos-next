@@ -750,6 +750,17 @@ try {
     await waitGoal(n6, goal.id, ['review', 'done']);
     assert.equal(await p6.getByRole('button', { name: 'Allow once' }).count(), 0);
   });
+  await check('New chat with an agent opens the agent landing; sending creates a session led by that agent', async () => {
+    await p6.getByRole('button', { name: /^New chat with / }).first().click();
+    await p6.getByRole('heading', { name: 'What are we working on?' }).waitFor();
+    await shotBoth(p6, 'g5-21-new-chat-with-agent');
+    await p6.getByLabel('First message').fill('Hello from a new chat');
+    await p6.getByRole('button', { name: 'Start session' }).click();
+    await p6.getByText('Hello from a new chat').first().waitFor({ timeout: 30000 });
+    const sessions = (await Promise.all((await n6.items('/spaces')).map((space) => n6.items(`/spaces/${space.id}/sessions`)))).flat();
+    const made = sessions.find((session) => session.title?.startsWith('Hello from a new chat'));
+    assert.ok(made?.lead_agent_id, 'the session has a lead agent');
+  });
   await p6.context().close();
   }
 } catch (error) {

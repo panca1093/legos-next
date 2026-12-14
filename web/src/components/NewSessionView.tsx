@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AgentIcon } from './AgentIcon';
 import { Button, Composer, ComposerChip, ComposerMenu, NewThreadLanding } from 'virtual:legos-design-system';
 import { FolderGit2, MessageSquare } from 'lucide-react';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -12,11 +13,11 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
-  const [sourceId, setSourceId] = useState(target.sourceId || trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id || '');
+  const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
   const [catalog, setCatalog] = useState<BranchList>();
   const [mode, setMode] = useState<Mode>('branch');
   const [branch, setBranch] = useState('');
-  const [leadId, setLeadId] = useState('');
+  const [leadId, setLeadId] = useState(target.agentId || '');
   const [prompt, setPrompt] = useState('');
   const [created, setCreated] = useState<Tab>();
   const [saving, setSaving] = useState(false);
@@ -30,9 +31,13 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const branches = catalog?.items || [];
   const worktree = branches.find((item) => item.name === branch)?.worktree_id;
   const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !branch || (mode === 'reuse' && !worktree)))));
-  const presets = trees.flatMap(({ space, repos }) => repos.length
-    ? repos.map(({ source }) => ({ key: `${space?.id}:${source?.id}`, spaceId: space?.id || '', sourceId: source?.id || '', label: source?.name || '', detail: space?.name || '', icon: FolderGit2 }))
-    : [{ key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare }]);
+  const presets = trees.flatMap(({ space, repos }) => {
+    const chat = { key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare };
+    const items = repos.length
+      ? repos.map(({ source }) => ({ key: `${space?.id}:${source?.id}`, spaceId: space?.id || '', sourceId: source?.id || '', label: source?.name || '', detail: space?.name || '', icon: FolderGit2 }))
+      : [chat];
+    return target.agentId && repos.length ? [chat, ...items] : items;
+  }).filter((item) => !target.agentId || trees.find(({ space }) => space?.id === item.spaceId)?.space?.agent_ids?.includes(target.agentId!));
   const free = (item: { name?: string; worktree_id?: string | null }) => !item.worktree_id && item.name !== catalog?.current_branch;
   const options = branches.filter((item) => mode === 'branch' ? true
     : mode === 'existing' ? free(item) : mode === 'checkout' ? item.name === catalog?.current_branch : Boolean(item.worktree_id));
@@ -112,7 +117,14 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const spaceName = tree?.space?.name || '';
   const flying = branches.filter((item) => item.worktree_id).length;
   const modes = [['branch', 'New worktree', false], ['existing', 'Existing branch', !branches.some(free)], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog?.current_branch]] as const;
-  const starters = repo
+  const leadAgent = leads.find((agent) => agent.id === lead);
+  const agentStart = !!target.agentId && !sourceId;
+  const engineName = engines.find((engine) => engine.id === leadAgent?.engine_id)?.name;
+  const starters = agentStart
+    ? [{ label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
+      { label: 'Make a plan', sample: 'Plan the next two weeks of work', icon: 'target' as const },
+      { label: 'Give me a task', sample: 'Draft an on-call runbook', icon: 'hammer' as const }]
+    : repo
     ? [{ label: 'Audit this repo', sample: `Audit ${repo.name} and propose a focused goal with verification checks`, icon: 'search' as const },
       { label: 'Fix a bug', sample: 'Find and fix the most likely bug in the failing tests', icon: 'hammer' as const },
       { label: 'Plan a change', sample: `Plan the next change to ${repo.name}`, icon: 'target' as const }]
@@ -120,7 +132,6 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
       { label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
       { label: 'Make a plan', sample: 'Plan the next two weeks of research', icon: 'target' as const }];
 
-  const leadAgent = leads.find((agent) => agent.id === lead);
   const spaceInfo = [tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
   const composer = (
     <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
@@ -149,11 +160,11 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8">
       <div className="mx-auto my-auto w-full min-w-0">
-        <NewThreadLanding subject={repo ? 'repo' : 'space'}
-          eyebrow={repo ? `${spaceName} · repo` : 'Space'}
-          title={repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
-          sub={repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${leadAgent?.name || 'The lead agent'} works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
-          avatar={undefined}
+        <NewThreadLanding subject={agentStart ? 'agent' : repo ? 'repo' : 'space'}
+          eyebrow={agentStart && leadAgent ? `${leadAgent.name}${engineName ? ` · ${engineName}` : ''}` : repo ? `${spaceName} · repo` : 'Space'}
+          title={agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
+          sub={agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${leadAgent?.name || 'The lead agent'} works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
+          avatar={agentStart && leadAgent ? <AgentIcon agent={leadAgent} size="xl" showTooltip={false} animate /> : undefined}
           composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
           starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(undefined, sample); } }))}

@@ -3,7 +3,7 @@ import type { Schema } from './client';
 import type { operations } from './schema';
 
 export type BranchList = operations['listLocalBranches']['responses'][200]['content']['application/json'];
-export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string };
+export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string; agentId?: string };
 
 export const isCustomAgent = (agent: Schema['Agent']) => !agent.implicit_engine;
 export const isVisibleAgent = (agent: Schema['Agent']) => isCustomAgent(agent) || Boolean(agent.character);

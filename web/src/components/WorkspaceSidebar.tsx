@@ -75,15 +75,20 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
         {agents.filter(isVisibleAgent).filter((agent) => matches(agent.name) || matches(agent.role)).map((agent) => {
           const tab = agentTab(agent);
           if (!tab) return null;
-          return <button key={agent.id} type="button" className="direct-agent-row"
-            aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-            <AgentIcon agent={agent} size="sm" showTooltip={false} />
-            <span className="min-w-0">
-              <strong className="block truncate">{agent.name}</strong>
-              <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
-            </span>
-            {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
-          </button>;
+          const home = trees.find(({ space }) => agent.id && space?.agent_ids?.includes(agent.id))?.space?.id;
+          return <div key={agent.id} className="direct-agent">
+            <button type="button" className="direct-agent-row"
+              aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
+              <AgentIcon agent={agent} size="sm" showTooltip={false} />
+              <span className="min-w-0">
+                <strong className="block truncate">{agent.name}</strong>
+                <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
+              </span>
+              {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
+            </button>
+            {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
+              onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
+          </div>;
         })}
       </div>}
       <div className="sidebar-group-heading">

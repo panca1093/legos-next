@@ -267,6 +267,8 @@ code { font-family: var(--font-mono); }
 }
 .sidebar-tree { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--space-2); }
 .direct-agents { display: grid; gap: var(--space-1); margin-bottom: var(--space-4); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.direct-agent { display: flex; align-items: center; gap: var(--space-1); }
+.direct-agent .direct-agent-row { flex: 1; min-width: 0; }
 .direct-agent-row {
   display: flex;
   align-items: center;
