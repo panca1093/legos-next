@@ -318,18 +318,20 @@ paths:
       tags: [engines]
       operationId: startEngineLogin
       description: |
+        Claude Code, Codex and Antigravity open the local browser through their CLI on direct desktop connections.
+        Remote, forwarded, headless or manual requests use a device code for Codex and pasted codes for Claude Code and Antigravity.
         Gemini uses a Google browser code. Kimi (global), Copilot and OpenCode (ChatGPT) use device codes.
         Pi uses existing provider credentials checked by the engine test.
         Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
         emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
         `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
-        `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
+        `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. A login ends after 15 minutes (`cause: timeout`).
         `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
       requestBody:
         required: false
         content:
           application/json:
-            schema: {type: object, properties: {force: {type: boolean, description: "Sign in again as a different account; this also changes the terminal's login"}}}
+            schema: {type: object, properties: {manual: {type: boolean, default: false, description: "Use code sign-in for Claude Code, Codex or Antigravity"}, force: {type: boolean, description: "Sign in again as a different account; this also changes the terminal's login"}}}
       responses:
         "200": {description: Already signed in, content: {application/json: {schema: {$ref: "#/components/schemas/EngineLogin"}}}}
         "202":

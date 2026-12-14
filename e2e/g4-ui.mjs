@@ -57,12 +57,19 @@ case "$*" in
 esac
 case $n in
   claude)
+    [ "$BROWSER" = true ] || open https://claude.com/cai/oauth/authorize
     printf 'Open https://claude.ai/oauth/authorize?code=true&x=1\\n'
     printf 'Paste code> '; read c
     [ "$c" = good ] && { echo in > "$d/$n.state"; exit 0; }
     exit 1;;
   codex)
-    echo "Visit https://auth.openai.com/codex/device"; echo "Code: ABCD-12345"
+    if [ "$*" = login ]; then
+      [ "$BROWSER" = true ] || open https://auth.openai.com/oauth/authorize
+      echo https://auth.openai.com/oauth/authorize
+    else
+      [ "$*" = "login --device-auth" ] || exit 1
+      echo "Visit https://auth.openai.com/codex/device"; echo "Code: ABCD-12345"
+    fi
     i=0; while [ ! -f "$d/codex.approve" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
     [ -f "$d/codex.approve" ] && { rm "$d/codex.approve"; echo in > "$d/$n.state"; exit 0; }
     exit 1;;
@@ -82,7 +89,19 @@ script(bin, 'open', `#!/bin/sh\necho "$*" >> "${join(dir, 'opened.log')}"\n`);
 script(bin, 'claude', LOGIN_CLI('claude'));
 script(bin, 'codex', LOGIN_CLI('codex'));
 // agy fails ACP initialize until agy.ok exists, so Antigravity gives the failure and Try again path.
-script(bin, 'agy', `#!/bin/sh\nd=$(dirname "$0")\ncase "$*" in "login --status") echo '{"loggedIn":false}'; exit 1;; esac\n[ -f "$d/agy.ok" ] && exec "${fakeengine}" "$@"\nexit 1\n`);
+script(bin, 'agy', `#!/bin/sh
+d=$(dirname "$0")
+case "$*" in
+  "login --status") [ -f "$d/agy.approve" ] && exit 0; exit 1;;
+  login)
+    open https://accounts.google.com/o/oauth2/auth
+    echo https://accounts.google.com/o/oauth2/auth
+    while [ ! -f "$d/agy.approve" ]; do sleep 0.1; done
+    exit 0;;
+esac
+[ -f "$d/agy.ok" ] && exec "${fakeengine}" "$@"
+exit 1
+`);
 const wave = [
   ['gemini', 'Gemini CLI', '--acp', '--skip-trust', 'accounts.google.com'],
   ['kimi', 'Kimi Code', 'acp', 'login --region global', 'www.kimi.ai'],
@@ -128,7 +147,7 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({ 'Claude Code': [[{ text:
 
 const env = {
   ...process.env,
-  SHELL: '/usr/bin/false',
+  SHELL: '/usr/bin/false', DISPLAY: ':0', BROWSER: '',
   HOME: home,
   PATH: `${bin}:/usr/bin:/bin`,
   LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
@@ -231,16 +250,32 @@ try {
   await setup('Antigravity').getByText('Sign in to Antigravity to continue.').waitFor();
   pass('prepare failure shows a plain message; Try again recovers to the sign-in prompt');
 
-  // codex: sign-in in progress (device code), then switch engines without losing it
+  async function browserLogin(name, count) {
+    const panel = setup(name);
+    await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const fallback = panel.getByRole('button', { name: /Use a .*code instead/ });
+    await fallback.waitFor();
+    await panel.getByText('Waiting for the browser…').waitFor();
+    assert.equal(await panel.getByPlaceholder('Paste here').count(), 0);
+    await shotBoth(page, 'web-browser-' + name.split(' ')[0].toLowerCase());
+    assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, count);
+    pass(name + ' opens one local browser without a code prompt');
+    return fallback;
+  }
+  await browserLogin('Antigravity', 1);
+  writeFileSync(join(bin, 'agy.approve'), '');
+  await setup('Antigravity').getByText('Antigravity is signed in.').waitFor();
+  pass('Antigravity completes browser sign-in after CLI approval');
+
   await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.getByRole('button', { name: /^Codex/ }).click();
   await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
-  await setup('Codex').getByRole('button', { name: 'Sign in' }).click();
+  await (await browserLogin('Codex', 2)).click();
   await setup('Codex').getByText('ABCD-12345').waitFor();
   await setup('Codex').getByRole('link', { name: /Open sign-in page/ }).waitFor();
   await shotBoth(page, 'web-04-codex-code');
   pass('device-code sign-in state shows the code and link');
-  assert.ok(existsSync(join(dir, 'opened.log')), 'daemon opened the sign-in URL through the stubbed open');
+  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 2);
 
   await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
   await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }), { times: 1 });
@@ -291,7 +326,12 @@ try {
   await setup('Claude Code').getByText('Sign in to Claude Code to continue.').waitFor();
   assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
   assert.equal(await model.count(), 0);
-  writeFileSync(join(bin, 'claude.state'), 'in');
+  await (await browserLogin('Claude Code', 3)).click();
+  await setup('Claude Code').getByPlaceholder('Paste here').fill('good');
+  await setup('Claude Code').getByRole('button', { name: 'Continue', exact: true }).click();
+  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 3);
+  pass('Claude manual fallback completes without reopening the browser');
   await changeTo(/^Codex/);
   pass('current login overrides stale prepare after sign-in and external sign-out');
 

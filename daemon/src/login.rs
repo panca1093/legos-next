@@ -44,6 +44,10 @@ pub(crate) struct Recipe {
 }
 
 impl Recipe {
+    fn native_browser(&self) -> bool {
+        matches!(self.bin, "claude" | "codex" | "agy")
+    }
+
     pub(crate) fn uses_acp_status(&self) -> bool {
         self.status.is_empty()
     }
@@ -64,7 +68,7 @@ pub(crate) fn recipe(key: &str) -> Option<Recipe> {
             status: &["auth", "status"],
             login: &["auth", "login", "--claudeai"],
             headless: &["auth", "login", "--claudeai"],
-            kind: "browser_code",
+            kind: "browser_only",
             headless_kind: "browser_code",
             hosts: &[
                 "https://claude.ai/",
@@ -75,9 +79,9 @@ pub(crate) fn recipe(key: &str) -> Option<Recipe> {
         "codex" => Recipe {
             bin: "codex",
             status: &["login", "status"],
-            login: &["login", "--device-auth"],
+            login: &["login"],
             headless: &["login", "--device-auth"],
-            kind: "device_code",
+            kind: "browser_only",
             headless_kind: "device_code",
             hosts: &["https://auth.openai.com/"],
         },
@@ -295,6 +299,7 @@ struct Active {
 
 #[derive(Default)]
 pub struct Logins {
+    starting: tokio::sync::Mutex<()>,
     active: Mutex<HashMap<String, Arc<Active>>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) timeout_ms: std::sync::atomic::AtomicU64,
@@ -376,32 +381,51 @@ async fn start(
     device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     let recipe = recipe(&engine.key).ok_or_else(unsupported)?;
+    let local = daemon.config.kind.as_deref().unwrap_or("local") == "local"
+        && device::same_machine(req.headers())
+        && device::is_local_peer(req.ip());
     let data: Value = req.json().unwrap_or_else(|_| json!({}));
     let force = match &data["force"] {
         Value::Null => false,
         Value::Bool(force) => *force,
         _ => return Err(Error::invalid("force must be a boolean")),
     };
-    if !force && let Status::In(account) = status(&engine, &recipe).await {
-        let mut data = view("signed_in", &Status::In(account), None);
-        data["state"] = json!("signed_in");
-        return Ok(json_response(StatusCode::OK, data));
+    let manual = match &data["manual"] {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        _ => return Err(Error::invalid("manual must be a boolean")),
+    };
+    if !force {
+        match status(&engine, &recipe).await {
+            Status::In(account) => {
+                let mut data = view("signed_in", &Status::In(account), None);
+                data["state"] = json!("signed_in");
+                return Ok(json_response(StatusCode::OK, data));
+            }
+            Status::Unknown if recipe.native_browser() => {
+                return Err(Error::engine("Could not check sign-in. Try again."));
+            }
+            _ => {}
+        }
     }
-    let (kind, args) = if has_gui() {
+    let browser = has_gui() && (!recipe.native_browser() || (local && !manual));
+    let (kind, args) = if browser {
         (recipe.kind, recipe.login)
     } else {
         (recipe.headless_kind, recipe.headless)
     };
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let mut env: Vec<(&str, OsString)> = vec![
-        ("BROWSER", "true".into()),
-        ("PATH", crate::install::spawn_path()),
-    ];
+    let mut env = vec![("PATH", crate::install::spawn_path())];
+    if !browser || !recipe.native_browser() {
+        env.push(("BROWSER", "true".into()));
+    }
     env.extend(engine.env().iter().map(|&(key, value)| (key, value.into())));
     let cwd = tempfile::tempdir()?;
     if recipe.bin == "gemini" {
         env.push(("NO_BROWSER", "true".into()));
     }
+    let starting = daemon.logins.starting.lock().await;
+    daemon.logins.cancel(&id).await;
     let (pty, child) = Pty::spawn_exec(
         &crate::usage::resolve_binary(&engine, recipe.bin),
         &args,
@@ -410,7 +434,6 @@ async fn start(
             cols: 1000,
             rows: 40,
         },
-        // TODO: uncertain — whether each CLI honours BROWSER=true; verify in the owner-run check that only one tab opens.
         &env,
         true,
     )
@@ -430,15 +453,13 @@ async fn start(
         cancel: Notify::new(),
         done: watch::channel(false).0,
     });
-    let previous = daemon
+    daemon
         .logins
         .active
         .lock()
         .unwrap()
         .insert(id.clone(), active.clone());
-    if let Some(previous) = previous {
-        Logins::stop(previous).await;
-    }
+    drop(starting);
     emit(
         &daemon,
         json!({"engine_id":id,"state":"starting","kind":kind}),
@@ -589,7 +610,12 @@ async fn run(
             }
             read = active.pty.read(&mut chunk) => match read {
                 Ok(n @ 1..) => n,
-                _ => break "exited",
+                _ => {
+                    if recipe.native_browser() {
+                        exited = matches!(tokio::time::timeout(Duration::from_secs(1), child.wait()).await, Ok(Ok(s)) if s.success());
+                    }
+                    break "exited";
+                },
             },
         };
         raw.extend_from_slice(&chunk[..n]);
@@ -648,7 +674,9 @@ async fn run(
                 .logins
                 .no_open
                 .load(std::sync::atomic::Ordering::Relaxed);
-            if let (false, true, Some(url)) = (opened, open && has_gui(), &url) {
+            if let (false, true, Some(url)) =
+                (opened, open && !recipe.native_browser() && has_gui(), &url)
+            {
                 opened = true;
                 open_browser(url).await;
             }
@@ -665,8 +693,15 @@ async fn run(
     let outcome = if end == "exited" {
         let verified = status(&engine, &recipe).await;
         match verified {
-            Status::In(account) => json!({"state":"signed_in","account":account}),
-            Status::Unknown if exited && !recipe.uses_acp_status() && recipe.bin != "opencode" => {
+            Status::In(account) if exited || !recipe.native_browser() => {
+                json!({"state":"signed_in","account":account})
+            }
+            Status::Unknown
+                if exited
+                    && !recipe.native_browser()
+                    && !recipe.uses_acp_status()
+                    && recipe.bin != "opencode" =>
+            {
                 json!({"state":"signed_in"})
             }
             _ => json!({"state":"failed","cause": if submitted {"code_rejected"} else {"exited"}}),

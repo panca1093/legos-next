@@ -152,7 +152,7 @@ async fn login_claude_code_paste_flow_force_and_cancel() {
         .call(
             Method::POST,
             "/engines/eng_claude/login",
-            Some(json!({"force":true})),
+            Some(json!({"manual":true,"force":true})),
             202,
         )
         .await;
@@ -179,7 +179,7 @@ async fn login_claude_code_paste_flow_force_and_cancel() {
     env.call(
         Method::POST,
         "/engines/eng_claude/login",
-        Some(json!({})),
+        Some(json!({"manual":true})),
         202,
     )
     .await;
@@ -202,7 +202,7 @@ async fn login_claude_code_paste_flow_force_and_cancel() {
     env.call(
         Method::POST,
         "/engines/eng_claude/login",
-        Some(json!({})),
+        Some(json!({"manual":true})),
         202,
     )
     .await;
@@ -241,7 +241,7 @@ async fn login_codex_device_code_finishes_on_its_own() {
         .call(
             Method::POST,
             "/engines/eng_codex/login",
-            Some(json!({})),
+            Some(json!({"manual":true})),
             202,
         )
         .await;
@@ -316,7 +316,7 @@ async fn login_child_env_drops_gh_credentials() {
     env.call(
         Method::POST,
         "/engines/eng_claude/login",
-        Some(json!({})),
+        Some(json!({"manual":true})),
         202,
     )
     .await;
@@ -414,7 +414,7 @@ async fn login_url_and_code_reach_live_subscribers_but_never_the_events_table() 
     env.call(
         Method::POST,
         "/engines/eng_codex/login",
-        Some(json!({})),
+        Some(json!({"manual":true})),
         202,
     )
     .await;
@@ -441,4 +441,70 @@ async fn login_url_and_code_reach_live_subscribers_but_never_the_events_table() 
     assert!(!blob.contains("ABCD-12345") && !blob.contains("auth.openai.com"));
     env.call(Method::DELETE, "/engines/eng_codex/login", None, 204)
         .await;
+}
+
+#[tokio::test]
+async fn forwarded_login_uses_codes_even_on_a_desktop() {
+    let env = server().await;
+    for (key, bin, kind, args) in [
+        ("claude", "claude", "browser_code", "auth login --claudeai"),
+        ("codex", "codex", "device_code", "login --device-auth"),
+        ("antigravity", "agy", "browser_code", "login --no-browser"),
+    ] {
+        set_state(&env, bin, "out");
+        let path = format!("/engines/eng_{key}/login");
+        let (code, data, _) = env
+            .call_raw(
+                Method::POST,
+                &path,
+                Some(json!({})),
+                &[("x-real-ip", "192.0.2.1")],
+            )
+            .await;
+        assert_eq!(code, 202);
+        assert_eq!(data["kind"], kind);
+        until(&env, key, |d| d["active"]["url"].is_string()).await;
+        let dir = env.data.join("loginbin");
+        assert_eq!(
+            fs::read_to_string(dir.join(format!("{bin}.argv")))
+                .unwrap()
+                .trim(),
+            args
+        );
+        assert!(
+            fs::read_to_string(dir.join(format!("{bin}.env")))
+                .unwrap()
+                .lines()
+                .any(|line| line == "BROWSER=true")
+        );
+        env.call(Method::DELETE, &path, None, 204).await;
+    }
+}
+
+#[tokio::test]
+async fn failed_account_switch_does_not_report_the_old_account_as_success() {
+    let env = server().await;
+    set_state(&env, "claude", "in");
+    let start = head(&env).await;
+    env.call(
+        Method::POST,
+        "/engines/eng_claude/login",
+        Some(json!({"force":true,"manual":true})),
+        202,
+    )
+    .await;
+    until(&env, "claude", |d| d["active"]["url"].is_string()).await;
+    env.call(
+        Method::POST,
+        "/engines/eng_claude/login/code",
+        Some(json!({"code":"wrong"})),
+        202,
+    )
+    .await;
+    until(&env, "claude", |d| d["state"] == "signed_in").await;
+    assert_eq!(
+        last_state(&events(&env, "claude", start).await),
+        Some("failed")
+    );
+    set_state(&env, "claude", "out");
 }

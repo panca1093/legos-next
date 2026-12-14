@@ -150,7 +150,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       if (before?.s !== 'switch') await signedIn(id, login.account);
     } else if (before?.s === 'login' && before.login.state === 'starting') return false;
     else if (login?.state === 'signed_out' || prepare?.state === 'needs_login') needsLogin(id);
-    else if (prepare?.state === 'ready' && login?.state === 'unknown') await signedIn(id, undefined, false);
+    else if (prepare?.state === 'ready' && login?.state === 'unknown' && eng && !isStarterEngine(eng)) await signedIn(id, undefined, false);
     else if (!login || login.state === 'unknown') patch(id, { panel: { s: 'failed', message: 'Could not check sign-in. Try again.' } });
     return true;
   }
@@ -164,6 +164,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       else if (data.state === 'failed') prepareFailed(id, data.cause);
     } else if (frame.type === 'engine.login') {
       if (data.state === 'signed_in') void signedIn(id, data.account);
+      else if (data.state === 'starting') patch(id, { panel: { s: 'login', login: data, submitted: false } });
       else if (data.state === 'failed' || data.state === 'cancelled') patch(id, { panel: { s: 'failed', message: LOGIN_FAILURE[data.cause || data.state] || 'Sign-in did not finish.' } });
       else patch(id, (cur) => ({ panel: { s: 'login', login: { ...(cur.panel.s === 'login' ? cur.panel.login : {}), ...data }, submitted: data.state === 'finishing' || (cur.panel.s === 'login' && cur.panel.submitted) } }));
     }
@@ -228,13 +229,14 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     else await prepare(id);
   }
 
-  async function signIn(force = false) {
+  async function signIn(force = false, manual = false) {
     const id = engineId;
     setCode('');
     loadingModels.current.delete(id);
     patch(id, { panel: { s: 'login', login: { state: 'starting' }, submitted: false }, ...(force ? { models: undefined, modelId: '' } : {}) });
     try {
-      const res = await api.request<Schema['EngineLogin'] | { state: string; kind: Schema['EngineLoginKind'] }>(`/engines/${id}/login`, 'POST', force ? { force: true } : undefined);
+      const useCode = manual || (engine && isStarterEngine(engine) && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(api.origin).hostname));
+      const res = await api.request<Schema['EngineLogin'] | { state: string; kind: Schema['EngineLoginKind'] }>(`/engines/${id}/login`, 'POST', useCode || force ? { force, manual: !!useCode } : undefined);
       if ('signed_in' in res.data && res.data.signed_in) void signedIn(id, res.data.account);
       else if ('kind' in res.data) {
         const { kind } = res.data;
@@ -295,8 +297,13 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
           </>
             : <>
               <p className="text-body text-[var(--ink)]">{engineName} signs in with your {ENGINE_META[engine?.key || '']?.account.toLowerCase() || 'account'}.</p>
-              {signInLink('Sign in', login.url)}
+              {engine?.key !== 'claude' && login.url && signInLink('Open sign-in page', login.url)}
               <p className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">{spinner} Waiting for the browser…</p>
+              {login.kind === 'browser_only' && engine && isStarterEngine(engine) && (
+                <button type="button" className={linkClass} onClick={() => void signIn(true, true)}>
+                  {engine.key === 'codex' ? 'Use a device code instead' : 'Use a code instead'}
+                </button>
+              )}
             </>}
       <button type="button" className={linkClass} onClick={() => void cancelSignIn()}>Cancel</button>
     </Row>;
