@@ -3,7 +3,7 @@
 // Usage: node e2e/g5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--only opening|drafts|approval]
 // Counts prompts from the fakeengine prompt log and usage from /runs, so "no model call" is checked, not assumed.
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -55,6 +55,8 @@ async function boot(label, script) {
   const dir = mkdtempSync(join(tmpdir(), `legos-g5-${label}-`));
   mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
   symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+  writeFileSync(join(dir, 'bin/codex'), '#!/bin/sh\n[ "$*" = "login status" ] && { echo "Logged in using ChatGPT"; exit 0; }\nexit 1\n');
+  chmodSync(join(dir, 'bin/codex'), 0o755);
   const scriptPath = join(dir, 'turns.json');
   const prompts = join(dir, 'prompts');
   writeFileSync(scriptPath, JSON.stringify(script));
