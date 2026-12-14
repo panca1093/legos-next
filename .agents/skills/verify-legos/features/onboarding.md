@@ -33,7 +33,7 @@ On an isolated node with the pinned CLIs and empty homes, prepare each engine. E
 
 ### G7 §5 API key sign-in
 
-- `e2e/g4-ui.mjs` also verifies the macOS desktop API key flow via an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini/OpenAI `/models` probe endpoints, and mocked Tauri IPC (`save_engine_api_key` / `delete_engine_api_key`):
+- `e2e/g4-ui.mjs` also verifies the macOS desktop API key flow via an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini/OpenAI `/models` probe endpoints, and the web client calling `/login/api-key` with the desktop `Origin` replayed by a Playwright route:
   - Claude Code (`ANTHROPIC_API_KEY`), Antigravity (`gemini-api-key` via ACP `_meta.apiKey`), Gemini CLI (`GEMINI_API_KEY`), and OpenCode (`OPENAI_API_KEY`) offer `Sign in with account` (default) and `Use API key` (masked password input, usage-based billing notice, cleared on submit/back/change/unmount).
   - Codex (plaintext `$CODEX_HOME/auth.json`), Kimi Code (requires configured provider store), GitHub Copilot (subscription/device flow), and Pi (existing provider credentials) do not offer `Use API key`.
   - Rejected keys return a retryable error without masking behind stale OAuth; valid keys verify against the non-generating models endpoint and ACP readiness, store in Keychain, switch active method to `api_key`, and can be removed without touching terminal CLI credentials.
