@@ -238,7 +238,8 @@ fn f9_doctor_cli_reports_one_line_per_broken_prerequisite() {
     let doc_no_gh = Command::new(studio_bin())
         .args(["doctor", "--data", data.to_str().unwrap()])
         .env("SHELL", "/bin/sh")
-        .env("PATH", format!("{}:/usr/bin:/bin", bin_no_gh.display()))
+        // No /usr/bin: GitHub's Ubuntu runners ship gh there, which would hide the missing-gh case.
+        .env("PATH", bin_no_gh.display().to_string())
         .output()
         .expect("doctor no gh");
     assert!(!doc_no_gh.status.success());

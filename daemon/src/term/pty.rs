@@ -37,13 +37,15 @@ impl Pty {
         scrub: bool,
     ) -> io::Result<(Self, Child)> {
         let (mut master, mut slave) = (-1, -1);
+        // libc takes `*mut winsize` on macOS and `*const winsize` on Linux; a raw pointer fits both.
+        let mut win = window(size);
         unsafe {
             checked(libc::openpty(
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut window(size),
+                std::ptr::addr_of_mut!(win),
             ))?;
         }
         let (master, slave) =
