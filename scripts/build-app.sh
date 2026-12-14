@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "Legos Studio.app" (Apple Silicon) with the studio daemon as sidecar, then dist/legos-studio-aarch64-apple-darwin.{dmg,app.tar.gz} and their .sha256, plus the tarball's updater .sig when TAURI_SIGNING_PRIVATE_KEY is set. STUDIO_BIN overrides the daemon binary path.
+# Builds "Legos Studio.app" (Apple Silicon) with the studio daemon as sidecar, then dist/legos-studio-aarch64-apple-darwin.{dmg,app.tar.gz} and their .sha256, plus the tarball's updater .sig when TAURI_SIGNING_PRIVATE_KEY is set. STUDIO_BIN overrides the daemon binary path; LEGOS_CODESIGN_IDENTITY signs with a keychain identity instead of ad-hoc.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=aarch64-apple-darwin
@@ -18,7 +18,8 @@ chmod 755 "$ROOT/src-tauri/binaries/studio-$T"
 (cd "$ROOT/web" && npm run tauri -- build --bundles app)
 APP=$ROOT/src-tauri/target/release/bundle/macos/$APP_NAME
 [ -d "$APP" ] || { echo "missing bundle: $APP" >&2; exit 1; }
-codesign --force --deep --sign - "$APP"
+# An ad-hoc signature changes with every build, so macOS asks for folder access again; a fixed identity keeps the grant.
+codesign --force --deep --sign "${LEGOS_CODESIGN_IDENTITY:--}" "$APP"
 codesign --verify --deep --strict "$APP"
 
 OUT=$ROOT/dist
