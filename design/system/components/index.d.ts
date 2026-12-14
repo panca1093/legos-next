@@ -1,5 +1,5 @@
 /* Legos Studio components, exposed as window.Legos. React 18. */
-type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
+type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"repo"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
 type RunState = "working"|"needs"|"done"|"failed"|"queued";
 type Role = "planner"|"builder"|"reviewer"|"writer"|"researcher";
 export interface IconProps { name: IconName; size?: number; stroke?: number; label?: string; className?: string }

@@ -126,7 +126,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
     <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
       maxLength={20_000} autoFocus onAttach={null} disabled={submitDisabled}
       context={<>
-        <ComposerMenu icon={repo ? 'folder' : 'chat'} title="Repository or space" label={repo?.name || spaceName} detail={repo ? undefined : 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
+        <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository or space" label={repo?.name || spaceName} detail={repo ? undefined : 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
           options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
           onChange={(key) => {
             const item = presets.find((preset) => preset.key === key);
@@ -152,7 +152,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
         <NewThreadLanding subject={repo ? 'repo' : 'space'}
           eyebrow={repo ? `${spaceName} · repo` : 'Space'}
           title={repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
-          sub={repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} worktrees in flight. The lead agent works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
+          sub={repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${leadAgent?.name || 'The lead agent'} works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
           avatar={undefined}
           composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
