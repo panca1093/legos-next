@@ -112,7 +112,7 @@ code { font-family: var(--font-mono); }
   position: relative;
   height: 100%;
   overflow: hidden;
-  background: var(--surface);
+  background: var(--surface-2);
 }
 
 .workbench-header {
@@ -561,6 +561,13 @@ code { font-family: var(--font-mono); }
 .node-pair-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
 .conversation, .chat-thread { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.workbench-body > .conversation {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--ds-radius-radius-lg);
+  margin: 0 var(--space-2) var(--space-2) 0;
+  overflow: hidden;
+}
 .chat-scroll { flex: 1; overflow: auto; min-height: 0; padding: calc(var(--space-8) + var(--space-4)) var(--space-6) var(--space-6); }
 .chat-column {
   max-width: var(--chat-measure);
@@ -1357,6 +1364,7 @@ a.explorer-source:hover { background: var(--surface-3); }
   .sidebar-cluster.is-open, .inspector-cluster.is-open { width: auto !important; flex: 1; border: 0; }
   .workbench-header:has(.is-open) .tabs { display: none; }
   .workspace-sidebar, .inspector { position: absolute; inset: 0; z-index: 15; width: 100% !important; border: 0; }
+  .workbench-body > .conversation { margin: 0; border: 0; border-radius: 0; }
   .inspector-content { overflow: auto; }
   .composer-region { padding: var(--space-2) var(--space-3); }
   .home-top > .home-cap, .home-top > .home-tiles, .home-details > .home-stack:first-child, .home-details > .home-stack:last-child { grid-column: 1 / -1; }

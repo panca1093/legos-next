@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, ChatCorner, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderOpen, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
+import { Button, ChatCorner, ComposerChip, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -605,89 +605,97 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
           </div>
         )}
         {replies.length > 0 && <QuickReplies options={replies} />}
-        <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          {quotes.length > 0 && (
-            <ul className="quote-chips" aria-label="Attached quotes">
-              {quotes.map((quote, index) => (
-                <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
-                  <QuoteIcon size={12} aria-hidden />
-                  <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
-                  <IconButton
-                    icon="x"
-                    label="Remove quote"
-                    size="sm"
-                    onClick={() => {
-                      setQuotes((prev) => prev.filter((_, i) => i !== index));
-                      request.current = null;
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-          <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
-            placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
-            rows={2} maxLength={20_000} onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
-                  event.preventDefault();
-                  void send('interrupt');
-                  return;
-                }
-                event.preventDefault();
-                void send();
-              }
-            }} />
-          {fileError && <p role="alert" className="form-error">{fileError}</p>}
-          {files.length > 0 && <ul className="flex flex-wrap gap-2">
-            {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
-              <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
-                onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
-            </li>)}
-          </ul>}
-          <div className="composer-toolbar">
-            <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
-            <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
-            <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
-              disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
-              <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
-            </button>
-            {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
-              if (event.key === 'Escape') setAttachmentsOpen(false);
-            }}>
-              <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
-                <Paperclip size={14} aria-hidden />Attach files
-              </button>
-              <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
-                <FolderOpen size={14} aria-hidden />Attach a folder
-              </button>
-            </div>}
-            {accessControl}
-            <span className="flex-1" />
-            {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
-            {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
-            {busy && canQueue && (
-              <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
-                Interrupt <Kbd>⌘↵</Kbd>
-              </Button>
+        <form className="lx-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          <div className="lx-composer-ctx">
+            {kind === 'agent' && lead ? (
+              <ComposerChip icon="chat" label={`Direct · ${lead.name}`} />
+            ) : repo ? (
+              <>
+                <ComposerChip icon="repo" label={repo} />
+                {branch && <ComposerChip icon="branch" label={branch} />}
+              </>
+            ) : (
+              <ComposerChip icon="folder" label="No worktree" />
             )}
-            <button
-              type="submit"
-              className="send-button"
-              aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
-              title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
-              disabled={sending || (!draft.trim() && !files.length)}
-            >
-              <ArrowUp size={16} strokeWidth={2.2} aria-hidden />
-            </button>
+          </div>
+          <div className="lx-composer-card">
+            {quotes.length > 0 && (
+              <ul className="quote-chips" aria-label="Attached quotes">
+                {quotes.map((quote, index) => (
+                  <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
+                    <QuoteIcon size={12} aria-hidden />
+                    <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
+                    <IconButton
+                      icon="x"
+                      label="Remove quote"
+                      size="sm"
+                      onClick={() => {
+                        setQuotes((prev) => prev.filter((_, i) => i !== index));
+                        request.current = null;
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
+              rows={2} maxLength={20_000} onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
+                    event.preventDefault();
+                    void send('interrupt');
+                    return;
+                  }
+                  event.preventDefault();
+                  void send();
+                }
+              }} />
+            {fileError && <p role="alert" className="form-error">{fileError}</p>}
+            {files.length > 0 && <ul className="flex flex-wrap gap-2">
+              {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
+                <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
+                  onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
+              </li>)}
+            </ul>}
+            <div className="lx-composer-bar composer-toolbar">
+              <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
+              <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
+              <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
+                disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
+                <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
+              </button>
+              {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
+                if (event.key === 'Escape') setAttachmentsOpen(false);
+              }}>
+                <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
+                  <Paperclip size={14} aria-hidden />Attach files
+                </button>
+                <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
+                  <FolderOpen size={14} aria-hidden />Attach a folder
+                </button>
+              </div>}
+              {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
+              <span className="flex-1" />
+              {accessControl}
+              {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
+              {busy && canQueue && (
+                <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
+                  Interrupt <Kbd>⌘↵</Kbd>
+                </Button>
+              )}
+              <button
+                type="submit"
+                className="lx-send"
+                aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
+                title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
+                disabled={sending || (!draft.trim() && !files.length)}
+              >
+                <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
+              </button>
+            </div>
           </div>
         </form>
-        <div className="thread-breadcrumb">
-          {kind === 'agent' && lead ? <><AgentIcon agent={lead} size="xs" showTooltip={false} /> Direct · {lead.name}</>
-            : repo ? <><FolderGit2 size={13} aria-hidden />{repo}
-              {branch && <><GitBranch size={13} aria-hidden />{branch}</>}</>
-              : 'No worktree'}
-        </div>
       </div>
     </div>
   </section>;
