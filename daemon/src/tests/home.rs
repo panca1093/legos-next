@@ -1105,3 +1105,78 @@ async fn g10_guarded_clone_via_http_and_size_limit() {
     assert!(err.2.contains("size limit"), "unexpected err: {err:?}");
     assert!(!tiny_dest.exists(), "partial clone dir must be cleaned up");
 }
+
+fn git_repo(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["commit", "--allow-empty", "-m", "init"],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+}
+
+#[tokio::test]
+async fn g6_accept_attaches_the_repo_sent_with_the_draft() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(2));
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("work-repo");
+    git_repo(&repo);
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let docs = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    assert_eq!(docs["needs_repo"], json!(false));
+    let mut code = doc_goal("Code it");
+    code["type"] = json!("code");
+    let code = draft(&env, &agent, scope_args("goal", code)).await;
+    assert_eq!(code["needs_repo"], json!(true));
+
+    let url = format!("/drafts/{}/accept", code["id"].as_str().unwrap());
+    let accept_with = |path: Option<&str>| {
+        env.call_raw(
+            Method::POST,
+            &url,
+            Some(json!({"revision":1,"repo_path":path})),
+            &[],
+        )
+    };
+    let (status, body, _) = accept_with(None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (422, Some("repo_required"))
+    );
+    let (status, _, _) = accept_with(Some(plain.to_str().unwrap())).await;
+    assert!((400..500).contains(&status));
+    no_work(&env, 1).await;
+
+    let (status, accepted, _) = accept_with(Some(repo.to_str().unwrap())).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        accepted["result"]["started_goal_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let space = accepted["result"]["space_id"].as_str().unwrap();
+    let sources = items(&env, &format!("/spaces/{space}/sources")).await;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0]["kind"], "repo");
+    assert_eq!(sources[0]["name"], "work-repo");
+    assert_eq!(sources[0]["base_branch"], "main");
+    assert_eq!(
+        std::path::Path::new(sources[0]["path"].as_str().unwrap()),
+        repo.canonicalize().unwrap()
+    );
+    drivers_idle(&env).await;
+}

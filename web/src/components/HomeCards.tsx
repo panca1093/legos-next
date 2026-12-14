@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Compass, ListChecks, Wrench } from 'lucide-react';
 import { Button, Checklist, Field, Status } from 'virtual:legos-design-system';
 import { errorText, type Schema } from '../lib/client';
@@ -16,7 +16,9 @@ export type HomeContext = {
   onEntry: (entry: 'plan' | 'task' | 'brainstorm') => Promise<void>;
   onTour: () => void;
   onWork: () => void;
-  onDraft: (draft: Draft, action: DraftAction, reason?: string) => Promise<void>;
+  onDraft: (draft: Draft, action: DraftAction, value?: string) => Promise<void>;
+  chooseFolder?: () => Promise<string | null>;
+  onRemote: (path: string) => Promise<{ ok: boolean; message: string } | undefined>;
   onStudio: (target: { goal?: Goal; sessionId?: string | null; spaceId?: string | null }) => void;
 };
 
@@ -98,6 +100,35 @@ function AgentBody({ value }: { value: Record<string, unknown> }) {
   </dl>;
 }
 
+function RepoSection({ plan, repo, onRepo, ctx, open }: { plan: boolean; repo: string; onRepo: (path: string) => void; ctx: HomeContext; open: boolean }) {
+  const [path, setPath] = useState('');
+  const [remote, setRemote] = useState<{ ok: boolean; message: string }>();
+  const { pending, error, run } = useAction();
+  useEffect(() => {
+    setRemote(undefined);
+    if (repo) void ctx.onRemote(repo).then(setRemote).catch(() => undefined);
+  }, [repo]);
+  return <Section title="Repo">
+    {repo ? <div className="grid gap-1">
+      <div className="flex items-center gap-2">
+        <span className="text-mono">{repo}</span>
+        {open && <Button variant="ghost" size="sm" onClick={() => onRepo('')}>Change</Button>}
+      </div>
+      {remote && <p className={remote.ok ? 'lx-muted text-label' : 'form-error'}>{remote.message}</p>}
+    </div> : ctx.chooseFolder ? <div className="flex flex-wrap items-center gap-3">
+      <p>{plan ? 'This plan changes code.' : 'This goal changes code.'} Which folder is the repo?</p>
+      <Button variant="quiet" size="sm" icon="folder" disabled={pending} onClick={() => void run(async () => { const folder = await ctx.chooseFolder?.(); if (folder) onRepo(folder); })}>Choose folder</Button>
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </div> : <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
+      <div className="flex items-end gap-2">
+        <Field className="min-w-0 flex-1" label="Repo path" value={path} placeholder="~/code/billing-service" maxLength={4096}
+          hint="A folder on the machine the daemon runs on." onChange={(event) => setPath(event.target.value)} />
+        <Button variant="quiet" size="sm" type="submit" disabled={!path.trim()}>Use path</Button>
+      </div>
+    </form>}
+  </Section>;
+}
+
 const statusOf = (draft: Draft) => draft.state === 'proposed' ? <Status state="needs">Proposed</Status>
   : draft.state === 'accepted' ? <Status state="done">Accepted</Status>
   : draft.state === 'declined' ? <Status state="failed">Declined</Status> : <Status state="queued">Superseded</Status>;
@@ -118,6 +149,7 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
 }) {
   const [revising, setRevising] = useState(false);
   const [reason, setReason] = useState('');
+  const [repo, setRepo] = useState('');
   const { pending, error, run } = useAction();
   if (!draft) return <div className="lx-card"><div className="lx-card-body"><p className="lx-muted">Loading proposal…</p></div></div>;
   const proposed = draft.state === 'proposed';
@@ -140,6 +172,7 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
             <strong className="text-heading">{index + 1}. {text(step.title)}</strong><GoalBody value={step} />
           </li>)}</ol>
         </>}
+        {proposed && draft.needs_repo && <RepoSection plan={draft.kind === 'plan'} repo={repo} onRepo={setRepo} ctx={ctx} open />}
         {draft.revise_reason && <p className="lx-muted">Revised: {draft.revise_reason}</p>}
         {error && <p role="alert" className="form-error">{error}</p>}
       </div>}
@@ -152,7 +185,8 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
           <Button variant="accent" size="sm" type="submit" disabled={pending || !reason.trim()}>Send revision</Button>
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => setRevising(false)}>Cancel</Button>
         </form> : <>
-          <Button variant="accent" size="sm" icon="check" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'accept'))}>{acceptLabel(draft)}</Button>
+          <Button variant="accent" size="sm" icon="check" disabled={pending || (draft.needs_repo && !repo)} onClick={() => void run(() => ctx.onDraft(draft, 'accept', repo))}>{acceptLabel(draft)}</Button>
+          {draft.needs_repo && !repo && <span className="lx-muted text-label">Choose the repo to accept.</span>}
           <Button variant="quiet" size="sm" disabled={pending} onClick={() => setRevising(true)}>Revise</Button>
           <span className="flex-1" />
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'decline'))}>Decline</Button>

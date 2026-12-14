@@ -1909,7 +1909,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target. */
+        /** @description The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target. `repo_path` (a folder on the daemon machine, absolute or `~/`) attaches the git repo containing it to the draft's space in the same transaction, unless that space already has a repo; a path that is not inside a git repo is refused and nothing is created. A code goal with no repo and no `repo_path` is refused with `422 repo_required`. */
         post: operations["acceptDraft"];
         delete?: never;
         options?: never;
@@ -3533,7 +3533,7 @@ export interface components {
         };
         /**
          * @description `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id}. A `model_id` is ignored: an accepted agent starts on its engine's default model and the model is chosen afterwards in the agent's chat.
-         *     `space_id` must name an existing space; creating a space needs a repo and belongs to G6, so a draft without one is accepted into a goal-only space (documents) or refused with `422 repo_required` for code.
+         *     `space_id` must name an existing space. A draft without one is accepted into a new space: a goal-only space for documents, or, for code, a space that gets the repo sent with accept (`repo_path`).
          */
         DraftPayload: {
             [key: string]: unknown;
@@ -3548,6 +3548,8 @@ export interface components {
             state: "proposed" | "accepted" | "declined" | "superseded";
             title: string;
             payload: components["schemas"]["DraftPayload"];
+            /** @description True when a goal is code and its space has no repo yet: the card asks for a folder, accept sends it as `repo_path`. */
+            needs_repo?: boolean;
             supersedes_id?: string | null;
             revise_reason?: string | null;
             result?: components["schemas"]["DraftResult"];
@@ -7404,6 +7406,7 @@ export interface operations {
             content: {
                 "application/json": {
                     revision: number;
+                    repo_path?: string;
                 };
             };
         };

@@ -1188,6 +1188,25 @@ async fn detect_base_branch(repo: &Path) -> String {
     "main".to_owned()
 }
 
+/// Path, base branch and redacted origin of the git repo that contains `path`.
+pub async fn local_repo(raw: &str) -> Result<Value> {
+    let path = expand_home_path(raw)?
+        .canonicalize()
+        .map_err(|_| Error::invalid("Source path does not exist"))?;
+    let top = PathBuf::from(git(&path, &["rev-parse", "--show-toplevel"]).await?);
+    let remote = git(&top, &["remote", "get-url", "origin"]).await.ok();
+    Ok(
+        json!({"path":top,"base_branch":detect_base_branch(&top).await,
+        "remote_url":remote.map(|url| redact_url(&url))}),
+    )
+}
+
+pub async fn save_source(tx: &mut SqliteConnection, space: &str, data: &Value) -> Result<()> {
+    store::add(tx, "source", space, data).await?;
+    hub::emit(tx, &format!("space:{space}"), "source.attached", data).await?;
+    Ok(())
+}
+
 async fn attach_source(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -1241,20 +1260,15 @@ async fn attach_source(
             data["path"] = json!(path);
         }
         "repo" | "folder" | "doc" => {
-            let path = required(&input, "path", 4096)?;
-            let mut path = expand_home_path(path)?;
-            path = path
+            let raw = required(&input, "path", 4096)?;
+            let mut path = expand_home_path(raw)?
                 .canonicalize()
                 .map_err(|_| Error::invalid("Source path does not exist"))?;
             if kind == "repo" {
-                path = PathBuf::from(git(&path, &["rev-parse", "--show-toplevel"]).await?);
-                data["base_branch"] = json!(detect_base_branch(&path).await);
-                data["remote_url"] = json!(
-                    git(&path, &["remote", "get-url", "origin"])
-                        .await
-                        .ok()
-                        .map(|u| redact_url(&u))
-                );
+                let found = local_repo(raw).await?;
+                path = PathBuf::from(found["path"].as_str().unwrap_or_default());
+                data["base_branch"] = found["base_branch"].clone();
+                data["remote_url"] = found["remote_url"].clone();
             } else if (kind == "folder" && !path.is_dir()) || (kind == "doc" && !path.is_file()) {
                 return Err(Error::invalid("The source path has the wrong file type"));
             }
@@ -1272,8 +1286,7 @@ async fn attach_source(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     get_space(&mut tx, &id).await?;
-    store::add(&mut tx, "source", &id, &data).await?;
-    hub::emit(&mut tx, &format!("space:{id}"), "source.attached", &data).await?;
+    save_source(&mut tx, &id, &data).await?;
     tx.commit().await?;
     if let Some(ref mut guard) = created_cleanup {
         guard.disarm();

@@ -139,8 +139,9 @@ pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, args: &Value) -> Resul
             hub::emit(&mut tx, &chat.topic(), "draft.updated", &old).await?;
         }
     }
+    let needs_repo = needs_repo(&mut tx, &spec).await?;
     let draft = json!({"id":store::id("drf"),"chat_id":chat.id(),"kind":kind,"revision":revision,"state":"proposed",
-        "title":title,"payload":spec,"supersedes_id":supersedes,"revise_reason":null,"result":blank_result(),
+        "title":title,"payload":spec,"needs_repo":needs_repo,"supersedes_id":supersedes,"revise_reason":null,"result":blank_result(),
         "created_at":store::now(),"resolved_at":null});
     store::add(&mut tx, "draft", chat.id(), &draft).await?;
     chat::write_message(
@@ -155,6 +156,27 @@ pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, args: &Value) -> Resul
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({"draft_id":draft["id"],"revision":revision,"state":"proposed"}))
+}
+
+async fn has_repo(tx: &mut SqliteConnection, space: &str) -> Result<bool> {
+    Ok(store::list(tx, "source", Some(space))
+        .await?
+        .iter()
+        .any(|source| source["kind"] == "repo"))
+}
+
+/// A code goal whose space has no repo yet: the card asks for the folder.
+async fn needs_repo(tx: &mut SqliteConnection, spec: &Value) -> Result<bool> {
+    let code = spec["goals"]
+        .as_array()
+        .unwrap_or(&vec![spec.clone()])
+        .iter()
+        .any(|goal| goal["type"] == "code");
+    Ok(code
+        && match spec["space_id"].as_str() {
+            Some(space) => !has_repo(tx, space).await?,
+            None => true,
+        })
 }
 
 async fn list(req: Request) -> Result<Response> {
@@ -233,10 +255,7 @@ async fn make_goal(
     agent: &str,
     step: usize,
 ) -> Result<Value> {
-    let has_repo = store::list(tx, "source", Some(space))
-        .await?
-        .iter()
-        .any(|source| source["kind"] == "repo");
+    let has_repo = has_repo(tx, space).await?;
     let kind = match spec["type"].as_str() {
         Some(kind) => kind,
         None if has_repo => "code",
@@ -313,6 +332,18 @@ async fn accept(
         .as_i64()
         .filter(|revision| *revision >= 1)
         .ok_or_else(|| Error::invalid("revision must be a positive integer"))?;
+    let repo = match input["repo_path"].as_str().map(str::trim) {
+        Some(path) if !path.is_empty() => {
+            let mut found = workspace::local_repo(path).await?;
+            let top = std::path::Path::new(field(&found, "path"));
+            found["name"] = json!(top.file_name().map_or_else(
+                || "repo".to_owned(),
+                |name| name.to_string_lossy().into_owned()
+            ));
+            Some(found)
+        }
+        _ => None,
+    };
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut draft, _) = store::get(&mut tx, "draft", &id).await?;
@@ -346,6 +377,14 @@ async fn accept(
         };
         let space = target_space(&mut tx, &spec, field(&draft, "title"), &agent).await?;
         result["space_id"] = json!(space);
+        if let Some(mut source) = repo
+            && !has_repo(&mut tx, &space).await?
+        {
+            source["id"] = json!(store::id("src"));
+            source["kind"] = json!("repo");
+            source["space_id"] = json!(space);
+            workspace::save_source(&mut tx, &space, &source).await?;
+        }
         let mut ids = vec![];
         for (step, item) in specs.iter().enumerate() {
             let mut made =
