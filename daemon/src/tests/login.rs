@@ -89,6 +89,7 @@ fn set_state(env: &Env, name: &str, state: &str) {
     .unwrap();
 }
 
+#[cfg(target_os = "macos")]
 fn auth_log(env: &Env, name: &str) -> Vec<String> {
     let path = env.data.join("loginbin").join(format!("{name}.auth"));
     let lines = fs::read_to_string(&path)

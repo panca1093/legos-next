@@ -330,13 +330,13 @@ impl ApiKeys {
         self.node_id.lock().unwrap().clone()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn set_test_endpoints(&self, anthropic: Option<String>, gemini: Option<String>) {
         *self.anthropic_url.lock().unwrap() = anthropic;
         *self.gemini_url.lock().unwrap() = gemini;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn set_test_openai_endpoint(&self, openai: Option<String>) {
         *self.openai_url.lock().unwrap() = openai;
     }
