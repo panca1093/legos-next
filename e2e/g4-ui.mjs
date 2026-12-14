@@ -203,7 +203,17 @@ try {
   await page.getByLabel('Code character 1').fill(pairCode);
   await page.getByRole('button', { name: /^Pair/ }).click();
   await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  const choices = page.getByRole('group', { name: 'Engine choices' });
+  await choices.getByRole('button', { name: /^Antigravity/ }).waitFor();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const cards = await choices.getByRole('button').evaluateAll((buttons) => buttons.map((b) => ({
+      name: b.innerText.split('\n')[0], square: Math.abs(b.offsetWidth - b.offsetHeight) <= 1,
+    })));
+    assert.deepEqual(cards, ['Claude Code', 'Codex', 'Antigravity'].map(name => ({ name, square: true })));
+  }
   await shotBoth(page, 'web-02-pick');
+  pass('onboarding shows exactly three square engine cards on mobile and desktop');
   pass('Welcome -> Connect -> First teammate');
 
   const token = JSON.parse(await page.evaluate(() => sessionStorage.getItem('legos.pairing')));
@@ -211,38 +221,6 @@ try {
   const base = `http://127.0.0.1:${daemonPort}/api/v1`;
   const get = async (path) => (await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
   const setup = (engine) => page.getByRole('region', { name: `${engine} setup` });
-
-  for (const [key, name, , , host] of wave) {
-    await page.getByRole('button', { name: new RegExp('^' + name) }).click();
-    await setup(name).getByRole('button', { name: 'Sign in' }).click();
-    const link = setup(name).getByRole('link', { name: /Open sign-in page/ });
-    await link.waitFor();
-    assert.equal(new URL(await link.getAttribute('href')).hostname, host);
-    await shotBoth(page, 'web-' + key);
-    if (key === 'gemini') {
-      await setup(name).getByPlaceholder('Paste here').fill('good');
-      await setup(name).getByRole('button', { name: 'Continue' }).click();
-    } else {
-      await setup(name).getByText('ABCD-1234').waitFor();
-      writeFileSync(join(bin, key + '.approve'), '');
-    }
-    await setup(name).getByText(name + ' is signed in.').waitFor();
-    await setup(name).getByText('Default').waitFor();
-    assert.equal((await get('/engines/eng_' + key + '/login')).state, 'signed_in');
-    await page.getByRole('button', { name: 'Change engine' }).click();
-    pass(name + ' login and ACP readiness');
-  }
-  await page.getByRole('button', { name: /^Pi / }).click();
-  await setup('Pi').getByText('Set up a provider in Pi, then try again.').waitFor();
-  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
-  writeFileSync(join(bin, 'pi.ok'), '');
-  await setup('Pi').getByRole('button', { name: 'Try again' }).click();
-  await setup('Pi').getByText('Pi is ready.').waitFor();
-  await setup('Pi').getByText('Default').waitFor();
-  assert.equal(await setup('Pi').getByText('Use a different account').count(), 0);
-  await shotBoth(page, 'web-pi');
-  await page.getByRole('button', { name: 'Change engine' }).click();
-  pass('Pi uses existing provider credentials');
 
   // failure and Try again (Antigravity fails initialize until agy.ok exists)
   await page.getByRole('button', { name: /^Antigravity/ }).click();
@@ -370,6 +348,11 @@ try {
   await second.close();
   pass('a second device opens the existing workspace without repeating teammate setup');
 
+  await page.locator('.engine-picker-trigger').click();
+  const available = page.getByRole('listbox', { name: 'Ready engines' });
+  await available.waitFor();
+  assert.equal(await available.getByRole('option', { name: /Gemini CLI|Kimi Code|GitHub Copilot|OpenCode|^Pi/ }).count(), 0);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Org chart & A2A' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
@@ -379,6 +362,50 @@ try {
   assert.ok(await drawer.getByRole('button', { name: /^Codex/ }).isDisabled());
   pass('personalized agent can be edited without changing or deleting its engine');
   pass(`Start lands in the standing chat with Mira, maker, Claude Code, ${chosen} and no space`);
+  await drawer.getByRole('button', { name: 'Close drawer' }).click();
+  await page.getByRole('button', { name: 'Hire agent', exact: true }).click();
+  const hiring = page.getByRole('dialog', { name: 'Hire agent' });
+  const hire = hiring.getByRole('button', { name: 'Hire agent', exact: true });
+  await hiring.getByRole('textbox', { name: 'Name', exact: true }).fill('Tara');
+  await choices.getByRole('button', { name: /^OpenCode/ }).waitFor();
+  assert.equal(await choices.getByRole('button').count(), 8);
+  await choices.scrollIntoViewIfNeeded();
+  await shotBoth(page, 'web-hire');
+  for (const [key, name, , , host] of wave) {
+    await page.getByRole('button', { name: new RegExp('^' + name) }).click();
+    await setup(name).getByRole('button', { name: 'Sign in' }).click();
+    const link = setup(name).getByRole('link', { name: /Open sign-in page/ });
+    await link.waitFor();
+    assert.equal(new URL(await link.getAttribute('href')).hostname, host);
+    await shotBoth(page, 'web-' + key);
+    if (key === 'gemini') {
+      await setup(name).getByPlaceholder('Paste here').fill('good');
+      await setup(name).getByRole('button', { name: 'Continue' }).click();
+    } else {
+      await setup(name).getByText('ABCD-1234').waitFor();
+      writeFileSync(join(bin, key + '.approve'), '');
+    }
+    await setup(name).getByText(name + ' is signed in.').waitFor();
+    await hire.click({ trial: true });
+    assert.equal((await get('/engines/eng_' + key + '/login')).state, 'signed_in');
+    await page.getByRole('button', { name: 'Change engine' }).click();
+    pass(name + ' login and ACP readiness');
+  }
+  await page.getByRole('button', { name: /^Pi / }).click();
+  await setup('Pi').getByText('Set up a provider in Pi, then try again.').waitFor();
+  assert.ok(await hire.isDisabled());
+  writeFileSync(join(bin, 'pi.ok'), '');
+  await setup('Pi').getByRole('button', { name: 'Try again' }).click();
+  await setup('Pi').getByText('Pi is ready.').waitFor();
+  await hire.click({ trial: true });
+  assert.equal(await setup('Pi').getByText('Use a different account').count(), 0);
+  await shotBoth(page, 'web-pi');
+  pass('Pi uses existing provider credentials');
+
+  await hire.click();
+  await hiring.waitFor({ state: 'hidden' });
+  assert.equal((await get('/agents')).items.find(a => a.name === 'Tara')?.engine_id, 'eng_pi');
+  pass('Studio Hire agent saves the selected runtime');
 } catch (error) {
   failed = true;
   console.error(error);
