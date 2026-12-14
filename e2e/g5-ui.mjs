@@ -303,6 +303,9 @@ try {
       assert.equal(n1.prompted(), 10);
       assert.deepEqual(await n1.counts(), { spaces: 0, goals: 0, issues: 0, agents: 1, handoffs: 0 });
       assert.equal((await n1.items('/drafts')).length, 0);
+      const planReplies = await replyLabels(page);
+      assert.ok(planReplies.length >= 2 && planReplies.length <= 4 && planReplies.includes('Propose the plan'), `plan shortcuts after a conversational turn: ${planReplies}`);
+      assert.deepEqual(await n1.counts(), { spaces: 0, goals: 0, issues: 0, agents: 1, handoffs: 0 }, 'no shortcut starts work by itself');
       await shotBoth(page, 'g5-05-ten-turns');
     });
 
@@ -720,6 +723,16 @@ try {
       await p2.getByText("What do you want to orchestrate? I'll break it into goals.").last().waitFor();
       assert.equal((await n2.api('/home')).mode, 'plan');
       assert.equal(n2.prompted(), prompts);
+      await p2.reload();
+      await p2.getByRole('region', { name: 'Your work' }).getByRole('button', { name: 'New task' }).click();
+      await replies(p2).filter({ hasText: 'Brainstorm first' }).waitFor({ timeout: 15000 });
+      const labels = await replyLabels(p2);
+      assert.ok(labels.includes('Brainstorm first') && labels.length >= 2 && labels.length <= 4, `brainstorm stays reachable with accepted goals: ${labels}`);
+      await replies(p2).filter({ hasText: 'Brainstorm first' }).click();
+      await p2.getByText(/I won't propose anything until you ask me to/).last().waitFor();
+      assert.equal((await n2.api('/home')).mode, 'brainstorm');
+      assert.equal(n2.prompted(), prompts);
+      await replies(p2).filter({ hasText: 'Propose a goal from this' }).waitFor({ timeout: 15000 });
     });
 
     await p2.context().close();

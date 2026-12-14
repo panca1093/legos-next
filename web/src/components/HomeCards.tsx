@@ -211,27 +211,34 @@ export function HomeWorkCard({ ctx, goals, agents }: { ctx: HomeContext; goals: 
   </div>;
 }
 
-const ONCE = ['What did this cost?', 'What happens next?', 'Why is this needed?'];
+const ONCE = ['What did this cost?', 'What happens next?', 'Why is this needed?', 'What else do you need to know?'];
+const ENTRY_LABELS = ['Plan with me', 'Got a task in mind?', "Let's brainstorm"];
 
 /** Typing shortcuts only: none of these accepts, approves or starts work. */
 export function homeReplies(ctx: HomeContext, goals: Goal[], messages: Message[], say: (text: string) => void) {
   const { home, drafts } = ctx;
   if (home.state === 'intro' || (home.state === 'entries' && home.mode === 'none' && !drafts.length)) return [];
   const asked = new Set(messages.filter((message) => message.author.kind === 'user').flatMap((message) => message.parts.map((part) => part.text)));
+  const entered = messages.map((message) => message.author.kind === 'user' && message.parts.some((part) => ENTRY_LABELS.includes(part.text || ''))).lastIndexOf(true);
+  const talked = entered >= 0 && messages.slice(entered + 1).some((message) => message.author.kind === 'user');
+  const justEntered = entered >= 0 && !talked;
+  const settled = entered >= 0 && messages.slice(entered + 1).some((message) => message.parts.some((part) => /^Accepted/.test(part.text || '')));
   const accepted = drafts.filter((draft) => draft.state === 'accepted' && draft.kind !== 'agent');
   const ids = new Set(accepted.flatMap((draft) => draft.result?.goal_ids || []));
   const mine = goals.filter((goal) => goal.id && ids.has(goal.id));
   const latest = [...mine].reverse().find((goal) => goal.status && goal.status !== 'proposed');
   const studio = { label: '', onClick: () => ctx.onStudio({ goal: latest }) };
   const type = (label: string) => ({ label, onClick: () => say(label) });
-  const options = drafts.some((draft) => draft.state === 'proposed') ? [type('Why is this needed?'), type('What happens next?')]
-    : mine.length && mine.every((goal) => goal.status === 'done') ? [type('What did this cost?'), { label: 'Plan another goal', onClick: ctx.onWork }, { ...studio, label: 'Go to the studio' }]
-    : mine.length ? [{ ...studio, label: 'Watch it in the studio' }, type('What happens next?'), { label: 'Plan another goal', onClick: ctx.onWork }]
-    : home.mode === 'task' ? [{ label: 'Brainstorm first', onClick: () => void ctx.onEntry('brainstorm') }, { icon: Compass, label: 'Show me around', onClick: ctx.onTour }]
-    : home.mode === 'brainstorm' ? [type('Propose a goal from this'), { icon: Compass, label: 'Show me around', onClick: ctx.onTour }]
-    : home.state === 'work' ? [{ label: 'Plan another goal', onClick: ctx.onWork }, { icon: Compass, label: 'Show me around', onClick: ctx.onTour }] : [];
+  const tour = { icon: Compass, label: 'Show me around', onClick: ctx.onTour };
+  const another = { label: 'Plan another goal', onClick: ctx.onWork };
+  const entry = home.mode === 'task' && justEntered ? [{ label: 'Brainstorm first', onClick: () => void ctx.onEntry('brainstorm') }, tour]
+    : home.mode === 'brainstorm' && !settled ? [type('Propose a goal from this'), tour]
+      : home.mode === 'plan' && talked && !settled ? [type('Propose the plan'), type('What else do you need to know?')] : [];
+  const progress = mine.length && mine.every((goal) => goal.status === 'done') ? [type('What did this cost?'), another, { ...studio, label: 'Go to the studio' }]
+    : mine.length ? [{ ...studio, label: 'Watch it in the studio' }, type('What happens next?'), another]
+      : home.state === 'work' ? [another, tour] : [];
+  const options = drafts.some((draft) => draft.state === 'proposed') && !justEntered ? [type('Why is this needed?'), type('What happens next?')] : [...entry, ...progress];
   const fresh = options.filter((option) => !(ONCE.includes(option.label) && asked.has(option.label)));
-  const fallback = [{ icon: Compass, label: 'Show me around', onClick: ctx.onTour }, { label: 'Plan another goal', onClick: ctx.onWork }];
-  if (options.length) for (const option of fallback) if (fresh.length < 2 && !fresh.some((item) => item.label === option.label)) fresh.push(option);
+  if (options.length) for (const option of [tour, another]) if (fresh.length < 2 && !fresh.some((item) => item.label === option.label)) fresh.push(option);
   return fresh.slice(0, 4);
 }
