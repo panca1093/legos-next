@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
 import { Button, ChatCorner, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
@@ -404,19 +404,21 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     }
   }
 
-  const seenAgents = new Set<string>();
-  const cornerAgents = [
-    ...(lead ? [lead] : []),
-    ...messages
-      .filter((m) => m.author.kind === 'agent' && m.author.agent_id)
-      .map((m) => agents.find((a) => a.id === m.author.agent_id))
-      .filter((a): a is Schema['Agent'] => Boolean(a)),
-  ].filter((a) => {
-    const key = a.id || a.name || '';
-    if (!key || seenAgents.has(key)) return false;
-    seenAgents.add(key);
-    return true;
-  }).map((a) => agentMarkProps(a, Boolean(busy && a.id === lead?.id)));
+  const cornerAgents = useMemo(() => {
+    const seen = new Set<string>();
+    return [
+      ...(lead ? [lead] : []),
+      ...messages
+        .filter((m) => m.author.kind === 'agent' && m.author.agent_id)
+        .map((m) => agents.find((a) => a.id === m.author.agent_id))
+        .filter((a): a is Schema['Agent'] => Boolean(a)),
+    ].filter((a) => {
+      const key = a.id || a.name || '';
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map((a) => agentMarkProps(a, Boolean(busy && a.id === lead?.id)));
+  }, [lead, messages, agents, busy]);
 
   return <section className="chat-thread" ref={threadRef} aria-label={label}>
     <h1 className="sr-only">{label}</h1>

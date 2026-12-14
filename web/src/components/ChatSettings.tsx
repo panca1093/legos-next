@@ -92,47 +92,47 @@ export function ChatSettingsMenu({ open, onClose, prefs, onChange }: ChatSetting
       aria-label="Conversation settings"
       className="absolute right-4 top-12 z-40 w-64 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]"
     >
-          <div className="flex items-center justify-between px-3 py-2 text-label font-medium text-[var(--ink-muted)]">
-            <span>Text size</span>
-            <span className="font-mono tabular-nums">{prefs.textSize} px</span>
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={prefs.textSize >= TEXT_SIZE_MAX}
-            onClick={() => setSize(prefs.textSize + 1)}
-            className={item}
-          >
-            <Plus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span className="flex-1">Increase font size</span>
-            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘=</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={prefs.textSize <= TEXT_SIZE_MIN}
-            onClick={() => setSize(prefs.textSize - 1)}
-            className={item}
-          >
-            <Minus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span className="flex-1">Decrease font size</span>
-            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘-</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={isDefaultSize}
-            onClick={() => setSize(DEFAULT_CHAT_PREFS.textSize)}
-            className={item}
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-            <span className="flex-1">Reset</span>
-            <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘0</span>
-          </button>
+      <div className="flex items-center justify-between px-3 py-2 text-label font-medium text-[var(--ink-muted)]">
+        <span>Text size</span>
+        <span className="font-mono tabular-nums">{prefs.textSize} px</span>
+      </div>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={prefs.textSize >= TEXT_SIZE_MAX}
+        onClick={() => setSize(prefs.textSize + 1)}
+        className={item}
+      >
+        <Plus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        <span className="flex-1">Increase font size</span>
+        <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘=</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={prefs.textSize <= TEXT_SIZE_MIN}
+        onClick={() => setSize(prefs.textSize - 1)}
+        className={item}
+      >
+        <Minus className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        <span className="flex-1">Decrease font size</span>
+        <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘-</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={isDefaultSize}
+        onClick={() => setSize(DEFAULT_CHAT_PREFS.textSize)}
+        className={item}
+      >
+        <RotateCcw className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        <span className="flex-1">Reset</span>
+        <span className="font-mono text-mono-sm text-[var(--ink-muted)]">⌘0</span>
+      </button>
 
-          <div className="my-2 h-px bg-[var(--border-subtle)]" />
+      <div className="my-2 h-px bg-[var(--border-subtle)]" />
 
-          <div className="px-3 py-2 text-label font-medium text-[var(--ink-muted)]">Width</div>
+      <div className="px-3 py-2 text-label font-medium text-[var(--ink-muted)]">Width</div>
       {WIDTH_OPTIONS.map((o) => {
         const selected = prefs.width === o.id;
         return (

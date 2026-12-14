@@ -1144,6 +1144,9 @@ pub(crate) async fn guarded_git_clone(
 }
 
 async fn create_new_repo(dest: &Path, name: &str, branch: &str) -> Result<()> {
+    if dest.exists() {
+        return Err(Error::conflict("Destination path already exists"));
+    }
     let mut cleanup = DirCleanup::new(dest.to_path_buf());
     tokio::fs::create_dir_all(dest)
         .await
