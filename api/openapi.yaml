@@ -362,6 +362,37 @@ paths:
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+  /engines/{engine_id}/login/api-key:
+    parameters: [{$ref: "#/components/parameters/EngineId"}]
+    post:
+      tags: [engines]
+      operationId: saveEngineApiKey
+      description: |
+        Validates a candidate API key against the provider's non-generating models endpoint and runs an ACP readiness check
+        before storing it in macOS Keychain scoped to the local node and engine. Local macOS desktop requests only;
+        remote, forwarded, browser, and unsupported engine requests are rejected. Never returns or persists the key in SQLite,
+        events, or logs.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [api_key], properties: {api_key: {type: string, minLength: 1, maxLength: 512}}}}}
+      responses:
+        "200": {description: Verified and saved, content: {application/json: {schema: {$ref: "#/components/schemas/EngineLogin"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
+        "503": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [engines]
+      operationId: deleteEngineApiKey
+      description: Removes only the Studio-managed API key from macOS Keychain for this node and engine. Leaves terminal CLI credentials untouched.
+      responses:
+        "200": {description: Removed, content: {application/json: {schema: {$ref: "#/components/schemas/EngineLogin"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "503": {$ref: "#/components/responses/Problem"}
 
   /agents:
     get:
@@ -1983,6 +2014,9 @@ components:
       properties:
         signed_in: {type: boolean}
         state: {type: string, enum: [signed_in, signed_out, unknown, in_progress]}
+        auth_method: {type: string, enum: [account, api_key], description: Active authentication method when signed_in is true}
+        api_key_supported: {type: boolean, description: Whether Studio-managed API key sign-in is available for this engine on this local desktop connection}
+        api_key_configured: {type: boolean, description: Whether a Studio-managed API key is stored in the OS Keychain for this node and engine}
         account: {type: string, description: Email or account name when the engine's status command reports one}
         active:
           type: object

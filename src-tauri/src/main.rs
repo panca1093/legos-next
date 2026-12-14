@@ -175,6 +175,127 @@ async fn read_local_token() -> Result<String, String> {
         .map_err(|error| format!("cannot read local.token: {error}"))
 }
 
+fn parse_loopback_origin(origin: &str) -> Result<(String, u16), String> {
+    let stripped = origin
+        .strip_prefix("http://")
+        .ok_or("API key submission requires a local http:// loopback daemon")?;
+    let host_port = stripped.split('/').next().unwrap_or("");
+    let (host, port_str) = host_port
+        .rsplit_once(':')
+        .ok_or("Local daemon origin must include a port")?;
+    if !matches!(host, "127.0.0.1" | "localhost") {
+        return Err("API key submission is only allowed for a local daemon".into());
+    }
+    let port: u16 = port_str.parse().map_err(|_| "Invalid local daemon port")?;
+    Ok((host.to_owned(), port))
+}
+
+fn local_api_request(
+    method: &str,
+    origin: &str,
+    token: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let (host, port) = parse_loopback_origin(origin)?;
+    let addr: SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| "Invalid local daemon address".to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+        .map_err(|_| "Could not reach the local Legos Studio daemon.".to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let payload = body.unwrap_or("");
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nOrigin: tauri://localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n"
+    );
+    if body.is_some() {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
+    }
+    request.push_str("\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|_| {
+            if body.is_some() {
+                stream.write_all(payload.as_bytes())
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|_| "Failed to send request to the local daemon.".to_string())?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|_| "Failed to read response from the local daemon.".to_string())?;
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body_text) = text
+        .split_once("\r\n\r\n")
+        .ok_or("Invalid response from the local daemon.")?;
+    let status: u16 = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(500);
+    let parsed: serde_json::Value = serde_json::from_str(body_text).unwrap_or_default();
+    if (200..300).contains(&status) {
+        Ok(parsed)
+    } else {
+        let message = parsed["error"]["message"]
+            .as_str()
+            .or_else(|| parsed["detail"].as_str())
+            .unwrap_or("API key request failed.");
+        Err(message.to_owned())
+    }
+}
+
+#[tauri::command]
+async fn save_engine_api_key(
+    origin: String,
+    token: String,
+    engine_id: String,
+    api_key: String,
+) -> Result<serde_json::Value, String> {
+    if !engine_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        || engine_id.is_empty()
+    {
+        return Err("Invalid engine id".into());
+    }
+    let body = serde_json::json!({ "api_key": api_key }).to_string();
+    let path = format!("/api/v1/engines/{engine_id}/login/api-key");
+    tauri::async_runtime::spawn_blocking(move || {
+        local_api_request("POST", &origin, &token, &path, Some(&body))
+    })
+    .await
+    .map_err(|_| "API key request was interrupted.".to_string())?
+}
+
+#[tauri::command]
+async fn delete_engine_api_key(
+    origin: String,
+    token: String,
+    engine_id: String,
+) -> Result<serde_json::Value, String> {
+    if !engine_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        || engine_id.is_empty()
+    {
+        return Err("Invalid engine id".into());
+    }
+    let path = format!("/api/v1/engines/{engine_id}/login/api-key");
+    tauri::async_runtime::spawn_blocking(move || {
+        local_api_request("DELETE", &origin, &token, &path, None)
+    })
+    .await
+    .map_err(|_| "API key request was interrupted.".to_string())?
+}
+
 #[tauri::command]
 fn current_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
@@ -255,6 +376,8 @@ fn main() {
             save_pairing,
             clear_pairing,
             read_local_token,
+            save_engine_api_key,
+            delete_engine_api_key,
             current_version,
             check_update,
             install_update

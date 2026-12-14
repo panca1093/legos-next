@@ -105,7 +105,7 @@ sys.exit(proc.wait())
             fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
                 .expect("chmod wrapper");
             let wrap_str = wrapper_path.to_string_lossy().into_owned();
-            let login_bin = login::install_fakes(&dir);
+            let login_bin = login::install_fakes(&dir, &fake);
             let engines = vec![
                 acp::Engine {
                     key: "fake".into(),
@@ -162,7 +162,7 @@ sys.exit(proc.wait())
                     key: "antigravity".into(),
                     name: "Antigravity".into(),
                     command: login_bin.join("agy").to_string_lossy().into_owned(),
-                    args: vec![],
+                    args: vec!["acp".into()],
                     read_only: Some(false),
                     custom: true,
                 },
@@ -200,6 +200,7 @@ sys.exit(proc.wait())
                     cfg.database = store::configure(&db_path);
                 })
                 .with_services(move |app| {
+                    let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
                     app.instance(Daemon {
                         config: app_config.clone(),
                         engines,
@@ -220,6 +221,7 @@ sys.exit(proc.wait())
                         usage: Default::default(),
                         terminals: Default::default(),
                         logins: Default::default(),
+                        apikeys,
                         terminal_paths: Default::default(),
                         shutting_down: AtomicBool::new(false),
                         config_rev: AtomicU64::new(0),

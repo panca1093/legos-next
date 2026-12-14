@@ -386,6 +386,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engines/{engine_id}/login/api-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Validates a candidate API key against the provider's non-generating models endpoint and runs an ACP readiness check
+         *     before storing it in macOS Keychain scoped to the local node and engine. Local macOS desktop requests only;
+         *     remote, forwarded, browser, and unsupported engine requests are rejected. Never returns or persists the key in SQLite,
+         *     events, or logs.
+         */
+        post: operations["saveEngineApiKey"];
+        /** @description Removes only the Studio-managed API key from macOS Keychain for this node and engine. Leaves terminal CLI credentials untouched. */
+        delete: operations["deleteEngineApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents": {
         parameters: {
             query?: never;
@@ -2418,6 +2443,15 @@ export interface components {
             signed_in: boolean;
             /** @enum {string} */
             state: "signed_in" | "signed_out" | "unknown" | "in_progress";
+            /**
+             * @description Active authentication method when signed_in is true
+             * @enum {string}
+             */
+            auth_method?: "account" | "api_key";
+            /** @description Whether Studio-managed API key sign-in is available for this engine on this local desktop connection */
+            api_key_supported?: boolean;
+            /** @description Whether a Studio-managed API key is stored in the OS Keychain for this node and engine */
+            api_key_configured?: boolean;
             /** @description Email or account name when the engine's status command reports one */
             account?: string;
             /** @description Present while state is in_progress */
@@ -4339,6 +4373,66 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    saveEngineApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    api_key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Verified and saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteEngineApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listAgents: {

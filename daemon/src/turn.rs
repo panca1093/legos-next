@@ -426,9 +426,19 @@ pub async fn side_question(
     let cwd = daemon.config.data.join("scratch").join("side-question");
     tokio::fs::create_dir_all(&cwd).await?;
     let spawn_read_only = engine.read_only();
-    let mut peer = acp::Peer::spawn(engine, &cwd, spawn_read_only)
+    let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
+    let mut peer = acp::Peer::spawn_with_auth(engine, &cwd, spawn_read_only, engine_auth.as_ref())
         .map_err(|err| Error::engine(err.to_string()))?;
     peer.initialize(&cwd, true)
+        .await
+        .map_err(|err| Error::engine(err.to_string()))?;
+    peer.authenticate(engine_auth.as_ref())
         .await
         .map_err(|err| Error::engine(err.to_string()))?;
     peer.session(engine, &cwd, spawn_read_only, json!([]), &[], None)
@@ -577,7 +587,11 @@ async fn acquire(
         let mut db = store::connection().await?;
         crate::skills::agent_skills(&mut db, &reservation.agent).await?
     };
-    let mut peer = acp::Peer::spawn(engine, cwd, read_only)?;
+    let engine_auth = daemon
+        .apikeys
+        .engine_auth(&engine.key)
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
+    let mut peer = acp::Peer::spawn_with_auth(engine, cwd, read_only, engine_auth.as_ref())?;
     let caps = match peer.initialize(cwd, fs_read_only).await {
         Ok(caps) => caps,
         Err(err) => {
@@ -589,6 +603,7 @@ async fn acquire(
             return Err(err);
         }
     };
+    peer.authenticate(engine_auth.as_ref()).await?;
     let capability = &caps["agentCapabilities"];
     let allow_http = capability["mcpCapabilities"]["http"] == true;
     let allow_sse = capability["mcpCapabilities"]["sse"] == true;

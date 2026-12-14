@@ -359,11 +359,18 @@ async fn install(engine: &Engine, dir: &Path) -> Result<(), Failure> {
     }
 }
 
-async fn needs_login(engine: &Engine, data: &Path) -> Result<bool, Failure> {
+async fn needs_login(daemon: &Daemon, engine: &Engine, data: &Path) -> Result<bool, Failure> {
+    let engine_auth = daemon
+        .apikeys
+        .engine_auth(&engine.key)
+        .map_err(|e| Failure("initialize_failed", e.to_string()))?;
     let cwd = tempfile::tempdir_in(data).map_err(|e| Failure("install_failed", e.to_string()))?;
-    let mut peer = acp::Peer::spawn(engine, cwd.path(), true)
+    let mut peer = acp::Peer::spawn_with_auth(engine, cwd.path(), true, engine_auth.as_ref())
         .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
     peer.initialize(cwd.path(), true)
+        .await
+        .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
+    peer.authenticate(engine_auth.as_ref())
         .await
         .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
     if engine.key == "pi" || crate::login::recipe(&engine.key).is_some_and(|r| r.uses_acp_status())
@@ -377,7 +384,7 @@ async fn needs_login(engine: &Engine, data: &Path) -> Result<bool, Failure> {
             Err(_) => fail("initialize_failed", "could not check provider readiness"),
         };
     }
-    Ok(signed_out(engine).await)
+    Ok(signed_out(Some(&daemon.apikeys), engine).await)
 }
 
 /// Latest `engine.prepare` payload since daemon start, so clients that missed the event can resync.
@@ -429,9 +436,12 @@ impl Drop for Slot {
     }
 }
 
-async fn signed_out(engine: &Engine) -> bool {
+async fn signed_out(apikeys: Option<&crate::apikey::ApiKeys>, engine: &Engine) -> bool {
     match crate::login::recipe(&engine.key) {
-        Some(recipe) => crate::login::status(engine, &recipe).await == crate::login::Status::Out,
+        Some(recipe) => {
+            crate::login::status_with_keys(apikeys, engine, &recipe).await
+                == crate::login::Status::Out
+        }
         None => false,
     }
 }
@@ -452,7 +462,7 @@ pub fn prepare(daemon: Arc<Daemon>, engine: Engine) -> bool {
             if resolve(&engine.command).is_none() {
                 install(&engine, &dir).await?;
             }
-            needs_login(&engine, &daemon.config.data).await
+            needs_login(&daemon, &engine, &daemon.config.data).await
         }
         .await;
         match run {
@@ -657,11 +667,11 @@ mod tests {
         // SAFETY: only this test touches PATH and CODE concurrently with the npm test below, which restores it.
         unsafe { std::env::set_var("PATH", path) };
         unsafe { std::env::set_var("CODE", "1") };
-        assert!(signed_out(&engine).await);
+        assert!(signed_out(None, &engine).await);
         unsafe { std::env::set_var("CODE", "0") };
-        assert!(!signed_out(&engine).await);
+        assert!(!signed_out(None, &engine).await);
         unsafe { std::env::set_var("CODE", "7") };
-        assert!(!signed_out(&engine).await);
+        assert!(!signed_out(None, &engine).await);
         unsafe { std::env::set_var("PATH", old) };
     }
 

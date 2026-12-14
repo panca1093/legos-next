@@ -91,6 +91,8 @@ func runScripted() {
 		switch msg.Method {
 		case "initialize":
 			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
+		case "authenticate":
+			write(Message{ID: msg.ID, Result: Raw(map[string]any{})})
 		case "session/new", "session/load":
 			if reason := os.Getenv("LEGOS_FAKE_FAIL_NEW"); reason != "" {
 				write(Message{ID: msg.ID, Error: &RPCError{Code: -32000, Message: reason}})

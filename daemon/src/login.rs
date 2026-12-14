@@ -144,11 +144,27 @@ fn has_gui() -> bool {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Status {
     In(Option<String>),
+    ApiKey,
     Out,
     Unknown,
 }
 
 pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
+    status_with_keys(None, engine, recipe).await
+}
+
+pub(crate) async fn status_with_keys(
+    apikeys: Option<&crate::apikey::ApiKeys>,
+    engine: &acp::Engine,
+    recipe: &Recipe,
+) -> Status {
+    if let Some(keys) = apikeys {
+        match keys.has(&engine.key) {
+            Ok(true) => return Status::ApiKey,
+            Ok(false) => {}
+            Err(_) => return Status::Unknown,
+        }
+    }
     if recipe.uses_acp_status() {
         let Ok(dir) = tempfile::tempdir() else {
             return Status::Unknown;
@@ -325,6 +341,8 @@ pub fn routes(route: &mut Router) {
     route.get("/engines/{id}/login", get);
     route.post("/engines/{id}/login", start);
     route.post("/engines/{id}/login/code", submit);
+    route.post("/engines/{id}/login/api-key", save_api_key);
+    route.delete("/engines/{id}/login/api-key", delete_api_key);
     route.delete("/engines/{id}/login", cancel);
 }
 
@@ -336,10 +354,36 @@ fn unsupported() -> Error {
     )
 }
 
-fn view(state: &str, status: &Status, active: Option<&Active>) -> Value {
-    let mut data = json!({"signed_in": matches!(status, Status::In(_)), "state": state});
-    if let Status::In(Some(account)) = status {
-        data["account"] = json!(account);
+fn local_request(daemon: &Daemon, req: &Request) -> bool {
+    daemon.config.kind.as_deref().unwrap_or("local") == "local"
+        && device::same_machine(req.headers())
+        && device::is_local_peer(req.ip())
+}
+
+fn view(
+    state: &str,
+    status: &Status,
+    active: Option<&Active>,
+    api_key_supported: bool,
+    api_key_configured: bool,
+) -> Value {
+    let mut data = json!({
+        "signed_in": matches!(status, Status::In(_) | Status::ApiKey),
+        "state": state,
+        "api_key_supported": api_key_supported,
+        "api_key_configured": api_key_configured,
+    });
+    match status {
+        Status::ApiKey => {
+            data["auth_method"] = json!("api_key");
+        }
+        Status::In(account) => {
+            data["auth_method"] = json!("account");
+            if let Some(account) = account {
+                data["account"] = json!(account);
+            }
+        }
+        _ => {}
     }
     if let Some(active) = active {
         let info = active.info.lock().unwrap();
@@ -352,25 +396,37 @@ fn view(state: &str, status: &Status, active: Option<&Active>) -> Value {
 async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
+    let local = local_request(&daemon, &req);
+    let key_supported = local && crate::apikey::supported(&engine.key);
+    let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
     let current = daemon.logins.active.lock().unwrap().get(&id).cloned();
     if let Some(active) = current {
         return Ok(json_response(
             StatusCode::OK,
-            view("in_progress", &Status::Out, Some(&active)),
+            view(
+                "in_progress",
+                &Status::Out,
+                Some(&active),
+                key_supported,
+                key_configured,
+            ),
         ));
     }
     let status = match recipe(&engine.key) {
         Some(recipe) if crate::http::query(&req, "active_only").as_deref() != Some("true") => {
-            status(engine, &recipe).await
+            status_with_keys(Some(&daemon.apikeys), engine, &recipe).await
         }
         _ => Status::Unknown,
     };
     let state = match status {
-        Status::In(_) => "signed_in",
+        Status::In(_) | Status::ApiKey => "signed_in",
         Status::Out => "signed_out",
         Status::Unknown => "unknown",
     };
-    Ok(json_response(StatusCode::OK, view(state, &status, None)))
+    Ok(json_response(
+        StatusCode::OK,
+        view(state, &status, None, key_supported, key_configured),
+    ))
 }
 
 async fn start(
@@ -381,9 +437,9 @@ async fn start(
     device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     let recipe = recipe(&engine.key).ok_or_else(unsupported)?;
-    let local = daemon.config.kind.as_deref().unwrap_or("local") == "local"
-        && device::same_machine(req.headers())
-        && device::is_local_peer(req.ip());
+    let local = local_request(&daemon, &req);
+    let key_supported = local && crate::apikey::supported(&engine.key);
+    let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
     let data: Value = req.json().unwrap_or_else(|_| json!({}));
     let force = match &data["force"] {
         Value::Null => false,
@@ -396,10 +452,19 @@ async fn start(
         _ => return Err(Error::invalid("manual must be a boolean")),
     };
     if !force {
-        match status(&engine, &recipe).await {
+        match status_with_keys(Some(&daemon.apikeys), &engine, &recipe).await {
             Status::In(account) => {
-                let mut data = view("signed_in", &Status::In(account), None);
-                data["state"] = json!("signed_in");
+                let data = view(
+                    "signed_in",
+                    &Status::In(account),
+                    None,
+                    key_supported,
+                    key_configured,
+                );
+                return Ok(json_response(StatusCode::OK, data));
+            }
+            Status::ApiKey => {
+                let data = view("signed_in", &Status::ApiKey, None, key_supported, true);
                 return Ok(json_response(StatusCode::OK, data));
             }
             Status::Unknown if recipe.native_browser() => {
@@ -525,6 +590,124 @@ async fn cancel(
     daemon.engine(&id)?;
     daemon.logins.cancel(&id).await;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
+}
+
+fn require_local_desktop_api_key(daemon: &Daemon, req: &Request, engine_key: &str) -> Result<()> {
+    if !local_request(daemon, req) || !device::is_desktop_origin(req.headers()) {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "API keys can only be managed from the local desktop app.",
+        ));
+    }
+    if !crate::apikey::supported(engine_key) {
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "engine_unsupported",
+            "API key sign-in is not available for this engine.",
+        ));
+    }
+    Ok(())
+}
+
+async fn save_api_key(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?.clone();
+    require_local_desktop_api_key(&daemon, &req, &engine.key)?;
+    let data = crate::http::body(&req)?;
+    let key = crate::http::required(&data, "api_key", 512)?;
+    if key.chars().any(char::is_control) {
+        return Err(Error::invalid(
+            "api_key must not contain control characters",
+        ));
+    }
+    match daemon.apikeys.verify(&engine.key, key).await {
+        Ok(()) => {}
+        Err(crate::apikey::VerifyError::Rejected) => {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "api_key_rejected",
+                "The API key was rejected. Check the key and try again.",
+            ));
+        }
+        Err(crate::apikey::VerifyError::Network) => {
+            return Err(Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "network_error",
+                "Could not verify the API key right now. Check your connection and try again.",
+            ));
+        }
+        Err(crate::apikey::VerifyError::Unsupported) => {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "engine_unsupported",
+                "API key sign-in is not available for this engine.",
+            ));
+        }
+    }
+    let candidate_auth = crate::apikey::ApiKeys::auth_for_candidate(&engine.key, key);
+    let tmp = tempfile::tempdir_in(&daemon.config.data)?;
+    crate::http::workspace::probe_session_with_auth(
+        &engine,
+        tmp.path(),
+        &[],
+        candidate_auth.as_ref(),
+    )
+    .await
+    .map_err(|_| Error::engine("The engine could not start with this API key."))?;
+    daemon.apikeys.set(&engine.key, key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
+    daemon.logins.cancel(&id).await;
+    daemon.invalidate_peers();
+    emit(
+        &daemon,
+        json!({"engine_id": id, "state": "signed_in", "auth_method": "api_key"}),
+    )
+    .await;
+    Ok(json_response(
+        StatusCode::OK,
+        view("signed_in", &Status::ApiKey, None, true, true),
+    ))
+}
+
+async fn delete_api_key(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?.clone();
+    require_local_desktop_api_key(&daemon, &req, &engine.key)?;
+    daemon.apikeys.delete(&engine.key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
+    daemon.invalidate_peers();
+    let status = match recipe(&engine.key) {
+        Some(recipe) => status_with_keys(Some(&daemon.apikeys), &engine, &recipe).await,
+        None => Status::Out,
+    };
+    let state = match status {
+        Status::In(_) | Status::ApiKey => "signed_in",
+        Status::Out => "signed_out",
+        Status::Unknown => "unknown",
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        view(state, &status, None, true, false),
+    ))
 }
 
 async fn emit(daemon: &Daemon, data: Value) {
@@ -694,7 +877,11 @@ async fn run(
         let verified = status(&engine, &recipe).await;
         match verified {
             Status::In(account) if exited || !recipe.native_browser() => {
-                json!({"state":"signed_in","account":account})
+                if daemon.apikeys.has(&engine.key).unwrap_or(false) {
+                    let _ = daemon.apikeys.delete(&engine.key);
+                    daemon.invalidate_peers();
+                }
+                json!({"state":"signed_in","account":account,"auth_method":"account"})
             }
             Status::Unknown
                 if exited
@@ -702,7 +889,7 @@ async fn run(
                     && !recipe.uses_acp_status()
                     && recipe.bin != "opencode" =>
             {
-                json!({"state":"signed_in"})
+                json!({"state":"signed_in","auth_method":"account"})
             }
             _ => json!({"state":"failed","cause": if submitted {"code_rejected"} else {"exited"}}),
         }

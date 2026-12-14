@@ -2,8 +2,9 @@
 // G4 first-teammate UI verification: fresh isolated daemon, fakeengine engines, fake login CLIs, no real tokens.
 // Usage: node e2e/g4-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots dir] [--reuse] [--proto-url http://127.0.0.1:PORT]
 import { spawn, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -145,11 +146,24 @@ echo '{"jsonrpc":"2.0","id":"2","error":{"code":-32000,"message":"Authentication
 writeFileSync(join(bin, 'claude.state'), 'in');
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({ 'Claude Code': [[{ text: 'ok' }]], Codex: [[{ text: 'ok' }]] }));
 
+const probePort = await freePort();
+const probeServer = createHttpServer((req, res) => {
+  const anthropic = req.headers['x-api-key'];
+  const gemini = req.headers['x-goog-api-key'];
+  const ok = anthropic === 'sk-ant-e2e-good-001' || gemini === 'AIzaE2eGood002';
+  res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
+  res.end(ok ? '{"data":[]}' : '{"error":{"message":"invalid key"}}');
+});
+await new Promise((done) => probeServer.listen(probePort, '127.0.0.1', done));
+
 const env = {
   ...process.env,
   SHELL: '/usr/bin/false', DISPLAY: ':0', BROWSER: '',
   HOME: home,
   PATH: `${bin}:/usr/bin:/bin`,
+  STUDIO_TEST_KEYRING_FILE: join(dir, 'fake-keyring.json'),
+  STUDIO_TEST_ANTHROPIC_URL: `http://127.0.0.1:${probePort}/v1/models`,
+  STUDIO_TEST_GEMINI_URL: `http://127.0.0.1:${probePort}/v1beta/models`,
   LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
   LEGOS_FAKE_MODELS_CLAUDE_AGENT_ACP: JSON.stringify([{ id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }]),
   LEGOS_FAKE_MODELS_CODEX_ACP: JSON.stringify([{ id: 'gpt-fast', name: 'GPT Fast' }, { id: 'gpt-deep', name: 'GPT Deep' }]),
@@ -162,7 +176,10 @@ const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
   spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
-const cleanup = () => procs.forEach((p) => { try { p.kill(); } catch { /* already dead */ } });
+const cleanup = () => {
+  try { probeServer.close(); } catch { /* already closed */ }
+  procs.forEach((p) => { try { p.kill(); } catch { /* already dead */ } });
+};
 process.on('exit', cleanup);
 await waitUrl(`http://127.0.0.1:${daemonPort}/api/v1/health`);
 await waitUrl(`http://127.0.0.1:${webPort}/`);
@@ -446,6 +463,98 @@ try {
   await hiring.waitFor({ state: 'hidden' });
   assert.equal((await get('/agents')).items.find(a => a.name === 'Tara')?.engine_id, 'eng_pi');
   pass('Studio Hire agent saves the selected runtime');
+
+  // Section 5: macOS Desktop API key sign-in (Claude Code & Antigravity supported; Codex account-only).
+  writeFileSync(join(bin, 'claude.state'), 'out');
+  writeFileSync(join(bin, 'codex.state'), 'out');
+  writeFileSync(join(bin, 'agy.ok'), '');
+  try { unlinkSync(join(bin, 'agy.approve')); } catch { /* already absent */ }
+  const desktopApi = await browser.newPage();
+  await desktopApi.exposeFunction('__legosDesktopApiKey', async (method, origin, tok, engineId, apiKey) => {
+    const res = await fetch(`${origin}/api/v1/engines/${engineId}/login/api-key`, {
+      method,
+      headers: {
+        origin: 'tauri://localhost',
+        authorization: `Bearer ${tok}`,
+        ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+      },
+      body: method === 'POST' ? JSON.stringify({ api_key: apiKey }) : undefined,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || body.title || 'API key request failed.');
+    return body;
+  });
+  await desktopApi.addInitScript(({ origin, tok, devId }) => {
+    window.isTauri = true;
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+    const pairing = JSON.stringify({ activeId: 'local', nodes: [{ id: 'local', name: 'Local', kind: 'local', origin, token: tok, deviceId: devId }] });
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async (cmd, args) => {
+        if (cmd === 'load_pairing') return pairing;
+        if (cmd === 'save_pairing' || cmd === 'clear_pairing') return null;
+        if (cmd === 'save_engine_api_key') return await window.__legosDesktopApiKey('POST', args.origin, args.token, args.engineId, args.apiKey);
+        if (cmd === 'delete_engine_api_key') return await window.__legosDesktopApiKey('DELETE', args.origin, args.token, args.engineId);
+        return null;
+      },
+    };
+  }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
+  await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
+  await desktopApi.getByRole('button', { name: 'Org chart & A2A' }).click();
+  await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
+  const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });
+  const deskSetup = (name) => deskHire.getByLabel(`${name} setup`);
+
+  // Codex does NOT offer API key option (per D33).
+  await deskHire.getByRole('button', { name: /^Codex/ }).click();
+  await deskSetup('Codex').getByRole('button', { name: 'Sign in' }).waitFor();
+  assert.equal(await deskSetup('Codex').getByRole('button', { name: 'Use API key' }).count(), 0);
+  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+  // Claude Code offers Sign in with account + Use API key; captures empty-field light/dark screenshots.
+  await deskHire.getByRole('button', { name: /^Claude Code/ }).click();
+  await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account' }).waitFor();
+  await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).click();
+  const keyInput = deskSetup('Claude Code').getByLabel('API key');
+  await keyInput.waitFor();
+  assert.equal(await keyInput.getAttribute('type'), 'password');
+  assert.equal(await keyInput.inputValue(), '');
+  await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account instead' }).scrollIntoViewIfNeeded();
+  await shotBoth(desktopApi, 'web-api-key');
+
+  // Rejected key shows retryable error and clears input.
+  await keyInput.fill('sk-ant-e2e-bad-999');
+  await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
+  await deskSetup('Claude Code').getByText(/rejected/i).waitFor();
+  assert.equal(await keyInput.inputValue(), '');
+
+  // Valid key connects Claude Code without OAuth.
+  await keyInput.fill('sk-ant-e2e-good-001');
+  await deskSetup('Claude Code').getByRole('button', { name: 'Connect' }).click();
+  await deskSetup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  await deskSetup('Claude Code').getByText('Using your API key for Studio agents.').waitFor();
+  await deskSetup('Claude Code').getByRole('button', { name: 'Remove API key' }).click();
+  await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).waitFor();
+  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+  // Antigravity connects with API key alone.
+  await deskHire.getByRole('button', { name: /^Antigravity/ }).click();
+  await deskSetup('Antigravity').getByRole('button', { name: 'Use API key' }).click();
+  await deskSetup('Antigravity').getByLabel('API key').fill('AIzaE2eGood002');
+  await deskSetup('Antigravity').getByRole('button', { name: 'Connect' }).click();
+  await deskSetup('Antigravity').getByText('Antigravity is signed in.').waitFor();
+  await deskSetup('Antigravity').getByText('Using your API key for Studio agents.').waitFor();
+
+  // Verify zero secret leaks in browser storage and SQLite DB.
+  const storageDump = await desktopApi.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }));
+  const dbDump = readFileSync(join(home, '.legos/legos-rs.db')).toString('latin1')
+    + (existsSync(join(home, '.legos/legos-rs.db-wal')) ? readFileSync(join(home, '.legos/legos-rs.db-wal')).toString('latin1') : '');
+  for (const secret of ['sk-ant-e2e-bad-999', 'sk-ant-e2e-good-001', 'AIzaE2eGood002']) {
+    assert.ok(!storageDump.includes(secret), `secret leaked in browser storage`);
+    assert.ok(!dbDump.includes(secret), `secret leaked in studio.db`);
+  }
+  await desktopApi.close();
+  pass('macOS desktop API key flow for Claude Code & Antigravity (Codex account-only, zero leaks)');
 } catch (error) {
   failed = true;
   console.error(error);

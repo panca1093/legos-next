@@ -4,6 +4,7 @@ mod a2a;
 mod access;
 mod acp;
 mod activity;
+mod apikey;
 mod attachments;
 mod budget;
 mod chat;
@@ -61,6 +62,7 @@ struct Daemon {
     usage: usage::UsageService,
     terminals: term::Terminals,
     logins: login::Logins,
+    apikeys: apikey::ApiKeys,
     terminal_paths: tokio::sync::Mutex<()>,
     shutting_down: AtomicBool,
     config_rev: AtomicU64,
@@ -219,15 +221,30 @@ async fn run() -> anyhow::Result<()> {
                 usage: Default::default(),
                 terminals: Default::default(),
                 logins: Default::default(),
+                apikeys: apikey::ApiKeys::new(String::new()),
                 terminal_paths: Default::default(),
                 shutting_down: AtomicBool::new(false),
                 config_rev: AtomicU64::new(0),
             });
         })
-        .booted(move |_| async move {
+        .booted(move |app| async move {
             store::migrate(&boot_config)
                 .await
-                .map_err(|error| laravel::abort_with(500, error.to_string()))
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            let mut db = store::connection()
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            let node_id: String =
+                laravel::db::sqlx::query_scalar("SELECT value FROM settings WHERE key = 'node_id'")
+                    .fetch_one(&mut *db)
+                    .await
+                    .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            app.resolve::<Daemon>()
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?
+                .apikeys
+                .set_node_id(node_id);
+            Ok(())
         })
         .with_middleware(move |middleware, _| {
             middleware.trust_hosts(trusted.clone());

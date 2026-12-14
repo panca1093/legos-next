@@ -120,11 +120,21 @@ pub(crate) async fn probe_session(
     path: &Path,
     skill_dirs: &[PathBuf],
 ) -> anyhow::Result<(acp::Peer, Value, Value)> {
+    probe_session_with_auth(engine, path, skill_dirs, None).await
+}
+
+pub(crate) async fn probe_session_with_auth(
+    engine: &acp::Engine,
+    path: &Path,
+    skill_dirs: &[PathBuf],
+    auth: Option<&acp::EngineAuth>,
+) -> anyhow::Result<(acp::Peer, Value, Value)> {
     let at = Instant::now();
-    let mut peer = acp::Peer::spawn(engine, path, false)?;
+    let mut peer = acp::Peer::spawn_with_auth(engine, path, false, auth)?;
     let spawn = at.elapsed().as_millis();
     let at = Instant::now();
     let caps = peer.initialize(path, false).await?;
+    peer.authenticate(auth).await?;
     let timings = json!({"spawn": spawn, "initialize": at.elapsed().as_millis()});
     let dirs = if peer.supports_additional_directories() {
         skill_dirs
@@ -163,10 +173,18 @@ async fn test_engine(
         };
         (agent, space, refs)
     };
+    let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
     let skill_dirs = crate::skills::skill_dirs(&daemon.config.data, &skill_refs);
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
     let run = async {
-        let (mut peer, caps, timings) = probe_session(engine, tmp.path(), &skill_dirs).await?;
+        let (mut peer, caps, timings) =
+            probe_session_with_auth(engine, tmp.path(), &skill_dirs, engine_auth.as_ref()).await?;
         let supports_dirs = peer.supports_additional_directories();
         let commands = if supports_dirs && !skill_dirs.is_empty() {
             peer.collect_available_commands(std::time::Duration::from_secs(3))
@@ -460,10 +478,18 @@ async fn engine_agent(
     // Verify the model before taking SQLite's writer lock or changing an existing teammate.
     let selected = if input.get("model_id").is_some() {
         let wanted = required(&input, "model_id", 256)?;
+        let engine_auth = daemon.apikeys.engine_auth(&engine.key).map_err(|err| {
+            Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "keychain_unavailable",
+                err.to_string(),
+            )
+        })?;
         let tmp = tempfile::tempdir_in(&daemon.config.data)?;
-        let (mut peer, _, _) = probe_session(engine, tmp.path(), &[])
-            .await
-            .map_err(|err| Error::engine(err.to_string()))?;
+        let (mut peer, _, _) =
+            probe_session_with_auth(engine, tmp.path(), &[], engine_auth.as_ref())
+                .await
+                .map_err(|err| Error::engine(err.to_string()))?;
         crate::model::select(&mut peer, wanted).await?;
         Some((wanted, peer.models.response()))
     } else {

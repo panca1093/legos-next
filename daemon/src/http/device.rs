@@ -295,6 +295,18 @@ pub fn origin_allowed(origin: &str) -> bool {
     })
 }
 
+pub(crate) fn is_desktop_origin(headers: &HeaderMap) -> bool {
+    headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|origin| {
+            matches!(
+                origin,
+                "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+            )
+        })
+}
+
 pub fn is_local_peer(ip: std::net::IpAddr) -> bool {
     ip.is_loopback()
 }

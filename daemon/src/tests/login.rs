@@ -25,18 +25,36 @@ case $n in
     [ -f "$d/codex.approve" ] && { rm "$d/codex.approve"; echo in > "$d/$n.state"; exit 0; }
     exit 1;;
   agy)
+    if [ "$1" = "acp" ]; then
+      exec env LEGOS_FAKE_SCRIPT="$d/script.json" "FAKEENGINE"
+    fi
     echo "Open https://accounts.google.com/o/oauth2/auth?x=1"; sleep 30;;
 esac
 "#;
 
-pub(super) fn install_fakes(dir: &Path) -> PathBuf {
+pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     let bin = dir.join("loginbin");
     fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("script.json"), "{}").unwrap();
+    let fake_str = fakeengine.to_string_lossy();
     for name in ["claude", "codex", "agy"] {
         let path = bin.join(name);
-        fs::write(&path, FAKE.replace("NAME", name)).unwrap();
+        fs::write(
+            &path,
+            FAKE.replace("NAME", name).replace("FAKEENGINE", &fake_str),
+        )
+        .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
+    let claude_acp = bin.join("claude-agent-acp");
+    fs::write(
+        &claude_acp,
+        format!(
+            "#!/bin/sh\nd=$(dirname \"$0\")\n[ -n \"$ANTHROPIC_API_KEY\" ] && echo key_set > \"$d/claude-acp.auth\"\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&claude_acp, fs::Permissions::from_mode(0o755)).unwrap();
     bin
 }
 
@@ -507,4 +525,223 @@ async fn failed_account_switch_does_not_report_the_old_account_as_success() {
         Some("failed")
     );
     set_state(&env, "claude", "out");
+}
+
+#[tokio::test]
+async fn api_key_capability_boundary_and_remote_rejection() {
+    let env = server().await;
+    set_state(&env, "claude", "out");
+    set_state(&env, "codex", "out");
+    set_state(&env, "agy", "out");
+
+    // Local macOS reports api_key_supported for claude & antigravity, never codex.
+    let claude = get(&env, "claude").await;
+    assert_eq!(claude["api_key_supported"], cfg!(target_os = "macos"));
+    assert_eq!(claude["api_key_configured"], false);
+    let agy = get(&env, "antigravity").await;
+    assert_eq!(agy["api_key_supported"], cfg!(target_os = "macos"));
+    let codex = get(&env, "codex").await;
+    assert_eq!(codex["api_key_supported"], false);
+
+    // Forwarded/proxied request reports api_key_supported=false and rejects POST/DELETE with 403.
+    let (code, forwarded, _) = env
+        .call_raw(
+            Method::GET,
+            "/engines/eng_claude/login",
+            None,
+            &[("x-real-ip", "192.0.2.1")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(forwarded["api_key_supported"], false);
+
+    let (code, _, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_claude/login/api-key",
+            Some(json!({"api_key": "sk-ant-dummy-remote-reject"})),
+            &[("origin", "tauri://localhost"), ("x-real-ip", "192.0.2.1")],
+        )
+        .await;
+    assert_eq!(code, 403);
+
+    // Plain browser origin is rejected with 403.
+    let (code, _, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_claude/login/api-key",
+            Some(json!({"api_key": "sk-ant-dummy-browser-reject"})),
+            &[("origin", "http://127.0.0.1:7420")],
+        )
+        .await;
+    assert_eq!(code, 403);
+
+    // Codex API key is rejected with 422 (unsupported per D33).
+    let (code, _, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_codex/login/api-key",
+            Some(json!({"api_key": "sk-dummy-codex-unsupported"})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 422);
+}
+
+#[tokio::test]
+async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let env = server().await;
+    let start = head(&env).await;
+    set_state(&env, "claude", "in");
+    set_state(&env, "agy", "out");
+
+    // Local stub HTTP server validating Anthropic x-api-key and Gemini x-goog-api-key.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let probe_server = env
+        .app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut buf = [0_u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let status = if req.contains("x-api-key: sk-ant-good-dummy-001")
+                        || req.contains("x-goog-api-key: aizagooddummy002")
+                    {
+                        "200 OK"
+                    } else {
+                        "401 Unauthorized"
+                    };
+                    let body = if status.starts_with("200") {
+                        r#"{"data":[]}"#
+                    } else {
+                        r#"{"error":{"message":"invalid key"}}"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            })
+            .abort_handle()
+        })
+        .await;
+
+    env.daemon.apikeys.set_test_endpoints(
+        Some(format!("http://{addr}/v1/models")),
+        Some(format!("http://{addr}/v1beta/models")),
+    );
+
+    let bad_claude = "sk-ant-bad-dummy-999";
+    let good_claude = "sk-ant-good-dummy-001";
+    let good_gemini = "AIzaGoodDummy002";
+
+    // Stale OAuth session must NOT mask a rejected API key; prior account is preserved.
+    let (code, err, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_claude/login/api-key",
+            Some(json!({"api_key": bad_claude})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 422);
+    assert_eq!(err["code"], "api_key_rejected");
+    assert!(!err.to_string().contains(bad_claude));
+    let after_reject = get(&env, "claude").await;
+    assert_eq!(after_reject["state"], "signed_in");
+    assert_eq!(after_reject["auth_method"], "account");
+    assert_eq!(after_reject["api_key_configured"], false);
+
+    // Valid Claude API key succeeds, stores in fake Keychain, and switches auth_method to api_key.
+    set_state(&env, "claude", "out");
+    let (code, saved, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_claude/login/api-key",
+            Some(json!({"api_key": good_claude})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(saved["state"], "signed_in");
+    assert_eq!(saved["auth_method"], "api_key");
+    assert_eq!(saved["api_key_configured"], true);
+    assert!(!saved.to_string().contains(good_claude));
+
+    // Removing the Studio key restores prior CLI state without touching CLI credentials.
+    set_state(&env, "claude", "in");
+    let (code, removed, _) = env
+        .call_raw(
+            Method::DELETE,
+            "/engines/eng_claude/login/api-key",
+            None,
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(removed["state"], "signed_in");
+    assert_eq!(removed["auth_method"], "account");
+    assert_eq!(removed["api_key_configured"], false);
+
+    // Valid Antigravity API key succeeds with no OAuth session.
+    let (code, saved_agy, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_antigravity/login/api-key",
+            Some(json!({"api_key": good_gemini})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(saved_agy["state"], "signed_in");
+    assert_eq!(saved_agy["auth_method"], "api_key");
+    assert_eq!(saved_agy["api_key_configured"], true);
+
+    // Scan events and database bytes for any dummy secret.
+    let stored_events = serde_json::to_string(&events(&env, "claude", start).await).unwrap()
+        + &serde_json::to_string(&events(&env, "antigravity", start).await).unwrap();
+    let db_bytes = fs::read(env.data.join("legos-rs.db")).unwrap();
+    let wal_bytes = fs::read(env.data.join("legos-rs.db-wal")).unwrap_or_default();
+    let db_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&db_bytes),
+        String::from_utf8_lossy(&wal_bytes)
+    );
+    for secret in [bad_claude, good_claude, good_gemini] {
+        assert!(!stored_events.contains(secret), "secret leaked in events");
+        assert!(!db_text.contains(secret), "secret leaked in studio.db");
+    }
+
+    // Locked Keychain fails closed (503 keychain_unavailable) and never falls back to OAuth.
+    env.daemon.apikeys.set_locked(true);
+    let (code, locked_err, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_claude/login/api-key",
+            Some(json!({"api_key": good_claude})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 503);
+    assert_eq!(locked_err["code"], "keychain_unavailable");
+    assert_eq!(get(&env, "claude").await["state"], "unknown");
+    env.daemon.apikeys.set_locked(false);
+
+    // Clean up stored Antigravity key so sibling tests see a clean store.
+    let (code, _, _) = env
+        .call_raw(
+            Method::DELETE,
+            "/engines/eng_antigravity/login/api-key",
+            None,
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    env.daemon.apikeys.set_test_endpoints(None, None);
+
+    probe_server.abort();
 }

@@ -19,6 +19,26 @@ const STDERR_CAP: usize = 8 * 1024;
 #[derive(Debug)]
 pub(crate) struct AuthRequired;
 
+/// Process-scoped API key credentials passed only to the target engine process.
+/// Debug formatting is always redacted so secrets can never appear in logs.
+#[derive(Clone)]
+pub enum EngineAuth {
+    EnvVar {
+        name: &'static str,
+        value: String,
+    },
+    AcpAuthenticate {
+        method_id: &'static str,
+        api_key: String,
+    },
+}
+
+impl std::fmt::Debug for EngineAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EngineAuth([REDACTED])")
+    }
+}
+
 impl std::fmt::Display for AuthRequired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Authentication required")
@@ -375,6 +395,15 @@ impl Drop for Peer {
 
 impl Peer {
     pub fn spawn(engine: &Engine, cwd: &Path, read_only: bool) -> Result<Self> {
+        Self::spawn_with_auth(engine, cwd, read_only, None)
+    }
+
+    pub fn spawn_with_auth(
+        engine: &Engine,
+        cwd: &Path,
+        read_only: bool,
+        auth: Option<&EngineAuth>,
+    ) -> Result<Self> {
         let program = crate::install::resolve(&engine.command)
             .unwrap_or_else(|| engine.command.clone().into());
         let mut cmd = Command::new(program);
@@ -390,6 +419,9 @@ impl Peer {
             for (k, v) in engine.read_only_env() {
                 cmd.env(k, v);
             }
+        }
+        if let Some(EngineAuth::EnvVar { name, value }) = auth {
+            cmd.env(name, value);
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -578,6 +610,24 @@ impl Peer {
             }
         }
         Err(anyhow!("engine closed stdout"))
+    }
+
+    pub async fn authenticate(&mut self, auth: Option<&EngineAuth>) -> Result<()> {
+        let Some(EngineAuth::AcpAuthenticate { method_id, api_key }) = auth else {
+            return Ok(());
+        };
+        let params = json!({
+            "methodId": method_id,
+            "_meta": { "apiKey": api_key }
+        });
+        tokio::time::timeout(
+            Duration::from_secs(12),
+            self.call("authenticate", params, setup),
+        )
+        .await
+        .map_err(|_| anyhow!("engine authentication timed out"))?
+        .map_err(|err| anyhow!("{}", redact_secrets(&err.to_string())))?;
+        Ok(())
     }
 
     pub async fn initialize(&mut self, _cwd: &Path, read_only: bool) -> Result<Value> {
@@ -802,7 +852,7 @@ pub(crate) fn redact_secrets(input: &str) -> String {
         }
 
         if at_word_start
-            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-"]
+            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-", "AIza"]
                 .iter()
                 .find(|p| rest.starts_with(**p))
         {
