@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
-import { AgentIcon } from './AgentIcon';
+import { Button, ChatCorner, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
+import { AgentIcon, agentMarkProps } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
-import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
+import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
@@ -179,6 +179,7 @@ type Props = {
 export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
   const [sending, setSending] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
@@ -403,18 +404,24 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     }
   }
 
+  const seenAgents = new Set<string>();
+  const cornerAgents = [
+    ...(lead ? [lead] : []),
+    ...messages
+      .filter((m) => m.author.kind === 'agent' && m.author.agent_id)
+      .map((m) => agents.find((a) => a.id === m.author.agent_id))
+      .filter((a): a is Schema['Agent'] => Boolean(a)),
+  ].filter((a) => {
+    const key = a.id || a.name || '';
+    if (!key || seenAgents.has(key)) return false;
+    seenAgents.add(key);
+    return true;
+  }).map((a) => agentMarkProps(a, Boolean(busy && a.id === lead?.id)));
+
   return <section className="chat-thread" ref={threadRef} aria-label={label}>
-    <header className="chat-header">
-      <div className="flex min-w-0 items-center gap-3">
-        <h1 className="truncate">{label}</h1>
-        <span className="text-[var(--line-strong)]" aria-hidden>/</span>
-        <span className="thread-context">Exploration · no goal</span>
-      </div>
-      <div className="flex items-center gap-2">
-        {lead && <AgentIcon agent={lead} size="sm" />}
-        <ChatSettingsButton prefs={prefs} onChange={setPrefs} />
-      </div>
-    </header>
+    <h1 className="sr-only">{label}</h1>
+    <ChatCorner agents={cornerAgents} onSettings={() => setSettingsOpen((open) => !open)} />
+    <ChatSettingsMenu open={settingsOpen} onClose={() => setSettingsOpen(false)} prefs={prefs} onChange={setPrefs} />
     <div className="chat-scroll" ref={scrollRef} onScroll={(event) => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;

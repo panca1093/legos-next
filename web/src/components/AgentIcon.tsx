@@ -52,16 +52,30 @@ const sizes = {
   xl: 'h-24 w-24 rounded-full bg-[var(--accent-tint)]',
 };
 
-export function AgentIcon({ agent, size = 'sm', showTooltip = true, className = '', animate = false }: {
+export function agentMarkProps(
+  agent: Pick<Schema['Agent'], 'name' | 'role' | 'character'>,
+  working = false,
+) {
+  const c = characterFor(agent);
+  return {
+    name: agent.name || 'Agent',
+    character: { src: c.src, anim: c.anim },
+    working,
+  };
+}
+
+export function AgentIcon({ agent, size = 'sm', showTooltip = true, className = '', animate = false, working = false }: {
   agent: Pick<Schema['Agent'], 'name' | 'role' | 'character'>;
   size?: keyof typeof sizes;
   showTooltip?: boolean;
   className?: string;
   animate?: boolean;
+  working?: boolean;
 }) {
   const c = characterFor(agent);
-  return <span title={showTooltip ? `${agent.name} · ${agent.role || c.label}` : undefined} aria-hidden="true"
+  const icon = <span title={showTooltip ? `${agent.name} · ${agent.role || c.label}` : undefined} aria-hidden="true"
     className={`inline-flex shrink-0 overflow-hidden ${sizes[size]} ${className}`}>
     <AgentCharacter src={c.src} anim={c.anim} still={!animate} className="h-full w-full object-cover" />
   </span>;
+  return working ? <span className="lx-agent-working">{icon}</span> : icon;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, Loader2, MessageSquare, Plus, Search } from 'lucide-react';
-import { AgentIcon } from './AgentIcon';
+import { ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search } from 'lucide-react';
+import { AgentMark, Status } from 'virtual:legos-design-system';
+import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
 
@@ -17,8 +18,8 @@ export function sessionTab(session: Session): Tab | null {
 }
 
 function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) {
-  if (waiting) return <AlertCircle size={13} className="text-[var(--warn)]" aria-label="Needs you" />;
-  if (busy) return <Loader2 size={13} className="animate-spin text-[var(--accent)]" aria-label="Working" />;
+  if (waiting) return <Status state="needs" compact />;
+  if (busy) return <Status state="working" compact />;
   return <Circle size={11} className="text-[var(--muted)]" aria-label="Idle" />;
 }
 
@@ -80,12 +81,11 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
           return <div key={agent.id} className="direct-agent">
             <button type="button" className="direct-agent-row"
               aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-              <AgentIcon agent={agent} size="sm" showTooltip={false} />
+              <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="sm" iconOnly working={agent.status === 'working'} />
               <span className="min-w-0">
                 <strong className="block truncate">{agent.name}</strong>
                 <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
               </span>
-              {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
             </button>
             {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
               onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
