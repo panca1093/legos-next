@@ -700,7 +700,7 @@ async fn space(Params(id): Params<String>, req: Request) -> Result<Response> {
     Ok(snapshot(space, seq, Some(version)))
 }
 
-const EMBLEM_COLORS: &[&str] = &["teal", "blue", "amber", "green", "slate"];
+const EMBLEM_COLORS: &[&str] = &["teal", "blue", "indigo", "orange", "slate"];
 
 fn validate_look(space: &Value) -> Result<()> {
     if space["description"]
@@ -711,7 +711,7 @@ fn validate_look(space: &Value) -> Result<()> {
     }
     match space["color"].as_str() {
         Some(color) if !EMBLEM_COLORS.contains(&color) => Err(Error::invalid(
-            "color must be teal, blue, amber, green or slate",
+            "color must be teal, blue, indigo, orange or slate",
         )),
         _ => Ok(()),
     }

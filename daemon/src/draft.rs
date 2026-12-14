@@ -33,7 +33,7 @@ pub fn tools() -> Vec<Value> {
         "description":"Propose a goal, a plan of 2-4 ordered goals, or a specialist agent as a card. Nothing is created or started until the user accepts. Pass draft_id to supersede an earlier draft with a revision.",
         "inputSchema":{"type":"object","required":["kind","title","payload"],"properties":{
             "kind":{"enum":["goal","plan","agent"]},"title":{"type":"string"},"draft_id":{"type":"string"},
-            "payload":{"type":"object","description":"goal: {title,outcome,scope,done_criteria[],type?,space_id?}; plan: {title,goals:[same as goal],space_id?}; agent: {name,purpose,why,engine_id,model_id?}","properties":{"goals":{"type":"array","items":goal}}}}}})]
+            "payload":{"type":"object","description":"goal: {title,outcome,scope,done_criteria[],type?,space_id?}; plan: {title,goals:[same as goal],space_id?}; agent: {name,purpose,why,engine_id}","properties":{"goals":{"type":"array","items":goal}}}}}})]
 }
 
 fn error(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Error {
@@ -100,14 +100,10 @@ fn payload(kind: &str, value: &Value) -> Result<Value> {
                 json!({"title":text(value, "title", 200)?,"goals":goals}),
             )
         }
-        "agent" => {
-            let mut spec = json!({"name":text(value, "name", 40)?,"purpose":text(value, "purpose", 80)?,
-                "why":text(value, "why", 2000)?,"engine_id":text(value, "engine_id", 60)?});
-            if !value["model_id"].is_null() {
-                spec["model_id"] = json!(text(value, "model_id", 256)?);
-            }
-            Ok(spec)
-        }
+        "agent" => Ok(
+            json!({"name":text(value, "name", 40)?,"purpose":text(value, "purpose", 80)?,
+                "why":text(value, "why", 2000)?,"engine_id":text(value, "engine_id", 60)?}),
+        ),
         _ => Err(invalid("kind must be goal, plan or agent")),
     }
 }
@@ -355,7 +351,7 @@ async fn accept(
             let mut made =
                 make_goal(&mut tx, &draft, item, &space, field(&agent, "id"), step).await?;
             if step == 0 {
-                made = goal::begin(&mut tx, made).await?;
+                made = goal::begin_step(&mut tx, made).await?;
                 result["started_goal_ids"] = json!([made["id"]]);
                 result["session_id"] = made["session_id"].clone();
             }
@@ -500,7 +496,7 @@ async fn continue_plan(
     if next["status"] != "proposed" {
         return Err(nothing());
     }
-    goal::begin(&mut tx, next).await?;
+    goal::begin_step(&mut tx, next).await?;
     draft["result"]["started_goal_ids"]
         .as_array_mut()
         .ok_or_else(Error::internal)?

@@ -2254,7 +2254,7 @@ components:
         name: {type: string}
         icon: {type: string}
         description: {type: string, maxLength: 280, description: "What the space covers; shown in the new-session landing and the sidebar tooltip."}
-        color: {type: string, enum: [teal, blue, amber, green, slate], default: teal, description: "Emblem colour of the space mark; a name, never a hex value."}
+        color: {type: string, enum: [teal, blue, indigo, orange, slate], default: teal, description: "Emblem colour of the space mark; a name, never a hex value."}
         agent_ids: {type: array, items: {type: string}}
         lead_agent_id: {type: [string, "null"]}
         budget_monthly_usd: {type: [number, string, "null"], description: Monthly USD limit. null clears.}
@@ -2979,7 +2979,7 @@ components:
     DraftPayload:
       type: object
       description: |
-        `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id, model_id?}.
+        `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id}. A `model_id` is ignored: an accepted agent starts on its engine's default model and the model is chosen afterwards in the agent's chat.
         `space_id` must name an existing space; creating a space needs a repo and belongs to G6, so a draft without one is accepted into a goal-only space (documents) or refused with `422 repo_required` for code.
       additionalProperties: true
     Draft:

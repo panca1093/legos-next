@@ -13,7 +13,7 @@ export type HomeContext = {
   drafts: Draft[];
   showWork: boolean;
   onName: (name: string) => Promise<void>;
-  onEntry: (entry: 'plan' | 'task') => Promise<void>;
+  onEntry: (entry: 'plan' | 'task' | 'brainstorm') => Promise<void>;
   onTour: () => void;
   onWork: () => void;
   onDraft: (draft: Draft, action: DraftAction, reason?: string) => Promise<void>;
@@ -90,7 +90,7 @@ function GoalBody({ value }: { value: Record<string, unknown> }) {
 }
 
 function AgentBody({ value }: { value: Record<string, unknown> }) {
-  const rows = [['Purpose', text(value.purpose)], ['Engine', text(value.engine_id)], ['Model', text(value.model_id)], ['Why', text(value.why)]];
+  const rows = [['Purpose', text(value.purpose)], ['Engine', text(value.engine_id)], ['Why', text(value.why)]];
   return <dl className="grid gap-2">
     {rows.filter(([, body]) => body).map(([label, body]) => <div key={label}>
       <dt className="text-overline uppercase text-[var(--muted)]">{label}</dt><dd>{body}</dd>
@@ -227,7 +227,11 @@ export function homeReplies(ctx: HomeContext, goals: Goal[], messages: Message[]
   const options = drafts.some((draft) => draft.state === 'proposed') ? [type('Why is this needed?'), type('What happens next?')]
     : mine.length && mine.every((goal) => goal.status === 'done') ? [type('What did this cost?'), { label: 'Plan another goal', onClick: ctx.onWork }, { ...studio, label: 'Go to the studio' }]
     : mine.length ? [{ ...studio, label: 'Watch it in the studio' }, type('What happens next?'), { label: 'Plan another goal', onClick: ctx.onWork }]
+    : home.mode === 'task' ? [{ label: 'Brainstorm first', onClick: () => void ctx.onEntry('brainstorm') }, { icon: Compass, label: 'Show me around', onClick: ctx.onTour }]
     : home.mode === 'brainstorm' ? [type('Propose a goal from this'), { icon: Compass, label: 'Show me around', onClick: ctx.onTour }]
     : home.state === 'work' ? [{ label: 'Plan another goal', onClick: ctx.onWork }, { icon: Compass, label: 'Show me around', onClick: ctx.onTour }] : [];
-  return options.filter((option) => !(ONCE.includes(option.label) && asked.has(option.label))).slice(0, 4);
+  const fresh = options.filter((option) => !(ONCE.includes(option.label) && asked.has(option.label)));
+  const fallback = [{ icon: Compass, label: 'Show me around', onClick: ctx.onTour }, { label: 'Plan another goal', onClick: ctx.onWork }];
+  if (options.length) for (const option of fallback) if (fresh.length < 2 && !fresh.some((item) => item.label === option.label)) fresh.push(option);
+  return fresh.slice(0, 4);
 }

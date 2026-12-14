@@ -141,7 +141,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
           options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
           onChange={(key) => {
             const item = presets.find((preset) => preset.key === key);
-            if (!item) return;
+            if (!item || (item.spaceId === spaceId && item.sourceId === sourceId)) return;
             if (item.spaceId !== spaceId) { setSpaceId(item.spaceId); setLeadId(''); }
             switchSource(item.sourceId);
           }} />

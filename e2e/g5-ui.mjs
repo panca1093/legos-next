@@ -443,7 +443,10 @@ try {
     let draftA;
 
     await check('brainstorm of any length creates nothing and offers Propose a goal from this', async () => {
-      await n2.api('/home/entry', 'POST', { entry: 'brainstorm' });
+      await p2.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Got a task in mind/ }).click();
+      await replies(p2).filter({ hasText: 'Brainstorm first' }).click();
+      await p2.getByText(/I won't propose anything until you ask me to/).waitFor();
+      assert.equal((await n2.api('/home')).mode, 'brainstorm');
       await p2.reload();
       await p2.getByText(/I won't propose anything until you ask me to/).waitFor();
       for (const [i, line] of ['Maybe a weekly digest', 'It should be short', 'Mostly for the team lead'].entries()) {
@@ -705,6 +708,7 @@ try {
         } else if (await branchChip.count()) assert.match(await branchChip.innerText(), /main/, `${title}: starts from main`);
         assert.equal(await p2.locator('section.chat-thread').isHidden(), true, `left the home chat for ${title}`);
         await shotBoth(p2, `g5-19-go-to-studio-${i}`);
+        if (/look into/.test(await p2.getByRole('heading', { name: /What should we look into in/ }).innerText().catch(() => ''))) await shotBoth(p2, 'g5-24-landing-space');
         await p2.reload();
         await p2.getByRole('region', { name: 'Your work' }).waitFor();
       }
@@ -797,6 +801,24 @@ try {
     await phone.getByRole('button', { name: 'Chat', exact: true }).click();
     const seen = await landings(phone, 'g5-23-mobile-landing', true);
     assert.ok(seen.size >= 2, `phone landings seen: ${[...seen]}`);
+    await phone.context().close();
+  });
+  await check('workspace dialog: both tabs on desktop and the new-space tab on a phone, light and dark', async () => {
+    const dialogOpen = async (page) => { await page.getByRole('button', { name: 'Add space or repository' }).click(); await page.getByRole('dialog').waitFor(); };
+    await dialogOpen(p6);
+    await shotBoth(p6, 'g5-25-dialog-new-space');
+    await p6.getByRole('dialog').getByRole('button', { name: 'Add Repo to Space' }).click();
+    await p6.getByLabel('Target space').waitFor();
+    await shotBoth(p6, 'g5-25-dialog-add-repo');
+    await p6.keyboard.press('Escape');
+    const phone = await open(n6, { width: 390, height: 844 });
+    await phone.getByRole('button', { name: 'Chat', exact: true }).click();
+    await phone.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await dialogOpen(phone);
+    const foot = await phone.locator('dialog footer').boundingBox();
+    assert.ok(foot.y + foot.height <= 844, 'the footer stays inside the phone viewport');
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no horizontal overflow');
+    await shotBoth(phone, 'g5-26-mobile-dialog');
     await phone.context().close();
   });
   await p6.context().close();

@@ -37,7 +37,7 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
   </div>;
 }
 
-const emblems = ['teal', 'blue', 'amber', 'green', 'slate'] as const;
+const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
 
 const sources = [
   { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine', ready: true },

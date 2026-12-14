@@ -641,7 +641,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setHome(data);
   }
 
-  async function chooseEntry(entry: 'plan' | 'task') {
+  async function chooseEntry(entry: 'plan' | 'task' | 'brainstorm') {
     const { data } = await api.request<Schema['Home']>('/home/entry', 'POST', { entry });
     setHome(data);
     setShowWork(false);

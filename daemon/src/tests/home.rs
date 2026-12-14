@@ -582,6 +582,15 @@ async fn g5_plan_starts_only_the_first_goal_and_continue_advances_one_step() {
         (code, body["code"].as_str()),
         (409, Some("nothing_to_continue"))
     );
+    for locked in [&ids[1], &ids[2]] {
+        let start = format!("/goals/{}/start", locked.as_str().unwrap());
+        let (code, body, _) = env.call_raw(Method::POST, &start, None, &[]).await;
+        assert_eq!(
+            (code, body["code"].as_str()),
+            (409, Some("plan_step_locked"))
+        );
+        assert_eq!(status(locked).await["status"], "proposed");
+    }
 
     env.app
         .scope(async || {
@@ -593,7 +602,18 @@ async fn g5_plan_starts_only_the_first_goal_and_continue_advances_one_step() {
             store::save(&mut db, &goal).await.unwrap();
         })
         .await;
-    let next = env.call(Method::POST, &path, None, 200).await;
+    let (first, second) = tokio::join!(
+        env.call_raw(Method::POST, &path, None, &[]),
+        env.call_raw(Method::POST, &path, None, &[])
+    );
+    let mut codes = [first.0, second.0];
+    codes.sort_unstable();
+    assert_eq!(
+        codes,
+        [200, 409],
+        "two concurrent Continue plan calls start exactly one goal"
+    );
+    let next = if first.0 == 200 { first.1 } else { second.1 };
     assert_eq!(next["result"]["started_goal_ids"], json!([ids[0], ids[1]]));
     drivers_idle(&env).await;
     assert_eq!(status(&ids[2]).await["status"], "proposed");
@@ -640,8 +660,12 @@ async fn g5_agent_draft_creates_one_agent_and_never_runs_a_turn() {
     let agent = teammate(&env).await;
     env.call(Method::GET, "/home", None, 200).await;
     let spec = json!({"name":"Rhea","purpose":"Independent reviewer","why":"A second pair of eyes",
-        "engine_id":"eng_other"});
+        "engine_id":"eng_other","model_id":"gold-plated"});
     let made = draft(&env, &agent, scope_args("agent", spec)).await;
+    assert!(
+        made["payload"].get("model_id").is_none(),
+        "a proposed model is not stored or promised"
+    );
     assert_eq!(items(&env, "/agents").await.len(), 1);
     let accepted = accept(&env, &made, 200).await;
     let again = accept(&env, &made, 200).await;
@@ -736,4 +760,16 @@ async fn space_keeps_description_and_emblem_color_and_rejects_bad_values() {
     ] {
         env.call(Method::POST, "/spaces", Some(bad), 400).await;
     }
+}
+
+#[test]
+fn g5_only_later_plan_steps_are_locked_for_generic_start() {
+    use crate::goal::plan_locked;
+    assert!(!plan_locked(&json!({"origin":null})));
+    assert!(!plan_locked(
+        &json!({"origin":{"goals_chat_message_id":"m"}})
+    ));
+    assert!(!plan_locked(&json!({"origin":{"draft_id":"d","step":0}})));
+    assert!(plan_locked(&json!({"origin":{"draft_id":"d","step":1}})));
+    assert!(plan_locked(&json!({"origin":{"draft_id":"d","step":2}})));
 }
