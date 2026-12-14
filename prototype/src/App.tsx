@@ -143,7 +143,7 @@ export default function App() {
   const openWorkerRef = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM);
   const [tour, setTour] = useState(TOUR_PARAM);
   const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3');
@@ -374,10 +374,6 @@ export default function App() {
         openTab(existing.id);
         return;
       }
-      if (forceNew) {
-        openNewSession({ spaceId: 'direct', agentId });
-        return;
-      }
       const ag = agents.find((a) => a.id === agentId) || agents[0];
       const count = sessions.filter(
         (s) => s.spaceId === 'direct' && s.leadAgentId === agentId
@@ -403,7 +399,7 @@ export default function App() {
       setSessions((prev) => [newDirect, ...prev]);
       openTab(id);
     },
-    [agents, openNewSession, openTab, sessions]
+    [agents, openTab, sessions]
   );
 
   // Closing a chat tab moves its session to history; opening it from there brings it back to the sidebar.
@@ -884,9 +880,7 @@ export default function App() {
             id: `a-${Date.now() + 1}`,
             sender: 'agent',
             agentId: config.leadAgentId,
-            text: config.spaceId === 'direct'
-              ? 'Direct thread open. Ask me anything or attach a repo from the composer if you want me to inspect code.'
-              : config.repoName
+            text: config.repoName
               ? `Ready in ${config.repoName} on ${config.branch}. Loaded ${memories.length} space memory notes and ${mcpServers.filter((m) => m.enabled).length} MCP servers. I will pause before running any shell commands.`
               : `Session open in ${spaceObj?.name || 'this space'} with ${memories.length} memory notes loaded. Share links or questions and I will synthesize them here.`,
             time: nowTime(),

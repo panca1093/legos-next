@@ -30,7 +30,6 @@ export interface NewSessionTarget {
   repoName?: string;
   branch?: string;
   attachExisting?: boolean;
-  agentId?: string;
 }
 
 interface WorkspaceSidebarProps {

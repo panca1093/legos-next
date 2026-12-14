@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Bug, Plus, FolderGit2, GitBranch, Lightbulb, ListChecks, MessageSquare, Search, Wrench } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
-import { AgentFigure } from './AgentFigure';
-import { Composer, ComposerChip, ComposerMenu } from './Composer';
-import { ENGINES } from '../data/initialData';
+import { ArrowRight, FolderGit2, GitBranch, MessageSquare, Plus } from 'lucide-react';
+import { AgentIcon } from './AgentIcon';
 import type { NewSessionTarget } from './WorkspaceSidebar';
 import type { AgentProfile, WorkspaceSpace } from '../types/studio';
 
@@ -22,125 +19,402 @@ interface NewSessionViewProps {
   }) => void;
 }
 
-type Place = { id: string; label: string; detail: string; spaceId: string; repoName?: string; defaultBranch?: string; icon: LucideIcon };
-type Starter = { icon: LucideIcon; label: string; sample: string };
+export function NewSessionView({
+  spaces,
+  agents,
+  initialTarget,
+  onOpenAddSpace,
+  onCreateSession,
+}: NewSessionViewProps) {
+  const presets = useMemo(() => {
+    const list: {
+      id: string;
+      label: string;
+      detail: string;
+      spaceId: string;
+      repoName?: string;
+      defaultBranch?: string;
+      icon: typeof GitBranch;
+    }[] = [];
 
-const NEW_WORKTREE = 'new';
-const direct: Starter[] = [
-  { icon: Lightbulb, label: 'Think together', sample: 'Should onboarding ask people to name their agent?' },
-  { icon: ListChecks, label: 'Make a plan', sample: 'Plan a safer payments launch' },
-  { icon: Wrench, label: 'Give me a task', sample: 'Draft an on-call runbook' },
-];
-const repo = (name: string): Starter[] => [
-  { icon: Search, label: 'Audit this repo', sample: `Audit ${name} and propose a focused goal with verification checks` },
-  { icon: Bug, label: 'Fix a bug', sample: 'Stop duplicate repayments' },
-  { icon: ListChecks, label: 'Plan a change', sample: `Plan the next change to ${name}` },
-];
-const research: Starter[] = [
-  { icon: Search, label: 'Summarize what we know', sample: 'Synthesize the key open questions in this space' },
-  { icon: Lightbulb, label: 'Think together', sample: 'What would make us abandon this idea?' },
-  { icon: ListChecks, label: 'Make a plan', sample: 'Plan the next two weeks of research' },
-];
-
-const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').split('-').filter(Boolean).slice(0, 4).join('-') || 'task';
-
-export function NewSessionView({ spaces, agents, initialTarget, onOpenAddSpace, onCreateSession }: NewSessionViewProps) {
-  const places = useMemo(() => {
-    const list: Place[] = [{ id: 'direct', label: 'Just chat', detail: 'No repo', spaceId: 'direct', icon: MessageSquare }];
     for (const sp of spaces) {
-      if (sp.repos.length) {
+      if (sp.repos.length > 0) {
         for (const rp of sp.repos) {
-          list.push({ id: `${sp.id}:${rp.name}`, label: rp.name, detail: `${sp.name} · base ${rp.defaultBranch}`, spaceId: sp.id, repoName: rp.name, defaultBranch: rp.defaultBranch, icon: FolderGit2 });
+          list.push({
+            id: `${sp.id}:${rp.name}`,
+            label: rp.name,
+            detail: `${sp.name} · base ${rp.defaultBranch}`,
+            spaceId: sp.id,
+            repoName: rp.name,
+            defaultBranch: rp.defaultBranch,
+            icon: FolderGit2,
+          });
         }
       } else {
-        list.push({ id: `${sp.id}:talk`, label: `${sp.name} · research`, detail: 'No repo', spaceId: sp.id, icon: MessageSquare });
+        list.push({
+          id: `${sp.id}:talk`,
+          label: `${sp.name} · research`,
+          detail: `${sp.docCount} docs · ${sp.linkCount} links · no repo`,
+          spaceId: sp.id,
+          repoName: undefined,
+          icon: MessageSquare,
+        });
       }
     }
     return list;
   }, [spaces]);
 
-  const placeFor = (t?: NewSessionTarget | null) =>
-    (t && (places.find((p) => p.spaceId === t.spaceId && p.repoName === t.repoName) || places.find((p) => p.spaceId === t.spaceId)))?.id || 'direct';
-  const [placeId, setPlaceId] = useState(() => placeFor(initialTarget));
-  const [branch, setBranch] = useState(initialTarget?.attachExisting && initialTarget.branch ? initialTarget.branch : NEW_WORKTREE);
-  const [agentId, setAgentId] = useState(initialTarget?.agentId || agents[0]?.id || 'rhea');
+  const computePresetId = (t?: NewSessionTarget | null) => {
+    if (!t) return presets[0]?.id || '';
+    if (t.repoName) {
+      const match = presets.find(
+        (p) => p.spaceId === t.spaceId && p.repoName === t.repoName
+      );
+      if (match) return match.id;
+    }
+    const spMatch = presets.find((p) => p.spaceId === t.spaceId);
+    return spMatch?.id || presets[0]?.id || '';
+  };
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(() =>
+    computePresetId(initialTarget)
+  );
+  const [branchMode, setBranchMode] = useState<'new' | 'existing'>(
+    initialTarget?.attachExisting && initialTarget.branch ? 'existing' : 'new'
+  );
+  const [existingBranch, setExistingBranch] = useState<string>(
+    initialTarget?.branch || 'main'
+  );
+  const [branchSlug, setBranchSlug] = useState('idempotency-audit');
+  const [leadAgentId, setLeadAgentId] = useState(agents[0]?.id || 'rhea');
   const [prompt, setPrompt] = useState('');
+  const [showFull, setShowFull] = useState(false);
 
   useEffect(() => {
-    if (!initialTarget) return;
-    setPlaceId(placeFor(initialTarget));
-    setBranch(initialTarget.attachExisting && initialTarget.branch ? initialTarget.branch : NEW_WORKTREE);
-    setAgentId(initialTarget.agentId || agents[0]?.id || 'rhea');
-  }, [initialTarget, places]);
+    if (initialTarget) {
+      setSelectedPresetId(computePresetId(initialTarget));
+      if (initialTarget.attachExisting && initialTarget.branch) {
+        setBranchMode('existing');
+        setExistingBranch(initialTarget.branch);
+      } else {
+        setBranchMode('new');
+        setExistingBranch(initialTarget.branch || 'main');
+      }
+    }
+  }, [initialTarget, presets]);
 
-  const place = places.find((p) => p.id === placeId) || places[0];
-  const agent = agents.find((a) => a.id === agentId) || agents[0];
-  const branches = useMemo(() => {
-    const rp = spaces.find((s) => s.id === place.spaceId)?.repos.find((r) => r.name === place.repoName);
-    return rp ? Array.from(new Set([rp.defaultBranch, ...rp.activeWorktrees, ...(initialTarget?.branch ? [initialTarget.branch] : [])])) : [];
-  }, [place, spaces, initialTarget?.branch]);
-  const worktree = `job/${slug(prompt)}`;
-  const finalBranch = !place.repoName ? undefined : branch === NEW_WORKTREE || !branches.includes(branch) ? worktree : branch;
+  const preset =
+    presets.find((p) => p.id === selectedPresetId) || presets[0];
 
-  const starters = place.repoName ? repo(place.repoName) : place.spaceId === 'direct' ? direct : research;
-  const space = spaces.find((s) => s.id === place.spaceId);
-  const rp = space?.repos.find((r) => r.name === place.repoName);
-  const headline = place.repoName ? `What’s next for ${place.repoName}?`
-    : space ? `What should we look into in ${space.name}?`
-    : 'What are we working on, Panca?';
-  const sub = rp ? `Base ${rp.defaultBranch} · ${rp.activeWorktrees.length} worktrees in flight. ${agent.name} works in an isolated worktree and stops for your review.`
-    : space ? `${space.docCount} docs · ${space.linkCount} links. Share links or questions and ${agent.name} will use the space memory.`
-    : 'Bring a rough idea or a specific task. We can figure out the rest together.';
-  const eyebrow = rp ? `${space?.name} · repo` : space ? 'Space' : `${agent.name} · ${ENGINES[agent.engine].name}`;
+  const availableBranches = useMemo(() => {
+    if (!preset?.repoName) return [];
+    const sp = spaces.find((s) => s.id === preset.spaceId);
+    const rp = sp?.repos.find((r) => r.name === preset.repoName);
+    if (!rp) return ['main'];
+    return Array.from(
+      new Set([
+        rp.defaultBranch,
+        ...rp.activeWorktrees,
+        ...(initialTarget?.branch ? [initialTarget.branch] : []),
+      ])
+    );
+  }, [preset, spaces, initialTarget?.branch]);
 
-  const send = (raw: string) => {
-    const text = raw.trim();
-    if (!text) return;
+  const quick = !showFull && !!initialTarget?.attachExisting && !!initialTarget.branch && !!initialTarget.repoName;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!preset) return;
+    const cleanPrompt =
+      prompt.trim() ||
+      (preset.repoName
+        ? `Audit ${preset.repoName} and propose a focused goal with verification checks.`
+        : 'Synthesize the key open questions in this space.');
+    const shortTitle =
+      cleanPrompt.length > 42 ? `${cleanPrompt.slice(0, 42).trim()}…` : cleanPrompt;
+
+    const finalBranch = !preset.repoName
+      ? undefined
+      : branchMode === 'existing'
+        ? existingBranch || preset.defaultBranch || 'main'
+        : `job/${branchSlug.trim().replace(/[^a-z0-9-_]/gi, '-') || 'task'}`;
+
     onCreateSession({
-      title: text.length > 42 ? `${text.slice(0, 42).trim()}…` : text,
-      spaceId: place.spaceId, repoName: place.repoName, branch: finalBranch, leadAgentId: agent.id, initialPrompt: text,
+      title: shortTitle,
+      spaceId: preset.spaceId,
+      repoName: preset.repoName,
+      branch: finalBranch,
+      leadAgentId,
+      initialPrompt: cleanPrompt,
     });
   };
 
-  const where = <>
-    <ComposerMenu icon={place.icon} title="Where this runs" label={place.label} detail={place.repoName ? undefined : place.detail} value={placeId} onChange={(id) => { setPlaceId(id); setBranch(NEW_WORKTREE); }}
-      options={places.map((p) => ({ id: p.id, label: p.label, note: p.detail }))} />
-    {place.repoName && <ComposerMenu icon={GitBranch} title="Branch" label={branch === NEW_WORKTREE || !branches.includes(branch) ? 'New worktree' : branch} detail={branch === NEW_WORKTREE || !branches.includes(branch) ? worktree : undefined}
-      value={branch} onChange={setBranch}
-      options={[{ id: NEW_WORKTREE, label: 'New worktree', note: 'Isolated, so agents never collide' }, ...branches.map((b) => ({ id: b, label: b, note: 'Attach to existing' }))]} />}
-  </>;
+  const agentPicker = (
+    <div className="flex flex-wrap gap-2">
+      {agents.map((ag) => {
+        const active = ag.id === leadAgentId;
+        return (
+          <button
+            key={ag.id}
+            type="button"
+            onClick={() => setLeadAgentId(ag.id)}
+            className={`flex items-center gap-2 rounded-ds-md border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
+              active
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <AgentIcon agent={ag} size="xs" showTooltip={false} />
+            {ag.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (quick) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8">
+        <form onSubmit={handleSubmit} className="w-full max-w-xl space-y-4">
+          <div>
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">New session</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-label text-[var(--ink-muted)]">
+              <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="font-mono text-[var(--ink)]">{initialTarget?.repoName}</span>
+              <span>·</span>
+              <span className="font-mono text-[var(--ink)]">{initialTarget?.branch}</span>
+              <button type="button" onClick={() => setShowFull(true)} className="ml-1 text-[var(--accent)] hover:underline">
+                Change
+              </button>
+            </p>
+          </div>
+          <div className="space-y-2">
+            <span className="text-label font-medium text-[var(--ink-muted)]">Agent · leads this session and brings in the others when needed</span>
+            {agentPicker}
+          </div>
+          <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] focus-within:border-[var(--accent)]">
+            <textarea
+              rows={3}
+              autoFocus
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSubmit(e as unknown as React.FormEvent);
+              }}
+              placeholder="Describe a goal, bug, or question…"
+              className="w-full resize-none rounded-ds-md bg-transparent p-4 text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+            />
+            <div className="flex items-center justify-between px-3 pb-3">
+              <span className="text-label text-[var(--ink-muted)]">⌘↵ to start</span>
+              <button
+                type="submit"
+                aria-label="Start session"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+              >
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8">
-      <div className="mx-auto my-auto w-full min-w-0 max-w-chat space-y-6">
-        <div className="flex items-center gap-4">
-          {space
-            ? <span aria-hidden className="flex h-24 w-24 shrink-0 items-center justify-center rounded-ds-lg bg-[var(--accent-tint)] text-[var(--accent)]">{place.repoName ? <FolderGit2 className="h-10 w-10" /> : <MessageSquare className="h-10 w-10" />}</span>
-            : <AgentFigure outfit={agent.character} className="h-24 w-24 rounded-full bg-[var(--accent-tint)]" />}
-          <div>
-            <p className="mb-1 text-heading text-[var(--accent)]">{eyebrow}</p>
-            <h1 className="text-display">{headline}</h1>
-            <p className="mt-1 text-body text-[var(--muted)]">{sub}</p>
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8">
+      <form onSubmit={handleSubmit} className="w-full max-w-2xl space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
+              {initialTarget?.branch
+                ? `New session on ${initialTarget.branch}`
+                : initialTarget?.repoName
+                  ? `New session in ${initialTarget.repoName}`
+                  : 'Start a new session'}
+            </h1>
+            <p className="text-body text-[var(--ink-secondary)]">
+              Attach to an existing branch/worktree or spin up an isolated git worktree so agents never collide.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAddSpace}
+            className="flex items-center gap-1 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add space / repo
+          </button>
+        </div>
+
+        {/* Target Repository / Space */}
+        <div className="space-y-2">
+          <div className="text-label font-medium text-[var(--ink-muted)]">
+            Repository or space
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {presets.map((item) => {
+              const Icon = item.icon;
+              const active = item.id === preset?.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedPresetId(item.id)}
+                  className={`flex items-start gap-3 rounded-ds-md border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <Icon
+                    className={`mt-1 h-4 w-4 shrink-0 ${
+                      active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-body font-semibold text-[var(--ink)]">
+                      {item.label}
+                    </div>
+                    <div className="mt-1 text-label text-[var(--ink-muted)]">
+                      {item.detail}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
-        <Composer value={prompt} onChange={setPrompt} onSend={() => send(prompt)} label={`Message ${agent.name}`} placeholder="What’s on your mind?"
-          context={where}
-          model={<ComposerMenu title="Lead agent" label={agent.name} detail={ENGINES[agent.engine].name} value={agentId} onChange={setAgentId}
-            options={agents.map((a) => ({ id: a.id, label: a.name, note: `${a.role} · ${ENGINES[a.engine].name}` }))} />}
-          access={<ComposerChip label="Ask before starting" chevron={false} disabled />} />
-        <div className="grid gap-3 lg:grid-cols-3">
-          {starters.map(({ icon: Icon, label, sample }) => (
-            <button key={label} className="group flex flex-col items-start gap-3 rounded-ds-lg border border-[var(--line)] p-4 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-2)]" onClick={() => send(sample)}>
-              <div className="flex w-full items-center justify-between"><Icon className="h-5 w-5 text-[var(--accent)]" /><ArrowUpRight className="h-4 w-4 text-[var(--muted)]" /></div>
-              <div><span className="block text-heading">{label}</span><span className="mt-1 block text-body-sm text-[var(--muted)]">{sample}</span></div>
-            </button>
-          ))}
+
+        {/* Branch / Worktree Mode */}
+        {preset?.repoName ? (
+          <div className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-label font-medium text-[var(--ink)]">
+                <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Branch / worktree
+              </span>
+              <div
+                role="tablist"
+                aria-label="Worktree mode"
+                className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={branchMode === 'existing'}
+                  onClick={() => setBranchMode('existing')}
+                  className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
+                    branchMode === 'existing'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  Existing branch / worktree
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={branchMode === 'new'}
+                  onClick={() => setBranchMode('new')}
+                  className={`rounded-ds-sm px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
+                    branchMode === 'new'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  New isolated worktree
+                </button>
+              </div>
+            </div>
+
+            {branchMode === 'existing' ? (
+              <div className="flex flex-wrap gap-2">
+                {availableBranches.map((br) => {
+                  const active = existingBranch === br;
+                  return (
+                    <button
+                      key={br}
+                      type="button"
+                      onClick={() => setExistingBranch(br)}
+                      className={`rounded-ds-md border px-3 py-2 font-mono text-mono transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {br}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono focus-within:border-[var(--accent)]">
+                <span className="text-[var(--ink-muted)]">job/</span>
+                <input
+                  type="text"
+                  value={branchSlug}
+                  onChange={(e) => setBranchSlug(e.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-[var(--ink)] focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* Lead Agent */}
+        <div className="space-y-2">
+          <span className="text-label font-medium text-[var(--ink-muted)]">
+            Lead agent
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {agents.map((ag) => {
+              const active = ag.id === leadAgentId;
+              return (
+                <button
+                  key={ag.id}
+                  type="button"
+                  onClick={() => setLeadAgentId(ag.id)}
+                  className={`flex items-center gap-2 rounded-ds-md border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <AgentIcon agent={ag} size="xs" showTooltip={false} />
+                  {ag.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="flex items-center justify-between">
-          <button className="inline-flex h-control-sm items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--accent)] hover:bg-[var(--surface-3)]" onClick={onOpenAddSpace}><Plus className="h-4 w-4" />Add space / repo</button>
-          <span className="text-label text-[var(--muted)]">Space memory, MCP servers and approval guardrails attach automatically.</span>
+
+        {/* Prompt */}
+        <label className="block space-y-2">
+          <span className="text-label font-medium text-[var(--ink-muted)]">
+            What should the team accomplish?
+          </span>
+          <textarea
+            rows={3}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder="Describe a goal, bug, or question…"
+            className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4 text-body text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </label>
+
+        <div className="flex items-center justify-between pt-1">
+          <span className="text-label text-[var(--ink-muted)]">
+            Space memory, MCP servers, and approval guardrails attach automatically.
+          </span>
+          <button
+            type="submit"
+            className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+          >
+            Start session
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }
