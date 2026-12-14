@@ -13,10 +13,11 @@ export function defaultNodeOrigin() {
 }
 
 const phoneQuery = '(max-width: 767px)';
+export const isPhone = () => matchMedia(phoneQuery).matches;
 export function usePhone() {
   return useSyncExternalStore((notify) => {
     const media = matchMedia(phoneQuery);
     media.addEventListener('change', notify);
     return () => media.removeEventListener('change', notify);
-  }, () => matchMedia(phoneQuery).matches);
+  }, isPhone);
 }

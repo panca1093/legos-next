@@ -34,28 +34,25 @@ symlinkSync(fakeengine, join(dir, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/agy'));
 
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({
-  Codex: [
-    [{ text: 'Welcome to Studio F13.' }],
-    [
-      {
-        mcp: 'handoff',
-        args: {
-          engine: 'claude',
-          title: 'Audit auth flow',
-          brief: 'Inspect auth middleware and summarize gaps.',
-        },
-      },
-      { text: 'I prepared a handoff offer for Claude Code.' },
-    ],
-  ],
-  'Claude Code': [[
+  Codex: [[
     {
       mcp: 'issue_report',
       args: {
         status: 'done',
-        summary: 'Auth audit completed on Claude Code.',
+        summary: 'Auth audit completed on Codex.',
       },
     },
+  ]],
+  'Claude Code': [[{ text: 'Welcome to Studio F13.' }], [
+    {
+      mcp: 'handoff',
+      args: {
+        engine: 'codex',
+        title: 'Audit auth flow',
+        brief: 'Inspect auth middleware and summarize gaps.',
+      },
+    },
+    { text: 'I prepared a handoff offer for Codex.' },
   ]],
 }));
 
@@ -172,21 +169,18 @@ try {
   assert.equal(issuesAfterDecline.items.length, 0, 'declining handoff must create no issue');
   step('declining a UI handoff offer creates nothing');
 
-  // 4. Switch back to Codex, trigger MCP handoff offer to Claude Code, ACCEPT it, and verify report-back.
-  await trigger.click();
-  await popover.getByRole('option', { name: /Codex/ }).click();
-  await page.locator('.engine-picker-trigger', { hasText: 'Codex' }).waitFor({ timeout: 15000 });
-  await page.getByRole('textbox', { name: 'Message' }).fill('Hand off auth audit to Claude');
+  // 4. From Claude Code (not the home agent; the home chat is draft-only), the MCP handoff offers work to Codex; ACCEPT it and verify report-back.
+  await page.getByRole('textbox', { name: 'Message' }).fill('Hand off auth audit to Codex');
   await page.getByRole('button', { name: 'Send message' }).click();
   const offerCard = page.getByTestId('handoff-card').filter({ hasText: 'Audit auth flow' });
   await offerCard.getByRole('button', { name: 'Accept' }).waitFor({ timeout: 20000 });
   await shot('handoff-offer');
   await offerCard.getByRole('button', { name: 'Accept' }).click();
-  await page.getByText('Auth audit completed on Claude Code.').first().waitFor({ timeout: 30000 });
+  await page.getByText('Auth audit completed on Codex.').first().waitFor({ timeout: 30000 });
   const issuesAfterAccept = await api(`/spaces/${space}/issues`);
   assert.equal(issuesAfterAccept.items.length, 1, 'accepting handoff must create exactly one issue');
   await shot('handoff-done');
-  step('accepting MCP handoff offer runs one issue on Claude Code and reports back');
+  step('accepting MCP handoff offer runs one issue on Codex and reports back');
 
   if (prototype) {
     const proto = await browser.newPage({ viewport: { width: 1440, height: 860 } });

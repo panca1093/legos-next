@@ -753,6 +753,9 @@ pub(crate) async fn compose(
     } else if chat.read_only() {
         static_preamble.push_str("This conversation is read-only.\n");
     }
+    if let Some(directive) = crate::home::directive(&mut db, chat).await? {
+        static_preamble.push_str(&directive);
+    }
     if chat.kind == Kind::Session && agent["can_lead"] == true {
         static_preamble.push_str(
             "For multi-step work, changes across multiple files, or work that ends in a PR, call `goal_propose` first and wait for the user to accept the proposal card before executing. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",

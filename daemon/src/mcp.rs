@@ -103,7 +103,15 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     if id.is_none() {
         return Ok(StatusCode::ACCEPTED.into_response());
     }
-    let tools = tools(scope.chat.kind);
+    let home = {
+        let mut db = store::connection().await?;
+        crate::home::is_home(&mut db, &scope.chat).await
+    };
+    let tools = if home {
+        crate::draft::tools()
+    } else {
+        tools(scope.chat.kind)
+    };
     let result = match field(&request, "method") {
         "initialize" => {
             json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
@@ -136,6 +144,9 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                 outcome
             } else if allowed_tool {
                 match name {
+                    "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
+                        crate::draft::propose(&daemon, &scope, args).await
+                    }
                     "goal_propose" => crate::goal::propose(&daemon, &scope, args).await,
                     "issue_report" => crate::goal::report(&daemon, &scope, args).await,
                     "handoff" if daemon.turns.busy(scope.chat.id()) => {
@@ -146,6 +157,12 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                     }
                     _ => Err(unavailable()),
                 }
+            } else if home {
+                Err(Error::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "The home chat can only propose drafts; nothing starts until the user accepts a card",
+                ))
             } else {
                 Err(unavailable())
             };

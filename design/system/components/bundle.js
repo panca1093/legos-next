@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -20,6 +20,8 @@
     pause: "M8 5v14M16 5v14",
     branch: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
     merge: "M6 21V9a9 9 0 0 0 9 9M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    repo: "M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H20a2 2 0 0 1 2 2v5M11 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M18 19c-2.8 0-5-2.2-5-5v8M18 19a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+    chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
     terminal: "M4 17l6-5-6-5M12 19h8",
@@ -257,6 +259,25 @@
       !busy && p.onSkip && h(IconButton, { icon: "x", label: "Skip " + p.latest, onClick: p.onSkip }));
   }
 
+  function NewThreadLanding(p) {
+    var subject = p.subject || "agent";
+    var avatar = p.avatar || h("span", { className: "lx-landing-tile", "aria-hidden": "true" }, h(Icon, { name: subject === "repo" ? "repo" : "chat", size: 40 }));
+    return h("div", { className: cx("lx-landing", p.className), style: p.style },
+      h("div", { className: "lx-landing-head" }, avatar,
+        h("div", { className: "lx-landing-text" },
+          p.eyebrow && h("p", { className: "lx-landing-eyebrow" }, p.eyebrow),
+          h("h1", { className: "lx-landing-title" }, p.title),
+          p.sub && h("p", { className: "lx-landing-sub" }, p.sub))),
+      p.composer,
+      p.starters && p.starters.length > 0 && h("div", { className: "lx-landing-starters" }, p.starters.map(function (s) {
+        return h("button", { key: s.label, type: "button", className: "lx-landing-starter", onClick: s.onPick },
+          h("span", { className: "lx-landing-starter-top" }, h(Icon, { name: s.icon || "sparkle", size: 20, className: "lx-landing-starter-icon" }), h(Icon, { name: "arrowRight", size: 16, className: "lx-muted" })),
+          h("span", { className: "lx-landing-starter-label" }, s.label),
+          h("span", { className: "lx-landing-starter-sample" }, s.sample));
+      })),
+      p.footer && h("div", { className: "lx-landing-foot" }, p.footer));
+  }
+
   function QuickReplies(p) {
     if (!p.options || !p.options.length) return null;
     return h("div", { className: cx("lx-replies", p.className), "aria-label": "Suggested replies", style: p.style },
@@ -274,27 +295,49 @@
   }
 
   function ComposerChip(p) {
-    return h("button", { type: "button", className: "lx-chip", onClick: p.onClick, title: p.title, "aria-haspopup": p.menu ? "menu" : undefined },
+    return h("button", { type: "button", className: "lx-chip", onClick: p.onClick, title: p.title, disabled: p.disabled, "aria-label": p.ariaLabel, "aria-expanded": p.expanded, "aria-haspopup": p.menu ? "menu" : undefined },
       p.icon && h(Icon, { name: p.icon, size: 15 }),
       h("span", { className: "lx-chip-label" }, p.label),
       p.detail && h("span", { className: "lx-chip-detail" }, p.detail),
       p.menu && h(Icon, { name: "chevronDown", size: 13 }));
   }
 
+  function ComposerMenu(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
+    R.useEffect(function () {
+      if (!open) return;
+      function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+      function key(e) { if (e.key === "Escape") setOpen(false); }
+      document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
+      return function () { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+    }, [open]);
+    return h("div", { ref: ref, className: "lx-menu-root" },
+      h(ComposerChip, { icon: p.icon, label: p.label, detail: p.detail, menu: true, disabled: p.disabled, ariaLabel: p.title, expanded: open, onClick: function () { setOpen(!open); } }),
+      open && h("div", { role: "menu", "aria-label": p.title, className: cx("lx-menu", p.align === "right" && "lx-menu-right") }, p.options.map(function (o) {
+        return h("button", { key: o.id, type: "button", role: "menuitemradio", "aria-checked": p.value === o.id, disabled: o.disabled, className: "lx-menu-item", onClick: function () { p.onChange(o.id); setOpen(false); } },
+          h("span", { className: "lx-menu-main" }, h("span", null, o.label), o.note && h("span", { className: "lx-menu-note" }, o.note)),
+          p.value === o.id && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
+      })));
+  }
+
   function Composer(p) {
     var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0];
     function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
-    function send() { if (!v.trim()) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
+    function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
+    var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
+    var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
+    var access = typeof p.access === "string" ? h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
     return h("div", { className: "lx-composer" },
-      p.context && p.context.length > 0 && h("div", { className: "lx-composer-ctx" }, p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); })),
+      ctx && h("div", { className: "lx-composer-ctx" }, ctx),
       h("div", { className: "lx-composer-card" },
-        h("textarea", { value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.rows || 2, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }, "aria-label": "Message" }),
+        h("textarea", { value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
         h("div", { className: "lx-composer-bar" },
-          p.onAttach !== null && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
-          p.model && h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }),
+          p.onAttach !== null && p.onAttach !== undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
+          p.onAttach === undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
+          model,
           h("span", { style: { flex: 1 } }),
-          p.access && h(ComposerChip, { icon: "shield", label: p.access, menu: true }),
-          h("button", { className: "lx-send", disabled: !v.trim(), onClick: send, "aria-label": "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 })))));
+          access,
+          h("button", { className: "lx-send", type: "button", disabled: !v.trim() || p.disabled, onClick: send, "aria-label": p.sendLabel || "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 })))));
   }
 
   function Stepper(p) {
@@ -341,5 +384,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();

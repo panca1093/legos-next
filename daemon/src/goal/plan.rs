@@ -285,12 +285,15 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
     .await?;
     let in_session = scope.chat.kind == Kind::Session;
     let origin = (!in_session).then(|| json!({"goals_chat_message_id":latest}));
-    let goal = json!({"id":store::id("gol"),"space_id":space,"session_id":in_session.then(|| scope.chat.id()),
-        "title":plan["title"],"type":plan["type"],"status":"proposed","phase":null,"proposed_by":scope.agent,
-        "origin":origin,"limits":plan["limits"],"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
-        "delivery":null,"fix_rounds":0,"reason":null,"started_at":null,"closed_at":null,"created_at":store::now()});
-    store::add(&mut tx, "goal", &space, &goal).await?;
-    save_plan(&mut tx, &goal, &plan).await?;
+    let goal = create_goal(
+        &mut tx,
+        &space,
+        in_session.then(|| scope.chat.id()),
+        &scope.agent,
+        json!(origin),
+        &plan,
+    )
+    .await?;
     chat::write_message(
         &mut tx,
         &scope.chat,
@@ -299,11 +302,28 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
         "completed",
     )
     .await?;
-    let data = view(&mut tx, goal.clone()).await?;
-    emit_goal(&mut tx, &goal, "goal.proposed", &data).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({"goal_id":goal["id"],"status":"proposed"}))
+}
+
+pub(crate) async fn create_goal(
+    tx: &mut SqliteConnection,
+    space: &str,
+    session_id: Option<&str>,
+    proposed_by: &str,
+    origin: Value,
+    plan: &Value,
+) -> Result<Value> {
+    let goal = json!({"id":store::id("gol"),"space_id":space,"session_id":session_id,
+        "title":plan["title"],"type":plan["type"],"status":"proposed","phase":null,"proposed_by":proposed_by,
+        "origin":origin,"limits":plan["limits"],"used":{"minutes":0,"tokens":0},"outcome":null,"candidate":null,
+        "delivery":null,"fix_rounds":0,"reason":null,"started_at":null,"closed_at":null,"created_at":store::now()});
+    store::add(tx, "goal", space, &goal).await?;
+    save_plan(tx, &goal, plan).await?;
+    let data = view(tx, goal.clone()).await?;
+    emit_goal(tx, &goal, "goal.proposed", &data).await?;
+    Ok(goal)
 }
 
 pub async fn report(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Value> {

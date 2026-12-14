@@ -9,10 +9,13 @@ Users open a session in a space, exchange multi-turn messages with an ACP engine
 - `SES-3` Declining a handoff offer creates nothing; accepting an MCP handoff runs one issue on the target engine and reports back.
 - `SES-4` Sending a message while a turn is running queues it (`delivery: "queue"`) in a visible **Queued** strip above the composer where it can be cancelled (`DELETE .../queue/{message_id}`), or interrupts and steers the active turn (`delivery: "interrupt"`, `⌘↵`).
 - `SES-5` Highlighting text inside a chat message opens a floating selection popover with **Quote** (`⌘L`, attaches quote chips above the composer and sends `quotes` in `ChatInput`) and **Side Question** (`⌘E`, opens an isolated ephemeral dialog calling `POST .../side-question` without mutating main chat history or interrupting a running turn).
+- `SES-6` (G5) The home chat: typing instead of choosing an entry closes the entries and is answered as a task; entry choices post a fixed reply without an engine turn; ten free-form turns create no space, goal, issue, handoff or agent. The home chat offers only `draft_propose` (no `goal_propose`, handoff, A2A or issue tools; other chats keep theirs). After a step, 2 to 4 quick replies sit above the composer; none accepts, approves or starts work, an answered one (*What happens next?*, *What did this cost?*, *Why is this needed?*) is not offered again, and *Plan another goal* shows *Your work*. An approval raised by an accepted goal appears in the home chat once, also after a reload, and Allow once resumes it.
 
 ## How to get to it (user POV)
 
 - Click `Sessions & code` in the left navigation rail, pick a space (`Payments`), and start a new session or open an existing session tab.
+- The add-space dialog (`Add space or repository`) has two tabs, New Space and Add Repo to Space: name and monthly cap, an optional initial repository (name, default branch, local daemon path with Browse), and assigned agents. `e2e/ui-audit-ui.mjs` creates a space through it and reads the agents and the repository back from the API.
+- A new session opens on the new-thread landing (`NewThreadLanding`): a repo shows "What's next for <repo>?", a space without a repo "What should we look into in <space>?". Where it runs (repo or space, worktree mode, branch) and the lead agent are selects in the composer; a starter card or Enter creates the session and sends the first message.
 - Open the engine/model picker in the session composer or trigger a handoff card from chat.
 
 ## Driving it with verify-env.mjs and e2e/f13-ui.mjs
@@ -32,7 +35,10 @@ Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-
   2. Click `Quote` (or press `⌘L`) → quote chip appears in `ul[aria-label="Attached quotes"]` above the composer; sending a message includes `quotes: [{ message_id, text }]` in the `POST` body and clears the chips on success.
   3. Select text again and click `Side Question` (or press `⌘E`) → isolated dialog (`role="dialog" aria-label="Side question"`) opens with the quoted excerpt; submit a question via `input[aria-label="Side question input"]` + `Ask` (`POST /api/v1/sessions/$session_id/side-question`) → returns `200` with `{ answer }` rendered inside the dialog, works even while a main-chat turn is streaming, and `GET /api/v1/sessions/$session_id/messages` confirms main chat history is unchanged.
 
+- **G5 home chat (`SES-6`)**: `node e2e/g5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` -> exits `0` with 27 `PASS` lines. The lines for `SES-6` are *entry choices post a user message and a fixed reply with no engine turn*, *ten free-form turns without accepting create no space, goal, issue, handoff or agent*, *quick replies on a proposal are 2-4, never accept/approve/start, and an answered question is not repeated*, *progress shows in the home chat after accept and replies become Watch / What happens next / Plan another goal* and *an approval raised by an accepted goal reaches the home chat once, survives a reconnect and Allow once finishes the goal* (`--only approval` runs the last one alone). The fakeengine scripts the home chat as `"Codex/home if <user message>"` and reuses the draft id with `"$last_draft_id"`. Daemon side: `cargo test g5_home_chat_only_drafts_and_other_chats_keep_their_tools`.
+
 ## Gotchas
 
+- G5: the home chat only drafts (no `handoff`), so `e2e/f13-ui.mjs` requests its MCP handoff from the non-home Claude Code chat to Codex.
 - `fakeengine` scripts turns by agent name (`Rhea`); if you send more turns than scripted in `turns.json`, `fakeengine` returns its default reply.
 - Always check `GET /api/v1/sessions/$session_id/messages` as a read-only second view to prove persistence, not only the `POST` response.

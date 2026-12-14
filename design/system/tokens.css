@@ -29,6 +29,12 @@
   --code-fn: #0b5f8a;
   --code-cm: #5f7071;
   --scrim: #0e1b1d66;
+  --emblem-teal: #0f766e;
+  --emblem-blue: #0369a1;
+  --emblem-indigo: #4338ca;
+  --emblem-orange: #b45309;
+  --emblem-slate: #334155;
+  --emblem-ink: #ffffff;
   --shadow-frame: 0 1px 2px #0e1b1d0f, 0 8px 24px #0e1b1d0a;
   --shadow-pop: 0 12px 32px #0e1b1d24, 0 2px 6px #0e1b1d14;
 }
@@ -62,6 +68,12 @@
   --code-fn: #8cc8ff;
   --code-cm: #8a8d96;
   --scrim: #00000099;
+  --emblem-teal: #2ed4c7;
+  --emblem-blue: #7cc4ff;
+  --emblem-indigo: #a5a9ff;
+  --emblem-orange: #f5b14a;
+  --emblem-slate: #b9bbc2;
+  --emblem-ink: #121316;
   --shadow-frame: 0 1px 2px #00000066;
   --shadow-pop: 0 12px 32px #00000099, 0 0 0 1px #ffffff12;
 }

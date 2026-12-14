@@ -59,7 +59,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
     + (tree.repos || []).reduce((subtotal, repo) => subtotal
       + (repo.worktrees || []).reduce((number, worktree) => number + (worktree.sessions?.length || 0), 0), 0), 0);
 
-  return <aside className="workspace-sidebar" style={{ width }} aria-label="Workspace tree">
+  return <aside className="workspace-sidebar" data-tour="sidebar" style={{ width }} aria-label="Workspace tree">
     <div className="sidebar-toolbar">
       <label className="tree-search">
         <Search size={14} aria-hidden />
@@ -75,19 +75,24 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
         {agents.filter(isVisibleAgent).filter((agent) => matches(agent.name) || matches(agent.role)).map((agent) => {
           const tab = agentTab(agent);
           if (!tab) return null;
-          return <button key={agent.id} type="button" className="direct-agent-row"
-            aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-            <AgentIcon agent={agent} size="sm" showTooltip={false} />
-            <span className="min-w-0">
-              <strong className="block truncate">{agent.name}</strong>
-              <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
-            </span>
-            {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
-          </button>;
+          const home = trees.find(({ space }) => agent.id && space?.agent_ids?.includes(agent.id))?.space?.id;
+          return <div key={agent.id} className="direct-agent">
+            <button type="button" className="direct-agent-row"
+              aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
+              <AgentIcon agent={agent} size="sm" showTooltip={false} />
+              <span className="min-w-0">
+                <strong className="block truncate">{agent.name}</strong>
+                <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
+              </span>
+              {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
+            </button>
+            {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
+              onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
+          </div>;
         })}
       </div>}
       <div className="sidebar-group-heading">
-        <h2>Spaces &amp; repos{count > 0 && ` · ${count}`}</h2>
+        <h2>Workspace{count > 0 && ` · ${count}`}</h2>
         <button type="button" className="icon-button" aria-label="Add space or repository" onClick={() => onSpace()}><Plus size={14} aria-hidden /></button>
       </div>
       {trees.map(({ space, repos, loose_sessions }) => {
@@ -104,9 +109,9 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
             .filter((session) => session.id && needs.has(session.id)).length;
         return <section key={id} className="sidebar-space">
           <div className="space-row">
-            <button type="button" className="tree-row flex-1" aria-expanded={open}
+            <button type="button" className="tree-row flex-1" aria-expanded={open} title={space.description || undefined}
               onClick={() => setCollapsed((previous) => ({ ...previous, [id]: !previous[id] }))}>
-              <span className="space-mark" aria-hidden>{space.icon || space.name.trim().at(0)?.toUpperCase()}</span>
+              <span className="space-mark" data-emblem={space.color} aria-hidden>{space.icon || space.name.trim().at(0)?.toUpperCase()}</span>
               <strong className="truncate">{space.name}</strong>
               {spaceNeeds > 0 && <span className="text-[var(--warn)]" aria-label={`${spaceNeeds} sessions need you`}>{spaceNeeds}</span>}
               <ChevronRight size={13} className={`ml-auto ${open ? 'rotate-90' : ''}`} aria-hidden />

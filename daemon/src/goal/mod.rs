@@ -25,7 +25,8 @@ pub mod handoff;
 mod plan;
 
 pub(crate) use drive::limit_reached;
-pub use plan::{propose, report};
+pub(crate) use plan::create_goal;
+pub use plan::{normalize, propose, report};
 use {deliver::busy, drive::*, plan::*};
 
 pub fn routes(route: &mut Router) {
@@ -437,7 +438,26 @@ impl Drop for Release {
     }
 }
 
-pub(super) async fn begin(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
+/// A later plan step starts only through Continue plan, which checks the order and updates the plan.
+pub(crate) fn plan_locked(goal: &Value) -> bool {
+    goal["origin"]["draft_id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty())
+        && goal["origin"]["step"].as_u64().unwrap_or(0) > 0
+}
+
+pub(crate) async fn begin(db: &mut SqliteConnection, goal: Value) -> Result<Value> {
+    if plan_locked(&goal) {
+        return Err(Error::new(
+            StatusCode::CONFLICT,
+            "plan_step_locked",
+            "Start this plan step with Continue plan",
+        ));
+    }
+    begin_step(db, goal).await
+}
+
+pub(crate) async fn begin_step(db: &mut SqliteConnection, mut goal: Value) -> Result<Value> {
     transition(&goal, "running")?;
     let before = goal.clone();
     goal["status"] = json!("running");
@@ -474,6 +494,7 @@ pub async fn answer_text(
         .into_iter()
         .filter(|goal| {
             goal["status"] == "proposed"
+                && !plan_locked(goal)
                 && match chat.kind {
                     Kind::Session => field(goal, "session_id") == chat.id(),
                     Kind::Goals => field(goal, "session_id").is_empty(),

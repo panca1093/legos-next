@@ -1886,6 +1886,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The node's home chat (G5, D37). Resolves the stable home agent (kept on the node; a G4 install adopts its personalised teammate without renaming it) and, on the first call, seeds the fixed introduction and the name question in one transaction. Idempotent and safe from concurrent clients. Admits no engine turn and records no usage. `409` when no agent is set up. */
+        get: operations["getHome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Saves what the agent calls the user, then posts the confirmation and the three entries (or Your work once goals exist) exactly once. Re-saving only updates the name. No engine turn. */
+        put: operations["setHomeName"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records an entry choice from the entries card as a user message and posts the agent's fixed reply, without an engine turn. `plan` and `task` set the home chat's mode for the next free-form turn; `brainstorm` sets brainstorm mode (nothing is proposed until the user asks). Typing instead of choosing sets `task`. */
+        post: operations["chooseHomeEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDrafts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getDraft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draft_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target. */
+        post: operations["acceptDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draft_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Creates nothing. Declining a declined draft is a no-op; an accepted draft is `409`. */
+        post: operations["declineDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draft_id}/revise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Marks the draft superseded and sends `reason` to the home chat as a user message so the agent drafts the next revision (passing `draft_id` to `draft_propose`). Creates nothing else. `409` unless the draft is `proposed`. */
+        post: operations["reviseDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/drafts/{draft_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicitly starts the next waiting goal of an accepted plan, only when the previous goal is done. One call advances one step. `409 nothing_to_continue` when no step is eligible. */
+        post: operations["continueDraftPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/handoffs": {
         parameters: {
             query?: never;
@@ -2556,6 +2717,14 @@ export interface components {
         SpaceInput: {
             name: string;
             icon?: string;
+            /** @description What the space covers; shown in the new-session landing and the sidebar tooltip. */
+            description?: string;
+            /**
+             * @description Emblem colour of the space mark; a name, never a hex value.
+             * @default teal
+             * @enum {string}
+             */
+            color: "teal" | "blue" | "indigo" | "orange" | "slate";
             agent_ids?: string[];
             lead_agent_id?: string | null;
             /** @description Monthly USD limit. null clears. */
@@ -2698,7 +2867,7 @@ export interface components {
             /** @description Exit code when supplied by the engine for a failed command */
             exit_code?: number;
             /** @enum {string} */
-            card?: "goal_proposal" | "permission" | "review" | "goal_result" | "cost" | "agent_form" | "question" | "sources" | "budget" | "handoff";
+            card?: "goal_proposal" | "permission" | "review" | "goal_result" | "cost" | "agent_form" | "question" | "sources" | "budget" | "handoff" | "draft" | "home_intro" | "home_name" | "home_entries" | "home_work";
             ref?: string;
         };
         Message: {
@@ -3411,6 +3580,55 @@ export interface components {
             auto_memory?: boolean;
             auto_clean_worktrees?: boolean;
             readonly spend?: components["schemas"]["Spend"];
+        };
+        Home: {
+            /** @description Stable home agent of this node, independent of tab state or array order */
+            agent_id: string;
+            chat_id: string;
+            /** @description What the agent calls the user */
+            preferred_name?: string | null;
+            /** @description Prefill from sign-in display data when available */
+            suggested_name?: string | null;
+            /**
+             * @description intro until the name is saved; entries for a user without goals; work once goals exist
+             * @enum {string}
+             */
+            state: "intro" | "entries" | "work";
+            /** @enum {string} */
+            mode: "none" | "plan" | "task" | "brainstorm";
+        };
+        DraftResult: {
+            space_id?: string | null;
+            goal_ids?: string[];
+            started_goal_ids?: string[];
+            /** @description Actual session of the first started goal when it exists */
+            session_id?: string | null;
+            agent_id?: string | null;
+        };
+        /**
+         * @description `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id}. A `model_id` is ignored: an accepted agent starts on its engine's default model and the model is chosen afterwards in the agent's chat.
+         *     `space_id` must name an existing space; creating a space needs a repo and belongs to G6, so a draft without one is accepted into a goal-only space (documents) or refused with `422 repo_required` for code.
+         */
+        DraftPayload: {
+            [key: string]: unknown;
+        };
+        Draft: {
+            id: string;
+            chat_id: string;
+            /** @enum {string} */
+            kind: "goal" | "plan" | "agent";
+            revision: number;
+            /** @enum {string} */
+            state: "proposed" | "accepted" | "declined" | "superseded";
+            title: string;
+            payload: components["schemas"]["DraftPayload"];
+            supersedes_id?: string | null;
+            revise_reason?: string | null;
+            result?: components["schemas"]["DraftResult"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            resolved_at?: string | null;
         };
         Handoff: {
             id: string;
@@ -7266,6 +7484,239 @@ export interface operations {
             200: components["responses"]["ChatModels"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    getHome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Home */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    setHomeName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Home */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            400: components["responses"]["Problem"];
+        };
+    };
+    chooseHomeEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    entry: "plan" | "task" | "brainstorm";
+                };
+            };
+        };
+        responses: {
+            /** @description Home */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            400: components["responses"]["Problem"];
+        };
+    };
+    listDrafts: {
+        parameters: {
+            query?: {
+                chat_id?: string;
+                state?: "proposed" | "accepted" | "declined" | "superseded";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Drafts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Draft"][];
+                    };
+                };
+            };
+        };
+    };
+    getDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    acceptDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted draft with its result ids */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    declineDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    reviseDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Revision requested */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    continueDraftPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan draft with the started goal id appended to `result.started_goal_ids` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listHandoffs: {

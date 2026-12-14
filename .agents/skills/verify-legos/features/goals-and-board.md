@@ -7,6 +7,9 @@ Users propose, revise, and run multi-step goals, enforce budget/token caps (incl
 - `GOL-1` Proposing a goal and revising it in place via `goal_propose` updates the proposed goal without creating duplicates.
 - `GOL-2` Mid-turn `usage_update` exceeding workspace/space/agent budget headroom cancels the turn promptly with `stop_reason: "budget"`.
 - `GOL-3` Transient engine failures in `goal/drive.rs` retry up to 2 times; non-retryable failures (`budget`, auth/permission) block immediately.
+- `GOL-4` (G5) Draft cards in the home chat: *Propose a goal from this* yields one goal card (outcome, scope, done-when), *Plan the launch* a plan of 2 to 4 ordered goals, and a specialist suggestion an agent card (purpose, engine, why). Nothing is created before Accept. Revise collects a reason, supersedes the old revision and the engine posts the next one. Decline creates nothing.
+- `GOL-5` (G5) Accept is one guarded step: a double click plus an API replay create exactly one goal; a plan creates all goals and starts only the first, *Continue plan* starts exactly one more once the previous goal is done; a stale revision is refused with *This proposal changed, so nothing was created*; a code draft without an attached repo is refused with `repo_required` and creates nothing; a code goal against an attached repo lands in that space; an agent card creates one agent and runs no turn.
+- `GOL-6` (G5) *Your work*: a returning user sees their name and *Your work* (needs you, plans with progress, running goals, New task, Plan something new), not the three entries; each *Go to studio* opens the goal's space (draft goals have no session of their own).
 
 ## How to get to it (user POV)
 
@@ -26,6 +29,10 @@ Preconditions: `daemon/target/fakeengine` is built (`daemon/scripts/build-fakeen
     transient_retry_budget_stops_at_two
   ```
   → exits `0` with all 4 tests passing; redirect stdout to `/tmp/legos-verify-evidence-$RUN_ID/goals-test.log`.
+
+## Driving G5 with e2e/g5-ui.mjs
+
+- `node e2e/g5-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/g5"` -> exits `0` with 27 `PASS` lines; `--only drafts` runs the 14 `GOL-4`..`GOL-6` lines alone (brainstorm, goal card, revise, double accept, progress and result, plan and Continue plan, decline, agent card, repo-required, stale revision, code goal in an attached repo, Your work, Plan something new). Counts of spaces, goals, issues, agents and handoffs come from the API, prompt counts from `LEGOS_FAKE_PROMPT_LOG`, usage from `/runs`. Daemon side: `cargo test g5_`.
 
 ## Gotchas
 

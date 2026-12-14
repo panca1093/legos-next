@@ -49,6 +49,7 @@ const sizes = {
   sm: 'h-5 w-5 rounded-ds-sm',
   md: 'h-7 w-7 rounded-ds-md',
   lg: 'h-10 w-10 rounded-ds-md',
+  xl: 'h-24 w-24 rounded-full bg-[var(--accent-tint)]',
 };
 
 export function AgentIcon({ agent, size = 'sm', showTooltip = true, className = '', animate = false }: {

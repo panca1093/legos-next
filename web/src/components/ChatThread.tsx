@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, IconButton, Kbd } from 'virtual:legos-design-system';
+import { Button, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
@@ -9,6 +9,7 @@ import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 import { HandoffCard } from './HandoffCard';
+import { DraftCard, HomeEntriesCard, HomeNameCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
 import { Markdown } from './Markdown';
 
 type Part = Message['parts'][number];
@@ -163,6 +164,7 @@ type Props = {
   busy: boolean;
   accessControl?: React.ReactNode;
   engineControl?: React.ReactNode;
+  home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
   onCancelQueued?: (messageId: string) => Promise<void>;
   onSideQuestion?: (input: Schema['SideQuestionInput']) => Promise<{ answer: string }>;
@@ -174,7 +176,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, onSend, onCancelQueued, onSideQuestion, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
@@ -199,9 +201,14 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const canQueue = kind !== 'goals';
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
   const visibleMessages = canQueue ? messages.filter((message) => !(message.author.kind === 'user' && message.state === 'queued')) : messages;
+  const latestHomeCard = new Map<string, string>();
+  const seenDrafts = new Set<string>();
+  if (home) visibleMessages.forEach((message) => message.parts.forEach((part, index) => {
+    if (part.type === 'card' && part.card?.startsWith('home_')) latestHomeCard.set(part.card, `${message.id}:${index}`);
+  }));
   useEffect(() => {
     if (follow.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [messages]);
+  }, [messages, home?.showWork]);
 
   const readSelection = useCallback((): TextSelection | null => {
     const column = chatColumnRef.current;
@@ -321,26 +328,26 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     setFiles(next);
   }
 
-  async function send(explicitDelivery?: Delivery) {
-    const text = draft.trim();
-    if ((!text && !files.length) || sending) return;
+  async function send(explicitDelivery?: Delivery, shortcut?: string) {
+    const text = (shortcut ?? draft).trim();
+    const picked = shortcut ? [] : files;
+    const cited = shortcut ? [] : quotes;
+    if ((!text && !picked.length) || sending) return;
     const delivery: Delivery | undefined = canQueue && busy ? (explicitDelivery ?? 'queue') : undefined;
-    const signature = JSON.stringify({ text, delivery: delivery ?? null, quotes });
+    const signature = JSON.stringify({ text, delivery: delivery ?? null, quotes: cited });
     if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
     setSending(true);
     try {
       setFileError('');
-      const encoded = await Promise.all(files.map(async (selection) => ({
+      const encoded = await Promise.all(picked.map(async (selection) => ({
         name: selection.name, kind: selection.kind,
         files: await Promise.all(selection.files.map(async ({ path, file }) => ({ path, data: await read(file) }))),
       })));
-      const options: SendOptions | undefined = delivery || quotes.length
-        ? { ...(delivery ? { delivery } : {}), ...(quotes.length ? { quotes } : {}) }
+      const options: SendOptions | undefined = delivery || cited.length
+        ? { ...(delivery ? { delivery } : {}), ...(cited.length ? { quotes: cited } : {}) }
         : undefined;
       if (await onSend(text, request.current.key, encoded, options)) {
-        setDraft('');
-        setFiles([]);
-        setQuotes([]);
+        if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
       }
@@ -348,6 +355,8 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
       setFileError(error instanceof Error ? error.message : String(error));
     } finally { setSending(false); }
   }
+
+  const replies = home && !busy ? homeReplies(home, goals, messages, (text) => void send(undefined, text)) : [];
 
   async function handleCancelQueued(messageId: string) {
     if (!onCancelQueued || cancellingId === messageId) return;
@@ -461,6 +470,22 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                     });
                   }} />;
                 }
+                if (home && part.type === 'card' && part.card) {
+                  const id = `${message.id}:${index}`;
+                  if (part.card === 'home_name') return latestHomeCard.get('home_name') === id
+                    ? <HomeNameCard key={id} home={home.home} onName={home.onName} /> : null;
+                  if (part.card === 'home_entries') return latestHomeCard.get('home_entries') === id && home.home.state === 'entries' && home.home.mode === 'none'
+                    ? <HomeEntriesCard key={id} onEntry={home.onEntry} onTour={home.onTour} /> : null;
+                  if (part.card === 'home_work') return latestHomeCard.get('home_work') === id && home.home.state === 'work' && !home.showWork
+                    ? <HomeWorkCard key={id} ctx={home} goals={goals} agents={agents} /> : null;
+                  if (part.card === 'draft' && part.ref && !seenDrafts.has(part.ref)) {
+                    seenDrafts.add(part.ref);
+                    return <DraftCard key={part.ref} draft={home.drafts.find((value) => value.id === part.ref)} goals={goals} agents={agents} ctx={home} onGoal={onGoal} onDiff={onDiff}
+                      approvals={(issueIds) => permissions.filter((value) => value.state === 'pending' && issueIds.includes(value.issue_id || value.session_id || ''))
+                        .map((value) => <PermissionCard key={value.id} value={value} agents={agents} onAnswer={onAnswer} />)} />;
+                  }
+                  return null;
+                }
                 if (part.type === 'card' && part.card === 'handoff') {
                   return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} />;
                 }
@@ -472,6 +497,13 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             </div>
           </article>;
         })}
+        {home?.showWork && <article className="message agent-message">
+          {lead && <AgentIcon agent={lead} size="md" showTooltip={false} />}
+          <div className="message-body">
+            {home.home.preferred_name && <p className="message-text">Here is your work, {home.home.preferred_name}.</p>}
+            <HomeWorkCard ctx={home} goals={goals} agents={agents} />
+          </div>
+        </article>}
       </div>
     </div>
     {selection && (
@@ -496,7 +528,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         )}
       </div>
     )}
-    <div className="composer-region">
+    <div className="composer-region" data-tour="composer">
       <div className="composer-wrap" style={chatSurfaceStyle(prefs)}>
         {sideQuestion && (
           <section className="side-question-panel" role="dialog" aria-label="Side question">
@@ -563,6 +595,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
             </ul>
           </div>
         )}
+        {replies.length > 0 && <QuickReplies options={replies} />}
         <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           {quotes.length > 0 && (
             <ul className="quote-chips" aria-label="Attached quotes">
