@@ -33,9 +33,9 @@ On an isolated node with the pinned CLIs and empty homes, prepare each engine. E
 
 ### G7 §5 API key sign-in
 
-- `e2e/g4-ui.mjs` also verifies the macOS desktop API key flow via an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini `/models` probe endpoints, and mocked Tauri IPC (`save_engine_api_key` / `delete_engine_api_key`):
-  - Codex does not offer `Use API key` (account-only per D33 because `codex-acp` and `codex login --with-api-key` write plaintext `$CODEX_HOME/auth.json`).
-  - Claude Code and Antigravity offer `Sign in with account` (default) and `Use API key` (masked password input, usage-based billing notice, cleared on submit/back/change/unmount).
+- `e2e/g4-ui.mjs` also verifies the macOS desktop API key flow via an isolated fake keyring (`STUDIO_TEST_KEYRING_FILE`), local stub Anthropic/Gemini/OpenAI `/models` probe endpoints, and mocked Tauri IPC (`save_engine_api_key` / `delete_engine_api_key`):
+  - Claude Code (`ANTHROPIC_API_KEY`), Antigravity (`gemini-api-key` via ACP `_meta.apiKey`), Gemini CLI (`GEMINI_API_KEY`), and OpenCode (`OPENAI_API_KEY`) offer `Sign in with account` (default) and `Use API key` (masked password input, usage-based billing notice, cleared on submit/back/change/unmount).
+  - Codex (plaintext `$CODEX_HOME/auth.json`), Kimi Code (requires configured provider store), GitHub Copilot (subscription/device flow), and Pi (existing provider credentials) do not offer `Use API key`.
   - Rejected keys return a retryable error without masking behind stale OAuth; valid keys verify against the non-generating models endpoint and ACP readiness, store in Keychain, switch active method to `api_key`, and can be removed without touching terminal CLI credentials.
   - Captures light/dark screenshots (`web-api-key-light.png`, `web-api-key-dark.png`) with an empty input field and scans browser storage and SQLite DB for zero dummy-secret matches.
 - Daemon unit tests: `NO_PROXY=127.0.0.1,localhost cargo test --offline api_key_` covers local desktop origin/proxy guards, Codex rejection, stale-OAuth non-masking, locked Keychain fail-closed (`503`), and event/DB secret scanning.

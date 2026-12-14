@@ -150,7 +150,8 @@ const probePort = await freePort();
 const probeServer = createHttpServer((req, res) => {
   const anthropic = req.headers['x-api-key'];
   const gemini = req.headers['x-goog-api-key'];
-  const ok = anthropic === 'sk-ant-e2e-good-001' || gemini === 'AIzaE2eGood002';
+  const auth = req.headers.authorization;
+  const ok = anthropic === 'sk-ant-e2e-good-001' || gemini === 'AIzaE2eGood002' || auth === 'Bearer sk-openai-e2e-good-003';
   res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
   res.end(ok ? '{"data":[]}' : '{"error":{"message":"invalid key"}}');
 });
@@ -164,6 +165,7 @@ const env = {
   STUDIO_TEST_KEYRING_FILE: join(dir, 'fake-keyring.json'),
   STUDIO_TEST_ANTHROPIC_URL: `http://127.0.0.1:${probePort}/v1/models`,
   STUDIO_TEST_GEMINI_URL: `http://127.0.0.1:${probePort}/v1beta/models`,
+  STUDIO_TEST_OPENAI_URL: `http://127.0.0.1:${probePort}/v1/models`,
   LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
   LEGOS_FAKE_MODELS_CLAUDE_AGENT_ACP: JSON.stringify([{ id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }]),
   LEGOS_FAKE_MODELS_CODEX_ACP: JSON.stringify([{ id: 'gpt-fast', name: 'GPT Fast' }, { id: 'gpt-deep', name: 'GPT Deep' }]),
@@ -515,7 +517,7 @@ try {
   await deskHire.getByRole('button', { name: /^Claude Code/ }).click();
   await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account' }).waitFor();
   await deskSetup('Claude Code').getByRole('button', { name: 'Use API key' }).click();
-  const keyInput = deskSetup('Claude Code').getByLabel('API key');
+  const keyInput = deskSetup('Claude Code').getByLabel(/API key/);
   await keyInput.waitFor();
   assert.equal(await keyInput.getAttribute('type'), 'password');
   assert.equal(await keyInput.inputValue(), '');
@@ -540,21 +542,45 @@ try {
   // Antigravity connects with API key alone.
   await deskHire.getByRole('button', { name: /^Antigravity/ }).click();
   await deskSetup('Antigravity').getByRole('button', { name: 'Use API key' }).click();
-  await deskSetup('Antigravity').getByLabel('API key').fill('AIzaE2eGood002');
+  await deskSetup('Antigravity').getByLabel(/API key/).fill('AIzaE2eGood002');
   await deskSetup('Antigravity').getByRole('button', { name: 'Connect' }).click();
   await deskSetup('Antigravity').getByText('Antigravity is signed in.').waitFor();
   await deskSetup('Antigravity').getByText('Using your API key for Studio agents.').waitFor();
+  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+  // Wave-1: Gemini CLI and OpenCode support API keys; Kimi Code and GitHub Copilot remain account-only.
+  for (const key of ['gemini', 'opencode', 'kimi', 'copilot']) {
+    try { unlinkSync(join(bin, key + '.ok')); } catch { /* already absent */ }
+  }
+  await deskHire.getByRole('button', { name: /^Kimi Code/ }).click();
+  await deskSetup('Kimi Code').getByRole('button', { name: 'Sign in' }).waitFor();
+  assert.equal(await deskSetup('Kimi Code').getByRole('button', { name: 'Use API key' }).count(), 0);
+  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+  await deskHire.getByRole('button', { name: /^GitHub Copilot/ }).click();
+  await deskSetup('GitHub Copilot').getByRole('button', { name: 'Sign in' }).waitFor();
+  assert.equal(await deskSetup('GitHub Copilot').getByRole('button', { name: 'Use API key' }).count(), 0);
+  await deskHire.getByRole('button', { name: 'Change engine' }).click();
+
+  await deskHire.getByRole('button', { name: /^OpenCode/ }).click();
+  await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).click();
+  await deskSetup('OpenCode').getByLabel('OpenAI API key').fill('sk-openai-e2e-good-003');
+  await deskSetup('OpenCode').getByRole('button', { name: 'Connect' }).click();
+  await deskSetup('OpenCode').getByText('OpenCode is signed in.').waitFor();
+  await deskSetup('OpenCode').getByText('Using your API key for Studio agents.').waitFor();
+  await deskSetup('OpenCode').getByRole('button', { name: 'Remove API key' }).click();
+  await deskSetup('OpenCode').getByRole('button', { name: 'Use API key' }).waitFor();
 
   // Verify zero secret leaks in browser storage and SQLite DB.
   const storageDump = await desktopApi.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }));
   const dbDump = readFileSync(join(home, '.legos/legos-rs.db')).toString('latin1')
     + (existsSync(join(home, '.legos/legos-rs.db-wal')) ? readFileSync(join(home, '.legos/legos-rs.db-wal')).toString('latin1') : '');
-  for (const secret of ['sk-ant-e2e-bad-999', 'sk-ant-e2e-good-001', 'AIzaE2eGood002']) {
+  for (const secret of ['sk-ant-e2e-bad-999', 'sk-ant-e2e-good-001', 'AIzaE2eGood002', 'sk-openai-e2e-good-003']) {
     assert.ok(!storageDump.includes(secret), `secret leaked in browser storage`);
     assert.ok(!dbDump.includes(secret), `secret leaked in studio.db`);
   }
   await desktopApi.close();
-  pass('macOS desktop API key flow for Claude Code & Antigravity (Codex account-only, zero leaks)');
+  pass('macOS desktop API key flow for Claude Code, Antigravity, Gemini CLI & OpenCode (Codex, Kimi & Copilot account-only, zero leaks)');
 } catch (error) {
   failed = true;
   console.error(error);

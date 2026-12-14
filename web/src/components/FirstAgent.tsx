@@ -172,7 +172,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     } else if (frame.type === 'engine.login') {
       if (data.state === 'signed_in') {
         const cur = slotsRef.current[id]?.panel;
-        const keySupported = (cur?.s === 'signed_in' || cur?.s === 'needs_login' || cur?.s === 'switch') ? cur.apiKeySupported : (macDesktop && (id === 'eng_claude' || id === 'eng_antigravity'));
+        const keySupported = (cur?.s === 'signed_in' || cur?.s === 'needs_login' || cur?.s === 'switch') ? cur.apiKeySupported : (macDesktop && ['eng_claude', 'eng_antigravity', 'eng_gemini', 'eng_opencode'].includes(id));
         void signedIn(id, data.account, true, data.auth_method, keySupported);
       }
       else if (data.state === 'starting') patch(id, { panel: { s: 'login', login: data, submitted: false } });
@@ -346,13 +346,17 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       </div>
     </Row>;
   } else if (panel.s === 'api_key') {
+    const keyLabel = engine?.key === 'claude' ? 'Anthropic API key'
+      : engine?.key === 'opencode' ? 'OpenAI API key'
+        : (engine?.key === 'antigravity' || engine?.key === 'gemini') ? 'Gemini API key'
+          : 'API key';
     body = <Row icon={panel.submitting ? spinner : <KeyRound className="h-4 w-4 text-[var(--ink-muted)]" />}>
       <div className="space-y-1">
         <p className="text-heading text-[var(--ink)]">Connect {engineName} with an API key</p>
         <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">API keys use pay-as-you-go billing from your provider and are stored in macOS Keychain for Studio agents using {engineName}.</p>
       </div>
       <label className="lx-field" htmlFor="f-api-key">
-        <span className="lx-field-label">API key</span>
+        <span className="lx-field-label">{keyLabel}</span>
         <span className="lx-input lx-input-mono">
           <input
             id="f-api-key"

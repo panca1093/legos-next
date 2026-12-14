@@ -9,13 +9,16 @@ const SERVICE: &str = "com.legos.studio.engine-key";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
 const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+const OPENAI_MODELS_URL: &str = "https://api.openai.com/v1/models";
 
 /// Engines that support process-scoped API key authentication without mutating
 /// global CLI config or overwriting terminal OAuth credentials (per D33 / G7 §5.1).
-/// Codex is intentionally excluded because `codex-acp` and `codex login --with-api-key`
-/// persist plaintext `OPENAI_API_KEY` into `$CODEX_HOME/auth.json`.
+/// Codex (`auth.json` plaintext), Kimi Code (requires configured provider store),
+/// GitHub Copilot (subscription/device flow), and Pi (existing provider credentials)
+/// are intentionally excluded.
 pub(crate) fn supported(engine_key: &str) -> bool {
-    cfg!(target_os = "macos") && matches!(engine_key, "claude" | "antigravity")
+    cfg!(target_os = "macos")
+        && matches!(engine_key, "claude" | "antigravity" | "gemini" | "opencode")
 }
 
 #[derive(Debug, Clone)]
@@ -243,6 +246,8 @@ pub(crate) struct ApiKeys {
     anthropic_url: Mutex<Option<String>>,
     #[cfg(any(test, debug_assertions))]
     gemini_url: Mutex<Option<String>>,
+    #[cfg(any(test, debug_assertions))]
+    openai_url: Mutex<Option<String>>,
 }
 
 impl ApiKeys {
@@ -275,6 +280,12 @@ impl ApiKeys {
                     .ok()
                     .filter(|s| !s.is_empty()),
             ),
+            #[cfg(any(test, debug_assertions))]
+            openai_url: Mutex::new(
+                std::env::var("STUDIO_TEST_OPENAI_URL")
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ),
         }
     }
 
@@ -288,6 +299,7 @@ impl ApiKeys {
                 memory: Some(store.clone()),
                 anthropic_url: Mutex::new(None),
                 gemini_url: Mutex::new(None),
+                openai_url: Mutex::new(None),
             },
             store,
         )
@@ -312,6 +324,11 @@ impl ApiKeys {
     pub(crate) fn set_test_endpoints(&self, anthropic: Option<String>, gemini: Option<String>) {
         *self.anthropic_url.lock().unwrap() = anthropic;
         *self.gemini_url.lock().unwrap() = gemini;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_openai_endpoint(&self, openai: Option<String>) {
+        *self.openai_url.lock().unwrap() = openai;
     }
 
     pub(crate) fn get(&self, engine_key: &str) -> Result<Option<String>, KeyStoreError> {
@@ -345,6 +362,14 @@ impl ApiKeys {
             "antigravity" => Some(EngineAuth::AcpAuthenticate {
                 method_id: "gemini-api-key",
                 api_key: secret.to_owned(),
+            }),
+            "gemini" => Some(EngineAuth::EnvVar {
+                name: "GEMINI_API_KEY",
+                value: secret.to_owned(),
+            }),
+            "opencode" => Some(EngineAuth::EnvVar {
+                name: "OPENAI_API_KEY",
+                value: secret.to_owned(),
             }),
             _ => None,
         }
@@ -386,7 +411,7 @@ impl ApiKeys {
                     .await
                     .map_err(|_| VerifyError::Network)?
             }
-            "antigravity" => {
+            "antigravity" | "gemini" => {
                 #[cfg(any(test, debug_assertions))]
                 let url = self
                     .gemini_url
@@ -399,6 +424,23 @@ impl ApiKeys {
                 client
                     .get(url)
                     .header("x-goog-api-key", secret)
+                    .send()
+                    .await
+                    .map_err(|_| VerifyError::Network)?
+            }
+            "opencode" => {
+                #[cfg(any(test, debug_assertions))]
+                let url = self
+                    .openai_url
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| OPENAI_MODELS_URL.into());
+                #[cfg(not(any(test, debug_assertions)))]
+                let url = OPENAI_MODELS_URL.to_owned();
+                client
+                    .get(url)
+                    .bearer_auth(secret)
                     .send()
                     .await
                     .map_err(|_| VerifyError::Network)?

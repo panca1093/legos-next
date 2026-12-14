@@ -55,6 +55,29 @@ pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     )
     .unwrap();
     fs::set_permissions(&claude_acp, fs::Permissions::from_mode(0o755)).unwrap();
+    let gemini = bin.join("gemini");
+    fs::write(
+        &gemini,
+        format!(
+            "#!/bin/sh\nd=$(dirname \"$0\")\nif [ -n \"$GEMINI_API_KEY\" ]; then exec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"; fi\nread -r init\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{{\"protocolVersion\":1}}}}'\nread -r session || exit 0\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":{{\"code\":-32000,\"message\":\"Authentication required\"}}}}'\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gemini, fs::Permissions::from_mode(0o755)).unwrap();
+    let opencode = bin.join("opencode");
+    fs::write(
+        &opencode,
+        format!(
+            "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$*\" in\n  \"auth list --format json --standalone\") echo '[]'; exit 0;;\nesac\nif [ -n \"$OPENAI_API_KEY\" ]; then exec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"; fi\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["kimi", "copilot", "pi-acp"] {
+        let p = bin.join(name);
+        fs::write(&p, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     bin
 }
 
@@ -743,5 +766,112 @@ async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
     assert_eq!(code, 200);
     env.daemon.apikeys.set_test_endpoints(None, None);
 
+    probe_server.abort();
+}
+
+#[tokio::test]
+async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let env = server().await;
+
+    // Gemini CLI & OpenCode report api_key_supported on local macOS; Kimi, Copilot & Pi do not.
+    assert_eq!(
+        get(&env, "gemini").await["api_key_supported"],
+        cfg!(target_os = "macos")
+    );
+    assert_eq!(
+        get(&env, "opencode").await["api_key_supported"],
+        cfg!(target_os = "macos")
+    );
+    for unsupported in ["kimi", "copilot", "pi"] {
+        let info = get(&env, unsupported).await;
+        assert_eq!(info["api_key_supported"], false, "{unsupported}");
+        let (code, _, _) = env
+            .call_raw(
+                Method::POST,
+                &format!("/engines/eng_{unsupported}/login/api-key"),
+                Some(json!({"api_key": "sk-dummy-unsupported-99"})),
+                &[("origin", "tauri://localhost")],
+            )
+            .await;
+        assert_eq!(code, 422, "{unsupported}");
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let probe_server = env
+        .app
+        .scope(async move || {
+            laravel::task::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut buf = [0_u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let ok = req.contains("x-goog-api-key: aizageminidummy003")
+                        || req.contains("authorization: bearer sk-openai-dummy-004");
+                    let status = if ok { "200 OK" } else { "401 Unauthorized" };
+                    let body = if ok { r#"{"data":[]}"# } else { r#"{"error":{"message":"invalid"}}"# };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            })
+            .abort_handle()
+        })
+        .await;
+
+    env.daemon
+        .apikeys
+        .set_test_endpoints(None, Some(format!("http://{addr}/v1beta/models")));
+    env.daemon
+        .apikeys
+        .set_test_openai_endpoint(Some(format!("http://{addr}/v1/models")));
+
+    // Gemini CLI API key flow
+    let (code, saved_gem, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_gemini/login/api-key",
+            Some(json!({"api_key": "AIzaGeminiDummy003"})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(saved_gem["auth_method"], "api_key");
+    assert_eq!(saved_gem["api_key_configured"], true);
+    assert_eq!(get(&env, "gemini").await["state"], "signed_in");
+
+    // OpenCode OpenAI API key flow
+    let (code, saved_oc, _) = env
+        .call_raw(
+            Method::POST,
+            "/engines/eng_opencode/login/api-key",
+            Some(json!({"api_key": "sk-openai-dummy-004"})),
+            &[("origin", "tauri://localhost")],
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(saved_oc["auth_method"], "api_key");
+    assert_eq!(saved_oc["api_key_configured"], true);
+    assert_eq!(get(&env, "opencode").await["state"], "signed_in");
+
+    // Remove both keys cleanly
+    for key in ["gemini", "opencode"] {
+        let (code, removed, _) = env
+            .call_raw(
+                Method::DELETE,
+                &format!("/engines/eng_{key}/login/api-key"),
+                None,
+                &[("origin", "tauri://localhost")],
+            )
+            .await;
+        assert_eq!(code, 200);
+        assert_eq!(removed["api_key_configured"], false);
+    }
+
+    env.daemon.apikeys.set_test_endpoints(None, None);
+    env.daemon.apikeys.set_test_openai_endpoint(None);
     probe_server.abort();
 }
