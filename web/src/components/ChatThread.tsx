@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderGit2, FolderOpen, GitBranch, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
-import { AgentIcon } from './AgentIcon';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderOpen, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
+import { Button, ChatCorner, ComposerChip, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
+import { AgentIcon, agentMarkProps } from './AgentIcon';
 import { ApprovalCard } from './ApprovalCard';
-import { ChatSettingsButton, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
+import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
@@ -179,6 +179,7 @@ type Props = {
 export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
   const [sending, setSending] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
@@ -198,7 +199,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const request = useRef<{ signature: string; key: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const canQueue = kind !== 'goals';
+  const canQueue = true;
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
   const visibleMessages = canQueue ? messages.filter((message) => !(message.author.kind === 'user' && message.state === 'queued')) : messages;
   const latestHomeCard = new Map<string, string>();
@@ -403,18 +404,26 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
     }
   }
 
+  const cornerAgents = useMemo(() => {
+    const seen = new Set<string>();
+    return [
+      ...(lead ? [lead] : []),
+      ...messages
+        .filter((m) => m.author.kind === 'agent' && m.author.agent_id)
+        .map((m) => agents.find((a) => a.id === m.author.agent_id))
+        .filter((a): a is Schema['Agent'] => Boolean(a)),
+    ].filter((a) => {
+      const key = a.id || a.name || '';
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map((a) => agentMarkProps(a, Boolean(busy && a.id === lead?.id)));
+  }, [lead, messages, agents, busy]);
+
   return <section className="chat-thread" ref={threadRef} aria-label={label}>
-    <header className="chat-header">
-      <div className="flex min-w-0 items-center gap-3">
-        <h1 className="truncate">{label}</h1>
-        <span className="text-[var(--line-strong)]" aria-hidden>/</span>
-        <span className="thread-context">{kind === 'goals' ? 'Space goals' : 'Exploration · no goal'}</span>
-      </div>
-      <div className="flex items-center gap-2">
-        {lead && <AgentIcon agent={lead} size="sm" />}
-        <ChatSettingsButton prefs={prefs} onChange={setPrefs} />
-      </div>
-    </header>
+    <h1 className="sr-only">{label}</h1>
+    <ChatCorner agents={cornerAgents} onSettings={() => setSettingsOpen((open) => !open)} />
+    <ChatSettingsMenu open={settingsOpen} onClose={() => setSettingsOpen(false)} prefs={prefs} onChange={setPrefs} />
     <div className="chat-scroll" ref={scrollRef} onScroll={(event) => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
@@ -596,48 +605,60 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
           </div>
         )}
         {replies.length > 0 && <QuickReplies options={replies} />}
-        <form className="composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          {quotes.length > 0 && (
-            <ul className="quote-chips" aria-label="Attached quotes">
-              {quotes.map((quote, index) => (
-                <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
-                  <QuoteIcon size={12} aria-hidden />
-                  <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
-                  <IconButton
-                    icon="x"
-                    label="Remove quote"
-                    size="sm"
-                    onClick={() => {
-                      setQuotes((prev) => prev.filter((_, i) => i !== index));
-                      request.current = null;
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-          <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
-            placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
-            rows={2} maxLength={20_000} onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
+        <form className="lx-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          <div className="lx-composer-ctx">
+            {kind === 'agent' && lead ? (
+              <ComposerChip icon="chat" label={`Direct · ${lead.name}`} />
+            ) : repo ? (
+              <>
+                <ComposerChip icon="repo" label={repo} />
+                {branch && <ComposerChip icon="branch" label={branch} />}
+              </>
+            ) : (
+              <ComposerChip icon="folder" label="No worktree" />
+            )}
+          </div>
+          <div className="lx-composer-card">
+            {quotes.length > 0 && (
+              <ul className="quote-chips" aria-label="Attached quotes">
+                {quotes.map((quote, index) => (
+                  <li className="quote-chip" key={`${quote.message_id || ''}:${quote.text}`}>
+                    <QuoteIcon size={12} aria-hidden />
+                    <span className="quote-chip-text" title={quote.text}>{quote.text}</span>
+                    <IconButton
+                      icon="x"
+                      label="Remove quote"
+                      size="sm"
+                      onClick={() => {
+                        setQuotes((prev) => prev.filter((_, i) => i !== index));
+                        request.current = null;
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
+              rows={2} maxLength={20_000} onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
+                    event.preventDefault();
+                    void send('interrupt');
+                    return;
+                  }
                   event.preventDefault();
-                  void send('interrupt');
-                  return;
+                  void send();
                 }
-                event.preventDefault();
-                void send();
-              }
-            }} />
-          {fileError && <p role="alert" className="form-error">{fileError}</p>}
-          {files.length > 0 && <ul className="flex flex-wrap gap-2">
-            {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
-              <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
-                onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
-            </li>)}
-          </ul>}
-          <div className="composer-toolbar">
-            {kind !== 'goals' && <>
+              }} />
+            {fileError && <p role="alert" className="form-error">{fileError}</p>}
+            {files.length > 0 && <ul className="flex flex-wrap gap-2">
+              {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
+                <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
+                  onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
+              </li>)}
+            </ul>}
+            <div className="lx-composer-bar composer-toolbar">
               <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
               <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
               <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
@@ -654,33 +675,27 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   <FolderOpen size={14} aria-hidden />Attach a folder
                 </button>
               </div>}
-            </>}
-            {accessControl}
-            <span className="flex-1" />
-            {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
-            {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
-            {busy && canQueue && (
-              <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
-                Interrupt <Kbd>⌘↵</Kbd>
-              </Button>
-            )}
-            <button
-              type="submit"
-              className="send-button"
-              aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
-              title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
-              disabled={sending || (!draft.trim() && !files.length)}
-            >
-              <ArrowUp size={16} strokeWidth={2.2} aria-hidden />
-            </button>
+              {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
+              <span className="flex-1" />
+              {accessControl}
+              {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
+              {busy && canQueue && (
+                <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
+                  Interrupt <Kbd>⌘↵</Kbd>
+                </Button>
+              )}
+              <button
+                type="submit"
+                className="lx-send"
+                aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
+                title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
+                disabled={sending || (!draft.trim() && !files.length)}
+              >
+                <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
+              </button>
+            </div>
           </div>
         </form>
-        <div className="thread-breadcrumb">
-          {kind === 'agent' && lead ? <><AgentIcon agent={lead} size="xs" showTooltip={false} /> Direct · {lead.name}</>
-            : repo ? <><FolderGit2 size={13} aria-hidden />{repo}
-              {branch && <><GitBranch size={13} aria-hidden />{branch}</>}</>
-              : kind === 'session' ? 'No worktree' : 'Space goals'}
-        </div>
       </div>
     </div>
   </section>;

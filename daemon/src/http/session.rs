@@ -41,6 +41,9 @@ pub(super) async fn summary(
         .bind(&id).fetch_one(db).await?;
     row["needs"] = json!(needs);
     row["busy"] = json!(daemon.turns.busy(&id));
+    if row["in_history"].is_null() {
+        row["in_history"] = json!(false);
+    }
     Ok(row)
 }
 
@@ -329,7 +332,7 @@ async fn commit_session(
     let mode = field(input, "mode");
     let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead(&space,input["lead_agent_id"].as_str())?,
         "worktree_id":null,"participants":space["agent_ids"],"goal_id":null,"updated_at":store::now(),
-        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty()});
+        "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty(),"in_history":false});
     if let (Some(source), Some(prepared)) = (source, prepared) {
         let source_id = field(source, "id");
         let current = repository(&mut tx, id, source_id).await?;
@@ -400,6 +403,7 @@ async fn update(
     let (mut data, _) = store::get(&mut tx, "session", &id).await?;
     let space_id = field(&data, "space_id").to_owned();
     let (space, _) = workspace::get_space(&mut tx, &space_id).await?;
+    let mut bump_updated = false;
     if let Some(agent) = input["lead_agent_id"].as_str() {
         if daemon.turns.busy(&id) {
             return Err(Error::conflict(
@@ -407,12 +411,27 @@ async fn update(
             ));
         }
         data["lead_agent_id"] = json!(lead(&space, Some(agent))?);
+        bump_updated = true;
     }
     if input.get("title").is_some() {
         data["title"] = json!(required(&input, "title", 120)?);
         data["derived_title"] = json!(false);
+        bump_updated = true;
     }
-    data["updated_at"] = json!(store::now());
+    if let Some(in_history) = input.get("in_history") {
+        let flag = in_history
+            .as_bool()
+            .ok_or_else(|| Error::invalid("in_history must be a boolean"))?;
+        if flag && daemon.turns.busy(&id) {
+            return Err(Error::conflict(
+                "A running session stays in the sidebar until it finishes",
+            ));
+        }
+        data["in_history"] = json!(flag);
+    }
+    if bump_updated {
+        data["updated_at"] = json!(store::now());
+    }
     store::save(&mut tx, &data).await?;
     hub::emit(
         &mut tx,

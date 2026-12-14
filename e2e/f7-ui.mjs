@@ -214,7 +214,8 @@ try {
       },
     }]],
   }));
-  await request(`/spaces/${space.id}/goals-chat/messages`, {
+  const f7Session = (await request(`/spaces/${space.id}/sessions`, { method: 'POST', body: { mode: 'none', title: 'F7 goals' }, expect: 201 })).data;
+  await request(`/sessions/${f7Session.id}/messages`, {
     method: 'POST',
     headers: { 'idempotency-key': 'f7-propose-healthz' },
     body: { text: 'Add /healthz endpoint' },
@@ -306,7 +307,7 @@ try {
       },
     }]],
   }));
-  await request(`/spaces/${space.id}/goals-chat/messages`, {
+  await request(`/sessions/${f7Session.id}/messages`, {
     method: 'POST',
     headers: { 'idempotency-key': 'f7-propose-esc' },
     body: { text: 'Verify prod webhook key' },

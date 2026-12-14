@@ -188,7 +188,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
     detail: { label: actionName(activity.action), activity } as Detail,
   }));
   const runRows = (data?.runs || []).map((run) => ({
-    id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : run.chat_kind === 'goals_chat' ? 'Goals chat' : 'Chat turn',
+    id: run.id, code: runCode(run), title: run.issue_id ? 'Issue turn' : 'Chat turn',
     owner: agentDisplayName(agentFor(run.agent_id), engines) || 'Agent', agent: agentFor(run.agent_id), space: run.space_id,
     at: run.created_at, status: run.session_id && pendingSessions.has(run.session_id) && runStatus(run) === 'In progress'
       ? 'Needs approval' : runStatus(run), cost: run.cost, tokens: run.usage?.total_tokens,

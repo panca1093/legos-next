@@ -131,16 +131,16 @@ pub(super) async fn emit_goal(
     event: &str,
     data: &Value,
 ) -> Result<()> {
-    let chat_topic = if field(goal, "session_id").is_empty() {
-        format!("goals:{}", field(goal, "space_id"))
-    } else {
-        format!("session:{}", field(goal, "session_id"))
-    };
-    for topic in [
+    let mut topics = vec![
         format!("goal:{}", field(goal, "id")),
         format!("space:{}", field(goal, "space_id")),
-        chat_topic,
-    ] {
+    ];
+    if !field(goal, "session_id").is_empty() {
+        topics.push(format!("session:{}", field(goal, "session_id")));
+    } else if !field(goal, "agent_chat_agent_id").is_empty() {
+        topics.push(format!("agent:{}", field(goal, "agent_chat_agent_id")));
+    }
+    for topic in topics {
         hub::emit(db, &topic, event, data).await?;
     }
     Ok(())
@@ -195,19 +195,24 @@ pub(super) async fn emit_issue(
     Ok(())
 }
 
-pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Chat> {
+pub(super) async fn goal_chat(db: &mut SqliteConnection, goal: &Value) -> Result<Option<Chat>> {
     if !field(goal, "agent_chat_agent_id").is_empty() {
-        chat::ensure(db, Kind::Agent, field(goal, "agent_chat_agent_id")).await
-    } else if field(goal, "session_id").is_empty() {
-        chat::ensure(db, Kind::Goals, field(goal, "space_id")).await
+        Ok(Some(
+            chat::ensure(db, Kind::Agent, field(goal, "agent_chat_agent_id")).await?,
+        ))
+    } else if !field(goal, "session_id").is_empty() {
+        Ok(Some(
+            chat::ensure(db, Kind::Session, field(goal, "session_id")).await?,
+        ))
     } else {
-        chat::ensure(db, Kind::Session, field(goal, "session_id")).await
+        Ok(None)
     }
 }
 
 pub(crate) async fn say(db: &mut SqliteConnection, goal: &Value, parts: Value) -> Result<()> {
-    let chat = goal_chat(db, goal).await?;
-    chat::write_message(db, &chat, json!({"kind":"system"}), parts, "completed").await?;
+    if let Some(chat) = goal_chat(db, goal).await? {
+        chat::write_message(db, &chat, json!({"kind":"system"}), parts, "completed").await?;
+    }
     Ok(())
 }
 
@@ -497,7 +502,6 @@ pub async fn answer_text(
                 && !plan_locked(goal)
                 && match chat.kind {
                     Kind::Session => field(goal, "session_id") == chat.id(),
-                    Kind::Goals => field(goal, "session_id").is_empty(),
                     _ => false,
                 }
         })

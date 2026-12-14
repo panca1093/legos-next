@@ -1813,79 +1813,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/spaces/{space_id}/goals-chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        get: operations["getGoalsChat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/spaces/{space_id}/goals-chat/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        get: operations["listGoalsChatMessages"];
-        put?: never;
-        post: operations["sendGoalsChatMessage"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/spaces/{space_id}/goals-chat/access": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        get: operations["getGoalsChatAccess"];
-        put?: never;
-        /** @description Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode. */
-        post: operations["setGoalsChatAccess"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/spaces/{space_id}/goals-chat/model": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        get: operations["getGoalsChatModel"];
-        put?: never;
-        post: operations["setGoalsChatModel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/home": {
         parameters: {
             query?: never;
@@ -2740,10 +2667,16 @@ export interface components {
         SourceInput: {
             /** @enum {string} */
             kind: "repo" | "folder" | "doc" | "link";
+            /**
+             * @description For kind=repo: local attaches an existing repository at path; clone performs a guarded git clone of url; create runs git init with an initial commit.
+             * @default local
+             * @enum {string}
+             */
+            mode: "local" | "clone" | "create";
             name: string;
-            /** @description Absolute path on the daemon host for repo, folder, or doc. Repositories also accept paths starting with ~/. */
+            /** @description Absolute path on the daemon host for repo, folder, or doc. Repositories also accept paths starting with ~/. Optional for repo clone/create (defaults under daemon data/repos). */
             path?: string;
-            /** @description link (or repo clone URL, P1) */
+            /** @description HTTP(S) URL for link, or SSH/HTTPS/git URL for repo clone. */
             url?: string;
             /** @default main */
             base_branch: string;
@@ -2831,6 +2764,11 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             busy?: boolean;
+            /**
+             * @description True when the session's tab was closed and it is listed in Session history instead of the sidebar
+             * @default false
+             */
+            in_history: boolean;
         };
         Session: components["schemas"]["SessionSummary"] & {
             space_id?: string;
@@ -2960,7 +2898,7 @@ export interface components {
             goal_id?: string | null;
             chat_id?: string;
             /** @enum {string} */
-            chat_kind?: "session" | "agent_chat" | "goals_chat" | "issue";
+            chat_kind?: "session" | "agent_chat" | "issue";
             space_id?: string | null;
             agent_id: string;
             state?: components["schemas"]["RunState"];
@@ -3094,7 +3032,6 @@ export interface components {
             /** @description Links a goal to the message that prompted it */
             origin?: {
                 agent_chat_message_id?: string;
-                goals_chat_message_id?: string;
             };
             checks?: components["schemas"]["Check"][];
             issues?: components["schemas"]["Issue"][];
@@ -3422,17 +3359,6 @@ export interface components {
                 enabled: boolean;
             };
         };
-        GoalsChat: {
-            id: string;
-            space_id: string;
-            lead_agent_id?: string | null;
-            /** Format: date-time */
-            created_at: string;
-        };
-        GoalsChatMessages: {
-            items?: components["schemas"]["AgentChatMessage"][];
-            next_cursor?: null;
-        };
         TerminalSize: {
             cols: number;
             rows: number;
@@ -3634,7 +3560,7 @@ export interface components {
             id: string;
             chat_id: string;
             /** @enum {string} */
-            chat_kind: "session" | "goals" | "agent";
+            chat_kind: "session" | "agent";
             chat_external_id: string;
             space_id?: string;
             from_agent_id?: string;
@@ -3661,8 +3587,8 @@ export interface components {
         };
         HandoffCreate: {
             /** @enum {string} */
-            chat_kind: "session" | "goals" | "agent";
-            /** @description Session id, space id (for goals), or agent id (for agent) */
+            chat_kind: "session" | "agent";
+            /** @description Session id or agent id (for agent) */
             chat_id: string;
             space_id?: string | null;
             /** @description Target engine id, key, or name */
@@ -5747,6 +5673,8 @@ export interface operations {
                 "application/json": {
                     title?: string;
                     lead_agent_id?: string;
+                    /** @description Move the session to or from Session history */
+                    in_history?: boolean;
                 };
             };
         };
@@ -7337,153 +7265,6 @@ export interface operations {
                 };
             };
             403: components["responses"]["Problem"];
-        };
-    };
-    getGoalsChat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Standing goals conversation */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalsChat"];
-                };
-            };
-        };
-    };
-    listGoalsChatMessages: {
-        parameters: {
-            query?: {
-                after_seq?: number;
-                latest?: boolean;
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Messages ordered by sequence */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalsChatMessages"];
-                };
-            };
-        };
-    };
-    sendGoalsChatMessage: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    text: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Message accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        message?: components["schemas"]["AgentChatMessage"];
-                        routed_to?: string[];
-                    };
-                };
-            };
-            402: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-        };
-    };
-    getGoalsChatAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: components["responses"]["ChatAccess"];
-            404: components["responses"]["Problem"];
-        };
-    };
-    setGoalsChatAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: components["requestBodies"]["ChatAccess"];
-        responses: {
-            200: components["responses"]["ChatAccess"];
-            400: components["responses"]["Problem"];
-            404: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
-        };
-    };
-    getGoalsChatModel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: components["responses"]["ChatModels"];
-            409: components["responses"]["Problem"];
-        };
-    };
-    setGoalsChatModel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                space_id: components["parameters"]["SpaceId"];
-            };
-            cookie?: never;
-        };
-        requestBody: components["requestBodies"]["ChatModel"];
-        responses: {
-            200: components["responses"]["ChatModels"];
-            409: components["responses"]["Problem"];
-            422: components["responses"]["Problem"];
         };
     };
     getHome: {

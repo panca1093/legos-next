@@ -101,7 +101,6 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
         await api.request(`/sessions/${tab.id}/messages`, 'POST', { text }, { 'Idempotency-Key': sentPrompt.current.key });
       }
       onCreated(tab);
-      onClose();
     } catch (error) { setError(errorText(error)); }
     finally { setSaving(false); }
   }
@@ -109,7 +108,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   function close() {
     if (saving) return;
     if (created) onCreated(created);
-    onClose();
+    else onClose();
   }
 
   const locked = saving || !!created;

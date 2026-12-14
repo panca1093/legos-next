@@ -16,8 +16,6 @@ const LEVELS: [&str; 3] = ["plan", "accept-edits", "full-access"];
 pub fn routes(route: &mut Router) {
     route.get("/agents/{id}/chat/access", agent_get);
     route.post("/agents/{id}/chat/access", agent_post);
-    route.get("/spaces/{id}/goals-chat/access", goals_get);
-    route.post("/spaces/{id}/goals-chat/access", goals_post);
     route.get("/sessions/{id}/access", session_get);
     route.post("/sessions/{id}/access", session_post);
 }
@@ -35,20 +33,6 @@ async fn agent_post(
     req: Request,
 ) -> Result<Response> {
     access(daemon, req, Kind::Agent, id, true).await
-}
-async fn goals_get(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Goals, id, false).await
-}
-async fn goals_post(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    access(daemon, req, Kind::Goals, id, true).await
 }
 async fn session_get(
     daemon: Inject<Daemon>,
@@ -139,18 +123,21 @@ pub async fn level(db: &mut SqliteConnection, chat: &Chat) -> Result<&'static st
     if chat.kind == Kind::Issue
         && let Ok((goal, _)) = store::get(db, "goal", field(&chat.data, "goal_id")).await
     {
-        let (kind, external) = if !field(&goal, "agent_chat_agent_id").is_empty() {
-            (Kind::Agent, field(&goal, "agent_chat_agent_id"))
-        } else if field(&goal, "session_id").is_empty() {
-            (Kind::Goals, field(&goal, "space_id"))
+        let target = if !field(&goal, "agent_chat_agent_id").is_empty() {
+            Some((Kind::Agent, field(&goal, "agent_chat_agent_id")))
+        } else if !field(&goal, "session_id").is_empty() {
+            Some((Kind::Session, field(&goal, "session_id")))
         } else {
-            (Kind::Session, field(&goal, "session_id"))
+            None
         };
-        data = chat::lookup(db, kind, external)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        data = match target {
+            Some((kind, external)) => chat::lookup(db, kind, external)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            None => Value::Null,
+        };
     } else if let Ok((live, _)) = store::get(db, chat.kind.name(), chat.id()).await {
         data = live;
     }

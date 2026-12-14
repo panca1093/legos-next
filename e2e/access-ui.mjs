@@ -185,11 +185,12 @@ try {
   await row('Full access').click();
   await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
   assert(await trigger.evaluate((el) => el === document.activeElement), 'choosing a row returns focus to the trigger');
-  const goals = await api(`/spaces/${space}/goals-chat/access`, 'POST', { level: 'plan' });
-  assert.deepEqual([goals.level, goals.source], ['plan', 'chat']);
+  const otherSession = await api(`/spaces/${space}/sessions`, 'POST', { mode: 'none', title: 'Independent chat' });
+  const other = await api(`/sessions/${otherSession.id}/access`, 'POST', { level: 'plan' });
+  assert.deepEqual([other.level, other.source], ['plan', 'chat']);
   access = await api(homePath);
   assert.deepEqual([access.level, access.source], ['full-access', 'chat']);
-  step('setting the goals chat to Plan leaves the direct chat at its own Full access');
+  step('setting another session to Plan leaves the direct chat at its own Full access');
 
   // 5. Plan is disabled when the engine cannot enforce read-only mode.
   await page.locator('.engine-picker-trigger').first().click();

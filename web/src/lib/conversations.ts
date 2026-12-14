@@ -16,9 +16,10 @@ export type Message = Schema['Message'] | Schema['AgentChatMessage'];
 export type ConversationTab = {
   key: string;
   label: string;
-  kind: 'agent' | 'goals' | 'session';
+  kind: 'agent' | 'session';
   id: string;
   agentId?: string;
+  spaceId?: string;
 };
 
 export type CodeTab = {
@@ -26,12 +27,17 @@ export type CodeTab = {
   label: string;
   id: string;
   origin?: string;
+  spaceId?: string;
   worktree: Worktree;
 } & ({ kind: 'file'; path: string } | { kind: 'diff'; goalId: string });
 
-export type Tab = ConversationTab | CodeTab | { kind: 'terminal'; id: string; key: string; label: string };
+export type Tab =
+  | ConversationTab
+  | CodeTab
+  | { kind: 'terminal'; id: string; key: string; label: string }
+  | { kind: 'new'; id: 'new'; key: 'new'; label: string };
 export function isConversationTab(tab?: Tab): tab is ConversationTab {
-  return tab?.kind === 'agent' || tab?.kind === 'goals' || tab?.kind === 'session';
+  return tab?.kind === 'agent' || tab?.kind === 'session';
 }
 export function isCodeTab(tab?: Tab): tab is CodeTab {
   return tab?.kind === 'file' || tab?.kind === 'diff';
@@ -40,7 +46,6 @@ export function isCodeTab(tab?: Tab): tab is CodeTab {
 export function endpoint(tab: ConversationTab) {
   switch (tab.kind) {
     case 'agent': return `/agents/${tab.id}/chat/messages`;
-    case 'goals': return `/spaces/${tab.id}/goals-chat/messages`;
     case 'session': return `/sessions/${tab.id}/messages`;
   }
 }

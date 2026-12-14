@@ -70,7 +70,8 @@ async def acceptance(studio, wait_unload):
     studio.call(f"/memory/{deploy['id']}", "PATCH", {"title": ""}, 400, headers={"If-Match": new["ETag"]})
     print("PASS edit needs a fresh If-Match and changes the ETag", flush=True)
 
-    turns = f"/spaces/{space['id']}/goals-chat/messages"
+    mem_session = studio.call(f"/spaces/{space['id']}/sessions", "POST", {"mode": "none", "title": "Memory session"}, 201)[1]
+    turns = f"/sessions/{mem_session['id']}/messages"
     studio.call(turns, "POST", {"text": "kapan boleh deploy ke production?"}, 202, key="ask-1")
     log = studio.directory / "prompts"
     for _ in range(100):

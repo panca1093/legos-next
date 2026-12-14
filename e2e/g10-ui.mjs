@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+// G10 UI acceptance in system Chrome: no Goals chat, tabs per space, close moves to Session history & reopen restores,
+// and Workspace dialog Create new repo + Clone from URL, in light and dark.
+// Usage: node e2e/g10-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const step = (text) => console.log(`PASS ${text}`);
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-g10-ui-'));
+mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({
+  Rhea: [
+    [{ text: 'Webhooks chat intact after reopen.' }],
+    [{ text: 'Second turn reply.' }],
+  ],
+}));
+const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
+
+// Prepare a bare repo served over local HTTP for Clone from URL.
+const workRepo = join(dir, 'work-repo');
+const bareRepo = join(dir, 'cloned-demo.git');
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd, env, stdio: 'ignore' });
+mkdirSync(workRepo);
+git(workRepo, 'init', '-b', 'main');
+writeFileSync(join(workRepo, 'README.md'), '# Cloned Demo\n');
+git(workRepo, 'add', 'README.md');
+git(workRepo, 'commit', '-m', 'init');
+git(dir, 'clone', '--bare', workRepo, bareRepo);
+git(bareRepo, 'update-server-info');
+
+const gitHttpPort = await freePort();
+const gitServer = createHttpServer((req, res) => {
+  const rel = (req.url || '/').replace(/^\/+/, '').split('?')[0];
+  try {
+    const data = readFileSync(join(bareRepo, rel));
+    res.writeHead(200);
+    res.end(data);
+  } catch {
+    res.writeHead(404);
+    res.end('not found');
+  }
+});
+await new Promise((done) => gitServer.listen(gitHttpPort, '127.0.0.1', done));
+
+const daemonPort = await freePort();
+const webPort = await freePort();
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+const procs = [
+  spawn(studio, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+];
+const cleanup = () => { procs.forEach((p) => p.kill()); gitServer.close(); };
+process.on('exit', cleanup);
+for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`]) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) break; } catch { /* wait */ }
+    assert(i < 100, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+const origin = `http://127.0.0.1:${daemonPort}`;
+let token = '';
+const rawApi = async (path, method = 'GET', body) => {
+  const response = await fetch(`${origin}/api/v1${path}`, {
+    method, body: body && JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+  });
+  return { status: response.status, data: await response.json().catch(() => null) };
+};
+const api = async (path, method = 'GET', body) => {
+  const { status, data } = await rawApi(path, method, body);
+  assert(status >= 200 && status < 300, `${method} ${path}: ${status} ${JSON.stringify(data)}`);
+  return data;
+};
+
+const paired = await api('/pair', 'POST', { code, device_name: 'G10 UI', platform: 'macos' });
+token = paired.token;
+const payments = (await api('/spaces', 'POST', { name: 'Payments' })).id;
+const research = (await api('/spaces', 'POST', { name: 'Research' })).id;
+const lead = (await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [payments, research] })).id;
+await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: payments });
+
+const healthz = await api(`/spaces/${payments}/sessions`, 'POST', { mode: 'none', title: 'Healthz', lead_agent_id: lead });
+const webhooks = await api(`/spaces/${payments}/sessions`, 'POST', { mode: 'none', title: 'Webhooks', lead_agent_id: lead });
+const pricing = await api(`/spaces/${research}/sessions`, 'POST', { mode: 'none', title: 'Pricing', lead_agent_id: lead });
+
+// 1. Daemon has no goals-chat endpoint.
+const gc = await rawApi(`/spaces/${payments}/goals-chat`);
+assert.equal(gc.status, 404, 'GET /spaces/{id}/goals-chat must return 404');
+step('daemon returns 404 for /spaces/{id}/goals-chat');
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+let page;
+const shot = async (name) => {
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);
+    await page.screenshot({ path: join(shots, `g10-ui-${name}-${theme}.png`) });
+  }
+  await page.evaluate(() => { localStorage.setItem('legos.theme', 'light'); document.documentElement.classList.remove('dark'); });
+};
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 860 } });
+  await context.addInitScript(([value]) => sessionStorage.setItem('legos.pairing', value),
+    [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
+  page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
+
+  const sidebar = page.getByRole('complementary', { name: 'Workspace tree' });
+  const tablist = page.getByRole('tablist', { name: 'Open conversations' });
+
+  // No Goals chat row anywhere.
+  await sidebar.getByRole('button', { name: 'Healthz' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Goals chat' }).count(), 0, 'no Goals chat row');
+  step('no Goals chat row in sidebar');
+
+  // 2. Tabs per space.
+  await sidebar.getByRole('button', { name: 'Healthz' }).click();
+  await sidebar.getByRole('button', { name: 'Webhooks' }).click();
+  await tablist.getByRole('tab', { name: 'Healthz' }).waitFor();
+  await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
+  assert.equal(await tablist.getByRole('tab', { name: 'Pricing' }).count(), 0);
+  await shot('tabs-payments');
+
+  // Switch to Research space: tab strip shows only Pricing.
+  await sidebar.getByRole('button', { name: 'Pricing' }).click();
+  await tablist.getByRole('tab', { name: 'Pricing' }).waitFor();
+  assert.equal(await tablist.getByRole('tab', { name: 'Healthz' }).count(), 0, 'Payments tabs hidden in Research');
+  assert.equal(await tablist.getByRole('tab', { name: 'Webhooks' }).count(), 0, 'Payments tabs hidden in Research');
+  step('switching spaces swaps tab strip to only that space');
+
+  // Closing the last tab of Research lands on New session.
+  await tablist.getByRole('button', { name: 'Close Pricing' }).click();
+  await tablist.getByRole('tab', { name: 'New session' }).waitFor();
+  assert.equal(await sidebar.getByRole('button', { name: 'Pricing' }).count(), 0, 'closed Pricing removed from sidebar');
+  step('closing a space last tab lands on New session');
+
+  // Switch back to Payments: Healthz and Webhooks tabs are restored.
+  await sidebar.getByRole('button', { name: 'Webhooks' }).click();
+  await tablist.getByRole('tab', { name: 'Healthz' }).waitFor();
+  await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
+  step('switching back to Payments restores its tabs');
+
+  // 3. Send a message in Webhooks, close its tab -> moves to Session history & off sidebar -> reopen restores it with chat intact.
+  await page.getByRole('textbox', { name: 'Message' }).fill('Hello from Webhooks');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByText('Webhooks chat intact after reopen.').waitFor({ timeout: 30000 });
+
+  await tablist.getByRole('button', { name: 'Close Webhooks' }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Workspace tree"]')?.textContent?.includes('Webhooks'));
+  const closedSession = await api(`/sessions/${webhooks.id}`);
+  assert.equal(closedSession.in_history, true, 'daemon persists in_history=true');
+
+  // Open Session history in inspector.
+  await page.getByRole('button', { name: 'Toggle inspector' }).click();
+  await page.getByRole('button', { name: 'Session history' }).click();
+  const historyRegion = page.getByRole('complementary', { name: 'Workspace inspector' });
+  await historyRegion.getByRole('button', { name: /Webhooks/ }).waitFor();
+  await shot('history');
+  step('closed session moves off sidebar into Session history');
+
+  // Reopen from Session history.
+  await historyRegion.getByRole('button', { name: /Webhooks/ }).click();
+  await sidebar.getByRole('button', { name: 'Webhooks' }).waitFor();
+  await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
+  await page.getByText('Webhooks chat intact after reopen.').waitFor();
+  const reopenedSession = await api(`/sessions/${webhooks.id}`);
+  assert.equal(reopenedSession.in_history, false, 'daemon persists in_history=false after reopen');
+  step('reopening from Session history restores sidebar row, tab, and intact chat');
+
+  // 4. Workspace dialog: Create new repo and Clone from URL cards enabled & working.
+  await sidebar.getByRole('button', { name: 'Add space or repository' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Add Repo to Space', { exact: true }).click();
+  const createCard = dialog.getByRole('radio', { name: /Create new repo/ });
+  const cloneCard = dialog.getByRole('radio', { name: /Clone from URL/ });
+  assert.equal(await createCard.isDisabled(), false, 'Create new repo card enabled');
+  assert.equal(await cloneCard.isDisabled(), false, 'Clone from URL card enabled');
+
+  await createCard.click();
+  await dialog.getByRole('textbox', { name: 'Repository name' }).fill('fresh-repo');
+  await shot('workspace-dialog');
+  await dialog.getByRole('button', { name: 'Connect repository' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await sidebar.getByRole('button', { name: /fresh-repo/ }).first().waitFor();
+  step('Workspace dialog Create new repo creates and attaches a repository');
+
+  await sidebar.getByRole('button', { name: 'Add space or repository' }).click();
+  await dialog.getByText('Add Repo to Space', { exact: true }).click();
+  await cloneCard.click();
+  await dialog.getByRole('textbox', { name: 'Repository URL' }).fill(`http://127.0.0.1:${gitHttpPort}/`);
+  await dialog.getByRole('textbox', { name: 'Name (optional)' }).fill('cloned-demo');
+  await dialog.getByRole('button', { name: 'Connect repository' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await sidebar.getByRole('button', { name: /cloned-demo/ }).first().waitFor();
+  step('Workspace dialog Clone from URL clones and attaches a repository');
+} catch (error) {
+  failed = true;
+  console.error(error);
+  await page?.screenshot({ path: join(shots, 'g10-ui-failure.png') }).catch(() => undefined);
+} finally {
+  await browser.close();
+  cleanup();
+}
+process.exit(failed ? 1 : 0);

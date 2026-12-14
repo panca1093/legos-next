@@ -39,21 +39,29 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
 
 const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
 
+type RepoSourceMode = 'local' | 'clone' | 'create';
+
 const sources = [
-  { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine', ready: true },
-  { id: 'clone', icon: 'link', title: 'Clone from URL', note: 'A Git SSH or HTTPS address', ready: false },
-  { id: 'create', icon: 'plus', title: 'Create new repo', note: 'Start an empty repository', ready: false },
+  { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine' },
+  { id: 'clone', icon: 'link', title: 'Clone from URL', note: 'A Git SSH or HTTPS address' },
+  { id: 'create', icon: 'plus', title: 'Create new repo', note: 'Start an empty repository' },
 ] as const;
 
-function SourceCards() {
+function SourceCards({ value, onChange, disabled }: { value: RepoSourceMode; onChange: (next: RepoSourceMode) => void; disabled?: boolean }) {
   return <div className="source-cards" role="radiogroup" aria-label="Repository source">
-    {sources.map(({ id, icon, title, note, ready }) => <button data-ds-raw="selectable card with a radio role" key={id} type="button" role="radio"
-      aria-checked={id === 'local'} disabled={!ready}>
+    {sources.map(({ id, icon, title, note }) => <button data-ds-raw="selectable card with a radio role" key={id} type="button" role="radio"
+      aria-checked={value === id} disabled={disabled} onClick={() => onChange(id)}>
       <Icon name={icon} size={16} />
-      <span className="source-card-title">{title}{!ready && <em>Soon</em>}</span>
+      <span className="source-card-title">{title}</span>
       <span className="source-card-note">{note}</span>
     </button>)}
   </div>;
+}
+
+function repoNameFromUrl(raw: string): string {
+  const cleaned = raw.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  const segment = cleaned.split(/[/:]/).filter(Boolean).at(-1) || '';
+  return segment || 'repository';
 }
 
 export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onSaved }: {
@@ -68,7 +76,14 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [description, setDescription] = useState('');
   const [color, setColor] = useState<(typeof emblems)[number]>('teal');
   const [withRepo, setWithRepo] = useState(true);
+  const [sourceMode, setSourceMode] = useState<RepoSourceMode>('local');
   const [repoPath, setRepoPath] = useState('');
+  const [cloneUrl, setCloneUrl] = useState('');
+  const [cloneName, setCloneName] = useState('');
+  const [clonePath, setClonePath] = useState('');
+  const [createName, setCreateName] = useState('');
+  const [createBranch, setCreateBranch] = useState('main');
+  const [createPath, setCreatePath] = useState('');
   const [picked, setPicked] = useState<string[]>(() => agents.filter((agent) => agent.ready).map((agent) => agent.id || ''));
   const [created, setCreated] = useState('');
   const [error, setError] = useState('');
@@ -100,8 +115,31 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
           onSaved();
         }
       }
-      if (repoPath.trim() && (mode === 'repo' || withRepo)) {
-        await attachRepository(api, target, repoPath);
+      const hasRepoInput = sourceMode === 'local'
+        ? Boolean(repoPath.trim())
+        : sourceMode === 'clone'
+          ? Boolean(cloneUrl.trim())
+          : Boolean(createName.trim());
+      if (hasRepoInput && (mode === 'repo' || withRepo)) {
+        if (sourceMode === 'local') {
+          await attachRepository(api, target, repoPath);
+        } else if (sourceMode === 'clone') {
+          await api.request(`/spaces/${target}/sources`, 'POST', {
+            kind: 'repo',
+            mode: 'clone',
+            name: cloneName.trim() || repoNameFromUrl(cloneUrl),
+            url: cloneUrl.trim(),
+            ...(clonePath.trim() ? { path: clonePath.trim() } : {}),
+          });
+        } else {
+          await api.request(`/spaces/${target}/sources`, 'POST', {
+            kind: 'repo',
+            mode: 'create',
+            name: createName.trim(),
+            base_branch: createBranch.trim() || 'main',
+            ...(createPath.trim() ? { path: createPath.trim() } : {}),
+          });
+        }
         onSaved();
       }
       onClose();
@@ -110,6 +148,11 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   }
 
   const showRepo = mode === 'repo' || withRepo || !!created;
+  const repoReady = sourceMode === 'local'
+    ? Boolean(repoPath.trim())
+    : sourceMode === 'clone'
+      ? Boolean(cloneUrl.trim())
+      : Boolean(createName.trim());
   const locked = !!created || saving;
 
   return <dialog ref={dialog} className="workspace-dialog" onCancel={(event) => {
@@ -160,11 +203,35 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         </label>}
         {showRepo && <fieldset className="repository-fields">
           <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
-          <SourceCards />
-          {repoPath
-            ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
-              <Button size="sm" variant="ghost" onClick={() => setRepoPath('')}>Change</Button></div>
-            : <FolderPicker api={api} start="" onPick={setRepoPath} />}
+          <SourceCards value={sourceMode} onChange={(next) => { setSourceMode(next); setError(''); }} disabled={saving} />
+          {sourceMode === 'local' ? (
+            repoPath
+              ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
+                <Button size="sm" variant="ghost" onClick={() => setRepoPath('')}>Change</Button></div>
+              : <FolderPicker api={api} start="" onPick={setRepoPath} />
+          ) : sourceMode === 'clone' ? (
+            <div className="space-y-3">
+              <Field label="Repository URL" value={cloneUrl} maxLength={4096} placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCloneUrl(event.target.value)} />
+              <div className="dialog-row">
+                <Field label="Name (optional)" value={cloneName} maxLength={128} placeholder={cloneUrl ? repoNameFromUrl(cloneUrl) : 'e.g. payments-api'}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCloneName(event.target.value)} />
+                <Field label="Destination path (optional)" value={clonePath} maxLength={4096} placeholder="Default daemon repos folder"
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setClonePath(event.target.value)} />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="dialog-row">
+                <Field label="Repository name" value={createName} maxLength={128} placeholder="e.g. billing-api"
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCreateName(event.target.value)} />
+                <Field label="Default branch" value={createBranch} maxLength={128} placeholder="main"
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCreateBranch(event.target.value)} />
+              </div>
+              <Field label="Destination path (optional)" value={createPath} maxLength={4096} placeholder="Default daemon repos folder"
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCreatePath(event.target.value)} />
+            </div>
+          )}
           <p className="dialog-note">Worktree isolation is on: agents check out branches in their own worktrees automatically.</p>
         </fieldset>}
         {mode === 'space' && !created && agents.length > 0 && <div className="dialog-agents">
@@ -178,8 +245,10 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
       </div>
       <footer className="workspace-dialog-footer">
         <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="accent" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoPath.trim())}>
-          {mode === 'repo' || created ? 'Connect repository' : 'Create space'}
+        <Button type="submit" variant="accent" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
+          {saving
+            ? (showRepo && sourceMode === 'clone' ? 'Cloning repository…' : showRepo && sourceMode === 'create' ? 'Creating repository…' : 'Saving…')
+            : (mode === 'repo' || created ? 'Connect repository' : 'Create space')}
         </Button>
       </footer>
     </form>

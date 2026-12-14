@@ -122,10 +122,8 @@ fn valid_topic(topic: &str) -> bool {
     topic.len() <= 64
         && (matches!(topic, "node" | "needs")
             || topic.split_once(':').is_some_and(|(kind, id)| {
-                matches!(
-                    kind,
-                    "space" | "session" | "goal" | "issue" | "agent" | "goals"
-                ) && !id.is_empty()
+                matches!(kind, "space" | "session" | "goal" | "issue" | "agent")
+                    && !id.is_empty()
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             }))
 }

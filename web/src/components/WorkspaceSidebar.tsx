@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight, Circle, FolderGit2, GitBranch, Home, Loader2, MessageSquare, Plus, Search, Target } from 'lucide-react';
-import { AgentIcon } from './AgentIcon';
+import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search } from 'lucide-react';
+import { AgentMark, Status } from 'virtual:legos-design-system';
+import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
 
@@ -13,13 +14,13 @@ export function agentTab(agent: Schema['Agent']): Tab | null {
 }
 
 export function sessionTab(session: Session): Tab | null {
-  return session.id ? { key: `session:${session.id}`, id: session.id, label: session.title || 'Session', kind: 'session', agentId: session.lead_agent_id } : null;
+  return session.id ? { key: `session:${session.id}`, id: session.id, label: session.title || 'Session', kind: 'session', agentId: session.lead_agent_id, spaceId: session.space_id } : null;
 }
 
 function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) {
-  if (waiting) return <AlertCircle size={13} className="text-[var(--warn)]" aria-label="Needs you" />;
-  if (busy) return <Loader2 size={13} className="animate-spin text-[var(--accent)]" aria-label="Working" />;
-  return <Circle size={11} className="text-[var(--muted)]" aria-label="Idle" />;
+  if (waiting) return <Status state="needs" compact />;
+  if (busy) return <Status state="working" compact />;
+  return <Status state="done" compact />;
 }
 
 export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace }: {
@@ -49,15 +50,16 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
     const agent = agents.find((item) => item.id === session.lead_agent_id);
     return <button key={tab.key} type="button" className="tree-row" aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
       <SessionStatus waiting={needs.has(tab.id)} busy={session.busy} />
-      {agent ? <AgentIcon agent={agent} size="xs" /> : <MessageSquare size={13} aria-hidden />}
+      {agent ? <AgentIcon agent={agent} size="xs" working={Boolean(session.busy)} /> : <MessageSquare size={13} aria-hidden />}
       <span className="truncate">{tab.label}</span>
     </button>;
   }
 
   const firstSpace = trees[0]?.space?.id;
-  const count = trees.reduce((total, tree) => total + (tree.loose_sessions?.length || 0)
+  const visibleSession = (session: Session) => !session.in_history;
+  const count = trees.reduce((total, tree) => total + (tree.loose_sessions || []).filter(visibleSession).length
     + (tree.repos || []).reduce((subtotal, repo) => subtotal
-      + (repo.worktrees || []).reduce((number, worktree) => number + (worktree.sessions?.length || 0), 0), 0), 0);
+      + (repo.worktrees || []).reduce((number, worktree) => number + (worktree.sessions || []).filter(visibleSession).length, 0), 0), 0);
 
   return <aside className="workspace-sidebar" data-tour="sidebar" style={{ width }} aria-label="Workspace tree">
     <div className="sidebar-toolbar">
@@ -79,12 +81,11 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
           return <div key={agent.id} className="direct-agent">
             <button type="button" className="direct-agent-row"
               aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-              <AgentIcon agent={agent} size="sm" showTooltip={false} />
+              <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="sm" iconOnly working={agent.status === 'working'} />
               <span className="min-w-0">
                 <strong className="block truncate">{agent.name}</strong>
                 <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
               </span>
-              {agent.status === 'working' && <Loader2 className="ml-auto animate-spin" size={13} aria-label="Working" />}
             </button>
             {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
               onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
@@ -99,13 +100,14 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
         if (!space?.id) return null;
         const id = space.id;
         const whole = matches(space.name);
-        const sessions = (loose_sessions || []).filter((session) => whole || matches(session.title));
+        const loose = (loose_sessions || []).filter(visibleSession);
+        const sessions = loose.filter((session) => whole || matches(session.title));
         const visibleRepos = (repos || []).filter(({ source, worktrees }) => whole || matches(source?.name)
-          || worktrees?.some(({ branch, sessions }) => matches(branch || '') || sessions?.some((session) => matches(session.title))));
+          || worktrees?.some(({ branch, sessions }) => matches(branch || '') || (sessions || []).filter(visibleSession).some((session) => matches(session.title))));
         if (!whole && !sessions.length && !visibleRepos.length) return null;
         const open = !collapsed[id] || !!filter;
-        const spaceNeeds = (loose_sessions || []).filter((session) => session.id && needs.has(session.id)).length
-          + (repos || []).flatMap((repo) => repo.worktrees || []).flatMap((tree) => tree.sessions || [])
+        const spaceNeeds = loose.filter((session) => session.id && needs.has(session.id)).length
+          + (repos || []).flatMap((repo) => repo.worktrees || []).flatMap((tree) => (tree.sessions || []).filter(visibleSession))
             .filter((session) => session.id && needs.has(session.id)).length;
         return <section key={id} className="sidebar-space">
           <div className="space-row">
@@ -121,10 +123,6 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
               onClick={() => repos?.length ? onSpace(id) : onNew({ spaceId: id })}><Plus size={14} aria-hidden /></button>
           </div>
           {open && <div className="tree-indent">
-            <button type="button" className="tree-row" aria-current={`goals:${id}` === active ? 'page' : undefined}
-              onClick={() => onOpen({ key: `goals:${id}`, id, kind: 'goals', label: 'Goals chat', agentId: space.lead_agent_id || undefined })}>
-              <Target size={14} aria-hidden /><span className="truncate">Goals chat</span>
-            </button>
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
               sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents} visible={visible}
               active={active} needs={needs} onNew={onNew} renderSession={sessionRow} />)}
@@ -184,7 +182,10 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
 
   const branches = new Map<string, Session[]>();
   for (const worktree of repo.worktrees || []) {
-    if (worktree.branch) branches.set(worktree.branch, [...(branches.get(worktree.branch) || []), ...(worktree.sessions || [])]);
+    if (worktree.branch) {
+      const activeSessions = (worktree.sessions || []).filter((s) => !s.in_history);
+      branches.set(worktree.branch, [...(branches.get(worktree.branch) || []), ...activeSessions]);
+    }
   }
   for (const branch of catalog?.items || []) {
     if (!branches.has(branch.name)) branches.set(branch.name, []);

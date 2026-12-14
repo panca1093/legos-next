@@ -261,7 +261,6 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
         let (goal, _) = store::get(&mut tx, "goal", goal_id).await?;
         if field(&goal, "space_id") != space
             || (scope.chat.kind == Kind::Session && field(&goal, "session_id") != scope.chat.id())
-            || (scope.chat.kind == Kind::Goals && !field(&goal, "session_id").is_empty())
         {
             return Err(Error::new(
                 StatusCode::FORBIDDEN,
@@ -277,20 +276,13 @@ pub async fn propose(daemon: &Daemon, scope: &Scope, args: &Value) -> Result<Val
         return Ok(json!({"goal_id":goal["id"],"status":"proposed"}));
     }
     let plan = normalize(&mut tx, &space, args).await?;
-    let latest: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM messages WHERE chat_id=? AND json_extract(data,'$.author.kind')='user' ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(scope.chat.id())
-    .fetch_optional(&mut *tx)
-    .await?;
     let in_session = scope.chat.kind == Kind::Session;
-    let origin = (!in_session).then(|| json!({"goals_chat_message_id":latest}));
     let goal = create_goal(
         &mut tx,
         &space,
         in_session.then(|| scope.chat.id()),
         &scope.agent,
-        json!(origin),
+        Value::Null,
         &plan,
     )
     .await?;

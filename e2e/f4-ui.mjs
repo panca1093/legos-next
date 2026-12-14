@@ -65,6 +65,7 @@ const notes = [
   ['Test commands', 'Run go test ./... and golangci-lint run before opening a pull request.', false],
 ];
 for (const [title, body, pinned] of notes) await call('/memory', 'POST', { scope: 'space', scope_id: space.id, title, body, pinned }, token);
+await call(`/spaces/${space.id}/sessions`, 'POST', { mode: 'none', title: 'Memory check' }, token);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
@@ -77,8 +78,13 @@ try {
     localStorage.setItem('legos.onboarded.v1', 'true');
   }, [JSON.stringify({ origin: `http://127.0.0.1:${daemonPort}`, token, deviceId: paired.device.id }), 'light']);
   page = await context.newPage();
+  const openInspector = async () => {
+    const toggle = page.getByRole('button', { name: 'Toggle inspector' });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  };
   await page.goto(`http://127.0.0.1:${webPort}/`);
-  await page.getByRole('button', { name: 'Goals chat' }).click();
+  await page.getByRole('button', { name: 'Memory check' }).click();
+  await openInspector();
   await page.getByRole('button', { name: 'Space memory' }).click();
   await page.getByText('Deploy window').waitFor();
   assert.equal(await page.getByRole('heading', { name: 'Space memory' }).count(), 1);
@@ -115,7 +121,8 @@ try {
 
   await page.evaluate(() => localStorage.setItem('legos.theme', 'dark'));
   await page.reload();
-  await page.getByRole('button', { name: 'Goals chat' }).click();
+  await page.getByRole('button', { name: 'Memory check' }).click();
+  await openInspector();
   await page.getByRole('button', { name: 'Space memory' }).click();
   await page.getByText('Deploy window').waitFor();
   await page.getByRole('button', { name: /Deploy window/ }).click();

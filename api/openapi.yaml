@@ -878,7 +878,7 @@ paths:
       operationId: updateSession
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, properties: {title: {type: string}, lead_agent_id: {type: string}}}}}
+        content: {application/json: {schema: {type: object, properties: {title: {type: string}, lead_agent_id: {type: string}, in_history: {type: boolean, description: "Move the session to or from Session history"}}}}}
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
   /sessions/{session_id}/messages:
@@ -1480,65 +1480,6 @@ paths:
       responses:
         "200": {description: Updated device, content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
         "403": {$ref: "#/components/responses/Problem"}
-  /spaces/{space_id}/goals-chat:
-    parameters: [{$ref: "#/components/parameters/SpaceId"}]
-    get:
-      tags: [goals]
-      operationId: getGoalsChat
-      responses:
-        "200": {description: Standing goals conversation, content: {application/json: {schema: {$ref: "#/components/schemas/GoalsChat"}}}}
-  /spaces/{space_id}/goals-chat/messages:
-    parameters: [{$ref: "#/components/parameters/SpaceId"}]
-    get:
-      tags: [goals]
-      operationId: listGoalsChatMessages
-      parameters: [{name: after_seq, in: query, schema: {type: integer, minimum: 0}}, {name: latest, in: query, schema: {type: boolean}}, {$ref: "#/components/parameters/Limit"}]
-      responses:
-        "200": {description: Messages ordered by sequence, content: {application/json: {schema: {$ref: "#/components/schemas/GoalsChatMessages"}}}}
-    post:
-      tags: [goals]
-      operationId: sendGoalsChatMessage
-      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, maxLength: 20000}}}}}}
-      responses:
-        "202": {description: Message accepted, content: {application/json: {schema: {type: object, properties: {message: {$ref: "#/components/schemas/AgentChatMessage"}, routed_to: {type: array, items: {type: string}}}}}}}
-        "402": {$ref: "#/components/responses/Problem"}
-        "409": {$ref: "#/components/responses/Problem"}
-  /spaces/{space_id}/goals-chat/access:
-    parameters: [{$ref: "#/components/parameters/SpaceId"}]
-    get:
-      tags: [goals]
-      operationId: getGoalsChatAccess
-      responses:
-        "200": {$ref: "#/components/responses/ChatAccess"}
-        "404": {$ref: "#/components/responses/Problem"}
-    post:
-      tags: [goals]
-      operationId: setGoalsChatAccess
-      description: Set this chat's access level, or send null to follow the workspace default. A goal started from this chat runs at this level. plan is refused with 422 when the chat's engine cannot enforce read-only mode.
-      requestBody: {$ref: "#/components/requestBodies/ChatAccess"}
-      responses:
-        "200": {$ref: "#/components/responses/ChatAccess"}
-        "400": {$ref: "#/components/responses/Problem"}
-        "404": {$ref: "#/components/responses/Problem"}
-        "422": {$ref: "#/components/responses/Problem"}
-        "409": {$ref: "#/components/responses/Problem"}
-  /spaces/{space_id}/goals-chat/model:
-    parameters: [{$ref: "#/components/parameters/SpaceId"}]
-    get:
-      tags: [goals]
-      operationId: getGoalsChatModel
-      responses:
-        "200": {$ref: "#/components/responses/ChatModels"}
-        "409": {$ref: "#/components/responses/Problem"}
-    post:
-      tags: [goals]
-      operationId: setGoalsChatModel
-      requestBody: {$ref: "#/components/requestBodies/ChatModel"}
-      responses:
-        "200": {$ref: "#/components/responses/ChatModels"}
-        "409": {$ref: "#/components/responses/Problem"}
-        "422": {$ref: "#/components/responses/Problem"}
   /home:
     get:
       tags: [agents]
@@ -2272,9 +2213,10 @@ components:
       required: [kind, name]
       properties:
         kind: {type: string, enum: [repo, folder, doc, link]}
+        mode: {type: string, enum: [local, clone, create], default: local, description: "For kind=repo: local attaches an existing repository at path; clone performs a guarded git clone of url; create runs git init with an initial commit."}
         name: {type: string}
-        path: {type: string, description: "Absolute path on the daemon host for repo, folder, or doc. Repositories also accept paths starting with ~/."}
-        url: {type: string, description: "link (or repo clone URL, P1)"}
+        path: {type: string, description: "Absolute path on the daemon host for repo, folder, or doc. Repositories also accept paths starting with ~/. Optional for repo clone/create (defaults under daemon data/repos)."}
+        url: {type: string, description: "HTTP(S) URL for link, or SSH/HTTPS/git URL for repo clone."}
         base_branch: {type: string, default: main}
     RoutineInput:
       type: object
@@ -2356,6 +2298,7 @@ components:
         messages: {type: integer}
         updated_at: {type: string, format: date-time}
         busy: {type: boolean}
+        in_history: {type: boolean, default: false, description: "True when the session's tab was closed and it is listed in Session history instead of the sidebar"}
     Session:
       allOf:
         - {$ref: "#/components/schemas/SessionSummary"}
@@ -2477,7 +2420,7 @@ components:
         session_id: {type: [string, "null"], description: "Conversation session, if attached"}
         goal_id: {type: [string, "null"]}
         chat_id: {type: string}
-        chat_kind: {type: string, enum: [session, agent_chat, goals_chat, issue]}
+        chat_kind: {type: string, enum: [session, agent_chat, issue]}
         space_id: {type: [string, "null"]}
         agent_id: {type: string}
         state: {$ref: "#/components/schemas/RunState"}
@@ -2571,7 +2514,7 @@ components:
         phase: {type: [string, "null"], enum: [working, checking, blocked, null]}
         delivery: {$ref: "#/components/schemas/GoalDelivery"}
         proposed_by: {type: string}
-        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}, goals_chat_message_id: {type: string}}}
+        origin: {type: object, description: "Links a goal to the message that prompted it", properties: {agent_chat_message_id: {type: string}}}
         checks: {type: array, items: {$ref: "#/components/schemas/Check"}}
         issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
         limits: {$ref: "#/components/schemas/Limits"}
@@ -2813,19 +2756,6 @@ components:
       required: [terminal]
       properties:
         terminal: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
-    GoalsChat:
-      type: object
-      required: [id, space_id, created_at]
-      properties:
-        id: {type: string, pattern: "^gch_"}
-        space_id: {type: string}
-        lead_agent_id: {type: [string, "null"]}
-        created_at: {type: string, format: date-time}
-    GoalsChatMessages:
-      type: object
-      properties:
-        items: {type: array, items: {$ref: "#/components/schemas/AgentChatMessage"}}
-        next_cursor: {type: "null"}
     TerminalSize:
       type: object
       required: [cols, rows]
@@ -3004,7 +2934,7 @@ components:
       properties:
         id: {type: string}
         chat_id: {type: string}
-        chat_kind: {type: string, enum: [session, goals, agent]}
+        chat_kind: {type: string, enum: [session, agent]}
         chat_external_id: {type: string}
         space_id: {type: string}
         from_agent_id: {type: string}
@@ -3033,8 +2963,8 @@ components:
       type: object
       required: [chat_kind, chat_id, engine_id, title, brief]
       properties:
-        chat_kind: {type: string, enum: [session, goals, agent]}
-        chat_id: {type: string, description: "Session id, space id (for goals), or agent id (for agent)"}
+        chat_kind: {type: string, enum: [session, agent]}
+        chat_id: {type: string, description: "Session id or agent id (for agent)"}
         space_id: {type: [string, "null"]}
         engine_id: {type: string, description: "Target engine id, key, or name"}
         model_id: {type: [string, "null"]}

@@ -11,7 +11,6 @@ pub(super) fn routes(route: &mut Router) {
 fn chat_kind_str(kind: Kind) -> &'static str {
     match kind {
         Kind::Session => "session",
-        Kind::Goals => "goals",
         Kind::Agent => "agent",
         Kind::Issue => "issue",
     }
@@ -20,9 +19,8 @@ fn chat_kind_str(kind: Kind) -> &'static str {
 fn parse_chat_kind(raw: &str) -> Result<Kind> {
     match raw {
         "session" => Ok(Kind::Session),
-        "goals" => Ok(Kind::Goals),
         "agent" => Ok(Kind::Agent),
-        _ => Err(Error::invalid("chat_kind must be session, goals, or agent")),
+        _ => Err(Error::invalid("chat_kind must be session or agent")),
     }
 }
 
@@ -169,7 +167,6 @@ pub async fn offer_from_mcp(daemon: &Daemon, scope: &Scope, args: &Value) -> Res
     }
     let chat_external_id = match scope.chat.kind {
         Kind::Session => scope.chat.id().to_owned(),
-        Kind::Goals => scope.chat.space().to_owned(),
         Kind::Agent => field(&scope.chat.data, "agent_id").to_owned(),
         Kind::Issue => {
             return Err(Error::new(

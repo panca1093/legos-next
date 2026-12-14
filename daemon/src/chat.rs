@@ -23,9 +23,6 @@ pub fn routes(route: &mut Router) {
         .middleware(LimitBody::megabytes(12));
     route.delete("/agents/{id}/chat/queue/{message_id}", direct_cancel_queued);
     route.post("/agents/{id}/chat/side-question", direct_side_question);
-    route.get("/spaces/{id}/goals-chat", goals);
-    route.get("/spaces/{id}/goals-chat/messages", goals_history);
-    route.post("/spaces/{id}/goals-chat/messages", goals_send);
     route.get("/sessions/{id}/messages", history);
     route
         .post("/sessions/{id}/messages", send)
@@ -40,7 +37,6 @@ pub fn routes(route: &mut Router) {
 pub enum Kind {
     Session,
     Agent,
-    Goals,
     Issue,
 }
 
@@ -49,7 +45,6 @@ impl Kind {
         match self {
             Self::Session => "session",
             Self::Agent => "agent_chat",
-            Self::Goals => "goals_chat",
             Self::Issue => "issue",
         }
     }
@@ -57,12 +52,11 @@ impl Kind {
         match self {
             Self::Session => format!("session:{}", field(chat, "id")),
             Self::Agent => format!("agent:{}", field(chat, "agent_id")),
-            Self::Goals => format!("goals:{}", field(chat, "space_id")),
             Self::Issue => format!("issue:{}", field(chat, "id")),
         }
     }
     pub fn read_only(self) -> bool {
-        matches!(self, Self::Agent | Self::Goals)
+        matches!(self, Self::Agent)
     }
 }
 
@@ -108,43 +102,24 @@ pub(crate) async fn lookup(
 }
 
 pub async fn ensure(db: &mut SqliteConnection, kind: Kind, external: &str) -> Result<Chat> {
-    match kind {
-        Kind::Agent => {
-            store::get(db, "agent", external).await?;
-        }
-        Kind::Goals => {
-            workspace::get_space(db, external).await?;
-        }
-        Kind::Session | Kind::Issue => {}
+    if kind == Kind::Agent {
+        store::get(db, "agent", external).await?;
     }
     let data = if let Some(data) = lookup(db, kind, external).await? {
         data
     } else {
-        let (prefix, key) = if kind == Kind::Agent {
-            ("ach", "agent_id")
-        } else {
-            ("gch", "space_id")
-        };
-        let mut data = json!({"id":store::id(prefix),"created_at":store::now()});
-        data[key] = json!(external);
+        let data = json!({"id":store::id("ach"),"created_at":store::now(),"agent_id":external});
         store::add(db, kind.name(), external, &data).await?;
         data
     };
-    let mut data = data;
     if kind != Kind::Agent {
-        let (space, _) = workspace::get_space(db, field(&data, "space_id")).await?;
-        if kind == Kind::Goals {
-            data["lead_agent_id"] = space["lead_agent_id"].clone();
-        }
+        workspace::get_space(db, field(&data, "space_id")).await?;
     }
     Ok(Chat { kind, data })
 }
 
 async fn direct(Params(id): Params<String>, req: Request) -> Result<Response> {
     get_chat(req, Kind::Agent, &id).await
-}
-async fn goals(Params(id): Params<String>, req: Request) -> Result<Response> {
-    get_chat(req, Kind::Goals, &id).await
 }
 async fn get_chat(req: Request, kind: Kind, id: &str) -> Result<Response> {
     auth(req.headers()).await?;
@@ -158,9 +133,6 @@ async fn get_chat(req: Request, kind: Kind, id: &str) -> Result<Response> {
 
 async fn direct_history(Params(id): Params<String>, req: Request) -> Result<Response> {
     get_history(req, Kind::Agent, &id).await
-}
-async fn goals_history(Params(id): Params<String>, req: Request) -> Result<Response> {
-    get_history(req, Kind::Goals, &id).await
 }
 async fn history(Params(id): Params<String>, req: Request) -> Result<Response> {
     get_history(req, Kind::Session, &id).await
@@ -247,13 +219,6 @@ async fn direct_send(
     req: Request,
 ) -> Result<Response> {
     send_to(req, daemon, Kind::Agent, &id).await
-}
-async fn goals_send(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    send_to(req, daemon, Kind::Goals, &id).await
 }
 async fn send(
     daemon: Inject<Daemon>,
@@ -391,7 +356,7 @@ async fn send_to(
     }
     let delivery = parse_delivery(&data)?;
     let quotes = parse_quotes(&data)?;
-    let files = attachments::decode(&data, kind != Kind::Goals)?;
+    let files = attachments::decode(&data, true)?;
     if text.is_empty() && files.is_empty() {
         return Err(Error::invalid("Enter a message or attach a file"));
     }

@@ -65,7 +65,7 @@ pub fn tools(kind: Kind) -> Vec<Value> {
     });
     match kind {
         Kind::Issue => vec![a2a_send, issue_create],
-        Kind::Session | Kind::Goals => vec![a2a_send],
+        Kind::Session => vec![a2a_send],
         Kind::Agent => vec![],
     }
 }

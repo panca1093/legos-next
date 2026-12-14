@@ -4533,8 +4533,8 @@ async fn f7_memory_sync_and_human_dispatch_packet() {
         .scope(async || {
             let scope = mcp::Scope {
                 chat: crate::chat::Chat {
-                    kind: crate::chat::Kind::Goals,
-                    data: json!({"id": space_id, "space_id": space_id}),
+                    kind: crate::chat::Kind::Session,
+                    data: json!({"id": "ses_test", "space_id": space_id}),
                 },
                 agent: kai_id.to_owned(),
             };
@@ -4774,8 +4774,8 @@ async fn f7_security_and_edge_cases() {
 
             let no_mem_scope = mcp::Scope {
                 chat: crate::chat::Chat {
-                    kind: crate::chat::Kind::Goals,
-                    data: json!({"id": space_id, "space_id": space_id}),
+                    kind: crate::chat::Kind::Session,
+                    data: json!({"id": "ses_test", "space_id": space_id}),
                 },
                 agent: no_mem_id.to_owned(),
             };
@@ -4837,8 +4837,8 @@ async fn f7_security_and_edge_cases() {
         .scope(async || {
             let scope = mcp::Scope {
                 chat: crate::chat::Chat {
-                    kind: crate::chat::Kind::Goals,
-                    data: json!({"id": space_id, "space_id": space_id}),
+                    kind: crate::chat::Kind::Session,
+                    data: json!({"id": "ses_test", "space_id": space_id}),
                 },
                 agent: kai_id.to_owned(),
             };
