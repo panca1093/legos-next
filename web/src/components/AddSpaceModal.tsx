@@ -37,6 +37,23 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
   </div>;
 }
 
+const sources = [
+  { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine', ready: true },
+  { id: 'clone', icon: 'link', title: 'Clone from URL', note: 'A Git SSH or HTTPS address', ready: false },
+  { id: 'create', icon: 'plus', title: 'Create new repo', note: 'Start an empty repository', ready: false },
+] as const;
+
+function SourceCards() {
+  return <div className="source-cards" role="radiogroup" aria-label="Repository source">
+    {sources.map(({ id, icon, title, note, ready }) => <button data-ds-raw="selectable card with a radio role" key={id} type="button" role="radio"
+      aria-checked={id === 'local'} disabled={!ready}>
+      <Icon name={icon} size={16} />
+      <span className="source-card-title">{title}{!ready && <em>Soon</em>}</span>
+      <span className="source-card-note">{note}</span>
+    </button>)}
+  </div>;
+}
+
 export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onSaved }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; defaultSpaceId?: string;
   onClose: () => void; onSaved: () => void;
@@ -124,6 +141,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         </select></label>}
         {showRepo && <fieldset className="repository-fields">
           <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
+          <SourceCards />
           <div className="dialog-row dialog-row-wide">
             <Field mono label="Repository name" value={repoName} maxLength={128} placeholder="e.g. billing-worker"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoName(event.target.value)} />
