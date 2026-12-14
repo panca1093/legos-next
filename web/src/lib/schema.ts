@@ -1909,7 +1909,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target. `repo_path` (a folder on the daemon machine, absolute or `~/`) attaches the git repo containing it to the draft's space in the same transaction, unless that space already has a repo; a path that is not inside a git repo is refused and nothing is created. A code goal with no repo and no `repo_path` is refused with `422 repo_required`. */
+        /** @description The only call that turns a draft into work. One transaction checks `revision` against the current revision, creates or links the space, materialises the goals (a plan marks only its first goal started) or the custom agent, and stores the ids on the draft. The first goal's worker starts after commit. Replaying an accepted draft returns the same ids with `200` and starts nothing. `409 stale_draft` when the revision is not current or the draft was superseded; `409 draft_declined`; `422` for an invalid target. `repo_path` (a folder on the daemon machine, absolute or `~/`) attaches the git repo containing it to the draft's space in the same transaction; a path that is not inside a git repo (or is longer than 4096 characters) is refused with `422 invalid_repo` and nothing is created; a different repo than the one the space already has is refused with `409 repo_conflict`, the same repo is accepted quietly. A code goal with no repo and no `repo_path` is refused with `422 repo_required`. */
         post: operations["acceptDraft"];
         delete?: never;
         options?: never;
@@ -2486,7 +2486,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down";
+            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down" | "repo_required" | "invalid_repo" | "repo_conflict";
             detail?: string;
             /** @enum {string} */
             scope?: "workspace" | "space" | "agent";
@@ -3530,6 +3530,8 @@ export interface components {
             /** @description Actual session of the first started goal when it exists */
             session_id?: string | null;
             agent_id?: string | null;
+            /** @description The repo attached or confirmed by accept */
+            repo_path?: string | null;
         };
         /**
          * @description `goal`: {title, outcome, scope, done_criteria[], space_id?}. `plan`: {title, goals: 2-4 ordered {title, outcome, scope, done_criteria[]}, space_id?}. `agent`: {name, purpose, why, engine_id}. A `model_id` is ignored: an accepted agent starts on its engine's default model and the model is chosen afterwards in the agent's chat.
@@ -3548,7 +3550,7 @@ export interface components {
             state: "proposed" | "accepted" | "declined" | "superseded";
             title: string;
             payload: components["schemas"]["DraftPayload"];
-            /** @description True when a goal is code and its space has no repo yet: the card asks for a folder, accept sends it as `repo_path`. */
+            /** @description Computed on every read, never stored. True while proposed, when a goal is code and its space has no repo yet: the card asks for a folder, accept sends it as `repo_path`. */
             needs_repo?: boolean;
             supersedes_id?: string | null;
             revise_reason?: string | null;

@@ -1261,18 +1261,20 @@ async fn attach_source(
         }
         "repo" | "folder" | "doc" => {
             let raw = required(&input, "path", 4096)?;
-            let mut path = expand_home_path(raw)?
-                .canonicalize()
-                .map_err(|_| Error::invalid("Source path does not exist"))?;
             if kind == "repo" {
                 let found = local_repo(raw).await?;
-                path = PathBuf::from(found["path"].as_str().unwrap_or_default());
+                data["path"] = found["path"].clone();
                 data["base_branch"] = found["base_branch"].clone();
                 data["remote_url"] = found["remote_url"].clone();
-            } else if (kind == "folder" && !path.is_dir()) || (kind == "doc" && !path.is_file()) {
-                return Err(Error::invalid("The source path has the wrong file type"));
+            } else {
+                let path = expand_home_path(raw)?
+                    .canonicalize()
+                    .map_err(|_| Error::invalid("Source path does not exist"))?;
+                if (kind == "folder" && !path.is_dir()) || (kind == "doc" && !path.is_file()) {
+                    return Err(Error::invalid("The source path has the wrong file type"));
+                }
+                data["path"] = json!(path);
             }
-            data["path"] = json!(path);
         }
         "link" => {
             let url = required(&input, "url", 4096)?;
