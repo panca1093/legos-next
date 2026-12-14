@@ -65,8 +65,6 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [budget, setBudget] = useState('');
   const [withRepo, setWithRepo] = useState(true);
   const [repoPath, setRepoPath] = useState('');
-  const [repoName, setRepoName] = useState('');
-  const [baseBranch, setBaseBranch] = useState('main');
   const [picked, setPicked] = useState<string[]>(() => agents.filter((agent) => agent.ready).map((agent) => agent.id || ''));
   const [created, setCreated] = useState('');
   const [error, setError] = useState('');
@@ -98,7 +96,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         }
       }
       if (repoPath.trim() && (mode === 'repo' || withRepo)) {
-        await attachRepository(api, target, repoPath, repoName, baseBranch);
+        await attachRepository(api, target, repoPath);
         onSaved();
       }
       onClose();
@@ -142,12 +140,6 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         {showRepo && <fieldset className="repository-fields">
           <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
           <SourceCards />
-          <div className="dialog-row dialog-row-wide">
-            <Field mono label="Repository name" value={repoName} maxLength={128} placeholder="e.g. billing-worker"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoName(event.target.value)} />
-            <Field mono label="Default branch" icon="branch" value={baseBranch} maxLength={128}
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBaseBranch(event.target.value)} />
-          </div>
           <Field mono label="Local daemon path" value={repoPath} placeholder="~/code/billing-worker"
             trailing={<FieldBrowse browsing={browsing} onToggle={() => setBrowsing(!browsing)} />}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRepoPath(event.target.value)} />

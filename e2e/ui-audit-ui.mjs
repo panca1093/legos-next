@@ -139,13 +139,12 @@ try {
   await shot('add-space-new-space');
   await modal.getByRole('button', { name: 'Add Repo to Space' }).click();
   await page.getByRole('dialog', { name: 'Connect git repository' }).getByLabel('Target space').waitFor();
-  await page.getByRole('textbox', { name: 'Default branch' }).waitFor();
+  assert.equal(await page.getByLabel('Repository name').count() + (await page.getByRole('textbox', { name: 'Default branch' }).count()), 0, 'the repository name and branch come from the repo itself');
   await shot('add-space-add-repo');
   step('the add-space dialog follows the prototype for a new space and for a repo in an existing space');
 
   await page.getByRole('dialog').getByRole('button', { name: 'New Space' }).click();
   await page.getByRole('dialog', { name: 'Create workspace space' }).getByLabel('Space name').fill('Dialog space');
-  await page.getByLabel('Repository name').fill('dialog-repo');
   await page.getByLabel('Local daemon path').fill(repo);
   await page.getByRole('button', { name: 'Create space' }).click();
   await page.getByRole('dialog').waitFor({ state: 'detached' });
@@ -154,7 +153,7 @@ try {
   assert.ok((made.agent_ids || []).length > 0, 'assigned agents were saved');
   const attached = (await api(`/spaces/${made.id}/sources`)).items;
   assert.equal(attached.length, 1, 'one repository attached');
-  assert.equal(attached[0].name, 'dialog-repo');
+  assert.equal(attached[0].name, 'repo', 'named after the folder');
   step('the dialog creates a space with its assigned agents and an initial repository');
 } catch (error) {
   failed = true;

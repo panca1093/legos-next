@@ -762,7 +762,6 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
 .source-card-note { font-size: var(--type-label-size); line-height: 16px; color: var(--muted); }
 @media (max-width: 640px) { .source-cards { grid-template-columns: minmax(0, 1fr); } }
 .dialog-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); }
-.dialog-row-wide { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-3); }
 .workspace-dialog-fields .dialog-check { display: flex; align-items: center; gap: var(--space-3); color: var(--ink); cursor: pointer; }
 .dialog-note { color: var(--muted); font-size: var(--type-label-size); }
 .dialog-label { font-size: var(--type-label-size); font-weight: 500; line-height: 16px; color: var(--muted); }
@@ -770,7 +769,7 @@ dialog h2 { font-size: var(--type-title-size); font-weight: 650; }
 .dialog-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .dialog-chips button { padding: var(--space-1) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--ds-radius-radius-md); font-size: var(--type-label-size); color: var(--ink-2); }
 .dialog-chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); font-weight: 500; }
-@media (max-width: 640px) { .dialog-row, .dialog-row-wide { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .dialog-row { grid-template-columns: minmax(0, 1fr); } }
 .repository-heading { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-label-size); font-weight: 600; line-height: 16px; color: var(--ink); }
 .repository-heading svg { color: var(--accent); }
 .repository-fields input { background: var(--surface); }
