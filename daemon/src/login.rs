@@ -20,6 +20,7 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const API_KEY_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const TAIL: usize = 32 * 1024;
 const NETWORK_MARKERS: &[&str] = &[
     "network",
@@ -43,14 +44,32 @@ pub(crate) struct Recipe {
     hosts: &'static [&'static str],
 }
 
+impl Recipe {
+    fn native_browser(&self) -> bool {
+        matches!(self.bin, "claude" | "codex" | "agy")
+    }
+
+    pub(crate) fn uses_acp_status(&self) -> bool {
+        self.status.is_empty()
+    }
+}
+
 pub(crate) fn recipe(key: &str) -> Option<Recipe> {
+    const OPENCODE_LOGIN: &[&str] = &[
+        "auth",
+        "login",
+        "openai",
+        "--method",
+        "chatgpt-headless",
+        "--standalone",
+    ];
     Some(match key {
         "claude" => Recipe {
             bin: "claude",
             status: &["auth", "status"],
             login: &["auth", "login", "--claudeai"],
             headless: &["auth", "login", "--claudeai"],
-            kind: "browser_code",
+            kind: "browser_only",
             headless_kind: "browser_code",
             hosts: &[
                 "https://claude.ai/",
@@ -61,9 +80,9 @@ pub(crate) fn recipe(key: &str) -> Option<Recipe> {
         "codex" => Recipe {
             bin: "codex",
             status: &["login", "status"],
-            login: &["login", "--device-auth"],
+            login: &["login"],
             headless: &["login", "--device-auth"],
-            kind: "device_code",
+            kind: "browser_only",
             headless_kind: "device_code",
             hosts: &["https://auth.openai.com/"],
         },
@@ -75,6 +94,42 @@ pub(crate) fn recipe(key: &str) -> Option<Recipe> {
             kind: "browser_only",
             headless_kind: "browser_code",
             hosts: &["https://accounts.google.com/"],
+        },
+        "gemini" => Recipe {
+            bin: "gemini",
+            status: &[],
+            login: &["--skip-trust"],
+            headless: &["--skip-trust"],
+            kind: "browser_code",
+            headless_kind: "browser_code",
+            hosts: &["https://accounts.google.com/"],
+        },
+        "kimi" => Recipe {
+            bin: "kimi",
+            status: &[],
+            login: &["login", "--region", "global"],
+            headless: &["login", "--region", "global"],
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://www.kimi.ai/"],
+        },
+        "copilot" => Recipe {
+            bin: "copilot",
+            status: &[],
+            login: &["login", "--device-code"],
+            headless: &["login", "--device-code"],
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://github.com/"],
+        },
+        "opencode" => Recipe {
+            bin: "opencode",
+            status: &["auth", "list", "--format", "json", "--standalone"],
+            login: OPENCODE_LOGIN,
+            headless: OPENCODE_LOGIN,
+            kind: "device_code",
+            headless_kind: "device_code",
+            hosts: &["https://auth.openai.com/"],
         },
         _ => return None,
     })
@@ -90,11 +145,38 @@ fn has_gui() -> bool {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Status {
     In(Option<String>),
+    ApiKey,
     Out,
     Unknown,
 }
 
 pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
+    status_with_keys(None, engine, recipe).await
+}
+
+pub(crate) async fn status_with_keys(
+    apikeys: Option<&crate::apikey::ApiKeys>,
+    engine: &acp::Engine,
+    recipe: &Recipe,
+) -> Status {
+    if let Some(keys) = apikeys {
+        match keys.has(&engine.key) {
+            Ok(true) => return Status::ApiKey,
+            Ok(false) => {}
+            Err(_) => return Status::Unknown,
+        }
+    }
+    if recipe.uses_acp_status() {
+        let Ok(dir) = tempfile::tempdir() else {
+            return Status::Unknown;
+        };
+        let probe = crate::http::workspace::probe_session(engine, dir.path(), &[]);
+        return match tokio::time::timeout(STATUS_TIMEOUT, probe).await {
+            Ok(Ok(_)) => Status::In(None),
+            Ok(Err(err)) if err.is::<acp::AuthRequired>() => Status::Out,
+            _ => Status::Unknown,
+        };
+    }
     let mut cmd = Command::new(crate::usage::resolve_binary(engine, recipe.bin));
     cmd.args(recipe.status)
         .current_dir(std::env::temp_dir())
@@ -108,11 +190,31 @@ pub(crate) async fn status(engine: &acp::Engine, recipe: &Recipe) -> Status {
     let Ok(Ok(out)) = tokio::time::timeout(STATUS_TIMEOUT, cmd.output()).await else {
         return Status::Unknown;
     };
+    if recipe.bin == "opencode" {
+        return opencode_status(out.status.success(), &out.stdout);
+    }
     classify(
         out.status.code(),
         &String::from_utf8_lossy(&out.stdout),
         &String::from_utf8_lossy(&out.stderr),
     )
+}
+
+fn opencode_status(success: bool, stdout: &[u8]) -> Status {
+    let Ok(providers) = serde_json::from_slice::<Vec<Value>>(stdout) else {
+        return Status::Unknown;
+    };
+    if !success {
+        return Status::Unknown;
+    }
+    if providers
+        .iter()
+        .any(|p| p["connections"].as_array().is_some_and(|c| !c.is_empty()))
+    {
+        Status::In(None)
+    } else {
+        Status::Out
+    }
 }
 
 fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> Status {
@@ -214,6 +316,7 @@ struct Active {
 
 #[derive(Default)]
 pub struct Logins {
+    starting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     active: Mutex<HashMap<String, Arc<Active>>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) timeout_ms: std::sync::atomic::AtomicU64,
@@ -221,6 +324,15 @@ pub struct Logins {
 }
 
 impl Logins {
+    fn gate(&self, engine_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.starting
+            .lock()
+            .unwrap()
+            .entry(engine_id.to_owned())
+            .or_default()
+            .clone()
+    }
+
     async fn cancel(&self, engine_id: &str) {
         let Some(active) = self.active.lock().unwrap().remove(engine_id) else {
             return;
@@ -239,6 +351,8 @@ pub fn routes(route: &mut Router) {
     route.get("/engines/{id}/login", get);
     route.post("/engines/{id}/login", start);
     route.post("/engines/{id}/login/code", submit);
+    route.post("/engines/{id}/login/api-key", save_api_key);
+    route.delete("/engines/{id}/login/api-key", delete_api_key);
     route.delete("/engines/{id}/login", cancel);
 }
 
@@ -250,10 +364,36 @@ fn unsupported() -> Error {
     )
 }
 
-fn view(state: &str, status: &Status, active: Option<&Active>) -> Value {
-    let mut data = json!({"signed_in": matches!(status, Status::In(_)), "state": state});
-    if let Status::In(Some(account)) = status {
-        data["account"] = json!(account);
+fn local_request(daemon: &Daemon, req: &Request) -> bool {
+    daemon.config.kind.as_deref().unwrap_or("local") == "local"
+        && device::same_machine(req.headers())
+        && device::is_local_peer(req.ip())
+}
+
+fn view(
+    state: &str,
+    status: &Status,
+    active: Option<&Active>,
+    api_key_supported: bool,
+    api_key_configured: bool,
+) -> Value {
+    let mut data = json!({
+        "signed_in": matches!(status, Status::In(_) | Status::ApiKey),
+        "state": state,
+        "api_key_supported": api_key_supported,
+        "api_key_configured": api_key_configured,
+    });
+    match status {
+        Status::ApiKey => {
+            data["auth_method"] = json!("api_key");
+        }
+        Status::In(account) => {
+            data["auth_method"] = json!("account");
+            if let Some(account) = account {
+                data["account"] = json!(account);
+            }
+        }
+        _ => {}
     }
     if let Some(active) = active {
         let info = active.info.lock().unwrap();
@@ -266,26 +406,42 @@ fn view(state: &str, status: &Status, active: Option<&Active>) -> Value {
 async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?;
+    let local = local_request(&daemon, &req);
+    let key_supported = local && crate::apikey::supported(&engine.key);
     let current = daemon.logins.active.lock().unwrap().get(&id).cloned();
     if let Some(active) = current {
+        let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
         return Ok(json_response(
             StatusCode::OK,
-            view("in_progress", &Status::Out, Some(&active)),
+            view(
+                "in_progress",
+                &Status::Out,
+                Some(&active),
+                key_supported,
+                key_configured,
+            ),
         ));
     }
-    let Some(recipe) = recipe(&engine.key) else {
-        return Ok(json_response(
-            StatusCode::OK,
-            view("unknown", &Status::Unknown, None),
-        ));
+    let status = match recipe(&engine.key) {
+        Some(recipe) if crate::http::query(&req, "active_only").as_deref() != Some("true") => {
+            status_with_keys(Some(&daemon.apikeys), engine, &recipe).await
+        }
+        _ => Status::Unknown,
     };
-    let status = status(engine, &recipe).await;
     let state = match status {
-        Status::In(_) => "signed_in",
+        Status::In(_) | Status::ApiKey => "signed_in",
         Status::Out => "signed_out",
         Status::Unknown => "unknown",
     };
-    Ok(json_response(StatusCode::OK, view(state, &status, None)))
+    let key_configured = match status {
+        Status::ApiKey => true,
+        Status::Unknown => daemon.apikeys.has(&engine.key).unwrap_or(false),
+        _ => false,
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        view(state, &status, None, key_supported, key_configured),
+    ))
 }
 
 async fn start(
@@ -296,37 +452,67 @@ async fn start(
     device::auth(req.headers()).await?;
     let engine = daemon.engine(&id)?.clone();
     let recipe = recipe(&engine.key).ok_or_else(unsupported)?;
+    let local = local_request(&daemon, &req);
+    let key_supported = local && crate::apikey::supported(&engine.key);
     let data: Value = req.json().unwrap_or_else(|_| json!({}));
     let force = match &data["force"] {
         Value::Null => false,
         Value::Bool(force) => *force,
         _ => return Err(Error::invalid("force must be a boolean")),
     };
-    if !force && let Status::In(account) = status(&engine, &recipe).await {
-        let mut data = view("signed_in", &Status::In(account), None);
-        data["state"] = json!("signed_in");
-        return Ok(json_response(StatusCode::OK, data));
+    let manual = match &data["manual"] {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        _ => return Err(Error::invalid("manual must be a boolean")),
+    };
+    if !force {
+        match status_with_keys(Some(&daemon.apikeys), &engine, &recipe).await {
+            Status::In(account) => {
+                let data = view(
+                    "signed_in",
+                    &Status::In(account),
+                    None,
+                    key_supported,
+                    false,
+                );
+                return Ok(json_response(StatusCode::OK, data));
+            }
+            Status::ApiKey => {
+                let data = view("signed_in", &Status::ApiKey, None, key_supported, true);
+                return Ok(json_response(StatusCode::OK, data));
+            }
+            Status::Unknown if recipe.native_browser() => {
+                return Err(Error::engine("Could not check sign-in. Try again."));
+            }
+            _ => {}
+        }
     }
-    let (kind, args) = if has_gui() {
+    let browser = has_gui() && (!recipe.native_browser() || (local && !manual));
+    let (kind, args) = if browser {
         (recipe.kind, recipe.login)
     } else {
         (recipe.headless_kind, recipe.headless)
     };
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let mut env: Vec<(&str, OsString)> = vec![
-        ("BROWSER", "true".into()),
-        ("PATH", crate::install::spawn_path()),
-    ];
+    let mut env = vec![("PATH", crate::install::spawn_path())];
+    if !browser || !recipe.native_browser() {
+        env.push(("BROWSER", "true".into()));
+    }
     env.extend(engine.env().iter().map(|&(key, value)| (key, value.into())));
+    let cwd = tempfile::tempdir()?;
+    if recipe.bin == "gemini" {
+        env.push(("NO_BROWSER", "true".into()));
+    }
+    let starting = daemon.logins.gate(&id).lock_owned().await;
+    daemon.logins.cancel(&id).await;
     let (pty, child) = Pty::spawn_exec(
         &crate::usage::resolve_binary(&engine, recipe.bin),
         &args,
-        &std::env::temp_dir(),
+        cwd.path(),
         Size {
             cols: 1000,
             rows: 40,
         },
-        // TODO: uncertain — whether each CLI honours BROWSER=true; verify in the owner-run check that only one tab opens.
         &env,
         true,
     )
@@ -346,21 +532,27 @@ async fn start(
         cancel: Notify::new(),
         done: watch::channel(false).0,
     });
-    let previous = daemon
+    daemon
         .logins
         .active
         .lock()
         .unwrap()
         .insert(id.clone(), active.clone());
-    if let Some(previous) = previous {
-        Logins::stop(previous).await;
-    }
+    drop(starting);
     emit(
         &daemon,
         json!({"engine_id":id,"state":"starting","kind":kind}),
     )
     .await;
-    laravel::task::spawn(run(daemon.into(), engine, recipe, active, child));
+    laravel::task::spawn(run(
+        daemon.into(),
+        engine,
+        recipe,
+        active,
+        child,
+        cwd,
+        force,
+    ));
     Ok(json_response(
         StatusCode::ACCEPTED,
         json!({"state":"starting","kind":kind}),
@@ -412,6 +604,127 @@ async fn cancel(
     daemon.engine(&id)?;
     daemon.logins.cancel(&id).await;
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
+}
+
+fn require_local_desktop_api_key(daemon: &Daemon, req: &Request, engine_key: &str) -> Result<()> {
+    if !local_request(daemon, req) || !device::is_desktop_origin(req.headers()) {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "API keys can only be managed from the local desktop app.",
+        ));
+    }
+    if !crate::apikey::supported(engine_key) {
+        return Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "engine_unsupported",
+            "API key sign-in is not available for this engine.",
+        ));
+    }
+    Ok(())
+}
+
+async fn save_api_key(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?.clone();
+    require_local_desktop_api_key(&daemon, &req, &engine.key)?;
+    let data = crate::http::body(&req)?;
+    let key = crate::http::required(&data, "api_key", 512)?;
+    if key.chars().any(char::is_control) {
+        return Err(Error::invalid(
+            "api_key must not contain control characters",
+        ));
+    }
+    match daemon.apikeys.verify(&engine.key, key).await {
+        Ok(()) => {}
+        Err(crate::apikey::VerifyError::Rejected) => {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "api_key_rejected",
+                "The API key was rejected. Check the key and try again.",
+            ));
+        }
+        Err(crate::apikey::VerifyError::Network) => {
+            return Err(Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "network_error",
+                "Could not verify the API key right now. Check your connection and try again.",
+            ));
+        }
+        Err(crate::apikey::VerifyError::Unsupported) => {
+            return Err(Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "engine_unsupported",
+                "API key sign-in is not available for this engine.",
+            ));
+        }
+    }
+    let candidate_auth = crate::apikey::ApiKeys::auth_for_candidate(&engine.key, key);
+    let tmp = tempfile::tempdir_in(&daemon.config.data)?;
+    let probe = crate::http::workspace::probe_session_with_auth(
+        &engine,
+        tmp.path(),
+        &[],
+        candidate_auth.as_ref(),
+    );
+    tokio::time::timeout(API_KEY_PROBE_TIMEOUT, probe)
+        .await
+        .map_err(|_| Error::engine("The engine did not start with this API key in time."))?
+        .map_err(|_| Error::engine("The engine could not start with this API key."))?;
+    // End a running account sign-in first: its finish deletes the stored key.
+    daemon.logins.cancel(&id).await;
+    daemon.apikeys.set(&engine.key, key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
+    daemon.invalidate_peers();
+    emit(
+        &daemon,
+        json!({"engine_id": id, "state": "signed_in", "auth_method": "api_key"}),
+    )
+    .await;
+    Ok(json_response(
+        StatusCode::OK,
+        view("signed_in", &Status::ApiKey, None, true, true),
+    ))
+}
+
+async fn delete_api_key(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let engine = daemon.engine(&id)?.clone();
+    require_local_desktop_api_key(&daemon, &req, &engine.key)?;
+    daemon.apikeys.delete(&engine.key).map_err(|err| {
+        Error::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "keychain_unavailable",
+            err.to_string(),
+        )
+    })?;
+    daemon.invalidate_peers();
+    let status = match recipe(&engine.key) {
+        Some(recipe) => status_with_keys(Some(&daemon.apikeys), &engine, &recipe).await,
+        None => Status::Out,
+    };
+    let state = match status {
+        Status::In(_) | Status::ApiKey => "signed_in",
+        Status::Out => "signed_out",
+        Status::Unknown => "unknown",
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        view(state, &status, None, true, false),
+    ))
 }
 
 async fn emit(daemon: &Daemon, data: Value) {
@@ -466,6 +779,8 @@ async fn run(
     recipe: Recipe,
     active: Arc<Active>,
     mut child: Child,
+    _cwd: tempfile::TempDir,
+    force: bool,
 ) {
     let id = engine.id();
     let needs_code = active.kind == "device_code";
@@ -483,6 +798,8 @@ async fn run(
     let timeout = tokio::time::sleep(limit);
     tokio::pin!(timeout);
     let mut exited = false;
+    let mut choose_google = recipe.bin == "gemini";
+    let mut switch_google = choose_google && force;
     let end = loop {
         let n = tokio::select! {
             _ = &mut timeout => break "timeout",
@@ -493,7 +810,12 @@ async fn run(
             }
             read = active.pty.read(&mut chunk) => match read {
                 Ok(n @ 1..) => n,
-                _ => break "exited",
+                _ => {
+                    if recipe.native_browser() {
+                        exited = matches!(tokio::time::timeout(Duration::from_secs(1), child.wait()).await, Ok(Ok(s)) if s.success());
+                    }
+                    break "exited";
+                },
             },
         };
         raw.extend_from_slice(&chunk[..n]);
@@ -501,6 +823,34 @@ async fn run(
             raw.drain(..raw.len() - TAIL);
         }
         let text = strip_ansi(&raw);
+        if recipe.bin == "gemini" {
+            if switch_google
+                && text.contains("Type your message")
+                && !text.contains("1. Sign in with Google")
+            {
+                switch_google = false;
+                raw.clear();
+                if active.pty.write(b"/auth login\r").await.is_err() {
+                    break "exited";
+                }
+                continue;
+            }
+            if choose_google && text.contains("1. Sign in with Google") {
+                choose_google = false;
+                switch_google = false;
+                raw.clear();
+                if active.pty.write(b"\r").await.is_err() {
+                    break "exited";
+                }
+                continue;
+            }
+            if active.info.lock().unwrap().state == "finishing"
+                && (text.contains("Type your message")
+                    || text.contains("Failed to authenticate with user code"))
+            {
+                break "exited";
+            }
+        }
         let url = find_url(&text, recipe.hosts);
         let code = needs_code.then(|| find_code(&text)).flatten();
         let ready = url.is_some() && (!needs_code || code.is_some());
@@ -524,7 +874,9 @@ async fn run(
                 .logins
                 .no_open
                 .load(std::sync::atomic::Ordering::Relaxed);
-            if let (false, true, Some(url)) = (opened, open && has_gui(), &url) {
+            if let (false, true, Some(url)) =
+                (opened, open && !recipe.native_browser() && has_gui(), &url)
+            {
                 opened = true;
                 open_browser(url).await;
             }
@@ -541,8 +893,21 @@ async fn run(
     let outcome = if end == "exited" {
         let verified = status(&engine, &recipe).await;
         match verified {
-            Status::In(account) => json!({"state":"signed_in","account":account}),
-            Status::Unknown if exited => json!({"state":"signed_in"}),
+            Status::In(account) if exited || !recipe.native_browser() => {
+                if daemon.apikeys.has(&engine.key).unwrap_or(false) {
+                    let _ = daemon.apikeys.delete(&engine.key);
+                    daemon.invalidate_peers();
+                }
+                json!({"state":"signed_in","account":account,"auth_method":"account"})
+            }
+            Status::Unknown
+                if exited
+                    && !recipe.native_browser()
+                    && !recipe.uses_acp_status()
+                    && recipe.bin != "opencode" =>
+            {
+                json!({"state":"signed_in","auth_method":"account"})
+            }
             _ => json!({"state":"failed","cause": if submitted {"code_rejected"} else {"exited"}}),
         }
     } else {
@@ -574,6 +939,17 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_checks_connections_instead_of_exit_code() {
+        assert_eq!(opencode_status(true, b"[]"), Status::Out);
+        assert_eq!(
+            opencode_status(true, br#"[{"connections":[{"type":"oauth"}]}]"#),
+            Status::In(None)
+        );
+        assert_eq!(opencode_status(false, b"[]"), Status::Unknown);
+        assert_eq!(opencode_status(true, b"invalid"), Status::Unknown);
+    }
 
     #[test]
     fn parses_url_and_code_through_ansi() {

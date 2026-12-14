@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Loader2,
@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
+import { EngineSetup, type EngineSelection } from './FirstAgent';
+import { isStarterEngine } from '../lib/conversations';
 import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
@@ -397,11 +399,13 @@ export function AgentsView({
     (p) => p.to?.kind === 'human' && p.status === 'awaiting'
   ).length;
 
+  const selectEngine = useCallback((selection: EngineSelection | null) => {
+    setEditing((cur) => cur?.isNew ? { ...cur, draft: { ...cur.draft, engine_id: selection?.id || '' } } : cur);
+  }, []);
+
   const openNewDrawer = () => {
     triggerRef.current = document.activeElement as HTMLElement | null;
     setDrawerError('');
-    const defaultEngine =
-      engines.find((e) => e.status === 'ready')?.id || engines[0]?.id || 'eng_codex';
     const defaultSpaces = spaces[0]?.id ? [spaces[0].id] : [];
     const defaultManager = topTierAgents[0]?.id || 'human';
     const draft: DraftAgent = {
@@ -411,7 +415,7 @@ export function AgentsView({
       title: 'Engineer',
       reports_to: defaultManager,
       soul: 'Ask what done looks like. Propose the smallest useful plan and concrete checks.',
-      engine_id: defaultEngine,
+      engine_id: '',
       space_ids: defaultSpaces,
       skills: [],
       budget_monthly_usd: '100',
@@ -446,7 +450,7 @@ export function AgentsView({
     e.preventDefault();
     if (!editing) return;
     const { draft, initial, etag, isNew } = editing;
-    if (!draft.name.trim()) return;
+    if (!draft.name.trim() || !draft.engine_id) return;
     setSaving(true);
     setDrawerError('');
     try {
@@ -1500,12 +1504,12 @@ export function AgentsView({
                 />
               </label>
 
-              <div className="space-y-2">
+              {editing.isNew ? <EngineSetup api={api} onReady={selectEngine} /> : <div className="space-y-2">
                 <div className="text-label font-medium text-[var(--ink-muted)]">
                   Engine runtime
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {engines.map((eng) => {
+                  {engines.filter((eng) => isStarterEngine(eng) || eng.id === editing.draft.engine_id).map((eng) => {
                     const eid = eng.id || '';
                     const active = editing.draft.engine_id === eid;
                     return (
@@ -1535,7 +1539,7 @@ export function AgentsView({
                     );
                   })}
                 </div>
-              </div>
+              </div>}
 
               {spaces.length > 0 ? (
                 <div className="space-y-2">
@@ -1628,7 +1632,7 @@ export function AgentsView({
                 >
                   Cancel
                 </button>
-                <Button type="submit" variant="accent" disabled={saving}>
+                <Button type="submit" variant="accent" disabled={saving || !editing.draft.engine_id}>
                   {editing.isNew ? 'Hire agent' : 'Save changes'}
                 </Button>
               </div>

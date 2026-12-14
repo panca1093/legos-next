@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
-import { isCustomAgent } from '../lib/conversations';
+import { isCustomAgent, isStarterEngine } from '../lib/conversations';
 
 type Props = {
   api: Client;
@@ -43,7 +43,7 @@ export function EngineModelPicker({
   const [submitting, setSubmitting] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const readyEngines = engines.filter((engine) => engine.status === 'ready');
+  const readyEngines = engines.filter((engine) => engine.status === 'ready' && isStarterEngine(engine));
   const customAgents = agents.filter(isCustomAgent);
 
   useEffect(() => {

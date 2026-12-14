@@ -16,6 +16,42 @@ use crate::node::Config;
 const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemon host";
 const STDERR_CAP: usize = 8 * 1024;
 
+#[derive(Debug)]
+pub(crate) struct AuthRequired(pub String);
+
+/// API key credentials for the target engine: an env var set on the engine process (and so
+/// inherited by every command the agent runs) or an ACP `authenticate` request, which stays
+/// inside the ACP connection. Debug formatting is always redacted so secrets can never appear in logs.
+#[derive(Clone)]
+pub enum EngineAuth {
+    EnvVar {
+        name: &'static str,
+        value: String,
+    },
+    AcpAuthenticate {
+        method_id: &'static str,
+        api_key: String,
+    },
+}
+
+impl std::fmt::Debug for EngineAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EngineAuth([REDACTED])")
+    }
+}
+
+impl std::fmt::Display for AuthRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Authentication required")?;
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        write!(f, ": {}", self.0)
+    }
+}
+
+impl std::error::Error for AuthRequired {}
+
 pub enum IncomingReply {
     None,
     Result(Value),
@@ -61,7 +97,7 @@ impl SessionMetaPolicy {
 pub enum Install {
     Npm {
         packages: &'static [&'static str],
-        node_min: u32,
+        node_min: (u32, u32),
     },
     Tarball {
         base: &'static str,
@@ -109,7 +145,7 @@ pub const REGISTRY: &[RegistryEntry] = &[
                 "@agentclientprotocol/claude-agent-acp@0.117.1",
                 "@anthropic-ai/claude-code@2.1.341",
             ],
-            node_min: 22,
+            node_min: (22, 0),
         },
         env: &[],
         read_only_env: &[],
@@ -130,7 +166,7 @@ pub const REGISTRY: &[RegistryEntry] = &[
                 "@agentclientprotocol/codex-acp@2.14.0",
                 "@openai/codex@0.176.1",
             ],
-            node_min: 16,
+            node_min: (16, 0),
         },
         env: &[],
         read_only_env: &[("INITIAL_AGENT_MODE", "read-only")],
@@ -160,7 +196,67 @@ pub const REGISTRY: &[RegistryEntry] = &[
         install_hint: "npm i -g pi-acp",
         install: Install::Npm {
             packages: &["pi-acp@0.0.36", "@mariozechner/pi-coding-agent@0.73.1"],
-            node_min: 20,
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "gemini",
+        name: "Gemini CLI",
+        command: "gemini",
+        args: &["--acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @google/gemini-cli@0.73.0",
+        install: Install::Npm {
+            packages: &["@google/gemini-cli@0.73.0"],
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "kimi",
+        name: "Kimi Code",
+        command: "kimi",
+        args: &["acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @moonshot-ai/kimi-code@2.10.0",
+        install: Install::Npm {
+            packages: &["@moonshot-ai/kimi-code@2.10.0"],
+            node_min: (24, 15),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "copilot",
+        name: "GitHub Copilot",
+        command: "copilot",
+        args: &["--acp", "--stdio"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @github/copilot@1.0.125",
+        install: Install::Npm {
+            packages: &["@github/copilot@1.0.125"],
+            node_min: (20, 0),
+        },
+        env: &[],
+        read_only_env: &[],
+        session_meta: SessionMetaPolicy::None,
+    },
+    RegistryEntry {
+        key: "opencode",
+        name: "OpenCode",
+        command: "opencode",
+        args: &["acp"],
+        read_only_enforced: false,
+        install_hint: "npm i -g @opencode/cli@2.4.3",
+        install: Install::Npm {
+            packages: &["@opencode/cli@2.4.3"],
+            node_min: (20, 0),
         },
         env: &[],
         read_only_env: &[],
@@ -304,6 +400,15 @@ impl Drop for Peer {
 
 impl Peer {
     pub fn spawn(engine: &Engine, cwd: &Path, read_only: bool) -> Result<Self> {
+        Self::spawn_with_auth(engine, cwd, read_only, None)
+    }
+
+    pub fn spawn_with_auth(
+        engine: &Engine,
+        cwd: &Path,
+        read_only: bool,
+        auth: Option<&EngineAuth>,
+    ) -> Result<Self> {
         let program = crate::install::resolve(&engine.command)
             .unwrap_or_else(|| engine.command.clone().into());
         let mut cmd = Command::new(program);
@@ -319,6 +424,9 @@ impl Peer {
             for (k, v) in engine.read_only_env() {
                 cmd.env(k, v);
             }
+        }
+        if let Some(EngineAuth::EnvVar { name, value }) = auth {
+            cmd.env(name, value);
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -493,6 +601,12 @@ impl Peer {
                 }
             } else if frame["id"] == id {
                 if let Some(error) = frame.get("error") {
+                    if method == "session/new" && error["code"] == -32000 {
+                        return Err(AuthRequired(redact_secrets(
+                            error["message"].as_str().unwrap_or_default(),
+                        ))
+                        .into());
+                    }
                     bail!(
                         "{method} rejected by engine (ACP {}): {}",
                         error["code"],
@@ -504,6 +618,24 @@ impl Peer {
             }
         }
         Err(anyhow!("engine closed stdout"))
+    }
+
+    pub async fn authenticate(&mut self, auth: Option<&EngineAuth>) -> Result<()> {
+        let Some(EngineAuth::AcpAuthenticate { method_id, api_key }) = auth else {
+            return Ok(());
+        };
+        let params = json!({
+            "methodId": method_id,
+            "_meta": { "apiKey": api_key }
+        });
+        tokio::time::timeout(
+            Duration::from_secs(12),
+            self.call("authenticate", params, setup),
+        )
+        .await
+        .map_err(|_| anyhow!("engine authentication timed out"))?
+        .map_err(|err| anyhow!("{}", redact_secrets(&err.to_string())))?;
+        Ok(())
     }
 
     pub async fn initialize(&mut self, _cwd: &Path, read_only: bool) -> Result<Value> {
@@ -728,7 +860,7 @@ pub(crate) fn redact_secrets(input: &str) -> String {
         }
 
         if at_word_start
-            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-"]
+            && let Some(prefix) = ["sk-", "ghp_", "gho_", "xoxb-", "AIza"]
                 .iter()
                 .find(|p| rest.starts_with(**p))
         {

@@ -299,7 +299,7 @@ export interface paths {
          * @description Starts making the engine usable and returns at once. The daemon resolves the engine (an engine already on the login shell or process `PATH` first, then managed `~/.legos/engines/<key>`),
          *     installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and runs ACP `initialize`, and for engines with a login recipe checks the sign-in status:
          *     no login is started and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
-         *     `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status counts as `ready`. `cause` is set only on `failed`:
+         *     `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status, or an ACP session error that is not an authentication request, counts as `ready` (unverified; the detail goes to the daemon log). `cause` is set only on `failed`:
          *     `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
          *     Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
          */
@@ -342,17 +342,21 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Runs the engine's own read-only status command (`claude auth status`, `codex login status`, `agy login --status`) and reports
-         *     whether the real home (`~/.claude`, `~/.codex`, `~/.gemini`) holds a login. A timeout or network error is `unknown`, never `signed_out`.
+         * @description Checks the CLI's status or OpenCode's configured connections. Gemini CLI, Kimi Code and GitHub Copilot
+         *     check authentication with an empty ACP session, without a model prompt. Timeout and network errors return unknown.
          *     While a sign-in is running the state is `in_progress` and `active` carries what to show. Engines without a recipe report `unknown`.
          */
         get: operations["getEngineLogin"];
         put?: never;
         /**
-         * @description Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
-         *     emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
+         * @description Claude Code, Codex and Antigravity open the local browser through their CLI on direct desktop connections.
+         *     Remote, forwarded, headless or manual requests use a device code for Codex and pasted codes for Claude Code and Antigravity.
+         *     Gemini uses a Google browser code. Kimi (global), Copilot and OpenCode (ChatGPT) use device codes.
+         *     Pi uses existing provider credentials checked by the engine test.
+         *     Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
+         *     emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, auth_method?: account|api_key, cause?}`.
          *     `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
-         *     `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. Studio opens `url` in the OS browser when the node has a GUI; clients always show it as a link as well. A login ends after 15 minutes (`cause: timeout`).
+         *     `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. A login ends after 15 minutes (`cause: timeout`).
          *     `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
          */
         post: operations["startEngineLogin"];
@@ -377,6 +381,35 @@ export interface paths {
         /** @description Sends the code pasted from the sign-in page to the running login (`kind` browser_code only). `409` when no sign-in is running or it takes no code. */
         post: operations["submitEngineLoginCode"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engines/{engine_id}/login/api-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Validates a candidate API key against the provider's non-generating models endpoint and runs an ACP readiness check
+         *     before storing it in macOS Keychain scoped to the local node and engine. Local macOS desktop requests only;
+         *     remote, forwarded, browser, and unsupported engine requests are rejected. Never returns or persists the key in SQLite,
+         *     events, or logs. The key reaches Antigravity over ACP `authenticate`. Claude Code, Gemini CLI and OpenCode have no
+         *     verified ACP method, so the key is set as an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
+         *     `OPENAI_API_KEY`) of the engine process and is inherited by every command the agent runs, in every repository.
+         *     A Keychain read error is treated as no key unless a key is known to be stored for the engine; then it fails closed
+         *     (`keychain_unavailable`). A successful account sign-in for the engine removes the stored key.
+         */
+        post: operations["saveEngineApiKey"];
+        /** @description Removes only the Studio-managed API key from macOS Keychain for this node and engine. Leaves terminal CLI credentials untouched. */
+        delete: operations["deleteEngineApiKey"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2414,6 +2447,15 @@ export interface components {
             signed_in: boolean;
             /** @enum {string} */
             state: "signed_in" | "signed_out" | "unknown" | "in_progress";
+            /**
+             * @description Active authentication method when signed_in is true
+             * @enum {string}
+             */
+            auth_method?: "account" | "api_key";
+            /** @description Whether Studio-managed API key sign-in is available for this engine on this local desktop connection */
+            api_key_supported?: boolean;
+            /** @description Whether a Studio-managed API key is stored in the OS Keychain for this node and engine */
+            api_key_configured?: boolean;
             /** @description Email or account name when the engine's status command reports one */
             account?: string;
             /** @description Present while state is in_progress */
@@ -2486,7 +2528,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down" | "repo_required" | "invalid_repo" | "repo_conflict";
+            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down" | "repo_required" | "invalid_repo" | "repo_conflict" | "auth_required" | "api_key_rejected" | "network_error" | "keychain_unavailable";
             detail?: string;
             /** @enum {string} */
             scope?: "workspace" | "space" | "agent";
@@ -4182,7 +4224,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["Problem"];
-            /** @description The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready */
+            /** @description The probe failed (problem code engine_error, retryable true, or auth_required when the engine asks to sign in); the failure is stored and the engine's agents are not ready */
             502: {
                 headers: {
                     [name: string]: unknown;
@@ -4195,7 +4237,10 @@ export interface operations {
     };
     getEngineLogin: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description On reconnect, return unknown unless a login is active. Skips provider probes. */
+                active_only?: boolean;
+            };
             header?: never;
             path: {
                 engine_id: components["parameters"]["EngineId"];
@@ -4228,6 +4273,11 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /**
+                     * @description Use code sign-in for Claude Code, Codex or Antigravity
+                     * @default false
+                     */
+                    manual?: boolean;
                     /** @description Sign in again as a different account; this also changes the terminal's login */
                     force?: boolean;
                 };
@@ -4331,6 +4381,66 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    saveEngineApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    api_key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Verified and saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteEngineApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: components["parameters"]["EngineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineLogin"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listAgents: {

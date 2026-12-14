@@ -41,6 +41,10 @@ func main() {
 	}
 	write(Message{ID: init.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})})
 	session := read()
+	if session.Method == "authenticate" {
+		write(Message{ID: session.ID, Result: Raw(map[string]any{})})
+		session = read()
+	}
 	if _, err := os.Stat("probe.txt"); err != nil {
 		os.Exit(2)
 	}

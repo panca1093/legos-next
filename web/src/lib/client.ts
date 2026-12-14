@@ -65,6 +65,10 @@ export class Client {
   }
 }
 
+export function isMacDesktop() {
+  return isTauri() && /Mac/.test(navigator.platform);
+}
+
 const PAIRING_KEY = 'legos.pairing';
 
 export const chooseFolder = () => invoke<string | null>('plugin:dialog|open', { options: { directory: true, title: 'Choose the repo folder' } });
