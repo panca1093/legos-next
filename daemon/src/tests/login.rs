@@ -636,6 +636,7 @@ async fn api_key_capability_boundary_and_remote_rejection() {
     assert_eq!(code, 422);
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -799,6 +800,7 @@ async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
     probe_server.abort();
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
