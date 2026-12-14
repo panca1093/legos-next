@@ -3,8 +3,6 @@ name: release
 on:
   push:
     tags: ['v*']
-    branches: [main]
-    paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh', 'scripts/build-app.sh', 'src-tauri/**']
   pull_request:
     paths: ['.github/workflows/release.yml', 'daemon/scripts/package.sh', 'scripts/build-app.sh', 'src-tauri/**']
   workflow_dispatch:
