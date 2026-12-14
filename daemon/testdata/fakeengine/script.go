@@ -15,6 +15,7 @@ import (
 )
 
 // Script file (LEGOS_FAKE_SCRIPT): {"<agent name>": [[step, …], …]}; "<agent name>/home" scripts that agent's home chat (G5) instead. The Nth prompt runs the Nth turn; the last repeats.
+// LEGOS_FAKE_AUTH_LOG records the credentials that arrived: "authenticate <methodId> <_meta.apiKey>" and, at session/new, "env <NAME>=<value>" for each name in LEGOS_FAKE_AUTH_ENV (comma separated).
 // LEGOS_FAKE_NEW_LOG records session/new params; available_commands_update lists each additionalDirectories skill slug (or LEGOS_FAKE_COMMANDS).
 // Steps: {"skills":true} (echo additionalDirectories) {"text":"…"} {"write":{"path":"…","content":"…"}} {"sleep_ms":N}
 //
@@ -32,6 +33,17 @@ type step struct {
 	Usage      map[string]any                  `json:"usage"`
 	Tool       map[string]any                  `json:"tool"`
 	Cost       float64                         `json:"cost"`
+}
+
+func logAuth(line string) {
+	path := os.Getenv("LEGOS_FAKE_AUTH_LOG")
+	if path == "" {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintln(f, line)
+		f.Close()
+	}
 }
 
 var agentName = regexp.MustCompile(`Agent: ([^\n(]+) \(`)
@@ -92,8 +104,21 @@ func runScripted() {
 		case "initialize":
 			write(Message{ID: msg.ID, Result: Raw(map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": true}}})})
 		case "authenticate":
+			var auth struct {
+				MethodID string `json:"methodId"`
+				Meta     struct {
+					APIKey string `json:"apiKey"`
+				} `json:"_meta"`
+			}
+			_ = json.Unmarshal(msg.Params, &auth)
+			logAuth(fmt.Sprintf("authenticate %s %s", auth.MethodID, auth.Meta.APIKey))
 			write(Message{ID: msg.ID, Result: Raw(map[string]any{})})
 		case "session/new", "session/load":
+			for _, name := range strings.Split(os.Getenv("LEGOS_FAKE_AUTH_ENV"), ",") {
+				if name != "" {
+					logAuth(fmt.Sprintf("env %s=%s", name, os.Getenv(name)))
+				}
+			}
 			if reason := os.Getenv("LEGOS_FAKE_FAIL_NEW"); reason != "" {
 				write(Message{ID: msg.ID, Error: &RPCError{Code: -32000, Message: reason}})
 				continue

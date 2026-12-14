@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, KeyRound, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AgentCharacter, Button, Field, IconButton } from 'virtual:legos-design-system';
-import { Client, errorText, isMacDesktop, type Page, type Pairing, type Schema } from '../lib/client';
+import { ApiError, Client, errorText, isMacDesktop, type Page, type Pairing, type Schema } from '../lib/client';
 import { isStarterEngine } from '../lib/conversations';
 import { SetupFrame } from './SetupFrame';
 import { StreamClient } from '../lib/stream';
@@ -116,7 +116,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
     } catch (err) {
       if (loadingModels.current.get(id) !== request) return;
-      patch(id, { panel: { s: 'failed', message: id === 'eng_pi' && errorText(err).includes('Authentication required') ? PI_SETUP : `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
+      patch(id, { panel: { s: 'failed', message: id === 'eng_pi' && err instanceof ApiError && err.problem.code === 'auth_required' ? PI_SETUP : `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
     } finally {
       if (loadingModels.current.get(id) === request) loadingModels.current.delete(id);
     }
@@ -171,9 +171,9 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       else if (data.state === 'failed') prepareFailed(id, data.cause);
     } else if (frame.type === 'engine.login') {
       if (data.state === 'signed_in') {
-        const cur = slotsRef.current[id]?.panel;
-        const keySupported = (cur?.s === 'signed_in' || cur?.s === 'needs_login' || cur?.s === 'switch') ? cur.apiKeySupported : (macDesktop && ['eng_claude', 'eng_antigravity', 'eng_gemini', 'eng_opencode'].includes(id));
-        void signedIn(id, data.account, true, data.auth_method, keySupported);
+        void api.request<Schema['EngineLogin']>(`/engines/${id}/login?active_only=true`)
+          .then((r) => Boolean(macDesktop && r.data.api_key_supported), () => false)
+          .then((keySupported) => signedIn(id, data.account, true, data.auth_method, keySupported));
       }
       else if (data.state === 'starting') patch(id, { panel: { s: 'login', login: data, submitted: false } });
       else if (data.state === 'failed' || data.state === 'cancelled') patch(id, { panel: { s: 'failed', message: LOGIN_FAILURE[data.cause || data.state] || 'Sign-in did not finish.' } });
@@ -199,7 +199,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       stream = new StreamClient(api, ['node'], seq, onEvent, onState, async () => (await api.request<Page<Schema['Engine']>>('/engines')).seq);
       void stream.connect();
     }).catch((err) => { if (alive) setError(errorText(err)); });
-    return () => { alive = false; setApiKey(''); stream?.close(); };
+    return () => { alive = false; setApiKey(''); stream?.close(); leaveLogins(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, onboarding]);
 
@@ -284,7 +284,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     const returnTo = cur?.s === 'api_key' ? cur.returnTo : undefined;
     patch(id, { panel: { s: 'api_key', submitting: true, returnTo } });
     try {
-      const res = await api.saveEngineApiKey(id, secret);
+      const { data: res } = await api.request<Schema['EngineLogin']>(`/engines/${id}/login/api-key`, 'POST', { api_key: secret });
       loadingModels.current.delete(id);
       patch(id, { models: undefined, modelId: '' });
       await signedIn(id, res.account, true, res.auth_method || 'api_key', Boolean(macDesktop && res.api_key_supported));
@@ -299,7 +299,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     loadingModels.current.delete(id);
     patch(id, { panel: { s: 'checking' }, models: undefined, modelId: '' });
     try {
-      const res = await api.deleteEngineApiKey(id);
+      const { data: res } = await api.request<Schema['EngineLogin']>(`/engines/${id}/login/api-key`, 'DELETE');
       const keySupported = Boolean(macDesktop && res.api_key_supported);
       if (res.state === 'signed_in') {
         await signedIn(id, res.account, true, res.auth_method, keySupported);
@@ -308,6 +308,12 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       }
     } catch (err) {
       patch(id, { panel: { s: 'failed', message: errorText(err) } });
+    }
+  }
+
+  function leaveLogins(only?: string) {
+    for (const [id, slot] of Object.entries(slotsRef.current)) {
+      if (slot.panel.s === 'login' && (!only || id === only)) void api.request(`/engines/${id}/login`, 'DELETE').catch(() => undefined);
     }
   }
 
@@ -353,7 +359,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     body = <Row icon={panel.submitting ? spinner : <KeyRound className="h-4 w-4 text-[var(--ink-muted)]" />}>
       <div className="space-y-1">
         <p className="text-heading text-[var(--ink)]">Connect {engineName} with an API key</p>
-        <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">API keys use pay-as-you-go billing from your provider and are stored in macOS Keychain for Studio agents using {engineName}.</p>
+        <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">API keys use pay-as-you-go billing from your provider and are stored in macOS Keychain for Studio agents using {engineName}.{engine?.key !== 'antigravity' && ` ${engineName} runs with the key in its environment, so commands it runs can read it.`}</p>
       </div>
       <label className="lx-field" htmlFor="f-api-key">
         <span className="lx-field-label">{keyLabel}</span>
@@ -378,7 +384,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
         <Button variant="accent" disabled={!apiKey.trim() || panel.submitting} trailing={panel.submitting ? 'spinner' : undefined} onClick={() => void submitApiKey()}>Connect</Button>
         <Button variant="ghost" disabled={panel.submitting} onClick={() => closeApiKey()}>Back</Button>
       </div>
-      <button type="button" className={linkClass} disabled={panel.submitting} onClick={() => void signIn(Boolean(panel.returnTo))}>Sign in with account instead</button>
+      <button type="button" className={linkClass} disabled={panel.submitting} onClick={() => void signIn(Boolean(panel.returnTo))}>{panel.returnTo ? 'Sign in with account instead (removes the API key)' : 'Sign in with account instead'}</button>
     </Row>;
   } else if (panel.s === 'login') {
     const { login, submitted } = panel;
@@ -425,7 +431,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
             {panel.authMethod === 'api_key' ? <>
               {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => openApiKey(panel)}>Replace API key</button>}
               {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => void removeApiKey()}>Remove API key</button>}
-              <button type="button" className={linkClass} onClick={() => void signIn(true)}>Sign in with account</button>
+              <button type="button" className={linkClass} onClick={() => void signIn(true)}>Sign in with account (removes the API key)</button>
             </> : <>
               <button type="button" className={linkClass} onClick={() => patch(engineId, { panel: { s: 'switch', account: panel.account, authMethod: panel.authMethod, apiKeySupported: panel.apiKeySupported } })}>Use a different account</button>
               {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => openApiKey(panel)}>Use API key</button>}
@@ -465,12 +471,12 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-heading">{engine ? `Set up ${engine.name}` : 'Choose an engine'}</h3>
-        {engine && <button type="button" className={linkClass} onClick={() => { engineRef.current = ''; setEngineId(''); setError(''); setApiKey(''); }}>Change engine</button>}
+        {engine && <button type="button" className={linkClass} onClick={() => { leaveLogins(engineId); engineRef.current = ''; setEngineId(''); setError(''); setApiKey(''); }}>Change engine</button>}
       </div>
       {engine ? (
         <section aria-label={`${engine.name} setup`} aria-live="polite" className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4">{body}</section>
       ) : (
-        <div role="group" aria-label="Engine choices" className="grid grid-cols-3 gap-2">
+        <div role="group" aria-label="Engine choices" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {engines.map((e) => {
             const Icon = ENGINE_META[e.key || '']?.icon || Server;
             return <button key={e.id} type="button" onClick={() => void select(e.id!)}

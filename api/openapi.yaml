@@ -250,7 +250,7 @@ paths:
         Starts making the engine usable and returns at once. The daemon resolves the engine (an engine already on the login shell or process `PATH` first, then managed `~/.legos/engines/<key>`),
         installs the registry's pinned npm packages or checksum-verified tarball when it is missing, and runs ACP `initialize`, and for engines with a login recipe checks the sign-in status:
         no login is started and no tokens are spent. Progress is the node event `engine.prepare` with `{engine_id, state, cause}` and never output lines.
-        `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status counts as `ready`. `cause` is set only on `failed`:
+        `state` is `preparing`, then `ready`, `needs_login` (installed and initialized but signed out) or `failed`; an unknown sign-in status, or an ACP session error that is not an authentication request, counts as `ready` (unverified; the detail goes to the daemon log). `cause` is set only on `failed`:
         `node_missing`, `node_too_old`, `offline`, `disk_full`, `checksum_mismatch`, `unsupported_platform`, `install_failed`, `initialize_failed`, `not_installable`.
         Idempotent: a call while the same engine is preparing starts nothing new. The technical detail goes to the daemon log only.
       responses:
@@ -297,7 +297,7 @@ paths:
                   stderr_tail: {type: string}
         "404": {$ref: "#/components/responses/Problem"}
         "502":
-          description: The probe failed (problem code engine_error, retryable true); the failure is stored and the engine's agents are not ready
+          description: The probe failed (problem code engine_error, retryable true, or auth_required when the engine asks to sign in); the failure is stored and the engine's agents are not ready
           content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
 
   /engines/{engine_id}/login:
@@ -323,7 +323,7 @@ paths:
         Gemini uses a Google browser code. Kimi (global), Copilot and OpenCode (ChatGPT) use device codes.
         Pi uses existing provider credentials checked by the engine test.
         Runs the engine's own login in a hidden PTY (never listed in `/terminals`, no `terminal.*` events, provider output never logged) and
-        emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, cause?}`.
+        emits `engine.login` on the `node` topic: `{engine_id, state: starting|waiting|finishing|signed_in|failed|cancelled, kind?, url?, code?, account?, auth_method?: account|api_key, cause?}`.
         `200` when already signed in and `force` is not true. Otherwise `202`; one active login per engine, so a new start cancels the old one first.
         `url` and `code` are delivered to live stream subscribers and `GET` only; they are never stored in the events table or replayed after the login ends. A login ends after 15 minutes (`cause: timeout`).
         `cause` on `failed` is `code_rejected`, `exited` or `timeout`.
@@ -371,7 +371,11 @@ paths:
         Validates a candidate API key against the provider's non-generating models endpoint and runs an ACP readiness check
         before storing it in macOS Keychain scoped to the local node and engine. Local macOS desktop requests only;
         remote, forwarded, browser, and unsupported engine requests are rejected. Never returns or persists the key in SQLite,
-        events, or logs.
+        events, or logs. The key reaches Antigravity over ACP `authenticate`. Claude Code, Gemini CLI and OpenCode have no
+        verified ACP method, so the key is set as an environment variable (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
+        `OPENAI_API_KEY`) of the engine process and is inherited by every command the agent runs, in every repository.
+        A Keychain read error is treated as no key unless a key is known to be stored for the engine; then it fails closed
+        (`keychain_unavailable`). A successful account sign-in for the engine removes the stored key.
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, required: [api_key], properties: {api_key: {type: string, minLength: 1, maxLength: 512}}}}}
@@ -2109,7 +2113,7 @@ components:
         type: {type: string}
         title: {type: string}
         status: {type: integer}
-        code: {type: string, enum: [validation_failed, unauthenticated, invalid_ticket, budget_exhausted, forbidden, file_unavailable, unsupported_preview, confirmation_required, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, rate_limited, internal_error, engine_error, shutting_down]}
+        code: {type: string, enum: [validation_failed, unauthenticated, invalid_ticket, budget_exhausted, forbidden, file_unavailable, unsupported_preview, confirmation_required, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, auth_required, api_key_rejected, network_error, keychain_unavailable, rate_limited, internal_error, engine_error, shutting_down]}
         detail: {type: string}
         scope: {type: string, enum: [workspace, space, agent]}
         scope_id: {type: string}

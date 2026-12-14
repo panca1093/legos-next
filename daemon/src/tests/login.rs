@@ -26,7 +26,7 @@ case $n in
     exit 1;;
   agy)
     if [ "$1" = "acp" ]; then
-      exec env LEGOS_FAKE_SCRIPT="$d/script.json" "FAKEENGINE"
+      exec env LEGOS_FAKE_SCRIPT="$d/script.json" LEGOS_FAKE_AUTH_LOG="$d/agy.auth" "FAKEENGINE"
     fi
     echo "Open https://accounts.google.com/o/oauth2/auth?x=1"; sleep 30;;
 esac
@@ -50,7 +50,7 @@ pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     fs::write(
         &claude_acp,
         format!(
-            "#!/bin/sh\nd=$(dirname \"$0\")\n[ -n \"$ANTHROPIC_API_KEY\" ] && echo key_set > \"$d/claude-acp.auth\"\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"\n"
+            "#!/bin/sh\nd=$(dirname \"$0\")\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" LEGOS_FAKE_AUTH_LOG=\"$d/claude.auth\" LEGOS_FAKE_AUTH_ENV=ANTHROPIC_API_KEY \"{fake_str}\"\n"
         ),
     )
     .unwrap();
@@ -59,7 +59,7 @@ pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     fs::write(
         &gemini,
         format!(
-            "#!/bin/sh\nd=$(dirname \"$0\")\nif [ -n \"$GEMINI_API_KEY\" ]; then exec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"; fi\nread -r init\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{{\"protocolVersion\":1}}}}'\nread -r session || exit 0\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":{{\"code\":-32000,\"message\":\"Authentication required\"}}}}'\n"
+            "#!/bin/sh\nd=$(dirname \"$0\")\nif [ -n \"$GEMINI_API_KEY\" ]; then exec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" LEGOS_FAKE_AUTH_LOG=\"$d/gemini.auth\" LEGOS_FAKE_AUTH_ENV=GEMINI_API_KEY \"{fake_str}\"; fi\nread -r init\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{{\"protocolVersion\":1}}}}'\nread -r session || exit 0\necho '{{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":{{\"code\":-32000,\"message\":\"Authentication required\"}}}}'\n"
         ),
     )
     .unwrap();
@@ -68,7 +68,7 @@ pub(super) fn install_fakes(dir: &Path, fakeengine: &Path) -> PathBuf {
     fs::write(
         &opencode,
         format!(
-            "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$*\" in\n  \"auth list --format json --standalone\") echo '[]'; exit 0;;\nesac\nif [ -n \"$OPENAI_API_KEY\" ]; then exec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"; fi\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" \"{fake_str}\"\n"
+            "#!/bin/sh\nd=$(dirname \"$0\")\ncase \"$*\" in\n  \"auth list --format json --standalone\") echo '[]'; exit 0;;\nesac\nexec env LEGOS_FAKE_SCRIPT=\"$d/script.json\" LEGOS_FAKE_AUTH_LOG=\"$d/opencode.auth\" LEGOS_FAKE_AUTH_ENV=OPENAI_API_KEY \"{fake_str}\"\n"
         ),
     )
     .unwrap();
@@ -87,6 +87,17 @@ fn set_state(env: &Env, name: &str, state: &str) {
         state,
     )
     .unwrap();
+}
+
+fn auth_log(env: &Env, name: &str) -> Vec<String> {
+    let path = env.data.join("loginbin").join(format!("{name}.auth"));
+    let lines = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let _ = fs::remove_file(path);
+    lines
 }
 
 async fn get(env: &Env, engine: &str) -> Value {
@@ -171,6 +182,20 @@ async fn login_status_maps_every_outcome() {
         422,
     )
     .await;
+}
+
+#[tokio::test]
+async fn locked_keychain_without_a_stored_key_leaves_account_sign_in_working() {
+    let env = server().await;
+    env.daemon.apikeys.set_locked(true);
+    set_state(&env, "claude", "in");
+    let data = get(&env, "claude").await;
+    assert_eq!(data["state"], "signed_in");
+    assert_eq!(data["auth_method"], "account");
+    assert_eq!(data["api_key_configured"], false);
+    set_state(&env, "claude", "out");
+    assert_eq!(get(&env, "claude").await["state"], "signed_out");
+    env.daemon.apikeys.set_locked(false);
 }
 
 #[tokio::test]
@@ -694,6 +719,8 @@ async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
     assert_eq!(saved["auth_method"], "api_key");
     assert_eq!(saved["api_key_configured"], true);
     assert!(!saved.to_string().contains(good_claude));
+    // The probe that accepted the key must have seen it in the environment.
+    assert!(auth_log(&env, "claude").contains(&format!("env ANTHROPIC_API_KEY={good_claude}")));
 
     // Removing the Studio key restores prior CLI state without touching CLI credentials.
     set_state(&env, "claude", "in");
@@ -723,6 +750,8 @@ async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
     assert_eq!(saved_agy["state"], "signed_in");
     assert_eq!(saved_agy["auth_method"], "api_key");
     assert_eq!(saved_agy["api_key_configured"], true);
+    // Antigravity gets the key over ACP authenticate, not the environment.
+    assert!(auth_log(&env, "agy").contains(&format!("authenticate gemini-api-key {good_gemini}")));
 
     // Scan events and database bytes for any dummy secret.
     let stored_events = serde_json::to_string(&events(&env, "claude", start).await).unwrap()
@@ -751,7 +780,8 @@ async fn api_key_claude_and_antigravity_verify_store_delete_and_never_leak() {
         .await;
     assert_eq!(code, 503);
     assert_eq!(locked_err["code"], "keychain_unavailable");
-    assert_eq!(get(&env, "claude").await["state"], "unknown");
+    assert_eq!(get(&env, "antigravity").await["state"], "unknown");
+    assert_eq!(get(&env, "claude").await["state"], "signed_in");
     env.daemon.apikeys.set_locked(false);
 
     // Clean up stored Antigravity key so sibling tests see a clean store.
@@ -841,6 +871,7 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     assert_eq!(code, 200);
     assert_eq!(saved_gem["auth_method"], "api_key");
     assert_eq!(saved_gem["api_key_configured"], true);
+    assert!(auth_log(&env, "gemini").contains(&"env GEMINI_API_KEY=AIzaGeminiDummy003".to_owned()));
     assert_eq!(get(&env, "gemini").await["state"], "signed_in");
 
     // OpenCode OpenAI API key flow
@@ -855,6 +886,9 @@ async fn api_key_wave1_gemini_and_opencode_enabled_others_unsupported() {
     assert_eq!(code, 200);
     assert_eq!(saved_oc["auth_method"], "api_key");
     assert_eq!(saved_oc["api_key_configured"], true);
+    assert!(
+        auth_log(&env, "opencode").contains(&"env OPENAI_API_KEY=sk-openai-dummy-004".to_owned())
+    );
     assert_eq!(get(&env, "opencode").await["state"], "signed_in");
 
     // Remove both keys cleanly

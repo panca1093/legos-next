@@ -17,10 +17,11 @@ const DEFAULT_INSTALL_HINT: &str = "check the executable configured on the daemo
 const STDERR_CAP: usize = 8 * 1024;
 
 #[derive(Debug)]
-pub(crate) struct AuthRequired;
+pub(crate) struct AuthRequired(pub String);
 
-/// Process-scoped API key credentials passed only to the target engine process.
-/// Debug formatting is always redacted so secrets can never appear in logs.
+/// API key credentials for the target engine: an env var set on the engine process (and so
+/// inherited by every command the agent runs) or an ACP `authenticate` request, which stays
+/// inside the ACP connection. Debug formatting is always redacted so secrets can never appear in logs.
 #[derive(Clone)]
 pub enum EngineAuth {
     EnvVar {
@@ -41,7 +42,11 @@ impl std::fmt::Debug for EngineAuth {
 
 impl std::fmt::Display for AuthRequired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Authentication required")
+        f.write_str("Authentication required")?;
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        write!(f, ": {}", self.0)
     }
 }
 
@@ -597,7 +602,10 @@ impl Peer {
             } else if frame["id"] == id {
                 if let Some(error) = frame.get("error") {
                     if method == "session/new" && error["code"] == -32000 {
-                        return Err(AuthRequired.into());
+                        return Err(AuthRequired(redact_secrets(
+                            error["message"].as_str().unwrap_or_default(),
+                        ))
+                        .into());
                     }
                     bail!(
                         "{method} rejected by engine (ACP {}): {}",

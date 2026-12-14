@@ -63,23 +63,6 @@ export class Client {
       etag: response.headers.get('etag'),
     };
   }
-
-  saveEngineApiKey(engineId: string, apiKey: string): Promise<Schema['EngineLogin']> {
-    return invoke<Schema['EngineLogin']>('save_engine_api_key', {
-      origin: this.origin,
-      token: this.token || '',
-      engineId,
-      apiKey,
-    });
-  }
-
-  deleteEngineApiKey(engineId: string): Promise<Schema['EngineLogin']> {
-    return invoke<Schema['EngineLogin']>('delete_engine_api_key', {
-      origin: this.origin,
-      token: this.token || '',
-      engineId,
-    });
-  }
 }
 
 export function isMacDesktop() {

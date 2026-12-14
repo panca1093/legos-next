@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,14 +11,17 @@ const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
 const GEMINI_MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const OPENAI_MODELS_URL: &str = "https://api.openai.com/v1/models";
 
-/// Engines that support process-scoped API key authentication without mutating
-/// global CLI config or overwriting terminal OAuth credentials (per D33 / G7 §5.1).
+const ENGINES: [&str; 4] = ["claude", "antigravity", "gemini", "opencode"];
+
+/// Engines that take an API key without mutating global CLI config or overwriting
+/// terminal OAuth credentials. The key reaches the engine over ACP `authenticate`
+/// where the engine has such a method (antigravity) and otherwise as an environment
+/// variable of the whole engine process tree, so commands the agent runs inherit it.
 /// Codex (`auth.json` plaintext), Kimi Code (requires configured provider store),
 /// GitHub Copilot (subscription/device flow), and Pi (existing provider credentials)
 /// are intentionally excluded.
 pub(crate) fn supported(engine_key: &str) -> bool {
-    cfg!(target_os = "macos")
-        && matches!(engine_key, "claude" | "antigravity" | "gemini" | "opencode")
+    cfg!(target_os = "macos") && ENGINES.contains(&engine_key)
 }
 
 #[derive(Debug, Clone)]
@@ -240,6 +243,8 @@ pub(crate) enum VerifyError {
 pub(crate) struct ApiKeys {
     node_id: Mutex<String>,
     store: Arc<dyn KeyStore>,
+    // Engines known to hold a stored key: only for these does a Keychain read error fail closed.
+    known: Mutex<HashSet<String>>,
     #[cfg(test)]
     memory: Option<Arc<MemoryKeyStore>>,
     #[cfg(any(test, debug_assertions))]
@@ -266,6 +271,7 @@ impl ApiKeys {
         Self {
             node_id: Mutex::new(node_id),
             store,
+            known: Mutex::default(),
             #[cfg(test)]
             memory: None,
             #[cfg(any(test, debug_assertions))]
@@ -296,6 +302,7 @@ impl ApiKeys {
             Self {
                 node_id: Mutex::new(node_id),
                 store: store.clone(),
+                known: Mutex::default(),
                 memory: Some(store.clone()),
                 anthropic_url: Mutex::new(None),
                 gemini_url: Mutex::new(None),
@@ -314,6 +321,9 @@ impl ApiKeys {
 
     pub(crate) fn set_node_id(&self, node_id: String) {
         *self.node_id.lock().unwrap() = node_id;
+        for engine_key in ENGINES {
+            let _ = self.get(engine_key);
+        }
     }
 
     fn node_id(&self) -> String {
@@ -336,7 +346,26 @@ impl ApiKeys {
             return Ok(None);
         }
         let node_id = self.node_id();
-        self.store.get(&node_id, engine_key)
+        match self.store.get(&node_id, engine_key) {
+            Ok(secret) => {
+                self.remember(engine_key, secret.is_some());
+                Ok(secret)
+            }
+            Err(err) if self.known.lock().unwrap().contains(engine_key) => Err(err),
+            Err(err) => {
+                eprintln!("api key read for {engine_key} skipped: {err}");
+                Ok(None)
+            }
+        }
+    }
+
+    fn remember(&self, engine_key: &str, stored: bool) {
+        let mut known = self.known.lock().unwrap();
+        if stored {
+            known.insert(engine_key.to_owned());
+        } else {
+            known.remove(engine_key);
+        }
     }
 
     pub(crate) fn has(&self, engine_key: &str) -> Result<bool, KeyStoreError> {
@@ -344,13 +373,25 @@ impl ApiKeys {
     }
 
     pub(crate) fn set(&self, engine_key: &str, secret: &str) -> Result<(), KeyStoreError> {
+        if !supported(engine_key) {
+            return Err(KeyStoreError::Unavailable(
+                "API key sign-in is not available for this engine.".into(),
+            ));
+        }
         let node_id = self.node_id();
-        self.store.set(&node_id, engine_key, secret)
+        self.store.set(&node_id, engine_key, secret)?;
+        self.remember(engine_key, true);
+        Ok(())
     }
 
     pub(crate) fn delete(&self, engine_key: &str) -> Result<(), KeyStoreError> {
+        if !supported(engine_key) {
+            return Ok(());
+        }
         let node_id = self.node_id();
-        self.store.delete(&node_id, engine_key)
+        self.store.delete(&node_id, engine_key)?;
+        self.remember(engine_key, false);
+        Ok(())
     }
 
     pub(crate) fn auth_for_candidate(engine_key: &str, secret: &str) -> Option<EngineAuth> {
@@ -466,5 +507,45 @@ fn default_store() -> Arc<dyn KeyStore> {
     #[cfg(not(target_os = "macos"))]
     {
         Arc::new(UnavailableKeyStore)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locked_keychain_fails_closed_only_for_an_engine_with_a_known_key() {
+        let (keys, store) = ApiKeys::new_memory("node".into());
+        store.set_locked(true);
+        assert!(matches!(keys.engine_auth("claude"), Ok(None)));
+        assert!(matches!(keys.has("gemini"), Ok(false)));
+
+        store.set_locked(false);
+        keys.set("claude", "k").unwrap();
+        store.set_locked(true);
+        assert!(keys.engine_auth("claude").is_err());
+        assert!(matches!(keys.engine_auth("gemini"), Ok(None)));
+
+        store.set_locked(false);
+        keys.delete("claude").unwrap();
+        store.set_locked(true);
+        assert!(matches!(keys.engine_auth("claude"), Ok(None)));
+    }
+
+    #[test]
+    fn a_key_stored_before_boot_is_known_after_set_node_id() {
+        let (keys, store) = ApiKeys::new_memory("node".into());
+        store.set("node", "gemini", "k").unwrap();
+        keys.set_node_id("node".into());
+        store.set_locked(true);
+        assert!(keys.engine_auth("gemini").is_err());
+    }
+
+    #[test]
+    fn unsupported_engines_never_store_or_read() {
+        let (keys, _) = ApiKeys::new_memory("node".into());
+        assert!(keys.set("codex", "k").is_err());
+        assert!(matches!(keys.get("codex"), Ok(None)));
     }
 }

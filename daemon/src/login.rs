@@ -20,6 +20,7 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const API_KEY_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const TAIL: usize = 32 * 1024;
 const NETWORK_MARKERS: &[&str] = &[
     "network",
@@ -315,7 +316,7 @@ struct Active {
 
 #[derive(Default)]
 pub struct Logins {
-    starting: tokio::sync::Mutex<()>,
+    starting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     active: Mutex<HashMap<String, Arc<Active>>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) timeout_ms: std::sync::atomic::AtomicU64,
@@ -323,6 +324,15 @@ pub struct Logins {
 }
 
 impl Logins {
+    fn gate(&self, engine_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.starting
+            .lock()
+            .unwrap()
+            .entry(engine_id.to_owned())
+            .or_default()
+            .clone()
+    }
+
     async fn cancel(&self, engine_id: &str) {
         let Some(active) = self.active.lock().unwrap().remove(engine_id) else {
             return;
@@ -398,9 +408,9 @@ async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -
     let engine = daemon.engine(&id)?;
     let local = local_request(&daemon, &req);
     let key_supported = local && crate::apikey::supported(&engine.key);
-    let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
     let current = daemon.logins.active.lock().unwrap().get(&id).cloned();
     if let Some(active) = current {
+        let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
         return Ok(json_response(
             StatusCode::OK,
             view(
@@ -423,6 +433,11 @@ async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -
         Status::Out => "signed_out",
         Status::Unknown => "unknown",
     };
+    let key_configured = match status {
+        Status::ApiKey => true,
+        Status::Unknown => daemon.apikeys.has(&engine.key).unwrap_or(false),
+        _ => false,
+    };
     Ok(json_response(
         StatusCode::OK,
         view(state, &status, None, key_supported, key_configured),
@@ -439,7 +454,6 @@ async fn start(
     let recipe = recipe(&engine.key).ok_or_else(unsupported)?;
     let local = local_request(&daemon, &req);
     let key_supported = local && crate::apikey::supported(&engine.key);
-    let key_configured = daemon.apikeys.has(&engine.key).unwrap_or(false);
     let data: Value = req.json().unwrap_or_else(|_| json!({}));
     let force = match &data["force"] {
         Value::Null => false,
@@ -459,7 +473,7 @@ async fn start(
                     &Status::In(account),
                     None,
                     key_supported,
-                    key_configured,
+                    false,
                 );
                 return Ok(json_response(StatusCode::OK, data));
             }
@@ -489,7 +503,7 @@ async fn start(
     if recipe.bin == "gemini" {
         env.push(("NO_BROWSER", "true".into()));
     }
-    let starting = daemon.logins.starting.lock().await;
+    let starting = daemon.logins.gate(&id).lock_owned().await;
     daemon.logins.cancel(&id).await;
     let (pty, child) = Pty::spawn_exec(
         &crate::usage::resolve_binary(&engine, recipe.bin),
@@ -651,14 +665,18 @@ async fn save_api_key(
     }
     let candidate_auth = crate::apikey::ApiKeys::auth_for_candidate(&engine.key, key);
     let tmp = tempfile::tempdir_in(&daemon.config.data)?;
-    crate::http::workspace::probe_session_with_auth(
+    let probe = crate::http::workspace::probe_session_with_auth(
         &engine,
         tmp.path(),
         &[],
         candidate_auth.as_ref(),
-    )
-    .await
-    .map_err(|_| Error::engine("The engine could not start with this API key."))?;
+    );
+    tokio::time::timeout(API_KEY_PROBE_TIMEOUT, probe)
+        .await
+        .map_err(|_| Error::engine("The engine did not start with this API key in time."))?
+        .map_err(|_| Error::engine("The engine could not start with this API key."))?;
+    // End a running account sign-in first: its finish deletes the stored key.
+    daemon.logins.cancel(&id).await;
     daemon.apikeys.set(&engine.key, key).map_err(|err| {
         Error::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -666,7 +684,6 @@ async fn save_api_key(
             err.to_string(),
         )
     })?;
-    daemon.logins.cancel(&id).await;
     daemon.invalidate_peers();
     emit(
         &daemon,

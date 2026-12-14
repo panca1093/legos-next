@@ -219,7 +219,10 @@ async fn test_engine(
             .execute(&mut *db)
             .await?;
     }
-    let mut result = run.map_err(|error| Error::engine(error.to_string()))?;
+    let mut result = run.map_err(|error| match error.downcast_ref::<acp::AuthRequired>() {
+        Some(auth) => Error::new(StatusCode::BAD_GATEWAY, "auth_required", auth.to_string()),
+        None => Error::engine(error.to_string()),
+    })?;
     if let Some(agent) = agent.filter(|agent| field(agent, "engine_id") == id) {
         let started = match chat::welcome(&daemon, agent, space).await {
             Ok(started) => started,

@@ -315,9 +315,15 @@ try {
   pass('no agent created while preparing, signing in or listing models');
 
   await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
+  for (let i = 0; (await get('/engines/eng_codex/login')).state === 'in_progress'; i++) {
+    assert(i < 50, 'leaving the panel did not cancel the Codex sign-in');
+    await sleep(100);
+  }
+  pass('changing engine cancels the abandoned in-progress sign-in');
   await page.getByRole('button', { name: /^Codex/ }).click();
+  await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
+  await (await browserLogin('Codex', 3)).click();
   await setup('Codex').getByText('ABCD-12345').waitFor();
-  pass('switching engines keeps the other engine\'s in-progress sign-in');
 
   // missed events: reload mid-login; url and code are never replayed, so the daemon's GET /login must restore them
   await page.reload();
@@ -345,11 +351,11 @@ try {
   await setup('Claude Code').getByText('Sign in to Claude Code to continue.').waitFor();
   assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
   assert.equal(await model.count(), 0);
-  await (await browserLogin('Claude Code', 3)).click();
+  await (await browserLogin('Claude Code', 4)).click();
   await setup('Claude Code').getByPlaceholder('Paste here').fill('good');
   await setup('Claude Code').getByRole('button', { name: 'Continue', exact: true }).click();
   await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
-  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 3);
+  assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 4);
   pass('Claude manual fallback completes without reopening the browser');
   await changeTo(/^Codex/);
   pass('current login overrides stale prepare after sign-in and external sign-out');
@@ -472,19 +478,13 @@ try {
   writeFileSync(join(bin, 'agy.ok'), '');
   try { unlinkSync(join(bin, 'agy.approve')); } catch { /* already absent */ }
   const desktopApi = await browser.newPage();
-  await desktopApi.exposeFunction('__legosDesktopApiKey', async (method, origin, tok, engineId, apiKey) => {
-    const res = await fetch(`${origin}/api/v1/engines/${engineId}/login/api-key`, {
-      method,
-      headers: {
-        origin: 'tauri://localhost',
-        authorization: `Bearer ${tok}`,
-        ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
-      },
-      body: method === 'POST' ? JSON.stringify({ api_key: apiKey }) : undefined,
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.detail || body.title || 'API key request failed.');
-    return body;
+  // A real Tauri webview sends Origin tauri://localhost on its own; Chromium here cannot, so the daemon call is replayed with it.
+  await desktopApi.route('**/api/v1/engines/*/login/api-key', async (route) => {
+    const request = route.request();
+    const cors = { 'access-control-allow-origin': request.headers().origin, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'POST, DELETE' };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const res = await fetch(request.url(), { method: request.method(), headers: { origin: 'tauri://localhost', authorization: request.headers().authorization, ...(request.postData() ? { 'content-type': 'application/json' } : {}) }, body: request.postData() ?? undefined });
+    return route.fulfill({ status: res.status, headers: { ...cors, 'content-type': res.headers.get('content-type') ?? 'application/json' }, body: Buffer.from(await res.arrayBuffer()) });
   });
   await desktopApi.addInitScript(({ origin, tok, devId }) => {
     window.isTauri = true;
@@ -495,8 +495,6 @@ try {
       invoke: async (cmd, args) => {
         if (cmd === 'load_pairing') return pairing;
         if (cmd === 'save_pairing' || cmd === 'clear_pairing') return null;
-        if (cmd === 'save_engine_api_key') return await window.__legosDesktopApiKey('POST', args.origin, args.token, args.engineId, args.apiKey);
-        if (cmd === 'delete_engine_api_key') return await window.__legosDesktopApiKey('DELETE', args.origin, args.token, args.engineId);
         return null;
       },
     };
@@ -521,7 +519,7 @@ try {
   await keyInput.waitFor();
   assert.equal(await keyInput.getAttribute('type'), 'password');
   assert.equal(await keyInput.inputValue(), '');
-  await deskSetup('Claude Code').getByRole('button', { name: 'Sign in with account instead' }).scrollIntoViewIfNeeded();
+  await deskSetup('Claude Code').getByRole('button', { name: /^Sign in with account instead/ }).scrollIntoViewIfNeeded();
   await shotBoth(desktopApi, 'web-api-key');
 
   // Rejected key shows retryable error and clears input.

@@ -375,16 +375,26 @@ async fn needs_login(daemon: &Daemon, engine: &Engine, data: &Path) -> Result<bo
         .map_err(|e| Failure("initialize_failed", format!("{e:#}")))?;
     if engine.key == "pi" || crate::login::recipe(&engine.key).is_some_and(|r| r.uses_acp_status())
     {
-        return match peer
+        let probe = peer
             .session(engine, cwd.path(), true, json!([]), &[], None)
-            .await
-        {
-            Ok(()) => Ok(false),
-            Err(err) if err.is::<acp::AuthRequired>() => Ok(true),
-            Err(_) => fail("initialize_failed", "could not check provider readiness"),
-        };
+            .await;
+        return Ok(login_needed(&engine.key, probe));
     }
     Ok(signed_out(Some(&daemon.apikeys), engine).await)
+}
+
+/// A session error that is not an auth request leaves the engine ready but unverified,
+/// so one odd provider reply never blocks prepare (Pi was ready without this probe).
+fn login_needed(key: &str, probe: anyhow::Result<()>) -> bool {
+    match probe {
+        Ok(()) => false,
+        Err(err) if err.is::<acp::AuthRequired>() => true,
+        Err(err) => {
+            let detail = acp::redact_secrets(&format!("{err:#}"));
+            eprintln!("prepare {key}: provider readiness unverified: {detail}");
+            false
+        }
+    }
 }
 
 /// Latest `engine.prepare` payload since daemon start, so clients that missed the event can resync.
@@ -649,6 +659,19 @@ mod tests {
                 .iter()
                 .all(|d| d.starts_with(&target))
         );
+    }
+
+    #[test]
+    fn a_non_auth_session_error_leaves_the_engine_ready() {
+        assert!(!login_needed("pi", Ok(())));
+        assert!(login_needed(
+            "gemini",
+            Err(acp::AuthRequired(String::new()).into())
+        ));
+        assert!(!login_needed(
+            "kimi",
+            Err(anyhow::anyhow!("provider replied 500"))
+        ));
     }
 
     #[tokio::test]
