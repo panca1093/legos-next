@@ -101,25 +101,13 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle custom scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
-
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-  border-radius: 999px;
-}
+/* Scrollbars stay hidden until the pointer is over the scroll area; the composer never shows one. */
+*::-webkit-scrollbar { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--ds-radius-radius-pill); }
+*:hover::-webkit-scrollbar-thumb { background: var(--border-strong); }
+.lx-composer textarea { scrollbar-width: none; }
+.lx-composer textarea::-webkit-scrollbar { display: none; }
 
 @keyframes msgRise {
   from {

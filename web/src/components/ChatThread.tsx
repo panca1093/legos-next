@@ -192,12 +192,27 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
+  const fitComposer = useCallback(() => {
     const el = composerRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [draft]);
+    // A hidden tab measures 0; keep the natural one-row height instead of pinning 0px.
+    if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useLayoutEffect(fitComposer, [draft, fitComposer]);
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    // Text rewraps when the width changes (window, panels, a hidden tab shown again).
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitComposer();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitComposer]);
   const threadRef = useRef<HTMLElement>(null);
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const sideQuestionInputRef = useRef<HTMLInputElement>(null);

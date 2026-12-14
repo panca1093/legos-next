@@ -1598,3 +1598,11 @@ a.explorer-source:hover { background: var(--surface-3); }
 :is(.space-mark, .home-badge, .emblem-swatches button)[data-emblem="indigo"] { background: var(--emblem-indigo); color: var(--emblem-ink); }
 :is(.space-mark, .home-badge, .emblem-swatches button)[data-emblem="orange"] { background: var(--emblem-orange); color: var(--emblem-ink); }
 :is(.space-mark, .home-badge, .emblem-swatches button)[data-emblem="slate"] { background: var(--emblem-slate); color: var(--emblem-ink); }
+
+/* Scrollbars stay hidden until the pointer is over the scroll area; the composer never shows one. */
+*::-webkit-scrollbar { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--ds-radius-radius-pill); }
+*:hover::-webkit-scrollbar-thumb { background: var(--line-strong); }
+.lx-composer textarea { scrollbar-width: none; }
+.lx-composer textarea::-webkit-scrollbar { display: none; }
