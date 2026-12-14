@@ -41,9 +41,9 @@ Same rules as before: one row = one branch = one PR, built end to end (daemon, A
 | G7 | **Engines wave 1** | D35: Gemini CLI, Kimi Code, GitHub Copilot as registry entries with install, login and probe; icons | G2, G3 | Each engine reaches *Signed in* and answers one chat turn on a real account (spends tokens: owner runs it) |
 | G8 | **Engines wave 2** | D35: Cursor (installer script) and Grok | G7 | As G7 |
 | G9 | **Update card and Settings update** | Owner feedback 2026-12-11 on the in-app update banner. Replace it with a sticky card that floats beside the app content (not a bar inside the conversation), stays when the user changes page, and can be closed for that version. The version, "Check for updates" and "Update and restart" also live in Settings, so a closed card never hides the update. **Merged (#43)** (`AppUpdate.tsx` using design-system `UpdateCard`, `App.tsx`, `SettingsView.tsx`, `src-tauri/src/main.rs` `current_version` + progress events; `web` lint/typecheck/build, `ui-inventory.mjs`, `src-tauri` `cargo check`, and Playwright E2E with light/dark screenshots pass) | G0 | The card shows over every view, survives navigation, closing it hides it until the next version, Settings shows the installed version and updates from there, light and dark screenshots next to the prototype |
-| G10 | **No Goals chat; tabs per space; closed sessions in history** | **Implemented.** D38, spec §8: removed the per-space Goals chat everywhere (daemon `/spaces/{id}/goals-chat*` and `Kind::Goals`, `api/openapi.yaml`, sidebar, tabs, `HomeDashboard`); per-space tab strip (`New session` and `Terminal` global; closing a space's last tab lands on `New session`); closing an idle session's tab sets `in_history: true` (`PATCH /sessions/{id}`), moves it off the sidebar into **Session history** (Worktree / Space / All), reopening brings it back with chat intact, and running/waiting sessions stay in the sidebar until done; enabled Workspace dialog *Clone from URL* (guarded `git clone`) and *Create new repo* (`git init` + initial commit); chat chrome parity with PR #36 (DS `ChatCorner` pill replacing `.chat-header`, DS `Status`/`AgentMark` working rings, quieter composer without top border bar, and rail/sidebar/workbench bar unified on `surface-2` with no dividing lines); rewrote `e2e/f1-ui.mjs` and added `e2e/g10-ui.mjs` | G5 | Spec §8 acceptance; no Goals chat anywhere; light and dark screenshots |
+| G10 | **No Goals chat; tabs per space; closed sessions in history** | **Merged ([#55](https://github.com/panca1093/legos-next/pull/55), `c1fab13`).** D38, spec §8: removed the per-space Goals chat everywhere (daemon `/spaces/{id}/goals-chat*` and `Kind::Goals`, `api/openapi.yaml`, sidebar, tabs, `HomeDashboard`); per-space tab strip (`New session` and `Terminal` global; closing a space's last tab lands on `New session`); closing an idle session's tab sets `in_history: true` (`PATCH /sessions/{id}`), moves it off the sidebar into **Session history** (Worktree / Space / All), reopening brings it back with chat intact, and running/waiting sessions stay in the sidebar until done; enabled Workspace dialog *Clone from URL* (guarded `git clone`) and *Create new repo* (`git init` + initial commit); chat chrome parity with PR #36 (DS `ChatCorner` pill replacing `.chat-header`, DS `Status`/`AgentMark` working rings, quieter composer without top border bar, and rail/sidebar/workbench bar unified on `surface-2` with no dividing lines); rewrote `e2e/f1-ui.mjs` and added `e2e/g10-ui.mjs` | G5 | Spec §8 acceptance; no Goals chat anywhere; light and dark screenshots |
 
-Order: G0, G1, G9, G1.5, G1.6, G2, G3, G4 and G5 merged. G6 and G10 next (G10 after G5, now unblocked); G7 can start any time (needs G2 and G3).
+Order: G0, G1, G9, G1.5, G1.6, G2, G3, G4, G5 and G10 merged. G6 next; G7 can start any time (needs G2 and G3).
 
 ### G5 as merged (2026-12-14)
 
@@ -58,7 +58,7 @@ Decisions taken while building it, and where the merged code differs from the sp
 | Quick replies | Two to four after a step-ending turn, never repeating an answered question, none after the fixed greeting or an entry choice, none that accepts or approves | — |
 | New chat from an agent | A session in one of the agent's spaces led by that agent (`mode: none`); there is still one standing Home Chat per agent and no chat without a space | — |
 | Space look | `description` and `color` on `Space`; colors are named palette tokens, never hex | — |
-| Left for G10 | Goals chat removal; *Clone from URL* and *Create new repo* in the daemon; `f1` | see the G10 row |
+| Left for G10 | Goals chat removal; *Clone from URL* and *Create new repo* in the daemon; `f1` | done in G10 (#55) |
 
 Verification of record: `cargo test` 194 passed, web lint, build and `api:lint` clean, `e2e` journeys pass except `f1` (fails the same on `main`) and `f4` (needs the embedding model), `g5-ui` 30 PASS twice, one verify-legos launch, doctor, drive and cleanup run with evidence.
 
@@ -95,3 +95,17 @@ Open items from the [v0.2.0 plan](../v0.2.0/08-plan.md), unchanged in substance.
 | Silent installs run third-party code | Exact version pins, checksums for tarballs, official installer only for Cursor; nothing runs before the user chooses that engine |
 | Node.js is missing on the user's machine | `studio doctor` and the detail panel name it in one sentence |
 | Large first downloads look stuck (agy about 86 MB) | The 5-second "takes a minute the first time" line (spec §2) |
+
+### G10 as merged (2026-12-14)
+
+What the merged code does beyond or differently from the spec, and what is left. The ADR and spec are not edited here; the owner decides which become D39+ or spec edits.
+
+| Topic | What is merged | Spec / ADR text that differs |
+|---|---|---|
+| Chat chrome | Same PR, added at the owner's request: the chat header is the design-system `ChatCorner` pill (title stays as a screen-reader heading), the composer is the DS tray without the top border bar, and rail, left bar and workbench header share `surface-2` with no dividing lines (prototype PR #36). The conversation is a rounded bordered card with an 8px margin; the prototype's pane is flat | §8 does not cover it; the card is not in the prototype |
+| Close while running | The daemon refuses `in_history: true` on a busy session (`409`). The wait until a running session is done lives in the web client only (`closedWhileLive`, a ref), so a reload before it finishes leaves the session in the sidebar | §8 "goes to history once it is done" |
+| Idle status | Every idle session row shows the DS *done* check, including a session with no turns yet | — |
+| Clone limits | 120 s and 1 GiB, fixed; a failed clone or create removes its folder; SSH clones use `BatchMode`; the clone request blocks until git ends | §6 says time and size limits, no values |
+| Old goals | A goal made in a Goals chat (no session, no agent chat) gets no status messages now and its `goals_chat` rows stay in the database; no migration | — |
+
+Left: `f4-ui` and `cargo test` were not re-run on the merged head (`f4-ui` needs `--model`); the Composer lacks queue, interrupt and quote slots, so `ChatThread` builds the tray markup by hand; the rounded conversation card needs a prototype and design-system change or removal.
