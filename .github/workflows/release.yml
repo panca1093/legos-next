@@ -119,7 +119,8 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$kp" "$kc"
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
-          id=$(security find-identity -p codesigning "$kc" | awk 'NR==2 {print $2}')
+          id=$(security find-identity -p codesigning "$kc" | awk '$1 == "1)" {print $2; exit}')
+          [ -n "$id" ] || { echo "no code-signing identity in the imported p12" >&2; exit 1; }
           echo "LEGOS_CODESIGN_IDENTITY=$id" >> "$GITHUB_ENV"
       - run: scripts/build-app.sh
         env:
