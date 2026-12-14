@@ -23,6 +23,7 @@ export interface TimelineProps { items: { text: React.ReactNode; state?: RunStat
 export interface DiffViewProps { path: string; lines: { n?: number; t?: "+"|"-"; code?: string; html?: string; note?: { agent: string; role?: Role; text: string } }[] }
 export interface ComposerChipProps { label: React.ReactNode; icon?: IconName; detail?: string; menu?: boolean; title?: string; onClick?: () => void }
 export interface UpdateCardProps { latest: string; phase?: "available"|"installing"|"restarting"|"failed"; progress?: number; floating?: boolean; onUpdate?: () => void; onSkip?: (() => void) | null }
+export interface NewThreadLandingProps { subject?: "agent"|"repo"|"space"; eyebrow?: React.ReactNode; title: React.ReactNode; sub?: React.ReactNode; avatar?: React.ReactNode; composer: React.ReactNode; starters?: { label: string; sample: string; icon?: IconName; onPick?: () => void }[]; footer?: React.ReactNode; className?: string; style?: React.CSSProperties }
 export interface QuickRepliesProps { options: { label: string; onClick?: () => void }[] }
 export interface TourHintProps { title: string; body: string; step: number; total: number; onNext?: () => void; onSkip?: () => void }
 export interface ComposerProps { value?: string; defaultValue?: string; onChange?: (v: string) => void; onSend?: (text: string) => void; placeholder?: string; context?: { label: string; icon?: IconName; menu?: boolean }[]; onAttach?: (() => void) | null; model?: { label: string; detail?: string; menu?: boolean }; access?: string; rows?: number }

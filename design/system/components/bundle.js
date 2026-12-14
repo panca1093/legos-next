@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -257,6 +257,25 @@
       !busy && p.onSkip && h(IconButton, { icon: "x", label: "Skip " + p.latest, onClick: p.onSkip }));
   }
 
+  function NewThreadLanding(p) {
+    var subject = p.subject || "agent";
+    var avatar = p.avatar || h("span", { className: "lx-landing-tile", "aria-hidden": "true" }, h(Icon, { name: subject === "repo" ? "branch" : "folder", size: 40 }));
+    return h("div", { className: cx("lx-landing", p.className), style: p.style },
+      h("div", { className: "lx-landing-head" }, avatar,
+        h("div", { className: "lx-landing-text" },
+          p.eyebrow && h("p", { className: "lx-landing-eyebrow" }, p.eyebrow),
+          h("h1", { className: "lx-landing-title" }, p.title),
+          p.sub && h("p", { className: "lx-landing-sub" }, p.sub))),
+      p.composer,
+      p.starters && p.starters.length > 0 && h("div", { className: "lx-landing-starters" }, p.starters.map(function (s) {
+        return h("button", { key: s.label, type: "button", className: "lx-landing-starter", onClick: s.onPick },
+          h("span", { className: "lx-landing-starter-top" }, h(Icon, { name: s.icon || "sparkle", size: 20, className: "lx-landing-starter-icon" }), h(Icon, { name: "arrowRight", size: 16, className: "lx-muted" })),
+          h("span", { className: "lx-landing-starter-label" }, s.label),
+          h("span", { className: "lx-landing-starter-sample" }, s.sample));
+      })),
+      p.footer && h("div", { className: "lx-landing-foot" }, p.footer));
+  }
+
   function QuickReplies(p) {
     if (!p.options || !p.options.length) return null;
     return h("div", { className: cx("lx-replies", p.className), "aria-label": "Suggested replies", style: p.style },
@@ -341,5 +360,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
 })();
