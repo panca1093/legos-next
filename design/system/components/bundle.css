@@ -160,6 +160,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-composer-card:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
 .lx-composer textarea { border: 0; outline: 0; resize: none; background: transparent; min-height: 40px; padding: 0 4px; font-size: 13.5px; line-height: 21px; color: var(--ink); }
 .lx-composer textarea::placeholder { color: var(--muted); }
+.lx-composer-grow textarea { min-height: 0; max-height: 168px; overflow-y: auto; }
 .lx-composer-bar { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .lx-tour { width: 288px; max-width: 100%; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-pop); }
 .lx-tour-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }

@@ -25,10 +25,12 @@ import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { usePendingPairRequests } from './components/PairRequestPrompt';
 import { StatusBar } from './components/StatusBar';
 import type { TerminalTarget } from './components/TerminalWorkspace';
+import { isTauri } from '@tauri-apps/api/core';
 import { WorkbenchBar, type InspectorTab } from './components/WorkbenchBar';
 import { agentTab, sessionTab, WorkspaceSidebar, type Tree } from './components/WorkspaceSidebar';
 import {
   ApiError,
+  chooseFolder,
   Client,
   errorText,
   loadNodes,
@@ -761,11 +763,17 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setShowWork(false);
   }
 
-  async function draftAction(draft: Draft, action: DraftAction, reason?: string) {
+  async function remoteCheck(path: string) {
+    const { data } = await api.request<Schema['DoctorReport']>(`/node/doctor?repo_path=${encodeURIComponent(path)}`);
+    const check = data.checks?.find((item) => item.id === 'remote:candidate');
+    return check ? { ok: check.status === 'ok', message: check.message || '' } : undefined;
+  }
+
+  async function draftAction(draft: Draft, action: DraftAction, value?: string) {
     const path = `/drafts/${draft.id}/${action}`;
     try {
       const { data } = await api.request<Draft>(path, 'POST',
-        action === 'accept' ? { revision: draft.revision } : action === 'revise' ? { reason } : undefined);
+        action === 'accept' ? { revision: draft.revision, repo_path: value || undefined } : action === 'revise' ? { reason: value } : undefined);
       setDrafts((items) => items.some((item) => item.id === data.id) ? items.map((item) => item.id === data.id ? data : item) : [...items, data]);
       if (action === 'accept' || action === 'continue') {
         const board = await api.request<Page<Goal>>('/goals');
@@ -877,7 +885,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
-    ? { home, drafts, showWork, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio }
+    ? { home, drafts, showWork, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
+        chooseFolder: isTauri() && node.kind === 'local' ? chooseFolder : undefined, onRemote: remoteCheck }
     : undefined;
   const customAgents = agents.filter(isCustomAgent);
   const activeSession = conversation?.kind === 'session' ? sessions.find((session) => session.id === conversation.id) : undefined;

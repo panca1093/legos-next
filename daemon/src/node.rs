@@ -604,6 +604,9 @@ fn sanitize_detail(detail: &str, raw_remote: &str, safe_remote: &str) -> String 
     }
 }
 
+/// A Bitbucket SSH remote measured about 5.9 s; leave room for slower links.
+const REMOTE_CHECK_SECONDS: u64 = 30;
+
 async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String) -> DoctorCheck {
     let safe_url = redact_remote(&remote_url);
     if remote_url.trim().starts_with('-') {
@@ -617,7 +620,7 @@ async fn check_remote(id: String, name: String, cwd: PathBuf, remote_url: String
         "git",
         &["ls-remote", "--", &remote_url, "HEAD"],
         &cwd,
-        5,
+        REMOTE_CHECK_SECONDS,
         true,
     )
     .await;

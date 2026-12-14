@@ -1105,3 +1105,176 @@ async fn g10_guarded_clone_via_http_and_size_limit() {
     assert!(err.2.contains("size limit"), "unexpected err: {err:?}");
     assert!(!tiny_dest.exists(), "partial clone dir must be cleaned up");
 }
+
+fn git_repo(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["commit", "--allow-empty", "-m", "init"],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+}
+
+#[tokio::test]
+async fn g6_accept_attaches_the_repo_sent_with_the_draft() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(2));
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("work-repo");
+    git_repo(&repo);
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let docs = draft(&env, &agent, scope_args("goal", doc_goal("Brief"))).await;
+    assert_eq!(docs["needs_repo"], json!(false));
+    let mut code = doc_goal("Code it");
+    code["type"] = json!("code");
+    let code = draft(&env, &agent, scope_args("goal", code)).await;
+    assert_eq!(code["needs_repo"], json!(true));
+
+    let url = format!("/drafts/{}/accept", code["id"].as_str().unwrap());
+    let accept_with = |path: Option<&str>| {
+        env.call_raw(
+            Method::POST,
+            &url,
+            Some(json!({"revision":1,"repo_path":path})),
+            &[],
+        )
+    };
+    let (status, body, _) = accept_with(None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (422, Some("repo_required"))
+    );
+    for bad in [plain.to_str().unwrap(), "relative/dir", "/no/such/dir"] {
+        let (status, body, _) = accept_with(Some(bad)).await;
+        assert_eq!((status, body["code"].as_str()), (422, Some("invalid_repo")));
+    }
+    let long = "/".repeat(4097);
+    let (status, body, _) = accept_with(Some(&long)).await;
+    assert_eq!((status, body["code"].as_str()), (422, Some("invalid_repo")));
+    no_work(&env, 1).await;
+
+    let (status, accepted, _) = accept_with(Some(repo.to_str().unwrap())).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        accepted["result"]["started_goal_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let space = accepted["result"]["space_id"].as_str().unwrap();
+    let sources = items(&env, &format!("/spaces/{space}/sources")).await;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0]["kind"], "repo");
+    assert_eq!(sources[0]["name"], "work-repo");
+    assert_eq!(sources[0]["base_branch"], "main");
+    assert_eq!(
+        std::path::Path::new(sources[0]["path"].as_str().unwrap()),
+        repo.canonicalize().unwrap()
+    );
+    drivers_idle(&env).await;
+
+    // A replay returns the accepted draft even when the folder is gone, and the card stops asking.
+    let saved = sources[0]["path"].clone();
+    std::fs::remove_dir_all(&repo).unwrap();
+    let (status, replay, _) = accept_with(Some(repo.to_str().unwrap())).await;
+    assert_eq!(status, 200);
+    assert_eq!(replay["result"], accepted["result"]);
+    assert_eq!(replay["result"]["repo_path"], saved);
+    let shown = env
+        .call(Method::GET, &url.replace("/accept", ""), None, 200)
+        .await;
+    assert_eq!(shown["needs_repo"], json!(false));
+}
+
+#[tokio::test]
+async fn g6_needs_repo_follows_the_space_and_a_different_repo_conflicts() {
+    let env = server().await;
+    let agent = teammate(&env).await;
+    env.call(Method::GET, "/home", None, 200).await;
+    let _script = set_fake_script(script_done(2));
+    let tmp = tempfile::tempdir().unwrap();
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    git_repo(&one);
+    git_repo(&two);
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Code space"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let mut code = doc_goal("Code it");
+    code["type"] = json!("code");
+    code["space_id"] = json!(space_id);
+    let made = draft(&env, &agent, scope_args("goal", code)).await;
+    assert_eq!(made["needs_repo"], json!(true));
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sources"),
+        Some(json!({"kind":"repo","name":"r","path":one})),
+        201,
+    )
+    .await;
+    let url = format!("/drafts/{}", made["id"].as_str().unwrap());
+    assert_eq!(
+        env.call(Method::GET, &url, None, 200).await["needs_repo"],
+        json!(false)
+    );
+
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("{url}/accept"),
+            Some(json!({"revision":1,"repo_path":two})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("repo_conflict"))
+    );
+    env.call(
+        Method::POST,
+        &format!("{url}/accept"),
+        Some(json!({"revision":1,"repo_path":one})),
+        200,
+    )
+    .await;
+    assert_eq!(
+        items(&env, &format!("/spaces/{space_id}/sources"))
+            .await
+            .len(),
+        1
+    );
+
+    let skipped = draft(&env, &agent, scope_args("goal", doc_goal("Skip"))).await;
+    let url = format!("/drafts/{}", skipped["id"].as_str().unwrap());
+    env.call(Method::POST, &format!("{url}/decline"), None, 200)
+        .await;
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &format!("{url}/accept"),
+            Some(json!({"revision":1,"repo_path":"/no/such/dir"})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("draft_declined"))
+    );
+}

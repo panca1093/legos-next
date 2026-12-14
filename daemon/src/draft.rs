@@ -28,7 +28,7 @@ pub fn routes(route: &mut Router) {
 pub fn tools() -> Vec<Value> {
     let goal = json!({"type":"object","properties":{"title":{"type":"string"},"outcome":{"type":"string"},"scope":{"type":"string"},
         "done_criteria":{"type":"array","items":{"type":"string"}},"type":{"enum":["code","doc","research","decision","ops","data"]},
-        "space_id":{"type":"string","description":"Existing space; omit for a document goal that needs none"}}});
+        "space_id":{"type":"string","description":"Existing space; omit it and accepting creates one (a code goal then gets its repo folder from the user in the card)"}}});
     vec![json!({"name":"draft_propose",
         "description":"Propose a goal, a plan of 2-4 ordered goals, or a specialist agent as a card. Nothing is created or started until the user accepts. Pass draft_id to supersede an earlier draft with a revision.",
         "inputSchema":{"type":"object","required":["kind","title","payload"],"properties":{
@@ -109,7 +109,7 @@ fn payload(kind: &str, value: &Value) -> Result<Value> {
 }
 
 fn blank_result() -> Value {
-    json!({"space_id":null,"goal_ids":[],"started_goal_ids":[],"session_id":null,"agent_id":null})
+    json!({"space_id":null,"repo_path":null,"goal_ids":[],"started_goal_ids":[],"session_id":null,"agent_id":null})
 }
 
 pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, args: &Value) -> Result<Value> {
@@ -151,10 +151,39 @@ pub async fn propose(daemon: &Daemon, scope: &mcp::Scope, args: &Value) -> Resul
         "completed",
     )
     .await?;
-    hub::emit(&mut tx, &chat.topic(), "draft.created", &draft).await?;
+    let shown = view(&mut tx, draft.clone()).await?;
+    hub::emit(&mut tx, &chat.topic(), "draft.created", &shown).await?;
     tx.commit().await?;
     hub::notify(daemon);
     Ok(json!({"draft_id":draft["id"],"revision":revision,"state":"proposed"}))
+}
+
+/// `needs_repo` is read-time state: a repo attached or detached after the proposal changes it.
+async fn view(tx: &mut SqliteConnection, mut draft: Value) -> Result<Value> {
+    let needs = draft["state"] == "proposed" && needs_repo(tx, &draft["payload"]).await?;
+    draft["needs_repo"] = json!(needs);
+    Ok(draft)
+}
+
+async fn has_repo(tx: &mut SqliteConnection, space: &str) -> Result<bool> {
+    Ok(store::list(tx, "source", Some(space))
+        .await?
+        .iter()
+        .any(|source| source["kind"] == "repo"))
+}
+
+/// A code goal whose space has no repo yet: the card asks for the folder.
+async fn needs_repo(tx: &mut SqliteConnection, spec: &Value) -> Result<bool> {
+    let code = spec["goals"]
+        .as_array()
+        .unwrap_or(&vec![spec.clone()])
+        .iter()
+        .any(|goal| goal["type"] == "code");
+    Ok(code
+        && match spec["space_id"].as_str() {
+            Some(space) => !has_repo(tx, space).await?,
+            None => true,
+        })
 }
 
 async fn list(req: Request) -> Result<Response> {
@@ -170,7 +199,11 @@ async fn list(req: Request) -> Result<Response> {
             .is_none_or(|state| field(draft, "state") == state)
     });
     items.sort_by(|a, b| field(a, "created_at").cmp(field(b, "created_at")));
-    Ok(http::snapshot(store::items(items), seq, None))
+    let mut shown = Vec::with_capacity(items.len());
+    for item in items {
+        shown.push(view(&mut tx, item).await?);
+    }
+    Ok(http::snapshot(store::items(shown), seq, None))
 }
 
 async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
@@ -178,6 +211,7 @@ async fn get(Params(id): Params<String>, req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let (draft, _) = store::get(&mut db, "draft", &id).await?;
     let seq = store::head(&mut db).await?;
+    let draft = view(&mut db, draft).await?;
     Ok(http::snapshot(draft, seq, None))
 }
 
@@ -185,7 +219,8 @@ async fn changed(tx: &mut SqliteConnection, draft: &Value) -> Result<()> {
     store::save(tx, draft).await?;
     let home = home::load(tx).await?.ok_or_else(Error::not_found)?;
     let topic = Kind::Agent.topic(&json!({"agent_id":home["agent_id"]}));
-    hub::emit(tx, &topic, "draft.updated", draft).await?;
+    let shown = view(tx, draft.clone()).await?;
+    hub::emit(tx, &topic, "draft.updated", &shown).await?;
     Ok(())
 }
 
@@ -232,14 +267,12 @@ async fn make_goal(
     space: &str,
     agent: &str,
     step: usize,
+    repo_before: bool,
 ) -> Result<Value> {
-    let has_repo = store::list(tx, "source", Some(space))
-        .await?
-        .iter()
-        .any(|source| source["kind"] == "repo");
+    let has_repo = has_repo(tx, space).await?;
     let kind = match spec["type"].as_str() {
         Some(kind) => kind,
-        None if has_repo => "code",
+        None if repo_before => "code",
         None => "research",
     };
     if kind == "code" && !has_repo {
@@ -302,22 +335,10 @@ async fn announce(tx: &mut SqliteConnection, draft: &Value, text: String) -> Res
     Ok(())
 }
 
-async fn accept(
-    daemon: Inject<Daemon>,
-    Params(id): Params<String>,
-    req: Request,
-) -> Result<Response> {
-    auth(req.headers()).await?;
-    let input = http::body(&req)?;
-    let revision = input["revision"]
-        .as_i64()
-        .filter(|revision| *revision >= 1)
-        .ok_or_else(|| Error::invalid("revision must be a positive integer"))?;
-    let mut db = store::connection().await?;
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut draft, _) = store::get(&mut tx, "draft", &id).await?;
-    match field(&draft, "state") {
-        "accepted" => return Ok(json_response(StatusCode::OK, draft)),
+/// Replays of an accepted draft return it; anything else that is not current is refused.
+fn gate(draft: &Value, revision: i64) -> Result<Option<Value>> {
+    match field(draft, "state") {
+        "accepted" => return Ok(Some(draft.clone())),
         "declined" => {
             return Err(error(
                 StatusCode::CONFLICT,
@@ -330,6 +351,57 @@ async fn accept(
     }
     if draft["revision"].as_i64() != Some(revision) {
         return Err(stale());
+    }
+    Ok(None)
+}
+
+async fn repo_at(path: &str) -> Result<Value> {
+    let invalid_repo = || {
+        space_error(
+            "invalid_repo",
+            "repo_path must be an existing folder inside a git repository",
+        )
+    };
+    if path.chars().count() > 4096 {
+        return Err(invalid_repo());
+    }
+    let mut found = workspace::local_repo(path)
+        .await
+        .map_err(|_| invalid_repo())?;
+    let name = std::path::Path::new(field(&found, "path"))
+        .file_name()
+        .map_or_else(
+            || "repo".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+    found["name"] = json!(name);
+    Ok(found)
+}
+
+async fn accept(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let input = http::body(&req)?;
+    let revision = input["revision"]
+        .as_i64()
+        .filter(|revision| *revision >= 1)
+        .ok_or_else(|| Error::invalid("revision must be a positive integer"))?;
+    let mut db = store::connection().await?;
+    let (peek, _) = store::get(&mut db, "draft", &id).await?;
+    if let Some(done) = gate(&peek, revision)? {
+        return Ok(json_response(StatusCode::OK, done));
+    }
+    let repo = match input["repo_path"].as_str().map(str::trim) {
+        Some(path) if !path.is_empty() && peek["kind"] != "agent" => Some(repo_at(path).await?),
+        _ => None,
+    };
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (mut draft, _) = store::get(&mut tx, "draft", &id).await?;
+    if let Some(done) = gate(&draft, revision)? {
+        return Ok(json_response(StatusCode::OK, done));
     }
     let home = home::load(&mut tx).await?.ok_or_else(Error::not_found)?;
     let (agent, _) = store::get(&mut tx, "agent", field(&home, "agent_id")).await?;
@@ -346,10 +418,42 @@ async fn accept(
         };
         let space = target_space(&mut tx, &spec, field(&draft, "title"), &agent).await?;
         result["space_id"] = json!(space);
+        let repo_before = has_repo(&mut tx, &space).await?;
+        if let Some(mut source) = repo {
+            let existing = store::list(&mut tx, "source", Some(&space))
+                .await?
+                .into_iter()
+                .find(|item| item["kind"] == "repo");
+            match existing {
+                Some(current) if current["path"] != source["path"] => {
+                    return Err(error(
+                        StatusCode::CONFLICT,
+                        "repo_conflict",
+                        "The space already has a different repo",
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    source["id"] = json!(store::id("src"));
+                    source["kind"] = json!("repo");
+                    source["space_id"] = json!(space);
+                    workspace::save_source(&mut tx, &space, &source).await?;
+                }
+            }
+            result["repo_path"] = source["path"].clone();
+        }
         let mut ids = vec![];
         for (step, item) in specs.iter().enumerate() {
-            let mut made =
-                make_goal(&mut tx, &draft, item, &space, field(&agent, "id"), step).await?;
+            let mut made = make_goal(
+                &mut tx,
+                &draft,
+                item,
+                &space,
+                field(&agent, "id"),
+                step,
+                repo_before,
+            )
+            .await?;
             if step == 0 {
                 made = goal::begin_step(&mut tx, made).await?;
                 result["started_goal_ids"] = json!([made["id"]]);

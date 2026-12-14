@@ -613,3 +613,52 @@ async fn g4_test_engine_returns_advertised_models() {
     assert_eq!(res["models"]["current_model_id"], "small");
     assert_eq!(res["models"]["items"][1]["name"], "Large");
 }
+
+#[tokio::test]
+async fn g6_slow_but_reachable_remote_is_reported_reachable() {
+    let env = server().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = tmp.path().join("remote.git");
+    fs::create_dir_all(&bare).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "--bare"])
+            .current_dir(&bare)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let ssh = tmp.path().join("slow-ssh.sh");
+    fs::write(&ssh, "#!/bin/sh\nsleep 6\nshift\nexec sh -c \"$1\"\n").unwrap();
+    fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo, Some(&format!("ssh://slow-host{}", bare.display())));
+    let out = Command::new("git")
+        .args(["config", "core.sshCommand", ssh.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    let report = env
+        .call(
+            Method::GET,
+            &format!(
+                "/node/doctor?repo_path={}",
+                encode_query(repo.to_str().unwrap())
+            ),
+            None,
+            200,
+        )
+        .await;
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "remote:candidate")
+        .expect("candidate remote check present");
+    assert_eq!(check["status"], "ok", "{check}");
+    assert!(check["message"].as_str().unwrap().contains("reachable"));
+}
