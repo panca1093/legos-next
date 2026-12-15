@@ -92,14 +92,13 @@ try {
   const mode = page.getByRole('button', { name: 'Worktree mode' });
   await mode.waitFor();
   await mode.click();
-  assert.equal(await page.getByRole('menuitemradio', { name: 'Existing worktree' }).isDisabled(), true, 'no worktree exists yet');
   await page.screenshot({ path: join(shots, 'f0-ui-new-session.png') });
-  await page.getByRole('menuitemradio', { name: 'Active checkout' }).click();
+  await page.getByRole('menuitemradio', { name: /On branch/ }).click();
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /main/);
   await sleep(300);
   await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout.png') });
   await mode.click();
-  await page.getByRole('menuitemradio', { name: 'New worktree' }).click();
+  await page.getByRole('menuitemradio', { name: /New worktree/ }).click();
   await page.getByLabel('First message').fill('run the session command');
   await page.getByRole('button', { name: 'Start session' }).click();
   await page.getByText(/Allow Codex to .*\?/).first().waitFor();

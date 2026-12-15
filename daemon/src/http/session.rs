@@ -37,12 +37,14 @@ pub(super) async fn summary(
     row["messages"] = json!(count);
     row["snippet"] = json!(snippet.map(|text| text.chars().take(240).collect::<String>()));
     row["last_message_at"] = json!(time);
-    if let Some(worktree_id) = row["worktree_id"].as_str()
-        && let Ok((tree, _)) = store::get(db, "worktree", worktree_id).await
-        && tree["external"] != true
-        && !Path::new(field(&tree, "path")).is_dir()
-    {
-        row["in_history"] = json!(true);
+    if let Some(worktree_id) = row["worktree_id"].as_str() {
+        let live = match store::get(db, "worktree", worktree_id).await {
+            Ok((tree, _)) => workspace::worktree_live(&tree),
+            Err(_) => false,
+        };
+        if !live {
+            row["in_history"] = json!(true);
+        }
     }
     let needs: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind='permission' AND parent=? AND json_extract(data,'$.state')='pending'")
         .bind(&id).fetch_one(db).await?;
@@ -375,6 +377,9 @@ async fn persist_worktree(
                     "outside_space",
                     "Pick an active worktree from this repository",
                 ));
+            }
+            if !Path::new(field(&worktree, "path")).is_dir() {
+                return Err(Error::conflict("The worktree is no longer available"));
             }
             return Ok(worktree);
         }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
 import { AgentMark, Status } from 'virtual:legos-design-system';
 import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -23,9 +23,9 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   return <Status state="done" compact />;
 }
 
-export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace }: {
+export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace, onRefresh }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>; visible: boolean;
-  onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void;
+  onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void; onRefresh?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
@@ -125,7 +125,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
           {open && <div className="tree-indent">
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
               sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} agents={agents} visible={visible}
-              active={active} needs={needs} onNew={onNew} renderSession={sessionRow} />)}
+              active={active} needs={needs} onNew={onNew} onRefresh={onRefresh} renderSession={sessionRow} />)}
             {sessions.map(sessionRow)}
           </div>}
         </section>;
@@ -140,20 +140,39 @@ function sameBranchCatalog(a?: BranchList, b?: BranchList) {
   const itemsA = a.items || [];
   const itemsB = b.items || [];
   if (itemsA.length !== itemsB.length) return false;
-  return itemsA.every((item, index) => item.name === itemsB[index]?.name && item.worktree_id === itemsB[index]?.worktree_id);
+  return itemsA.every((item, index) => item.name === itemsB[index]?.name
+    && item.worktree_id === itemsB[index]?.worktree_id
+    && Boolean(item.checked_out_elsewhere) === Boolean(itemsB[index]?.checked_out_elsewhere));
 }
 
-function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, visible, onNew, renderSession }: {
+function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agents, active, needs, visible, onNew, onRefresh, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; agents: Schema['Agent'][];
-  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [catalog, setCatalog] = useState<BranchList>();
   const [error, setError] = useState('');
   const [allBranches, setAllBranches] = useState(false);
+  const [removing, setRemoving] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
   const open = !collapsed || !!filter;
   const worktreeIds = (repo.worktrees || []).map((worktree) => worktree.id).join(',');
+
+  async function removeWorktree(worktreeId: string) {
+    if (removing) return;
+    setRemoving(worktreeId);
+    setError('');
+    try {
+      await api.request(`/worktrees/${worktreeId}`, 'DELETE');
+      setRefreshTick((n) => n + 1);
+      onRefresh?.();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRemoving('');
+    }
+  }
 
   useEffect(() => {
     if (!open || !visible) return;
@@ -178,7 +197,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [api, sourceId, open, visible, worktreeIds]);
+  }, [api, sourceId, open, visible, worktreeIds, refreshTick]);
 
   const branches = new Map<string, Session[]>();
   for (const worktree of repo.worktrees || []) {
@@ -225,10 +244,17 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
           <span className="truncate" title={branch} aria-hidden>{shortBranch(branch)}</span><span className="sr-only">{branch}</span>
           {defaultBranch && <Home size={12} aria-label="Default branch" />}
         </>;
+        const removableWorktree = (repo.worktrees || []).find(
+          (worktree) => worktree.branch === branch && !worktree.external && (worktree.sessions || []).every((session) => session.in_history)
+        );
         return <div className="branch-group" data-active={containsActive} key={branch}>
           <div className="space-row">
             {grouped ? <button type="button" className="tree-row branch-title" aria-expanded={visible} onClick={toggle}>{summary}</button>
-              : <div className="tree-row branch-title">{summary}</div>}
+              : <button type="button" className="tree-row branch-title" onClick={() => onNew({ spaceId, sourceId, branch })}>{summary}</button>}
+            {removableWorktree?.id && <button type="button" className="icon-button space-action"
+              aria-label={`Remove worktree ${branch} in ${repo.source?.name}`} title="Remove worktree"
+              disabled={removing === removableWorktree.id}
+              onClick={() => void removeWorktree(removableWorktree.id!)}><Trash2 size={13} aria-hidden /></button>}
             <button type="button" className="icon-button space-action" aria-label={`New session on ${branch} in ${repo.source?.name}`}
               onClick={() => onNew({ spaceId, sourceId, branch })}><Plus size={13} aria-hidden /></button>
           </div>

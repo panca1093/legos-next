@@ -5461,6 +5461,8 @@ export interface operations {
                         items?: {
                             name: string;
                             worktree_id?: string | null;
+                            /** @description True when the branch is checked out in a Git worktree outside Studio */
+                            checked_out_elsewhere?: boolean;
                         }[];
                     };
                 };

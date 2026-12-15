@@ -118,7 +118,7 @@ try {
   await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /feat\/LOAN-2608/);
   await shot('new-session-existing-branch');
-  assert.match(await page.getByRole('button', { name: 'Worktree mode' }).innerText(), /Existing branch/);
+  assert.match(await page.getByRole('button', { name: 'Worktree mode' }).innerText(), /On branch/);
   await shot('new-session-form-existing-branch');
   step('"+" on a branch row opens a session on that existing branch');
 

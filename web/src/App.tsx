@@ -599,7 +599,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
     if (next.kind === 'session') {
       closedWhileLive.current.delete(next.id);
-      if (sessions.find((s) => s.id === next.id)?.in_history) {
+      const targetSession = sessions.find((s) => s.id === next.id);
+      const hasLiveWorktree = !targetSession?.worktree_id
+        || worktrees.some((w) => w.worktree.id === targetSession.worktree_id);
+      if (targetSession?.in_history && hasLiveWorktree) {
         setSessionInHistory(next.id, false);
       }
     }
@@ -1135,7 +1138,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             {left && <>
               <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions} visible={view === 'sessions'}
                 onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
-                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} />
+                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
+                onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
                 onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />

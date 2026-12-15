@@ -6,7 +6,7 @@ import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
 import { sessionTab, type Tree } from './WorkspaceSidebar';
 
-type Mode = 'branch' | 'existing' | 'reuse' | 'checkout';
+type Mode = 'new' | 'direct';
 
 export function NewSessionView({ api, trees, agents, engines, target, onAddSpace, onClose, onCreated }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; onAddSpace: () => void;
@@ -15,7 +15,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const [spaceId, setSpaceId] = useState(target.spaceId);
   const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
   const [catalog, setCatalog] = useState<BranchList>();
-  const [mode, setMode] = useState<Mode>('branch');
+  const [mode, setMode] = useState<Mode>('new');
   const [branch, setBranch] = useState('');
   const [leadId, setLeadId] = useState(target.agentId || '');
   const [prompt, setPrompt] = useState('');
@@ -29,8 +29,13 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const leads = agents.filter((agent) => agent.id && tree?.space?.agent_ids?.includes(agent.id));
   const lead = leadId || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
   const branches = catalog?.items || [];
-  const worktree = branches.find((item) => item.name === branch)?.worktree_id;
-  const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !branch || (mode === 'reuse' && !worktree)))));
+  const selectedBranch = branches.find((item) => item.name === branch);
+  const canUseDirectly = (item: { checked_out_elsewhere?: boolean }) => !item.checked_out_elsewhere;
+  const apiMode = mode === 'new' ? 'branch'
+    : selectedBranch?.worktree_id ? 'reuse'
+      : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
+        : 'existing';
+  const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !branch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
   const presets = trees.flatMap(({ space, repos }) => {
     const chat = { key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare };
     const items = repos.length
@@ -38,9 +43,6 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
       : [chat];
     return target.agentId && repos.length ? [chat, ...items] : items;
   }).filter((item) => !target.agentId || trees.find(({ space }) => space?.id === item.spaceId)?.space?.agent_ids?.includes(target.agentId!));
-  const free = (item: { name?: string; worktree_id?: string | null }) => !item.worktree_id && item.name !== catalog?.current_branch;
-  const options = branches.filter((item) => mode === 'branch' ? true
-    : mode === 'existing' ? free(item) : mode === 'checkout' ? item.name === catalog?.current_branch : Boolean(item.worktree_id));
 
   useEffect(() => {
     if (!sourceId) return;
@@ -55,7 +57,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
       }
       setCatalog(data);
       setBranch(selected?.name || data.current_branch || data.items?.[0]?.name || '');
-      setMode(selected?.worktree_id ? 'reuse' : selected?.name && selected.name === data.current_branch ? 'checkout' : selected?.name ? 'existing' : 'branch');
+      setMode(selected && !selected.checked_out_elsewhere ? 'direct' : 'new');
     }).catch((error) => { if (running) setError(errorText(error)); });
     return () => { running = false; };
   }, [api, sourceId, target.branch, target.sourceId]);
@@ -64,16 +66,20 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
     setSourceId(id);
     setCatalog(undefined);
     setBranch('');
-    setMode('branch');
+    setMode('new');
     setError('');
   }
 
   function switchMode(next: Mode) {
     setMode(next);
-    setBranch(next === 'checkout' ? catalog?.current_branch || ''
-      : next === 'reuse' ? branches.find((item) => item.worktree_id)?.name || ''
-        : next === 'existing' ? branches.find(free)?.name || ''
-        : catalog?.current_branch || branches[0]?.name || '');
+    if (next === 'direct') {
+      if (selectedBranch && canUseDirectly(selectedBranch)) return;
+      const preferred = branches.find((item) => item.name === catalog?.current_branch && canUseDirectly(item))
+        || branches.find(canUseDirectly);
+      setBranch(preferred?.name || '');
+    } else if (!branch) {
+      setBranch(catalog?.current_branch || branches[0]?.name || '');
+    }
   }
 
   async function submit(event?: React.FormEvent, first = prompt) {
@@ -84,12 +90,13 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
     try {
       let tab = created;
       if (!tab) {
+        const resolvedMode = sourceId ? apiMode : 'none';
         const { data } = await api.request<Schema['Session']>(`/spaces/${spaceId}/sessions`, 'POST', {
           title: first.trim().length > 42 ? `${first.trim().slice(0, 42).trim()}…` : first.trim(), lead_agent_id: lead,
-          mode: sourceId ? mode : 'none', source_id: sourceId || undefined,
-          branch: sourceId && (mode === 'checkout' || mode === 'existing') ? branch : undefined,
-          from_branch: sourceId && mode === 'branch' ? branch : undefined,
-          worktree_id: sourceId && mode === 'reuse' ? worktree : undefined,
+          mode: resolvedMode, source_id: sourceId || undefined,
+          branch: resolvedMode === 'checkout' || resolvedMode === 'existing' ? branch : undefined,
+          from_branch: resolvedMode === 'branch' ? branch : undefined,
+          worktree_id: resolvedMode === 'reuse' ? selectedBranch?.worktree_id || undefined : undefined,
         });
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
@@ -115,7 +122,18 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const repo = repos.find(({ source }) => source?.id === sourceId)?.source;
   const spaceName = tree?.space?.name || '';
   const flying = branches.filter((item) => item.worktree_id).length;
-  const modes = [['branch', 'New worktree', false], ['existing', 'Existing branch', !branches.some(free)], ['reuse', 'Existing worktree', !branches.some((item) => item.worktree_id)], ['checkout', 'Active checkout', !catalog?.current_branch]] as const;
+  const modes = [
+    { id: 'new' as const, label: 'New worktree', note: 'Isolated from base', disabled: false },
+    { id: 'direct' as const, label: 'On branch', note: 'Work directly on branch', disabled: !branches.some(canUseDirectly) },
+  ];
+  const branchOptions = branches.map((item) => ({
+    id: item.name || '',
+    label: item.name || '',
+    disabled: mode === 'direct' && Boolean(item.checked_out_elsewhere),
+    note: mode === 'direct'
+      ? (item.worktree_id ? 'worktree' : item.name === catalog?.current_branch ? 'local' : item.checked_out_elsewhere ? 'other worktree' : undefined)
+      : (item.name === catalog?.current_branch ? 'local' : undefined),
+  }));
   const leadAgent = leads.find((agent) => agent.id === lead);
   const agentStart = !!target.agentId && !sourceId;
   const engineName = engines.find((engine) => engine.id === leadAgent?.engine_id)?.name;
@@ -145,10 +163,10 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
             switchSource(item.sourceId);
           }} />
         {sourceId && catalog && <>
-          <ComposerMenu icon="branch" title="Worktree mode" label={modes.find(([id]) => id === mode)?.[1] || ''} disabled={locked} value={mode}
-            options={modes.map(([id, text, off]) => ({ id, label: text, disabled: off }))} onChange={(id) => switchMode(id as Mode)} />
-          <ComposerMenu title={mode === 'branch' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
-            options={options.map(({ name }) => ({ id: name || '', label: name || '' }))} onChange={setBranch} />
+          <ComposerMenu icon="branch" title="Worktree mode" label={modes.find((item) => item.id === mode)?.label || ''} disabled={locked} value={mode}
+            options={modes} onChange={(id) => switchMode(id as Mode)} />
+          <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
+            options={branchOptions} onChange={setBranch} />
         </>}
       </>}
       model={<ComposerMenu title="Lead agent" label={leadAgent?.name || 'No lead agent'} detail={engines.find((engine) => engine.id === leadAgent?.engine_id)?.name} disabled={locked || !leads.length} value={lead}

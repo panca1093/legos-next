@@ -1373,14 +1373,15 @@ async fn detach_source(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (source, _) = store::get(&mut tx, "source", &id).await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'worktree' AND parent = ?)",
-    )
-    .bind(&id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if active {
+    let worktrees = store::list(&mut tx, "worktree", Some(&id)).await?;
+    if worktrees.iter().any(worktree_live) {
         return Err(Error::conflict("Source has an active worktree"));
+    }
+    if !worktrees.is_empty() {
+        sqlx::query("DELETE FROM entities WHERE kind = 'worktree' AND parent = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM entities WHERE id = ?")
         .bind(&id)
@@ -1410,6 +1411,19 @@ pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String>
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+pub(crate) fn worktree_live(worktree: &Value) -> bool {
+    worktree["external"] == true || Path::new(field(worktree, "path")).is_dir()
+}
+
+pub(crate) async fn checked_out_branches(path: &Path) -> Result<std::collections::HashSet<String>> {
+    let trees = git(path, &["worktree", "list", "--porcelain"]).await?;
+    Ok(trees
+        .lines()
+        .filter_map(|line| line.strip_prefix("branch refs/heads/"))
+        .map(str::to_owned)
+        .collect())
+}
+
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let (source, worktrees, seq) = {
@@ -1432,10 +1446,26 @@ async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> 
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     )
     .await?;
-    let branches = refs.lines().map(|name| {
-        let worktree = worktrees.iter().find(|item| item["branch"] == name && item["external"] != true && item["state"] == "active");
-        json!({"name":name,"current":name == current,"branch":name,"worktree_id":worktree.map(|value| value["id"].clone())})
-    }).collect::<Vec<_>>();
+    let checked_out = checked_out_branches(path).await?;
+    let branches = refs
+        .lines()
+        .map(|name| {
+            let worktree = worktrees.iter().find(|item| {
+                item["branch"] == name
+                    && item["external"] != true
+                    && item["state"] == "active"
+                    && Path::new(field(item, "path")).is_dir()
+            });
+            let elsewhere = name != current && worktree.is_none() && checked_out.contains(name);
+            json!({
+                "name": name,
+                "current": name == current,
+                "branch": name,
+                "worktree_id": worktree.map(|value| value["id"].clone()),
+                "checked_out_elsewhere": elsewhere,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(snapshot(
         json!({"items":branches,"current_branch":current,"current":current,"checked_out_branch":current}),
         seq,
@@ -1460,6 +1490,7 @@ async fn tree(
     }
     let mut repos = vec![];
     let mut other = vec![];
+    let mut attached_worktrees = std::collections::HashSet::new();
     for source in store::list(&mut tx, "source", Some(&id)).await? {
         if source["kind"] != "repo" {
             other.push(source);
@@ -1467,11 +1498,12 @@ async fn tree(
         }
         let mut worktrees = store::list(&mut tx, "worktree", Some(field(&source, "id"))).await?;
         // A folder removed outside Studio (an agent's `git worktree remove`) leaves its record behind.
-        worktrees.retain(|worktree| {
-            worktree["external"] == true || Path::new(field(worktree, "path")).is_dir()
-        });
+        worktrees.retain(worktree_live);
         for worktree in &mut worktrees {
             let id = worktree["id"].clone();
+            if let Some(id_str) = id.as_str() {
+                attached_worktrees.insert(id_str.to_owned());
+            }
             worktree["sessions"] = json!(
                 sessions
                     .iter()
@@ -1483,7 +1515,11 @@ async fn tree(
     }
     let loose = sessions
         .into_iter()
-        .filter(|session| session["worktree_id"].is_null())
+        .filter(|session| {
+            session["worktree_id"]
+                .as_str()
+                .is_none_or(|id| !attached_worktrees.contains(id))
+        })
         .collect::<Vec<_>>();
     Ok(snapshot(
         json!({"space":space,"repos":repos,"other_sources":other,"loose_sessions":loose}),

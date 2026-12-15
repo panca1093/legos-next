@@ -38,7 +38,7 @@ async fn remove(
     let _paths = daemon.terminal_paths.lock().await;
     let mut db = store::connection().await?;
     let (tree, _) = store::get(&mut db, "worktree", &id).await?;
-    if in_use(daemon.terminals.holds_worktree(&id), &mut db, &id).await? {
+    if in_use(&daemon, &mut db, &id).await? {
         return Err(Error::conflict("This worktree is in use"));
     }
     let (source, _) = store::get(&mut db, "source", field(&tree, "source_id")).await?;
@@ -47,20 +47,32 @@ async fn remove(
     Ok(json_response(StatusCode::NO_CONTENT, Value::Null))
 }
 
-async fn in_use(terminal: bool, db: &mut sqlx::SqliteConnection, id: &str) -> Result<bool> {
-    if terminal {
+async fn in_use(daemon: &Daemon, db: &mut sqlx::SqliteConnection, id: &str) -> Result<bool> {
+    if daemon.terminals.holds_worktree(id) {
         return Ok(true);
     }
-    Ok(sqlx::query_scalar(
+    let active_goal: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM entities WHERE
-            (kind = 'session' AND json_extract(data, '$.worktree_id') = ?)
-            OR (kind = 'goal' AND json_extract(data, '$.candidate.worktree_id') = ?
-                AND json_extract(data, '$.status') NOT IN ('done', 'discarded')))",
+            kind = 'goal' AND json_extract(data, '$.candidate.worktree_id') = ?
+            AND json_extract(data, '$.status') NOT IN ('done', 'discarded'))",
     )
     .bind(id)
+    .fetch_one(&mut *db)
+    .await?;
+    if active_goal {
+        return Ok(true);
+    }
+    let sessions: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id, COALESCE(json_extract(data, '$.in_history'), 0)
+         FROM entities
+         WHERE kind = 'session' AND json_extract(data, '$.worktree_id') = ?",
+    )
     .bind(id)
-    .fetch_one(db)
-    .await?)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(sessions
+        .iter()
+        .any(|(session_id, in_history)| *in_history == 0 || daemon.turns.busy(session_id)))
 }
 
 pub async fn cleanup_delivered(daemon: &Daemon, id: &str, force: bool) -> Result<()> {
@@ -75,7 +87,7 @@ pub async fn cleanup_delivered(daemon: &Daemon, id: &str, force: bool) -> Result
     let (goal, _) = store::get(&mut db, "goal", goal_id).await?;
     if goal["outcome"] != "pr_opened"
         || goal["candidate"]["worktree_id"] != id
-        || in_use(daemon.terminals.holds_worktree(id), &mut db, id).await?
+        || in_use(daemon, &mut db, id).await?
     {
         return Ok(());
     }
@@ -87,12 +99,24 @@ pub async fn cleanup_delivered(daemon: &Daemon, id: &str, force: bool) -> Result
 async fn remove_checkout(daemon: &Daemon, tree: &Value, source: &Value, force: bool) -> Result<()> {
     let id = field(tree, "id");
     if tree["external"] != true {
-        let mut args = vec!["worktree", "remove"];
-        if force {
-            args.push("--force");
+        let repo = Path::new(field(source, "path"));
+        let wt_path = field(tree, "path");
+        if Path::new(wt_path).is_dir() {
+            let mut args = vec!["worktree", "remove"];
+            if force {
+                args.push("--force");
+            }
+            args.extend(["--", wt_path]);
+            workspace::git(repo, &args).await?;
+        } else {
+            let _ = workspace::git(repo, &["worktree", "prune"]).await;
         }
-        args.extend(["--", field(tree, "path")]);
-        workspace::git(Path::new(field(source, "path")), &args).await?;
+        let branch = field(tree, "branch");
+        let base_sha = field(tree, "base_sha");
+        if branch.starts_with("legos/ses_") && !base_sha.is_empty() {
+            let reference = format!("refs/heads/{branch}");
+            let _ = workspace::git(repo, &["update-ref", "-d", &reference, base_sha]).await;
+        }
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -158,15 +182,6 @@ async fn worktree(
     let prefix = exec::run("git", &["rev-parse", "--show-prefix"], &dir, 20, false).await;
     if !prefix.ok || prefix.stdout != b"\n" {
         return Err(inactive());
-    }
-    if tree["external"] == true {
-        let reference = format!("refs/heads/{}\n", field(&tree, "branch"));
-        let branch = exec::run("git", &["symbolic-ref", "--quiet", "HEAD"], &dir, 20, false).await;
-        if !branch.ok || branch.stdout != reference.as_bytes() {
-            return Err(Error::conflict(
-                "Open a session on the current branch to browse this checkout",
-            ));
-        }
     }
     Ok((tree, dir, candidate, seq))
 }
@@ -416,7 +431,14 @@ fn diff_limit() -> Error {
 async fn diff(Params(id): Params<String>, req: Request) -> Result<Response> {
     let pinned = query(&req, "candidate");
     let (tree, dir, candidate, seq) = worktree(&id, &req, pinned.as_deref()).await?;
-    let base = field(&tree, "base_sha");
+    let mut base = field(&tree, "base_sha");
+    if tree["external"] == true && candidate.is_none() {
+        let reference = format!("refs/heads/{}\n", field(&tree, "branch"));
+        let branch = exec::run("git", &["symbolic-ref", "--quiet", "HEAD"], &dir, 20, false).await;
+        if !branch.ok || branch.stdout != reference.as_bytes() {
+            base = "HEAD";
+        }
+    }
     let mut args = vec![
         "--no-optional-locks",
         "diff",

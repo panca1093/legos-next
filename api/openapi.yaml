@@ -767,6 +767,9 @@ paths:
                       properties:
                         name: {type: string}
                         worktree_id: {type: [string, "null"]}
+                        checked_out_elsewhere:
+                          type: boolean
+                          description: "True when the branch is checked out in a Git worktree outside Studio"
         "409": {$ref: "#/components/responses/Problem"}
   /sources/{source_id}/worktrees:
     parameters: [{$ref: "#/components/parameters/SourceId"}]
