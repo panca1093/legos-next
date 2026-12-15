@@ -37,6 +37,13 @@ pub(super) async fn summary(
     row["messages"] = json!(count);
     row["snippet"] = json!(snippet.map(|text| text.chars().take(240).collect::<String>()));
     row["last_message_at"] = json!(time);
+    if let Some(worktree_id) = row["worktree_id"].as_str()
+        && let Ok((tree, _)) = store::get(db, "worktree", worktree_id).await
+        && tree["external"] != true
+        && !Path::new(field(&tree, "path")).is_dir()
+    {
+        row["in_history"] = json!(true);
+    }
     let needs: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind='permission' AND parent=? AND json_extract(data,'$.state')='pending'")
         .bind(&id).fetch_one(db).await?;
     row["needs"] = json!(needs);

@@ -5039,6 +5039,25 @@ async fn existing_session_mode_keeps_the_branch_and_rejects_unusable_ones() {
     crate::http::session::remove_new_worktree(repo_dir.path(), stored, false).await;
     assert!(!Path::new(&path).exists());
     run_git(&["rev-parse", "--verify", "refs/heads/topic"]);
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    assert!(
+        tree["repos"][0]["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["id"] != worktree_id.as_str()),
+        "{tree}"
+    );
+    let listed = env.call(Method::GET, &sessions, None, 200).await;
+    let removed = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == session["id"])
+        .unwrap();
+    assert_eq!(removed["in_history"], true, "{listed}");
 
     let missing = create("nope", 404).await;
     assert!(

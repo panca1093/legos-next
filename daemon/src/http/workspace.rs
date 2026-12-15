@@ -1466,6 +1466,10 @@ async fn tree(
             continue;
         }
         let mut worktrees = store::list(&mut tx, "worktree", Some(field(&source, "id"))).await?;
+        // A folder removed outside Studio (an agent's `git worktree remove`) leaves its record behind.
+        worktrees.retain(|worktree| {
+            worktree["external"] == true || Path::new(field(worktree, "path")).is_dir()
+        });
         for worktree in &mut worktrees {
             let id = worktree["id"].clone();
             worktree["sessions"] = json!(
