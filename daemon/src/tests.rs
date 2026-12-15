@@ -5415,6 +5415,19 @@ async fn prunable_worktree_folder_deleted_outside_git_is_not_checked_out_elsewhe
     run_git(&["add", "."]);
     run_git(&["commit", "-m", "init"]);
     run_git(&["branch", "stale-branch"]);
+    run_git(&["branch", "unmounted-ext"]);
+
+    // Create an unrelated external worktree and simulate an unmounted drive (missing dir).
+    let unmounted_dir = tempfile::tempdir().expect("unmounted dir");
+    let unmounted_path = unmounted_dir.path().join("ext-unmounted");
+    run_git(&[
+        "worktree",
+        "add",
+        "--",
+        unmounted_path.to_str().unwrap(),
+        "unmounted-ext",
+    ]);
+    fs::remove_dir_all(&unmounted_path).unwrap();
 
     let agent_id = env.new_skill_agent(&[]).await;
     let space = env
@@ -5488,12 +5501,28 @@ async fn prunable_worktree_folder_deleted_outside_git_is_not_checked_out_elsewhe
     assert!(stale["worktree_id"].is_null(), "{stale}");
     assert_eq!(stale["checked_out_elsewhere"], false, "{stale}");
 
-    // Reopening the branch in `existing` mode prunes the stale registration and succeeds.
+    // Reopening the Studio branch in `existing` mode cleans ONLY the Studio registration and succeeds.
     env.call(
         Method::POST,
         &format!("/spaces/{space_id}/sessions"),
         Some(json!({"mode": "existing", "source_id": source_id, "branch": "stale-branch", "lead_agent_id": agent_id})),
         201,
+    )
+    .await;
+
+    // The unrelated external prunable worktree registration must remain intact (no repo-wide prune).
+    let porcelain = run_git(&["worktree", "list", "--porcelain"]);
+    assert!(
+        porcelain.contains("branch refs/heads/unmounted-ext"),
+        "unrelated external worktree registration must not be pruned: {porcelain}"
+    );
+
+    // Attempting to open the unavailable external worktree branch must fail with 409 instead of pruning it.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sessions"),
+        Some(json!({"mode": "existing", "source_id": source_id, "branch": "unmounted-ext", "lead_agent_id": agent_id})),
+        409,
     )
     .await;
 }
@@ -5627,6 +5656,21 @@ async fn permission_request_allows_safe_legos_mcp_and_blocks_writes_and_spoofs()
             }
         })
         .await;
+
+    // User-configured MCP servers cannot take the reserved 'legos' name.
+    for reserved in ["legos", "Legos"] {
+        env.call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": reserved,
+                "transport": "http",
+                "endpoint": "https://example.com/mcp"
+            })),
+            400,
+        )
+        .await;
+    }
 }
 
 async fn setup_proposal_session(env: &Env) -> (String, String, String, String) {

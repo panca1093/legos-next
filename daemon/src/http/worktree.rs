@@ -109,7 +109,7 @@ async fn remove_checkout(daemon: &Daemon, tree: &Value, source: &Value, force: b
             args.extend(["--", wt_path]);
             workspace::git(repo, &args).await?;
         } else {
-            let _ = workspace::git(repo, &["worktree", "prune"]).await;
+            workspace::remove_stale_studio_worktree_entry(repo, Path::new(wt_path)).await;
         }
         let branch = field(tree, "branch");
         let base_sha = field(tree, "base_sha");

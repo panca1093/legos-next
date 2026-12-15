@@ -426,6 +426,9 @@ pub async fn enabled_acp_servers(
             continue;
         }
         let name = field(&srv, "name");
+        if name.eq_ignore_ascii_case("legos") {
+            continue;
+        }
         let transport = field(&srv, "transport");
         let endpoint = field(&srv, "endpoint");
         match transport {
@@ -496,6 +499,11 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
         return Err(Error::invalid("description must be at most 500 characters"));
     }
     let enabled = input["enabled"].as_bool().unwrap_or(true);
+    if name.eq_ignore_ascii_case("legos") {
+        return Err(Error::invalid(
+            "The name 'legos' is reserved for the built-in Legos MCP server",
+        ));
+    }
     let confirmed = matches!(transport, "http" | "sse");
     let id = store::id("mcs");
     let mut data = json!({
@@ -551,7 +559,13 @@ async fn update_server(
     assert_etag(req.headers(), version)?;
     let mut after = before.clone();
     if input.get("name").is_some() {
-        after["name"] = json!(required(&input, "name", 128)?);
+        let next_name = required(&input, "name", 128)?;
+        if next_name.eq_ignore_ascii_case("legos") {
+            return Err(Error::invalid(
+                "The name 'legos' is reserved for the built-in Legos MCP server",
+            ));
+        }
+        after["name"] = json!(next_name);
     }
     if input.get("transport").is_some() {
         after["transport"] = json!(required(&input, "transport", 16)?);

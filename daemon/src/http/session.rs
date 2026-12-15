@@ -242,11 +242,19 @@ async fn prepare_worktree(
                     "Branch {branch} is already checked out in another worktree"
                 )));
             }
-            if trees
-                .lines()
-                .any(|line| line.strip_prefix("branch ") == Some(reference.as_str()))
-            {
-                let _ = git(repo_path, &["worktree", "prune"]).await;
+            let prunable = workspace::prunable_worktree_paths(&trees, &branch);
+            if !prunable.is_empty() {
+                let studio_root = daemon.config.data.join("worktrees");
+                let canonical_root = studio_root.canonicalize().unwrap_or(studio_root);
+                if prunable.iter().all(|p| p.starts_with(&canonical_root)) {
+                    for p in &prunable {
+                        workspace::remove_stale_studio_worktree_entry(repo_path, p).await;
+                    }
+                } else {
+                    return Err(Error::conflict(format!(
+                        "Branch {branch} is registered in another worktree whose folder is unavailable"
+                    )));
+                }
             }
         } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));

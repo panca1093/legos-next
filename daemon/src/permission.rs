@@ -61,6 +61,13 @@ fn is_safe_legos_mcp_tool(chat: &Chat, tool: &Value) -> bool {
     if matches!(field(tool, "kind"), "edit" | "delete" | "move") {
         return false;
     }
+    if let Some(server) = tool["server"]
+        .as_str()
+        .or_else(|| tool["_meta"]["server"].as_str())
+        && !server.eq_ignore_ascii_case("legos")
+    {
+        return false;
+    }
     if let Some(obj) = tool["rawInput"].as_object() {
         const FORBIDDEN_KEYS: &[&str] = &[
             "command",

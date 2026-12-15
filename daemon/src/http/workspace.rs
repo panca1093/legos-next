@@ -1448,6 +1448,61 @@ pub(crate) fn parse_live_worktree_branches(porcelain: &str) -> std::collections:
     branches
 }
 
+/// Returns paths of prunable/missing worktree registrations for `branch` from porcelain output.
+pub(crate) fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<PathBuf> {
+    let reference = format!("branch refs/heads/{branch}");
+    let mut paths = Vec::new();
+    for stanza in porcelain.split("\n\n") {
+        let mut wt_path = None;
+        let mut matches_branch = false;
+        let mut prunable = false;
+        for line in stanza.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                wt_path = Some(PathBuf::from(p));
+            } else if line == reference {
+                matches_branch = true;
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                prunable = true;
+            }
+        }
+        if matches_branch
+            && let Some(p) = wt_path
+            && (prunable || !p.is_dir())
+        {
+            paths.push(p);
+        }
+    }
+    paths
+}
+
+/// Removes only the single git worktree admin entry matching `wt_path` (never runs repo-wide prune).
+pub(crate) async fn remove_stale_studio_worktree_entry(repo: &Path, wt_path: &Path) {
+    let Ok(common_dir) = git(repo, &["rev-parse", "--git-common-dir"]).await else {
+        return;
+    };
+    let common = Path::new(&common_dir);
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        repo.join(common)
+    };
+    let admin_root = common.join("worktrees");
+    let Ok(mut entries) = tokio::fs::read_dir(&admin_root).await else {
+        return;
+    };
+    let expected = wt_path.join(".git");
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let gitdir_file = entry.path().join("gitdir");
+        if let Ok(raw) = tokio::fs::read_to_string(&gitdir_file).await {
+            let recorded = PathBuf::from(raw.trim());
+            if recorded == expected || recorded.parent() == Some(wt_path) {
+                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+                break;
+            }
+        }
+    }
+}
+
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let (source, worktrees, seq) = {
