@@ -237,13 +237,16 @@ async fn prepare_worktree(
                 ));
             }
             let trees = git(repo_path, &["worktree", "list", "--porcelain"]).await?;
+            if workspace::parse_live_worktree_branches(&trees).contains(&branch) {
+                return Err(Error::conflict(format!(
+                    "Branch {branch} is already checked out in another worktree"
+                )));
+            }
             if trees
                 .lines()
                 .any(|line| line.strip_prefix("branch ") == Some(reference.as_str()))
             {
-                return Err(Error::conflict(format!(
-                    "Branch {branch} is already checked out in another worktree"
-                )));
+                let _ = git(repo_path, &["worktree", "prune"]).await;
             }
         } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));
@@ -438,6 +441,17 @@ async fn update(
             return Err(Error::conflict(
                 "A running session stays in the sidebar until it finishes",
             ));
+        }
+        if !flag && let Some(worktree_id) = data["worktree_id"].as_str() {
+            let live = match store::get(&mut tx, "worktree", worktree_id).await {
+                Ok((tree, _)) => workspace::worktree_live(&tree),
+                Err(_) => false,
+            };
+            if !live {
+                return Err(Error::conflict(
+                    "This session's worktree is no longer available",
+                ));
+            }
         }
         data["in_history"] = json!(flag);
     }

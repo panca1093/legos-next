@@ -872,6 +872,9 @@ paths:
                 required: [base, added, removed, files]
                 properties:
                   base: {type: string}
+                  branch_changed:
+                    type: boolean
+                    description: "True when an external checkout switched branches since session creation and diff fell back to HEAD"
                   added: {type: integer}
                   removed: {type: integer}
                   files:

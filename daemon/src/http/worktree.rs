@@ -435,11 +435,13 @@ async fn diff(Params(id): Params<String>, req: Request) -> Result<Response> {
     let pinned = query(&req, "candidate");
     let (tree, dir, candidate, seq) = worktree(&id, &req, pinned.as_deref()).await?;
     let mut base = field(&tree, "base_sha");
+    let mut branch_changed = false;
     if tree["external"] == true && candidate.is_none() {
         let reference = format!("refs/heads/{}\n", field(&tree, "branch"));
         let branch = exec::run("git", &["symbolic-ref", "--quiet", "HEAD"], &dir, 20, false).await;
         if !branch.ok || branch.stdout != reference.as_bytes() {
             base = "HEAD";
+            branch_changed = true;
         }
     }
     let mut args = vec![
@@ -489,6 +491,7 @@ async fn diff(Params(id): Params<String>, req: Request) -> Result<Response> {
     }
     Ok(snapshot(
         json!({"base":base,
+            "branch_changed":branch_changed,
             "added":files.iter().map(|file| file.added).sum::<usize>(),
             "removed":files.iter().map(|file| file.removed).sum::<usize>(),
             "files":files,

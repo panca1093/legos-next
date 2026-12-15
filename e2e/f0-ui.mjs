@@ -92,6 +92,8 @@ try {
   const mode = page.getByRole('button', { name: 'Worktree mode' });
   await mode.waitFor();
   await mode.click();
+  assert.equal(await page.getByRole('menuitemradio', { name: /New worktree/ }).getAttribute('aria-checked'), 'true', 'new worktree is default');
+  assert.equal(await page.getByRole('menuitemradio', { name: /On branch/ }).isDisabled(), false, 'on branch is available');
   await page.screenshot({ path: join(shots, 'f0-ui-new-session.png') });
   await page.getByRole('menuitemradio', { name: /On branch/ }).click();
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /main/);

@@ -5233,6 +5233,14 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
         .find(|item| item["id"] == session_id)
         .expect("removed-worktree session must remain visible in Session history");
     assert_eq!(history_entry["in_history"], true, "{tree_after}");
+    // Restoring a session whose worktree was removed must fail with 409 Conflict.
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{session_id}"),
+        Some(json!({"in_history": false})),
+        409,
+    )
+    .await;
 
     // 4b. Reopening a committed legos/ses_* branch via existing mode and removing its worktree keeps the branch.
     let committed_branch = "legos/ses_committed_keep";
@@ -5281,6 +5289,11 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
         .await;
     let checkout_wt_id = checkout_session["worktree_id"].as_str().unwrap();
     run_git(&["checkout", "-b", "switched-locally"]);
+    fs::write(
+        repo_dir.path().join("app.txt"),
+        "edited on switched branch\n",
+    )
+    .unwrap();
     let files = env
         .call(
             Method::GET,
@@ -5297,13 +5310,25 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
             .any(|entry| entry["name"] == "app.txt"),
         "{files}"
     );
-    env.call(
-        Method::GET,
-        &format!("/worktrees/{checkout_wt_id}/diff"),
-        None,
-        200,
-    )
-    .await;
+    let diff = env
+        .call(
+            Method::GET,
+            &format!("/worktrees/{checkout_wt_id}/diff"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(diff["base"], "HEAD", "{diff}");
+    assert_eq!(diff["branch_changed"], true, "{diff}");
+    assert!(
+        diff["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == "app.txt"),
+        "{diff}"
+    );
+    run_git(&["checkout", "--", "app.txt"]);
     run_git(&["checkout", "main"]);
     env.call(
         Method::PATCH,
@@ -5367,6 +5392,240 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
 
     // Detaching source succeeds even though a stale worktree record existed in DB.
     env.call(Method::DELETE, &format!("/sources/{source_id}"), None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn prunable_worktree_folder_deleted_outside_git_is_not_checked_out_elsewhere() {
+    let env = server().await;
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    run_git(&["branch", "stale-branch"]);
+
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "prunable-wt"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": "stale-branch", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let wt_id = session["worktree_id"].as_str().unwrap();
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    let wt_path = tree["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == wt_id)
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Remove the folder directly (leaving a `prunable` git worktree registration).
+    fs::remove_dir_all(&wt_path).unwrap();
+
+    let branches = env
+        .call(
+            Method::GET,
+            &format!("/sources/{source_id}/branches"),
+            None,
+            200,
+        )
+        .await;
+    let stale = branches["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "stale-branch")
+        .expect("stale-branch");
+    assert!(stale["worktree_id"].is_null(), "{stale}");
+    assert_eq!(stale["checked_out_elsewhere"], false, "{stale}");
+
+    // Reopening the branch in `existing` mode prunes the stale registration and succeeds.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sessions"),
+        Some(json!({"mode": "existing", "source_id": source_id, "branch": "stale-branch", "lead_agent_id": agent_id})),
+        201,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn permission_request_allows_safe_legos_mcp_and_blocks_writes_and_spoofs() {
+    let env = server().await;
+    let engine = env.daemon.engines[0].clone();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "perm-test"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/sessions/{session_id}/access"),
+        Some(json!({"level": "plan"})),
+        200,
+    )
+    .await;
+    let agent = json!({"id": agent_id, "engine_id": engine.id()});
+    let options = json!([
+        {"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+        {"optionId": "reject_once", "kind": "reject_once", "name": "Reject"}
+    ]);
+    let issue_chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Issue,
+        data: json!({"id": "iss_test", "space_id": space_id, "kind": "read"}),
+    };
+    let session_chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Session,
+        data: json!({"id": session_id, "space_id": space_id, "access": "plan"}),
+    };
+
+    let req = |title: &str, raw_input: Value| {
+        json!({
+            "options": options,
+            "toolCall": {"title": title, "kind": "execute", "rawInput": raw_input}
+        })
+    };
+
+    env.app
+        .scope(async || {
+            // Read-only issue allows issue_report.
+            let ok = crate::permission::request(
+                &env.daemon,
+                &issue_chat,
+                &agent,
+                &engine,
+                &req(
+                    "mcp.legos.issue_report",
+                    json!({"status": "done", "summary": "ok"}),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(ok["outcome"]["optionId"], "allow_once", "{ok}");
+
+            // Read-only issue rejects mutating Legos MCP tools, spoofed commands, and external tools.
+            for (title, raw) in [
+                ("mcp.legos.memory_save", json!({"text": "x"})),
+                ("mcp.legos.issue_create", json!({"title": "x"})),
+                ("mcp.legos.issue_report", json!({"command": "echo hi"})),
+                ("mcp.codex_apps.github.get_pr_info", json!({})),
+            ] {
+                let denied = crate::permission::request(
+                    &env.daemon,
+                    &issue_chat,
+                    &agent,
+                    &engine,
+                    &req(title, raw),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    denied["outcome"]["optionId"], "reject_once",
+                    "{title}: {denied}"
+                );
+            }
+
+            // Plan-mode session allows goal_propose, rejects memory_save and issue_report.
+            let propose = crate::permission::request(
+                &env.daemon,
+                &session_chat,
+                &agent,
+                &engine,
+                &req("mcp.legos.goal_propose", json!({"title": "Plan"})),
+            )
+            .await
+            .unwrap();
+            assert_eq!(propose["outcome"]["optionId"], "allow_once", "{propose}");
+
+            for title in ["mcp.legos.memory_save", "mcp.legos.issue_report"] {
+                let denied = crate::permission::request(
+                    &env.daemon,
+                    &session_chat,
+                    &agent,
+                    &engine,
+                    &req(title, json!({})),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    denied["outcome"]["optionId"], "reject_once",
+                    "{title}: {denied}"
+                );
+            }
+        })
         .await;
 }
 

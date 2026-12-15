@@ -1417,11 +1417,35 @@ pub(crate) fn worktree_live(worktree: &Value) -> bool {
 
 pub(crate) async fn checked_out_branches(path: &Path) -> Result<std::collections::HashSet<String>> {
     let trees = git(path, &["worktree", "list", "--porcelain"]).await?;
-    Ok(trees
-        .lines()
-        .filter_map(|line| line.strip_prefix("branch refs/heads/"))
-        .map(str::to_owned)
-        .collect())
+    Ok(parse_live_worktree_branches(&trees))
+}
+
+/// Parses `git worktree list --porcelain` and returns branches checked out in non-prunable worktrees.
+pub(crate) fn parse_live_worktree_branches(porcelain: &str) -> std::collections::HashSet<String> {
+    let mut branches = std::collections::HashSet::new();
+    for stanza in porcelain.split("\n\n") {
+        let mut branch = None;
+        let mut prunable = false;
+        let mut dir_missing = false;
+        for line in stanza.lines() {
+            if let Some(wt_path) = line.strip_prefix("worktree ") {
+                if !Path::new(wt_path).is_dir() {
+                    dir_missing = true;
+                }
+            } else if let Some(name) = line.strip_prefix("branch refs/heads/") {
+                branch = Some(name);
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                prunable = true;
+            }
+        }
+        if !prunable
+            && !dir_missing
+            && let Some(name) = branch
+        {
+            branches.insert(name.to_owned());
+        }
+    }
+    branches
 }
 
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {
@@ -1446,7 +1470,13 @@ async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> 
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     )
     .await?;
-    let checked_out = checked_out_branches(path).await?;
+    let checked_out = match checked_out_branches(path).await {
+        Ok(set) => set,
+        Err(err) => {
+            eprintln!("branches: failed to list git worktrees: {}", err.2);
+            std::collections::HashSet::new()
+        }
+    };
     let branches = refs
         .lines()
         .map(|name| {

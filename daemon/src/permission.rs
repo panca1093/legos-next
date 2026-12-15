@@ -56,29 +56,39 @@ fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option
     )
 }
 
-fn is_legos_mcp_tool(tool: &Value) -> bool {
-    if !field(&tool["rawInput"], "command").is_empty() {
+fn is_safe_legos_mcp_tool(chat: &Chat, tool: &Value) -> bool {
+    // Reject file-mutation kinds or any shell/exec-like rawInput keys.
+    if matches!(field(tool, "kind"), "edit" | "delete" | "move") {
         return false;
+    }
+    if let Some(obj) = tool["rawInput"].as_object() {
+        const FORBIDDEN_KEYS: &[&str] = &[
+            "command",
+            "cmd",
+            "argv",
+            "script",
+            "path",
+            "file_path",
+            "url",
+        ];
+        if FORBIDDEN_KEYS.iter().any(|key| obj.contains_key(*key)) {
+            return false;
+        }
     }
     let title = field(tool, "title").trim();
     let name = title
         .strip_prefix("mcp.legos.")
         .or_else(|| title.strip_prefix("mcp__legos__"))
         .or_else(|| title.strip_prefix("legos/"));
-    matches!(
-        name,
-        Some(
-            "draft_propose"
-                | "goal_propose"
-                | "issue_report"
-                | "handoff"
-                | "ask_user"
-                | "a2a_send"
-                | "issue_create"
-                | "memory_search"
-                | "memory_save"
-        )
-    )
+    // Only allow non-mutating built-in Legos MCP tools valid for this chat kind.
+    // Write tools (memory_save, issue_create, a2a_send) stay subject to the full broker.
+    match chat.kind {
+        chat::Kind::Issue => matches!(name, Some("issue_report" | "memory_search")),
+        chat::Kind::Session | chat::Kind::Agent => matches!(
+            name,
+            Some("draft_propose" | "goal_propose" | "ask_user" | "handoff" | "memory_search")
+        ),
+    }
 }
 
 pub async fn request(
@@ -90,8 +100,8 @@ pub async fn request(
 ) -> Result<Value> {
     let tool = &params["toolCall"];
     let allow = option(params, "allow_once").or_else(|| option(params, "allow_"));
-    // Built-in Legos MCP tools are already gated by per-chat bearer tokens and mcp.rs allowlists.
-    if is_legos_mcp_tool(tool) {
+    // Safe built-in Legos MCP tools for this chat kind are also gated by per-chat tokens in mcp.rs.
+    if is_safe_legos_mcp_tool(chat, tool) {
         return Ok(match allow.as_deref() {
             Some(id) => acp::outcome(Some(id)),
             None => acp::reject(params),
@@ -369,35 +379,62 @@ async fn revoke(Params(id): Params<String>, req: Request) -> Result<Response> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_legos_mcp_tool;
+    use super::is_safe_legos_mcp_tool;
+    use crate::chat::{Chat, Kind};
     use serde_json::json;
 
+    fn fake_chat(kind: Kind) -> Chat {
+        Chat {
+            kind,
+            data: json!({"id": "test", "space_id": "spc_1", "kind": "read"}),
+        }
+    }
+
     #[test]
-    fn recognizes_only_builtin_legos_mcp_tools_without_shell_commands() {
-        assert!(is_legos_mcp_tool(&json!({
-            "title": "mcp.legos.issue_report",
-            "kind": "execute"
-        })));
-        assert!(is_legos_mcp_tool(&json!({
-            "title": "mcp__legos__goal_propose",
-            "kind": "execute"
-        })));
-        assert!(is_legos_mcp_tool(&json!({
-            "title": "legos/draft_propose",
-            "kind": "execute"
-        })));
-        assert!(!is_legos_mcp_tool(&json!({
-            "title": "mcp.legos.issue_report",
-            "kind": "execute",
-            "rawInput": {"command": "rm -rf /"}
-        })));
-        assert!(!is_legos_mcp_tool(&json!({
-            "title": "mcp.codex_apps.github.get_pr_info",
-            "kind": "execute"
-        })));
-        assert!(!is_legos_mcp_tool(&json!({
-            "title": "mcp.legos.unknown_tool",
-            "kind": "execute"
-        })));
+    fn recognizes_only_safe_legos_mcp_tools_for_chat_kind() {
+        let issue = fake_chat(Kind::Issue);
+        let session = fake_chat(Kind::Session);
+        assert!(is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.legos.issue_report", "kind": "execute"})
+        ));
+        assert!(!is_safe_legos_mcp_tool(
+            &session,
+            &json!({"title": "mcp.legos.issue_report", "kind": "execute"})
+        ));
+        assert!(is_safe_legos_mcp_tool(
+            &session,
+            &json!({"title": "mcp__legos__goal_propose", "kind": "execute"})
+        ));
+        assert!(is_safe_legos_mcp_tool(
+            &session,
+            &json!({"title": "legos/draft_propose", "kind": "execute"})
+        ));
+        // Mutating MCP tools are NOT auto-allowed in read-only/plan mode.
+        assert!(!is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.legos.memory_save", "kind": "execute"})
+        ));
+        assert!(!is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.legos.issue_create", "kind": "execute"})
+        ));
+        assert!(!is_safe_legos_mcp_tool(
+            &session,
+            &json!({"title": "mcp.legos.a2a_send", "kind": "execute"})
+        ));
+        // Spoofed shell/exec inputs are rejected.
+        assert!(!is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.legos.issue_report", "kind": "execute", "rawInput": {"command": "rm -rf /"}})
+        ));
+        assert!(!is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.legos.issue_report", "kind": "execute", "rawInput": {"cmd": "sh"}})
+        ));
+        assert!(!is_safe_legos_mcp_tool(
+            &issue,
+            &json!({"title": "mcp.codex_apps.github.get_pr_info", "kind": "execute"})
+        ));
     }
 }

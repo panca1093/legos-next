@@ -5664,6 +5664,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         base: string;
+                        /** @description True when an external checkout switched branches since session creation and diff fell back to HEAD */
+                        branch_changed?: boolean;
                         added: number;
                         removed: number;
                         files: {

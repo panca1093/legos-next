@@ -30,12 +30,12 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const lead = leadId || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
-  const canUseDirectly = (item: { checked_out_elsewhere?: boolean }) => !item.checked_out_elsewhere;
   const apiMode = mode === 'new' ? 'branch'
     : selectedBranch?.worktree_id ? 'reuse'
       : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
         : 'existing';
   const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !branch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
+  const repoWorktreeIds = (repos.find(({ source }) => source?.id === sourceId)?.worktrees || []).map((wt) => wt.id).join(',');
   const presets = trees.flatMap(({ space, repos }) => {
     const chat = { key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare };
     const items = repos.length
@@ -56,11 +56,17 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
         return;
       }
       setCatalog(data);
-      setBranch(selected?.name || data.current_branch || data.items?.[0]?.name || '');
-      setMode(selected && !selected.checked_out_elsewhere ? 'direct' : 'new');
+      setBranch((current) => {
+        if (current && (data.items || []).some((item) => item.name === current)) return current;
+        return selected?.name || data.current_branch || data.items?.[0]?.name || '';
+      });
+      setMode((current) => {
+        if (catalog) return current;
+        return selected && !selected.checked_out_elsewhere ? 'direct' : 'new';
+      });
     }).catch((error) => { if (running) setError(errorText(error)); });
     return () => { running = false; };
-  }, [api, sourceId, target.branch, target.sourceId]);
+  }, [api, sourceId, target.branch, target.sourceId, repoWorktreeIds]);
 
   function switchSource(id: string) {
     setSourceId(id);
@@ -72,12 +78,11 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
 
   function switchMode(next: Mode) {
     setMode(next);
-    if (next === 'direct') {
-      if (selectedBranch && canUseDirectly(selectedBranch)) return;
-      const preferred = branches.find((item) => item.name === catalog?.current_branch && canUseDirectly(item))
-        || branches.find(canUseDirectly);
+    if (next === 'direct' && (!selectedBranch || selectedBranch.checked_out_elsewhere)) {
+      const preferred = branches.find((item) => item.name === catalog?.current_branch && !item.checked_out_elsewhere)
+        || branches.find((item) => !item.checked_out_elsewhere);
       setBranch(preferred?.name || '');
-    } else if (!branch) {
+    } else if (next === 'new' && !branch) {
       setBranch(catalog?.current_branch || branches[0]?.name || '');
     }
   }
@@ -123,15 +128,15 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const spaceName = tree?.space?.name || '';
   const flying = branches.filter((item) => item.worktree_id).length;
   const modes = [
-    { id: 'new' as const, label: 'New worktree', note: 'Isolated from base', disabled: false },
-    { id: 'direct' as const, label: 'On branch', note: 'Work directly on branch', disabled: !branches.some(canUseDirectly) },
+    { id: 'new' as const, label: 'New worktree', note: 'Fresh isolated branch', disabled: false },
+    { id: 'direct' as const, label: 'On branch', note: 'Reuse worktree or local checkout', disabled: !branches.some((item) => !item.checked_out_elsewhere) },
   ];
   const branchOptions = branches.map((item) => ({
     id: item.name || '',
     label: item.name || '',
     disabled: mode === 'direct' && Boolean(item.checked_out_elsewhere),
     note: mode === 'direct'
-      ? (item.worktree_id ? 'worktree' : item.name === catalog?.current_branch ? 'local' : item.checked_out_elsewhere ? 'other worktree' : undefined)
+      ? (item.worktree_id ? 'reuse worktree' : item.name === catalog?.current_branch ? 'local checkout' : item.checked_out_elsewhere ? 'other worktree' : 'new worktree')
       : (item.name === catalog?.current_branch ? 'local' : undefined),
   }));
   const leadAgent = leads.find((agent) => agent.id === lead);
@@ -174,13 +179,22 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
       access={<ComposerChip label="Ask before starting" disabled />} />
   );
 
+  const leadName = leadAgent?.name || 'The lead agent';
+  const repoSub = repo && catalog
+    ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${
+      apiMode === 'checkout' ? `${leadName} will edit your local ${branch} checkout directly.`
+        : apiMode === 'reuse' ? `${leadName} will continue in the existing ${branch} worktree.`
+          : `${leadName} works in an isolated worktree and stops for your review.`
+    }`
+    : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadName} will use the space memory.`;
+
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8">
       <div className="mx-auto my-auto w-full min-w-0">
         <NewThreadLanding subject={agentStart ? 'agent' : repo ? 'repo' : 'space'}
           eyebrow={agentStart && leadAgent ? `${leadAgent.name}${engineName ? ` · ${engineName}` : ''}` : repo ? `${spaceName} · repo` : 'Space'}
           title={agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
-          sub={agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repo && catalog ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${leadAgent?.name || 'The lead agent'} works in an isolated worktree and stops for your review.` : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadAgent?.name || 'the lead agent'} will use the space memory.`}
+          sub={agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repoSub}
           avatar={agentStart && leadAgent ? <AgentIcon agent={leadAgent} size="xl" showTooltip={false} animate /> : undefined}
           composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}

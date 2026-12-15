@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
 import { AgentMark, Status } from 'virtual:legos-design-system';
 import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -155,12 +155,14 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
   const [error, setError] = useState('');
   const [allBranches, setAllBranches] = useState(false);
   const [removing, setRemoving] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
   const open = !collapsed || !!filter;
   const worktreeIds = (repo.worktrees || []).map((worktree) => worktree.id).join(',');
 
   async function removeWorktree(worktreeId: string) {
     if (removing) return;
+    setConfirmRemove('');
     setRemoving(worktreeId);
     setError('');
     try {
@@ -251,10 +253,16 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
           <div className="space-row">
             {grouped ? <button type="button" className="tree-row branch-title" aria-expanded={visible} onClick={toggle}>{summary}</button>
               : <button type="button" className="tree-row branch-title" onClick={() => onNew({ spaceId, sourceId, branch })}>{summary}</button>}
-            {removableWorktree?.id && <button type="button" className="icon-button space-action"
-              aria-label={`Remove worktree ${branch} in ${repo.source?.name}`} title="Remove worktree"
-              disabled={removing === removableWorktree.id}
-              onClick={() => void removeWorktree(removableWorktree.id!)}><Trash2 size={13} aria-hidden /></button>}
+            {removableWorktree?.id && (confirmRemove === removableWorktree.id
+              ? <button type="button" className="icon-button text-[var(--danger)]"
+                  aria-label={`Confirm remove worktree ${branch} in ${repo.source?.name}`} title="Click again to remove worktree"
+                  disabled={removing === removableWorktree.id}
+                  onBlur={() => setConfirmRemove('')}
+                  onClick={() => void removeWorktree(removableWorktree.id!)}><Check size={13} aria-hidden /></button>
+              : <button type="button" className="icon-button space-action"
+                  aria-label={`Remove worktree ${branch} in ${repo.source?.name}`} title="Remove worktree"
+                  disabled={removing === removableWorktree.id}
+                  onClick={() => setConfirmRemove(removableWorktree.id!)}><Trash2 size={13} aria-hidden /></button>)}
             <button type="button" className="icon-button space-action" aria-label={`New session on ${branch} in ${repo.source?.name}`}
               onClick={() => onNew({ spaceId, sourceId, branch })}><Plus size={13} aria-hidden /></button>
           </div>
