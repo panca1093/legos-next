@@ -30,6 +30,7 @@ const step = (text) => console.log(`PASS ${text}`);
 
 function makeCodexAppServer(binPath, rateLimitsFile) {
   const script = `#!/bin/sh
+[ "$*" = "login status" ] && { echo "Logged in using ChatGPT"; exit 0; }
 if [ "$1" != "app-server" ]; then
   exit 2
 fi

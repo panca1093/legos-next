@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
-import { startCodex, addTestRepo } from './onboarding.mjs';
+import { fakeCodexLogin, startCodex, addTestRepo } from './onboarding.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -25,6 +25,7 @@ const step = (text) => console.log(`PASS ${text}`);
 const dir = mkdtempSync(join(tmpdir(), 'legos-f0-ui-'));
 mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
 symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+fakeCodexLogin(join(dir, 'bin'));
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [
   [{ text: 'Welcome to ' }, { permission: { kind: 'execute', title: 'Run test command' } }, { text: 'the F0 test space.' }],
   [{ text: 'Session reply. ' }, { permission: { kind: 'execute', title: 'Run session command' } }, { sleep_ms: 300 }, { text: 'Done after approval.' }],

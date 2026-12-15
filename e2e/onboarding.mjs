@@ -1,4 +1,12 @@
 import assert from 'node:assert/strict';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// G7 enables "Start together" only when `codex login status` reports signed in.
+export function fakeCodexLogin(bin) {
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\n[ "$*" = "login status" ] && { echo "Logged in using ChatGPT"; exit 0; }\nexit 1\n');
+  chmodSync(join(bin, 'codex'), 0o755);
+}
 
 export async function startCodex(page) {
   await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();

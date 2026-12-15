@@ -2,7 +2,7 @@
 // F10 cutover UI: onboarding to first reply, cross-surface Needs-you equality, quick session without a new branch.
 // Usage: node e2e/f10-ui.mjs [--studio daemon/target/debug/studio] [--fakeengine daemon/target/fakeengine] [--shots e2e/screenshots]
 import assert from 'node:assert/strict';
-import { startCodex } from './onboarding.mjs';
+import { fakeCodexLogin, startCodex } from './onboarding.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -52,6 +52,7 @@ function makeEnv(name, turns) {
   const bin = join(dir, `bin-${name}`);
   mkdirSync(home); mkdirSync(bin);
   symlinkSync(fakeengine, join(bin, 'codex-acp'));
+  fakeCodexLogin(bin);
   writeScript(bin, 'gh', '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
   writeFileSync(join(dir, `turns-${name}.json`), JSON.stringify(turns));
   return { ...process.env, SHELL: '/usr/bin/false', HOME: home, PATH: `${bin}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, `turns-${name}.json`) };

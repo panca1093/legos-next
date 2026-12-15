@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
-import { startCodex, addTestRepo } from './onboarding.mjs';
+import { fakeCodexLogin, startCodex, addTestRepo } from './onboarding.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -33,6 +33,7 @@ const dir = mkdtempSync(join(tmpdir(), 'legos-f11-ui-'));
 const home = join(dir, 'home'); const bin = join(dir, 'bin'); const data = join(dir, 'data');
 mkdirSync(home); mkdirSync(bin);
 symlinkSync(fakeengine, join(bin, 'codex-acp'));
+fakeCodexLogin(bin);
 writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "Logged in to github.com"\nexit 0\n');
 chmodSync(join(bin, 'gh'), 0o755);
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({ Codex: [

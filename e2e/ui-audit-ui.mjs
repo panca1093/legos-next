@@ -136,7 +136,7 @@ try {
   const source = modal.getByRole('radiogroup', { name: 'Repository source' });
   assert.equal(await source.getByRole('radio').count(), 3);
   assert.equal(await source.getByRole('radio', { name: /Browse local/ }).getAttribute('aria-checked'), 'true');
-  for (const name of [/Clone from URL/, /Create new repo/]) assert.equal(await source.getByRole('radio', { name }).isDisabled(), true);
+  for (const name of [/Clone from URL/, /Create new repo/]) assert.equal(await source.getByRole('radio', { name }).isDisabled(), false);
   await shot('add-space-new-space');
   await modal.getByRole('button', { name: 'Add Repo to Space' }).click();
   await page.getByRole('dialog', { name: 'Connect git repository' }).getByLabel('Target space').waitFor();
