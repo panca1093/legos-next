@@ -56,6 +56,31 @@ fn exact(chat: &Chat, agent: &str, engine: &acp::Engine, tool: &Value) -> Option
     )
 }
 
+fn is_legos_mcp_tool(tool: &Value) -> bool {
+    if !field(&tool["rawInput"], "command").is_empty() {
+        return false;
+    }
+    let title = field(tool, "title").trim();
+    let name = title
+        .strip_prefix("mcp.legos.")
+        .or_else(|| title.strip_prefix("mcp__legos__"))
+        .or_else(|| title.strip_prefix("legos/"));
+    matches!(
+        name,
+        Some(
+            "draft_propose"
+                | "goal_propose"
+                | "issue_report"
+                | "handoff"
+                | "ask_user"
+                | "a2a_send"
+                | "issue_create"
+                | "memory_search"
+                | "memory_save"
+        )
+    )
+}
+
 pub async fn request(
     daemon: &Daemon,
     chat: &Chat,
@@ -63,16 +88,23 @@ pub async fn request(
     engine: &acp::Engine,
     params: &Value,
 ) -> Result<Value> {
+    let tool = &params["toolCall"];
+    let allow = option(params, "allow_once").or_else(|| option(params, "allow_"));
+    // Built-in Legos MCP tools are already gated by per-chat bearer tokens and mcp.rs allowlists.
+    if is_legos_mcp_tool(tool) {
+        return Ok(match allow.as_deref() {
+            Some(id) => acp::outcome(Some(id)),
+            None => acp::reject(params),
+        });
+    }
     let ask = crate::turn::ask_mode(chat, engine);
     if chat.read_only() && !ask {
         return Ok(acp::reject(params));
     }
-    let tool = &params["toolCall"];
     let command = field(&tool["rawInput"], "command");
     // Only known harmless reads bypass the broker; adapter input can hide shell invocations.
     let ordinary = field(tool, "kind") == "read" && command.is_empty();
     let mutation = matches!(field(tool, "kind"), "edit" | "delete" | "move") && command.is_empty();
-    let allow = option(params, "allow_once").or_else(|| option(params, "allow_"));
     if allow.is_none() {
         return Ok(acp::reject(params));
     }
@@ -333,4 +365,39 @@ async fn revoke(Params(id): Params<String>, req: Request) -> Result<Response> {
         return Err(Error::not_found());
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_legos_mcp_tool;
+    use serde_json::json;
+
+    #[test]
+    fn recognizes_only_builtin_legos_mcp_tools_without_shell_commands() {
+        assert!(is_legos_mcp_tool(&json!({
+            "title": "mcp.legos.issue_report",
+            "kind": "execute"
+        })));
+        assert!(is_legos_mcp_tool(&json!({
+            "title": "mcp__legos__goal_propose",
+            "kind": "execute"
+        })));
+        assert!(is_legos_mcp_tool(&json!({
+            "title": "legos/draft_propose",
+            "kind": "execute"
+        })));
+        assert!(!is_legos_mcp_tool(&json!({
+            "title": "mcp.legos.issue_report",
+            "kind": "execute",
+            "rawInput": {"command": "rm -rf /"}
+        })));
+        assert!(!is_legos_mcp_tool(&json!({
+            "title": "mcp.codex_apps.github.get_pr_info",
+            "kind": "execute"
+        })));
+        assert!(!is_legos_mcp_tool(&json!({
+            "title": "mcp.legos.unknown_tool",
+            "kind": "execute"
+        })));
+    }
 }

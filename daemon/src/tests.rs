@@ -5234,6 +5234,42 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
         .expect("removed-worktree session must remain visible in Session history");
     assert_eq!(history_entry["in_history"], true, "{tree_after}");
 
+    // 4b. Reopening a committed legos/ses_* branch via existing mode and removing its worktree keeps the branch.
+    let committed_branch = "legos/ses_committed_keep";
+    run_git(&["checkout", "-b", committed_branch]);
+    fs::write(repo_dir.path().join("unique.txt"), "keep me\n").unwrap();
+    run_git(&["add", "unique.txt"]);
+    run_git(&["commit", "-m", "unique work"]);
+    run_git(&["checkout", "main"]);
+    let reopened = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": committed_branch, "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let reopened_wt = reopened["worktree_id"].as_str().unwrap();
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{}", reopened["id"].as_str().unwrap()),
+        Some(json!({"in_history": true})),
+        200,
+    )
+    .await;
+    env.call(
+        Method::DELETE,
+        &format!("/worktrees/{reopened_wt}"),
+        None,
+        204,
+    )
+    .await;
+    run_git(&[
+        "rev-parse",
+        "--verify",
+        &format!("refs/heads/{committed_branch}"),
+    ]);
+
     // 5. Workspace Explorer (files + diff) still works on an external checkout after switching branches locally.
     let checkout_session = env
         .call(

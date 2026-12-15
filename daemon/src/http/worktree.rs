@@ -113,7 +113,10 @@ async fn remove_checkout(daemon: &Daemon, tree: &Value, source: &Value, force: b
         }
         let branch = field(tree, "branch");
         let base_sha = field(tree, "base_sha");
-        if branch.starts_with("legos/ses_") && !base_sha.is_empty() {
+        if tree["created_branch"] == true
+            && branch.starts_with("legos/ses_")
+            && !base_sha.is_empty()
+        {
             let reference = format!("refs/heads/{branch}");
             let _ = workspace::git(repo, &["update-ref", "-d", &reference, base_sha]).await;
         }

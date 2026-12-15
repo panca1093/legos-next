@@ -290,7 +290,7 @@ async fn prepare_worktree(
         (sha, parent.join(&id).to_string_lossy().into_owned())
     };
     let tree = json!({"id":id,"source_id":source["id"],"kind":"session","session_id":session,"branch":branch,
-        "path":path,"external":external,"state":"active","base_sha":base,"changed_files":0});
+        "path":path,"external":external,"created_branch":!external && !existing,"state":"active","base_sha":base,"changed_files":0});
     if external {
         return Ok(PreparedWorktree::Checkout(tree));
     }
