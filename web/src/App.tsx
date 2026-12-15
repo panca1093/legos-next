@@ -1198,7 +1198,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   : inspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
                     refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
                     onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
-                    : <p>Open a repository session to browse its files.</p>
+                    : <p>{activeSession?.worktree_id ? 'This session’s worktree was removed outside Studio. Start a new session on its branch from the sidebar to browse files.' : 'Open a repository session to browse its files.'}</p>
                   : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
                   : needsTotal ? <>
