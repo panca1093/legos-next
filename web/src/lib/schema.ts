@@ -5461,6 +5461,8 @@ export interface operations {
                         items?: {
                             name: string;
                             worktree_id?: string | null;
+                            /** @description True when the branch is checked out in a Git worktree outside Studio */
+                            checked_out_elsewhere?: boolean;
                         }[];
                     };
                 };
@@ -5662,6 +5664,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         base: string;
+                        /** @description True when an external checkout switched branches since session creation and diff fell back to HEAD */
+                        branch_changed?: boolean;
                         added: number;
                         removed: number;
                         files: {

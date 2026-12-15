@@ -767,6 +767,9 @@ paths:
                       properties:
                         name: {type: string}
                         worktree_id: {type: [string, "null"]}
+                        checked_out_elsewhere:
+                          type: boolean
+                          description: "True when the branch is checked out in a Git worktree outside Studio"
         "409": {$ref: "#/components/responses/Problem"}
   /sources/{source_id}/worktrees:
     parameters: [{$ref: "#/components/parameters/SourceId"}]
@@ -869,6 +872,9 @@ paths:
                 required: [base, added, removed, files]
                 properties:
                   base: {type: string}
+                  branch_changed:
+                    type: boolean
+                    description: "True when an external checkout switched branches since session creation and diff fell back to HEAD"
                   added: {type: integer}
                   removed: {type: integer}
                   files:

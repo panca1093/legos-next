@@ -5095,6 +5095,584 @@ async fn existing_session_mode_keeps_the_branch_and_rejects_unusable_ones() {
     run_git(&["rev-parse", "--verify", "refs/heads/busy"]);
 }
 
+#[tokio::test]
+async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions() {
+    let env = server().await;
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    run_git(&["branch", "ext-branch"]);
+    run_git(&["branch", "free-branch"]);
+
+    let ext_dir = tempfile::tempdir().expect("external wt dir");
+    let ext_path = ext_dir.path().join("ext");
+    run_git(&[
+        "worktree",
+        "add",
+        "--",
+        ext_path.to_str().unwrap(),
+        "ext-branch",
+    ]);
+
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "wt-sync"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    // 1. Create a Studio worktree session on an auto-generated legos/ses_* branch.
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "branch", "source_id": source_id, "from_branch": "main", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap();
+    let wt_id = session["worktree_id"].as_str().unwrap();
+    let branch_name = format!("legos/{session_id}");
+
+    // 2. /branches reports live Studio worktree_id and checked_out_elsewhere accurately.
+    let branches = env
+        .call(
+            Method::GET,
+            &format!("/sources/{source_id}/branches"),
+            None,
+            200,
+        )
+        .await;
+    let find_branch = |list: &Value, name: &str| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == name)
+            .cloned()
+    };
+    let studio_b = find_branch(&branches, &branch_name).expect("studio branch");
+    assert_eq!(studio_b["worktree_id"], wt_id);
+    assert_eq!(studio_b["checked_out_elsewhere"], false);
+    let ext_b = find_branch(&branches, "ext-branch").expect("ext branch");
+    assert!(ext_b["worktree_id"].is_null());
+    assert_eq!(ext_b["checked_out_elsewhere"], true);
+    let free_b = find_branch(&branches, "free-branch").expect("free branch");
+    assert!(free_b["worktree_id"].is_null());
+    assert_eq!(free_b["checked_out_elsewhere"], false);
+
+    // 3. DELETE /worktrees/{id} rejects while session is active (not in history).
+    env.call(Method::DELETE, &format!("/worktrees/{wt_id}"), None, 409)
+        .await;
+
+    // 4. Moving session to history allows DELETE /worktrees/{id} and cleans empty legos/ses_* branch.
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{session_id}"),
+        Some(json!({"in_history": true})),
+        200,
+    )
+    .await;
+    env.call(Method::DELETE, &format!("/worktrees/{wt_id}"), None, 204)
+        .await;
+    let branches_after = env
+        .call(
+            Method::GET,
+            &format!("/sources/{source_id}/branches"),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        find_branch(&branches_after, &branch_name).is_none(),
+        "empty legos/ses_* branch should be cleaned up: {branches_after}"
+    );
+    let tree_after = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    let history_entry = tree_after["loose_sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == session_id)
+        .expect("removed-worktree session must remain visible in Session history");
+    assert_eq!(history_entry["in_history"], true, "{tree_after}");
+    // Restoring a session whose worktree was removed must fail with 409 Conflict.
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{session_id}"),
+        Some(json!({"in_history": false})),
+        409,
+    )
+    .await;
+
+    // 4b. Reopening a committed legos/ses_* branch via existing mode and removing its worktree keeps the branch.
+    let committed_branch = "legos/ses_committed_keep";
+    run_git(&["checkout", "-b", committed_branch]);
+    fs::write(repo_dir.path().join("unique.txt"), "keep me\n").unwrap();
+    run_git(&["add", "unique.txt"]);
+    run_git(&["commit", "-m", "unique work"]);
+    run_git(&["checkout", "main"]);
+    let reopened = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": committed_branch, "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let reopened_wt = reopened["worktree_id"].as_str().unwrap();
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{}", reopened["id"].as_str().unwrap()),
+        Some(json!({"in_history": true})),
+        200,
+    )
+    .await;
+    env.call(
+        Method::DELETE,
+        &format!("/worktrees/{reopened_wt}"),
+        None,
+        204,
+    )
+    .await;
+    run_git(&[
+        "rev-parse",
+        "--verify",
+        &format!("refs/heads/{committed_branch}"),
+    ]);
+
+    // 5. Workspace Explorer (files + diff) still works on an external checkout after switching branches locally.
+    let checkout_session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "checkout", "source_id": source_id, "branch": "main", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let checkout_wt_id = checkout_session["worktree_id"].as_str().unwrap();
+    run_git(&["checkout", "-b", "switched-locally"]);
+    fs::write(
+        repo_dir.path().join("app.txt"),
+        "edited on switched branch\n",
+    )
+    .unwrap();
+    let files = env
+        .call(
+            Method::GET,
+            &format!("/worktrees/{checkout_wt_id}/files"),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        files["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "app.txt"),
+        "{files}"
+    );
+    let diff = env
+        .call(
+            Method::GET,
+            &format!("/worktrees/{checkout_wt_id}/diff"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(diff["base"], "HEAD", "{diff}");
+    assert_eq!(diff["branch_changed"], true, "{diff}");
+    assert!(
+        diff["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == "app.txt"),
+        "{diff}"
+    );
+    run_git(&["checkout", "--", "app.txt"]);
+    run_git(&["checkout", "main"]);
+    env.call(
+        Method::PATCH,
+        &format!("/sessions/{}", checkout_session["id"].as_str().unwrap()),
+        Some(json!({"in_history": true})),
+        200,
+    )
+    .await;
+    env.call(
+        Method::DELETE,
+        &format!("/worktrees/{checkout_wt_id}"),
+        None,
+        204,
+    )
+    .await;
+
+    // 6. Removing a Studio worktree folder outside Studio hides it from /branches, rejects reuse, and allows detach_source.
+    let session2 = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": "free-branch", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let wt2_id = session2["worktree_id"].as_str().unwrap();
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    let wt2 = tree["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == wt2_id)
+        .unwrap();
+    crate::http::session::remove_new_worktree(repo_dir.path(), wt2, false).await;
+
+    let branches_stale = env
+        .call(
+            Method::GET,
+            &format!("/sources/{source_id}/branches"),
+            None,
+            200,
+        )
+        .await;
+    let free_after = find_branch(&branches_stale, "free-branch").expect("free-branch");
+    assert!(
+        free_after["worktree_id"].is_null(),
+        "stale worktree must not be returned in /branches: {free_after}"
+    );
+    assert_eq!(free_after["checked_out_elsewhere"], false);
+
+    // Reusing the deleted worktree fails with 409 Conflict.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sessions"),
+        Some(json!({"mode": "reuse", "source_id": source_id, "worktree_id": wt2_id, "lead_agent_id": agent_id})),
+        409,
+    )
+    .await;
+
+    // Detaching source succeeds even though a stale worktree record existed in DB.
+    env.call(Method::DELETE, &format!("/sources/{source_id}"), None, 204)
+        .await;
+}
+
+#[tokio::test]
+async fn prunable_worktree_folder_deleted_outside_git_is_not_checked_out_elsewhere() {
+    let env = server().await;
+    let repo_dir = tempfile::tempdir().expect("repo dir");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.path().join("app.txt"), "initial\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+    run_git(&["branch", "stale-branch"]);
+    run_git(&["branch", "unmounted-ext"]);
+
+    // Create an unrelated external worktree and simulate an unmounted drive (missing dir).
+    let unmounted_dir = tempfile::tempdir().expect("unmounted dir");
+    let unmounted_path = unmounted_dir.path().join("ext-unmounted");
+    run_git(&[
+        "worktree",
+        "add",
+        "--",
+        unmounted_path.to_str().unwrap(),
+        "unmounted-ext",
+    ]);
+    fs::remove_dir_all(&unmounted_path).unwrap();
+
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "prunable-wt"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind": "repo", "name": "app", "path": repo_dir.path().to_str().unwrap()})),
+            201,
+        )
+        .await;
+    let source_id = source["id"].as_str().unwrap();
+
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "existing", "source_id": source_id, "branch": "stale-branch", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let wt_id = session["worktree_id"].as_str().unwrap();
+    let tree = env
+        .call(Method::GET, &format!("/spaces/{space_id}/tree"), None, 200)
+        .await;
+    let wt_path = tree["repos"][0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == wt_id)
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Remove the folder directly (leaving a `prunable` git worktree registration).
+    fs::remove_dir_all(&wt_path).unwrap();
+
+    let branches = env
+        .call(
+            Method::GET,
+            &format!("/sources/{source_id}/branches"),
+            None,
+            200,
+        )
+        .await;
+    let stale = branches["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "stale-branch")
+        .expect("stale-branch");
+    assert!(stale["worktree_id"].is_null(), "{stale}");
+    assert_eq!(stale["checked_out_elsewhere"], false, "{stale}");
+
+    // Reopening the Studio branch in `existing` mode cleans ONLY the Studio registration and succeeds.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sessions"),
+        Some(json!({"mode": "existing", "source_id": source_id, "branch": "stale-branch", "lead_agent_id": agent_id})),
+        201,
+    )
+    .await;
+
+    // The unrelated external prunable worktree registration must remain intact (no repo-wide prune).
+    let porcelain = run_git(&["worktree", "list", "--porcelain"]);
+    assert!(
+        porcelain.contains("branch refs/heads/unmounted-ext"),
+        "unrelated external worktree registration must not be pruned: {porcelain}"
+    );
+
+    // Attempting to open the unavailable external worktree branch must fail with 409 instead of pruning it.
+    env.call(
+        Method::POST,
+        &format!("/spaces/{space_id}/sessions"),
+        Some(json!({"mode": "existing", "source_id": source_id, "branch": "unmounted-ext", "lead_agent_id": agent_id})),
+        409,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn permission_request_allows_safe_legos_mcp_and_blocks_writes_and_spoofs() {
+    let env = server().await;
+    let engine = env.daemon.engines[0].clone();
+    let agent_id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "perm-test"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let (_, _, etag) = env
+        .call_raw(Method::GET, &format!("/spaces/{space_id}"), None, &[])
+        .await;
+    env.call_raw(
+        Method::PATCH,
+        &format!("/spaces/{space_id}"),
+        Some(json!({"agent_ids": [agent_id]})),
+        &[("If-Match", etag.as_deref().unwrap())],
+    )
+    .await;
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sessions"),
+            Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    let session_id = session["id"].as_str().unwrap();
+    env.call(
+        Method::POST,
+        &format!("/sessions/{session_id}/access"),
+        Some(json!({"level": "plan"})),
+        200,
+    )
+    .await;
+    let agent = json!({"id": agent_id, "engine_id": engine.id()});
+    let options = json!([
+        {"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+        {"optionId": "reject_once", "kind": "reject_once", "name": "Reject"}
+    ]);
+    let issue_chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Issue,
+        data: json!({"id": "iss_test", "space_id": space_id, "kind": "read"}),
+    };
+    let session_chat = crate::chat::Chat {
+        kind: crate::chat::Kind::Session,
+        data: json!({"id": session_id, "space_id": space_id, "access": "plan"}),
+    };
+
+    let req = |title: &str, raw_input: Value| {
+        json!({
+            "options": options,
+            "toolCall": {"title": title, "kind": "execute", "rawInput": raw_input}
+        })
+    };
+
+    env.app
+        .scope(async || {
+            // Read-only issue allows issue_report.
+            let ok = crate::permission::request(
+                &env.daemon,
+                &issue_chat,
+                &agent,
+                &engine,
+                &req(
+                    "mcp.legos.issue_report",
+                    json!({"status": "done", "summary": "ok"}),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(ok["outcome"]["optionId"], "allow_once", "{ok}");
+
+            // Read-only issue rejects mutating Legos MCP tools, spoofed commands, and external tools.
+            for (title, raw) in [
+                ("mcp.legos.memory_save", json!({"text": "x"})),
+                ("mcp.legos.issue_create", json!({"title": "x"})),
+                ("mcp.legos.issue_report", json!({"command": "echo hi"})),
+                ("mcp.codex_apps.github.get_pr_info", json!({})),
+            ] {
+                let denied = crate::permission::request(
+                    &env.daemon,
+                    &issue_chat,
+                    &agent,
+                    &engine,
+                    &req(title, raw),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    denied["outcome"]["optionId"], "reject_once",
+                    "{title}: {denied}"
+                );
+            }
+
+            // Plan-mode session allows goal_propose, rejects memory_save and issue_report.
+            let propose = crate::permission::request(
+                &env.daemon,
+                &session_chat,
+                &agent,
+                &engine,
+                &req("mcp.legos.goal_propose", json!({"title": "Plan"})),
+            )
+            .await
+            .unwrap();
+            assert_eq!(propose["outcome"]["optionId"], "allow_once", "{propose}");
+
+            for title in ["mcp.legos.memory_save", "mcp.legos.issue_report"] {
+                let denied = crate::permission::request(
+                    &env.daemon,
+                    &session_chat,
+                    &agent,
+                    &engine,
+                    &req(title, json!({})),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    denied["outcome"]["optionId"], "reject_once",
+                    "{title}: {denied}"
+                );
+            }
+        })
+        .await;
+
+    // User-configured MCP servers cannot take the reserved 'legos' name.
+    for reserved in ["legos", "Legos"] {
+        env.call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({
+                "name": reserved,
+                "transport": "http",
+                "endpoint": "https://example.com/mcp"
+            })),
+            400,
+        )
+        .await;
+    }
+}
+
 async fn setup_proposal_session(env: &Env) -> (String, String, String, String) {
     let space = env
         .call(

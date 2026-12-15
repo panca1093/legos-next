@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Copy } from 'lucide-react';
 import { highlightedCode } from './CodeEditor';
 
 const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) => {
@@ -33,6 +34,32 @@ function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
   </table></div>;
 }
 
+function MdCode({ code, lang }: { code: string; lang: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return <figure className="md-code">
+    <figcaption>
+      <span>{lang || 'code'}</span>
+      <button type="button" className="icon-button md-code-copy" aria-label={copied ? 'Copied code' : 'Copy code'} title={copied ? 'Copied' : 'Copy'}
+        onClick={() => void copy()}>
+        {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+      </button>
+    </figcaption>
+    <pre><code>{highlightedCode(code, lang)}</code></pre>
+  </figure>;
+}
+
 export function Markdown({ text }: { text: string }) {
   const lines = text.split('\n');
   const startsTable = (index: number) => lines[index].includes('|') && isSeparator(lines[index + 1]);
@@ -44,7 +71,7 @@ export function Markdown({ text }: { text: string }) {
       const lang = line.slice(3).trim().toLowerCase();
       for (i++; i < lines.length && !lines[i].startsWith('```'); i++) body.push(lines[i]);
       i++;
-      blocks.push(<figure className="md-code" key={blocks.length}>{lang && <figcaption>{lang}</figcaption>}<pre><code>{highlightedCode(body.join('\n'), lang)}</code></pre></figure>);
+      blocks.push(<MdCode key={blocks.length} code={body.join('\n')} lang={lang} />);
     } else if (startsTable(i)) {
       const head = cells(line);
       const rows: string[][] = [];

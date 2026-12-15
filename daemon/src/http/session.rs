@@ -37,12 +37,14 @@ pub(super) async fn summary(
     row["messages"] = json!(count);
     row["snippet"] = json!(snippet.map(|text| text.chars().take(240).collect::<String>()));
     row["last_message_at"] = json!(time);
-    if let Some(worktree_id) = row["worktree_id"].as_str()
-        && let Ok((tree, _)) = store::get(db, "worktree", worktree_id).await
-        && tree["external"] != true
-        && !Path::new(field(&tree, "path")).is_dir()
-    {
-        row["in_history"] = json!(true);
+    if let Some(worktree_id) = row["worktree_id"].as_str() {
+        let live = match store::get(db, "worktree", worktree_id).await {
+            Ok((tree, _)) => workspace::worktree_live(&tree),
+            Err(_) => false,
+        };
+        if !live {
+            row["in_history"] = json!(true);
+        }
     }
     let needs: i64 = sqlx::query_scalar("SELECT count(*) FROM entities WHERE kind='permission' AND parent=? AND json_extract(data,'$.state')='pending'")
         .bind(&id).fetch_one(db).await?;
@@ -235,13 +237,24 @@ async fn prepare_worktree(
                 ));
             }
             let trees = git(repo_path, &["worktree", "list", "--porcelain"]).await?;
-            if trees
-                .lines()
-                .any(|line| line.strip_prefix("branch ") == Some(reference.as_str()))
-            {
+            if workspace::parse_live_worktree_branches(&trees).contains(&branch) {
                 return Err(Error::conflict(format!(
                     "Branch {branch} is already checked out in another worktree"
                 )));
+            }
+            let prunable = workspace::prunable_worktree_paths(&trees, &branch);
+            if !prunable.is_empty() {
+                let studio_root = daemon.config.data.join("worktrees");
+                let canonical_root = studio_root.canonicalize().unwrap_or(studio_root);
+                if prunable.iter().all(|p| p.starts_with(&canonical_root)) {
+                    for p in &prunable {
+                        workspace::remove_stale_studio_worktree_entry(repo_path, p).await;
+                    }
+                } else {
+                    return Err(Error::conflict(format!(
+                        "Branch {branch} is registered in another worktree whose folder is unavailable"
+                    )));
+                }
             }
         } else if git(repo_path, &["branch", "--show-current"]).await? != branch {
             return Err(Error::conflict("Switch to the requested branch first"));
@@ -288,7 +301,7 @@ async fn prepare_worktree(
         (sha, parent.join(&id).to_string_lossy().into_owned())
     };
     let tree = json!({"id":id,"source_id":source["id"],"kind":"session","session_id":session,"branch":branch,
-        "path":path,"external":external,"state":"active","base_sha":base,"changed_files":0});
+        "path":path,"external":external,"created_branch":!external && !existing,"state":"active","base_sha":base,"changed_files":0});
     if external {
         return Ok(PreparedWorktree::Checkout(tree));
     }
@@ -376,6 +389,9 @@ async fn persist_worktree(
                     "Pick an active worktree from this repository",
                 ));
             }
+            if !Path::new(field(&worktree, "path")).is_dir() {
+                return Err(Error::conflict("The worktree is no longer available"));
+            }
             return Ok(worktree);
         }
         PreparedWorktree::Checkout(tree) => {
@@ -433,6 +449,17 @@ async fn update(
             return Err(Error::conflict(
                 "A running session stays in the sidebar until it finishes",
             ));
+        }
+        if !flag && let Some(worktree_id) = data["worktree_id"].as_str() {
+            let live = match store::get(&mut tx, "worktree", worktree_id).await {
+                Ok((tree, _)) => workspace::worktree_live(&tree),
+                Err(_) => false,
+            };
+            if !live {
+                return Err(Error::conflict(
+                    "This session's worktree is no longer available",
+                ));
+            }
         }
         data["in_history"] = json!(flag);
     }

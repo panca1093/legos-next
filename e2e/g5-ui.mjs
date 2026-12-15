@@ -738,7 +738,7 @@ try {
         const branchChip = p2.getByRole('button', { name: /^(Base branch|Branch)$/ });
         if (goal.candidate?.branch) {
           assert.ok((await branchChip.innerText()).includes(goal.candidate.branch), `${title}: the goal's branch is selected`);
-          if (goal.candidate.worktree_id) assert.match(await p2.getByRole('button', { name: 'Worktree mode' }).innerText(), /Existing worktree/);
+          if (goal.candidate.worktree_id) assert.match(await p2.getByRole('button', { name: 'Worktree mode' }).innerText(), /On branch/);
         } else if (await branchChip.count()) assert.match(await branchChip.innerText(), /main/, `${title}: starts from main`);
         assert.equal(await p2.locator('section.chat-thread').isHidden(), true, `left the home chat for ${title}`);
         await shotBoth(p2, `g5-19-go-to-studio-${i}`);

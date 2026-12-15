@@ -1373,14 +1373,15 @@ async fn detach_source(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (source, _) = store::get(&mut tx, "source", &id).await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'worktree' AND parent = ?)",
-    )
-    .bind(&id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if active {
+    let worktrees = store::list(&mut tx, "worktree", Some(&id)).await?;
+    if worktrees.iter().any(worktree_live) {
         return Err(Error::conflict("Source has an active worktree"));
+    }
+    if !worktrees.is_empty() {
+        sqlx::query("DELETE FROM entities WHERE kind = 'worktree' AND parent = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM entities WHERE id = ?")
         .bind(&id)
@@ -1410,6 +1411,98 @@ pub async fn git_for(path: &Path, args: &[&str], seconds: u64) -> Result<String>
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+pub(crate) fn worktree_live(worktree: &Value) -> bool {
+    worktree["external"] == true || Path::new(field(worktree, "path")).is_dir()
+}
+
+pub(crate) async fn checked_out_branches(path: &Path) -> Result<std::collections::HashSet<String>> {
+    let trees = git(path, &["worktree", "list", "--porcelain"]).await?;
+    Ok(parse_live_worktree_branches(&trees))
+}
+
+/// Parses `git worktree list --porcelain` and returns branches checked out in non-prunable worktrees.
+pub(crate) fn parse_live_worktree_branches(porcelain: &str) -> std::collections::HashSet<String> {
+    let mut branches = std::collections::HashSet::new();
+    for stanza in porcelain.split("\n\n") {
+        let mut branch = None;
+        let mut prunable = false;
+        let mut dir_missing = false;
+        for line in stanza.lines() {
+            if let Some(wt_path) = line.strip_prefix("worktree ") {
+                if !Path::new(wt_path).is_dir() {
+                    dir_missing = true;
+                }
+            } else if let Some(name) = line.strip_prefix("branch refs/heads/") {
+                branch = Some(name);
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                prunable = true;
+            }
+        }
+        if !prunable
+            && !dir_missing
+            && let Some(name) = branch
+        {
+            branches.insert(name.to_owned());
+        }
+    }
+    branches
+}
+
+/// Returns paths of prunable/missing worktree registrations for `branch` from porcelain output.
+pub(crate) fn prunable_worktree_paths(porcelain: &str, branch: &str) -> Vec<PathBuf> {
+    let reference = format!("branch refs/heads/{branch}");
+    let mut paths = Vec::new();
+    for stanza in porcelain.split("\n\n") {
+        let mut wt_path = None;
+        let mut matches_branch = false;
+        let mut prunable = false;
+        for line in stanza.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                wt_path = Some(PathBuf::from(p));
+            } else if line == reference {
+                matches_branch = true;
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                prunable = true;
+            }
+        }
+        if matches_branch
+            && let Some(p) = wt_path
+            && (prunable || !p.is_dir())
+        {
+            paths.push(p);
+        }
+    }
+    paths
+}
+
+/// Removes only the single git worktree admin entry matching `wt_path` (never runs repo-wide prune).
+pub(crate) async fn remove_stale_studio_worktree_entry(repo: &Path, wt_path: &Path) {
+    let Ok(common_dir) = git(repo, &["rev-parse", "--git-common-dir"]).await else {
+        return;
+    };
+    let common = Path::new(&common_dir);
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        repo.join(common)
+    };
+    let admin_root = common.join("worktrees");
+    let Ok(mut entries) = tokio::fs::read_dir(&admin_root).await else {
+        return;
+    };
+    let expected = wt_path.join(".git");
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let gitdir_file = entry.path().join("gitdir");
+        if let Ok(raw) = tokio::fs::read_to_string(&gitdir_file).await {
+            let recorded = PathBuf::from(raw.trim());
+            if recorded == expected || recorded.parent() == Some(wt_path) {
+                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+                break;
+            }
+        }
+    }
+}
+
 async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let (source, worktrees, seq) = {
@@ -1432,10 +1525,32 @@ async fn branches(Params(id): Params<String>, req: Request) -> Result<Response> 
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     )
     .await?;
-    let branches = refs.lines().map(|name| {
-        let worktree = worktrees.iter().find(|item| item["branch"] == name && item["external"] != true && item["state"] == "active");
-        json!({"name":name,"current":name == current,"branch":name,"worktree_id":worktree.map(|value| value["id"].clone())})
-    }).collect::<Vec<_>>();
+    let checked_out = match checked_out_branches(path).await {
+        Ok(set) => set,
+        Err(err) => {
+            eprintln!("branches: failed to list git worktrees: {}", err.2);
+            std::collections::HashSet::new()
+        }
+    };
+    let branches = refs
+        .lines()
+        .map(|name| {
+            let worktree = worktrees.iter().find(|item| {
+                item["branch"] == name
+                    && item["external"] != true
+                    && item["state"] == "active"
+                    && Path::new(field(item, "path")).is_dir()
+            });
+            let elsewhere = name != current && worktree.is_none() && checked_out.contains(name);
+            json!({
+                "name": name,
+                "current": name == current,
+                "branch": name,
+                "worktree_id": worktree.map(|value| value["id"].clone()),
+                "checked_out_elsewhere": elsewhere,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(snapshot(
         json!({"items":branches,"current_branch":current,"current":current,"checked_out_branch":current}),
         seq,
@@ -1460,6 +1575,7 @@ async fn tree(
     }
     let mut repos = vec![];
     let mut other = vec![];
+    let mut attached_worktrees = std::collections::HashSet::new();
     for source in store::list(&mut tx, "source", Some(&id)).await? {
         if source["kind"] != "repo" {
             other.push(source);
@@ -1467,11 +1583,12 @@ async fn tree(
         }
         let mut worktrees = store::list(&mut tx, "worktree", Some(field(&source, "id"))).await?;
         // A folder removed outside Studio (an agent's `git worktree remove`) leaves its record behind.
-        worktrees.retain(|worktree| {
-            worktree["external"] == true || Path::new(field(worktree, "path")).is_dir()
-        });
+        worktrees.retain(worktree_live);
         for worktree in &mut worktrees {
             let id = worktree["id"].clone();
+            if let Some(id_str) = id.as_str() {
+                attached_worktrees.insert(id_str.to_owned());
+            }
             worktree["sessions"] = json!(
                 sessions
                     .iter()
@@ -1483,7 +1600,11 @@ async fn tree(
     }
     let loose = sessions
         .into_iter()
-        .filter(|session| session["worktree_id"].is_null())
+        .filter(|session| {
+            session["worktree_id"]
+                .as_str()
+                .is_none_or(|id| !attached_worktrees.contains(id))
+        })
         .collect::<Vec<_>>();
     Ok(snapshot(
         json!({"space":space,"repos":repos,"other_sources":other,"loose_sessions":loose}),
