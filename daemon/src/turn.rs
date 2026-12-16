@@ -237,6 +237,22 @@ pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
     plan || (chat.read_only() && (engine.read_only() || chat.kind == chat::Kind::Issue))
 }
 
+// Codex sends MCP approvals without a title; the earlier tool_call update carries it.
+fn fill_tool_title(params: &mut Value, msg: &Value) {
+    let call = &params["toolCall"];
+    if !field(call, "title").is_empty() {
+        return;
+    }
+    let id = field(call, "toolCallId");
+    let title = msg["parts"]
+        .as_array()
+        .and_then(|parts| parts.iter().find(|part| part["tool_call_id"] == id))
+        .map(|part| part["title"].clone());
+    if let Some(title) = title.filter(Value::is_string) {
+        params["toolCall"]["title"] = title;
+    }
+}
+
 pub fn ask_mode(chat: &Chat, engine: &acp::Engine) -> bool {
     chat.read_only() && !engine.read_only() && chat.kind != chat::Kind::Issue
 }
@@ -1233,10 +1249,12 @@ impl FrameScope<'_> {
             "session/request_permission" => {
                 let mut msg = self.message.lock().await;
                 self.flush(&mut msg).await?;
+                let mut params = params.clone();
+                fill_tool_title(&mut params, &msg);
                 drop(msg);
                 let start = std::time::Instant::now();
                 let answer =
-                    permission::request(self.daemon, self.chat, self.agent, self.engine, params)
+                    permission::request(self.daemon, self.chat, self.agent, self.engine, &params)
                         .await;
                 self.stats
                     .lock()
@@ -1443,4 +1461,27 @@ pub(crate) async fn file_request(
         return Ok(json!({"content":content}));
     }
     Ok(json!({"content":content.split_inclusive('\n').skip(start).take(limit).collect::<String>()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {
+        let msg = json!({"parts":[{"type":"text","text":"hi"},
+            {"type":"tool","tool_call_id":"exec-1","title":"mcp.legos.draft_propose"}]});
+        let mut params = json!({"toolCall":{"toolCallId":"exec-1","kind":"execute"},
+            "_meta":{"is_mcp_tool_approval":true}});
+        fill_tool_title(&mut params, &msg);
+        assert_eq!(params["toolCall"]["title"], "mcp.legos.draft_propose");
+
+        let mut titled = json!({"toolCall":{"toolCallId":"exec-1","title":"git status"}});
+        fill_tool_title(&mut titled, &msg);
+        assert_eq!(titled["toolCall"]["title"], "git status");
+
+        let mut unknown = json!({"toolCall":{"toolCallId":"exec-9"}});
+        fill_tool_title(&mut unknown, &msg);
+        assert!(unknown["toolCall"]["title"].is_null());
+    }
 }
