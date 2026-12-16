@@ -50,7 +50,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
     const agent = agents.find((item) => item.id === session.lead_agent_id);
     return <button key={tab.key} type="button" className="tree-row" aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
       <SessionStatus waiting={needs.has(tab.id)} busy={session.busy} />
-      {agent ? <AgentIcon agent={agent} size="xs" working={Boolean(session.busy)} /> : <MessageSquare size={13} aria-hidden />}
+      {agent ? <AgentIcon agent={agent} size="xs" /> : <MessageSquare size={13} aria-hidden />}
       <span className="truncate">{tab.label}</span>
     </button>;
   }
@@ -81,7 +81,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
           return <div key={agent.id} className="direct-agent">
             <button type="button" className="direct-agent-row"
               aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-              <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="sm" iconOnly working={agent.status === 'working'} />
+              <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="sm" iconOnly />
               <span className="min-w-0">
                 <strong className="block truncate">{agent.name}</strong>
                 <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
@@ -238,11 +238,10 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, agen
         const grouped = sessions.length > 1 || (!defaultBranch && sessions.length > 0);
         const visible = Boolean(expanded[branch] || filter);
         const waiting = sessions.some(({ id }) => id && needs.has(id));
-        const running = sessions.some((session) => session.busy);
         const containsActive = sessions.some((session) => sessionTab(session)?.key === active);
         const toggle = () => setExpanded((current) => ({ ...current, [branch]: !current[branch] }));
         const summary = <>
-          {waiting || running ? <SessionStatus waiting={waiting} busy={running} /> : <GitBranch size={13} aria-hidden />}
+          {waiting ? <SessionStatus waiting /> : <GitBranch size={13} aria-hidden />}
           <span className="truncate" title={branch} aria-hidden>{shortBranch(branch)}</span><span className="sr-only">{branch}</span>
           {defaultBranch && <Home size={12} aria-label="Default branch" />}
         </>;
