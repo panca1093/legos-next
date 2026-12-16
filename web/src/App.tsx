@@ -45,7 +45,7 @@ import {
 } from './lib/client';
 import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
-import { column, needsText, raisedLimit, upsert, type Goal } from './lib/goals';
+import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
 import { StreamClient, type StreamEvent } from './lib/stream';
 
@@ -56,7 +56,7 @@ const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) =>
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
 function hasSetup(agent: Schema['Agent']) {
-  return Boolean(agent.ready || (agent.implicit_engine && agent.character));
+  return Boolean(agent.ready || agent.character);
 }
 
 export default function App() {
@@ -735,9 +735,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   async function goalAction(id: string, action: GoalAction) {
     try {
       const goal = goals.find((item) => item.id === id);
-      const raise = action === 'limits' && goal ? raisedLimit(goal) : undefined;
-      if (action === 'limits' && !raise) return;
-      const { data } = await api.request<Goal>(`/goals/${id}/${action}`, 'POST', raise?.body,
+      const more = action === 'limits' && goal ? continueLimit(goal) : undefined;
+      if (action === 'limits' && !more) return;
+      const { data } = await api.request<Goal>(`/goals/${id}/${action}`, 'POST', more?.body,
         action === 'accept' || action === 'publish' ? { 'Idempotency-Key': crypto.randomUUID() } : undefined);
       setGoals((items) => upsert(items, data));
       setError('');

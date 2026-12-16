@@ -197,7 +197,7 @@ fn unavailable() -> Error {
 fn tools(kind: Kind) -> Vec<Value> {
     let ask = json!({"name":"ask_user","description":"Ask the user a question in this conversation, then end the turn.",
         "inputSchema":{"type":"object","required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}});
-    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place.",
+    let propose = json!({"name":"goal_propose","description":"Propose a goal: issues, checks and limits. The user starts it. Pass goal_id to edit an existing proposed goal in place. Use it for deep reviews and for work that changes files or ends in a PR; answer quick read-only requests directly. A review is one `review` issue. Do not add issues or checks that change anything the user did not ask for.",
         "inputSchema":{"type":"object","required":["title","issues"],"properties":{
         "goal_id":{"type":"string","description":"Optional id of an existing proposed goal to revise in place instead of creating a new one"},
         "title":{"type":"string"},

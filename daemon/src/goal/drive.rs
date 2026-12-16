@@ -98,6 +98,41 @@ pub(super) fn tokens(usage: &Value) -> i64 {
     }
 }
 
+/// Review checks are left out: a review issue satisfies them, and showing them made edit runs review too.
+fn scope_section(issue: &Value, all_issues: &[Value], checks: &[Value]) -> String {
+    let mut out = String::from("\nScope: do only this issue and stop once its brief is met");
+    out.push_str(if field(issue, "kind") == "review" {
+        ".\n"
+    } else {
+        "; no extra reads or checks.\n"
+    });
+    let others: Vec<&Value> = all_issues
+        .iter()
+        .filter(|item| {
+            item["id"] != issue["id"]
+                && item["id"] != issue["parent_id"]
+                && !matches!(field(item, "status"), "done" | "cancelled")
+        })
+        .collect();
+    if !others.is_empty() {
+        out.push_str("Other issues own this work; leave it to them:\n");
+        for other in others {
+            out.push_str(&format!("- {}\n", field(other, "title")));
+        }
+    }
+    let checks: Vec<&Value> = checks
+        .iter()
+        .filter(|check| field(check, "kind") != "review")
+        .collect();
+    if !checks.is_empty() {
+        out.push_str("\nDone when:\n");
+        for check in checks {
+            out.push_str(&format!("- {}: {}\n", field(check, "kind"), check["spec"]));
+        }
+    }
+    out
+}
+
 pub(crate) fn limit_reached(goal: &Value) -> Option<String> {
     let used = goal["used"]["tokens"].as_i64().unwrap_or(0);
     let tokens = goal["limits"]["tokens"].as_i64().unwrap_or(i64::MAX);
@@ -617,10 +652,7 @@ pub(super) async fn run_issue(daemon: &Arc<Daemon>, goal: &Value, issue: &Value)
             ));
         }
     }
-    prompt.push_str("\nDone when:\n");
-    for check in &checks {
-        prompt.push_str(&format!("- {}: {}\n", field(check, "kind"), check["spec"]));
-    }
+    prompt.push_str(&scope_section(issue, &all_issues, &checks));
     if kind == "review" {
         prompt.push_str("\nReview the candidate in the current directory without changing it. Report verdict approve, or changes with notes.\n");
     }
@@ -1073,6 +1105,33 @@ pub(super) async fn autofix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_section_names_siblings_and_drops_review_checks() {
+        let ready = json!({"id":"a","title":"Mark PR ready","status":"todo"});
+        let issues = vec![
+            ready.clone(),
+            json!({"id":"b","title":"Review the diff","status":"todo"}),
+            json!({"id":"c","title":"Old work","status":"done"}),
+        ];
+        let checks = vec![
+            json!({"kind":"command","spec":{"run":"gh pr view 71"}}),
+            json!({"kind":"review","spec":{"agent":"Alfred"}}),
+        ];
+        let out = scope_section(&ready, &issues, &checks);
+        assert!(out.contains("- Review the diff\n"));
+        assert!(!out.contains("Old work") && !out.contains("- Mark PR ready"));
+        assert!(out.contains("- command: ") && !out.contains("review: "));
+
+        assert!(out.contains("no extra reads"));
+        let review = json!({"id":"b","kind":"review","parent_id":"p","status":"todo"});
+        let parent = json!({"id":"p","title":"Parent","status":"in_progress"});
+        let out = scope_section(&review, &[review.clone(), parent], &checks);
+        assert!(!out.contains("no extra reads") && !out.contains("Parent"));
+
+        let lone = scope_section(&ready, std::slice::from_ref(&ready), &checks[1..]);
+        assert!(!lone.contains("Other issues") && !lone.contains("Done when"));
+    }
 
     #[test]
     fn transient_failure_classification() {

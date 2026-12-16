@@ -38,16 +38,19 @@ export function needsText(goal: Goal) {
   return goal.phase === 'blocked' ? goal.reason || 'Blocked' : undefined;
 }
 
-export function raisedLimit(goal: Goal) {
-  const { tokens, minutes } = goal.limits || {};
+const CHUNK = { tokens: 80_000, minutes: 30 };
+
+export function continueLimit(goal: Goal) {
   if (goal.phase !== 'blocked') return undefined;
+  const { tokens, minutes } = goal.limits || {};
+  const used = goal.used || {};
   if (goal.reason?.startsWith('Token limit') && tokens) {
-    const next = Math.min(tokens * 2, 10_000_000);
-    return { body: { tokens: next }, label: `${next.toLocaleString()} tokens` };
+    const next = Math.min(Math.ceil((Math.max(tokens, used.tokens || 0) + CHUNK.tokens) / 10_000) * 10_000, 10_000_000);
+    return next > tokens ? { body: { tokens: next }, label: `+${CHUNK.tokens.toLocaleString()} tokens` } : undefined;
   }
   if (goal.reason?.startsWith('Time limit') && minutes) {
-    const next = Math.min(minutes * 2, 24 * 60);
-    return { body: { minutes: next }, label: `${next} minutes` };
+    const next = Math.min(Math.ceil(Math.max(minutes, used.minutes || 0) + CHUNK.minutes), 24 * 60);
+    return next > minutes ? { body: { minutes: next }, label: `+${CHUNK.minutes} minutes` } : undefined;
   }
   return undefined;
 }

@@ -2671,7 +2671,7 @@ export interface components {
         };
         Agent: components["schemas"]["AgentInput"] & {
             id?: string;
-            /** @description Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent */
+            /** @description Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent. Cleared when the agent's engine_id changes (D39) */
             implicit_engine?: string;
             /** @enum {string} */
             status?: "idle" | "working" | "waiting";

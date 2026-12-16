@@ -601,13 +601,12 @@ async fn update_agent(
     assert_etag(req.headers(), version)?;
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
-    if after["engine_id"] != before["engine_id"] && !before["implicit_engine"].is_null() {
-        return Err(Error::conflict(
-            "An engine's built-in agent cannot change engine",
-        ));
-    }
-    if after["engine_id"] != before["engine_id"] && daemon.turns.status(&id) != "idle" {
-        return Err(Error::conflict("Agent is busy"));
+    if after["engine_id"] != before["engine_id"] {
+        if daemon.turns.status(&id) != "idle" {
+            return Err(Error::conflict("Agent is busy"));
+        }
+        // It no longer backs its old engine; that engine gets a fresh built-in agent when next needed.
+        after["implicit_engine"] = Value::Null;
     }
     validate_agent(&mut tx, &daemon, &mut after).await?;
     store::save(&mut tx, &after).await?;
@@ -642,6 +641,11 @@ async fn delete_agent(
         return Err(Error::conflict(
             "An engine's built-in agent cannot be deleted",
         ));
+    }
+    let home: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'home' AND json_extract(data, '$.agent_id') = ?)")
+        .bind(&id).fetch_one(&mut *tx).await?;
+    if home {
+        return Err(Error::conflict("The home agent cannot be deleted"));
     }
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
         .bind(&id).fetch_one(&mut *tx).await?;
