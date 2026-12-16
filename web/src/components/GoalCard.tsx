@@ -2,9 +2,9 @@ import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
 import type { Schema } from '../lib/client';
-import { ACCEPT_LABEL, TYPE_NAME, needsText, stage, type Goal } from '../lib/goals';
+import { ACCEPT_LABEL, TYPE_NAME, needsText, raisedLimit, stage, type Goal } from '../lib/goals';
 
-export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish';
+export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits';
 const STAGES = ['Discarded', 'Plan', 'Work', 'Review', 'Accepted'];
 type DsGoalCardProps = ComponentProps<typeof DSGoalCard>;
 type DsRole = NonNullable<NonNullable<DsGoalCardProps['jobs']>[number]['role']>;
@@ -96,7 +96,11 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
       <span className="lx-muted text-body-sm">or reply “go”</span>
     </>;
   } else if (goal.status === 'running') {
-    actions = <Button size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Stop</Button>;
+    const raise = raisedLimit(goal);
+    actions = <>
+      {raise && <Button variant="accent" size="sm" disabled={Boolean(pending)} onClick={() => act('limits')}>Raise limit to {raise.label}</Button>}
+      <Button size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Stop</Button>
+    </>;
   } else if (goal.status === 'review' && result) {
     actions = <>
       <Button variant="accent" size="sm" icon="check" disabled={Boolean(pending)} onClick={() => act(delivery?.state === 'failed' ? 'publish' : 'accept')}>

@@ -38,6 +38,20 @@ export function needsText(goal: Goal) {
   return goal.phase === 'blocked' ? goal.reason || 'Blocked' : undefined;
 }
 
+export function raisedLimit(goal: Goal) {
+  const { tokens, minutes } = goal.limits || {};
+  if (goal.phase !== 'blocked') return undefined;
+  if (goal.reason?.startsWith('Token limit') && tokens) {
+    const next = Math.min(tokens * 2, 10_000_000);
+    return { body: { tokens: next }, label: `${next.toLocaleString()} tokens` };
+  }
+  if (goal.reason?.startsWith('Time limit') && minutes) {
+    const next = Math.min(minutes * 2, 24 * 60);
+    return { body: { minutes: next }, label: `${next} minutes` };
+  }
+  return undefined;
+}
+
 export function upsert(goals: Goal[], goal: Goal) {
   return goals.some((item) => item.id === goal.id) ? goals.map((item) => item.id === goal.id ? goal : item) : [...goals, goal];
 }
