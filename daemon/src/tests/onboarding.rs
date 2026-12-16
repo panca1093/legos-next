@@ -434,6 +434,9 @@ async fn f9b_engine_agent_cannot_be_deleted_but_moves_engine_and_rejects_bad_bod
     assert_eq!(moved["engine_id"], other.as_str());
     assert!(moved["implicit_engine"].is_null());
     assert_eq!(moved["title"], "Lead");
+    let home = env.call(Method::GET, "/home", None, 200).await;
+    assert_eq!(home["agent_id"], agent["id"]);
+    env.call(Method::DELETE, &agent_path, None, 409).await;
     let fresh = env.call(Method::POST, &path, None, 200).await;
     assert_ne!(fresh["id"], agent["id"]);
     assert_eq!(fresh["implicit_engine"], engine.as_str());

@@ -642,6 +642,11 @@ async fn delete_agent(
             "An engine's built-in agent cannot be deleted",
         ));
     }
+    let home: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'home' AND json_extract(data, '$.agent_id') = ?)")
+        .bind(&id).fetch_one(&mut *tx).await?;
+    if home {
+        return Err(Error::conflict("The home agent cannot be deleted"));
+    }
     let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
         .bind(&id).fetch_one(&mut *tx).await?;
     if active {
