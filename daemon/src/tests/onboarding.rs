@@ -5,7 +5,7 @@ use std::process::Command;
 use axum::http::Method;
 use serde_json::json;
 
-use super::server;
+use super::{server, set_fake_script};
 
 fn encode_query(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
@@ -449,6 +449,69 @@ async fn f9b_engine_agent_cannot_be_deleted_but_moves_engine_and_rejects_bad_bod
         .await
         .expect("malformed");
     assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
+async fn engine_change_is_refused_while_the_agent_works() {
+    let env = server().await;
+    let agent = env
+        .call(Method::POST, "/engines/eng_fake/agent", None, 200)
+        .await;
+    let agent_path = format!("/agents/{}", agent["id"].as_str().unwrap());
+    let (_, _, etag) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
+    let (status, ..) = env
+        .call_raw(
+            Method::PATCH,
+            &agent_path,
+            Some(json!({"name":"BusyMover"})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    let _script = set_fake_script(json!({"BusyMover": [[{"sleep_ms": 3000}, {"text": "done"}]]}));
+    env.daemon.invalidate_peers();
+    let (status, ..) = env
+        .call_raw(
+            Method::POST,
+            &format!("{agent_path}/chat/messages"),
+            Some(json!({"text": "work"})),
+            &[("Idempotency-Key", &crate::store::id("idem"))],
+        )
+        .await;
+    assert_eq!(status, 202);
+    let id = agent["id"].as_str().unwrap();
+    let mut started = false;
+    for _ in 0..40 {
+        if env.daemon.turns.status(id) != "idle" {
+            started = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(started, "turn never started");
+    let move_to_other = async || {
+        let (_, _, etag) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
+        env.call_raw(
+            Method::PATCH,
+            &agent_path,
+            Some(json!({"engine_id":"eng_other"})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await
+    };
+    let (status, body, _) = move_to_other().await;
+    assert_eq!(status, 409, "{body}");
+    let (_, still, _) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
+    assert_eq!(still["engine_id"], "eng_fake");
+    assert_eq!(still["implicit_engine"], "eng_fake");
+    for _ in 0..200 {
+        if env.daemon.turns.status(id) == "idle" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let (status, body, _) = move_to_other().await;
+    assert_eq!(status, 200, "{body}");
 }
 
 #[tokio::test]
