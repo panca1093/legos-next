@@ -601,13 +601,12 @@ async fn update_agent(
     assert_etag(req.headers(), version)?;
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
-    if after["engine_id"] != before["engine_id"] && !before["implicit_engine"].is_null() {
-        return Err(Error::conflict(
-            "An engine's built-in agent cannot change engine",
-        ));
-    }
-    if after["engine_id"] != before["engine_id"] && daemon.turns.status(&id) != "idle" {
-        return Err(Error::conflict("Agent is busy"));
+    if after["engine_id"] != before["engine_id"] {
+        if daemon.turns.status(&id) != "idle" {
+            return Err(Error::conflict("Agent is busy"));
+        }
+        // It no longer backs its old engine; that engine gets a fresh built-in agent when next needed.
+        after["implicit_engine"] = Value::Null;
     }
     validate_agent(&mut tx, &daemon, &mut after).await?;
     store::save(&mut tx, &after).await?;

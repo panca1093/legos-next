@@ -1515,7 +1515,6 @@ export function AgentsView({
                     return (
                       <button
                         key={eid}
-                        disabled={!!builtIn}
                         type="button"
                         onClick={() =>
                           setEditing({

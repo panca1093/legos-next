@@ -402,7 +402,7 @@ async fn f9b_only_the_first_device_gets_terminal_and_it_can_revoke_others() {
 }
 
 #[tokio::test]
-async fn f9b_engine_agent_cannot_be_deleted_or_moved_and_rejects_bad_bodies() {
+async fn f9b_engine_agent_cannot_be_deleted_but_moves_engine_and_rejects_bad_bodies() {
     let env = server().await;
     let engines = env.call(Method::GET, "/engines", None, 200).await;
     let engine = engines["items"][0]["id"].as_str().unwrap().to_owned();
@@ -412,25 +412,31 @@ async fn f9b_engine_agent_cannot_be_deleted_or_moved_and_rejects_bad_bodies() {
     let agent_path = format!("/agents/{}", agent["id"].as_str().unwrap());
     env.call(Method::DELETE, &agent_path, None, 409).await;
     let (_, _, etag) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
-    let if_match = [("If-Match", etag.as_deref().unwrap())];
-    let (status, ..) = env
-        .call_raw(
-            Method::PATCH,
-            &agent_path,
-            Some(json!({"engine_id":other})),
-            &if_match,
-        )
-        .await;
-    assert_eq!(status, 409);
     let (status, ..) = env
         .call_raw(
             Method::PATCH,
             &agent_path,
             Some(json!({"title":"Lead"})),
-            &if_match,
+            &[("If-Match", etag.as_deref().unwrap())],
         )
         .await;
     assert_eq!(status, 200);
+    let (_, _, etag) = env.call_raw(Method::GET, &agent_path, None, &[]).await;
+    let (status, moved, _) = env
+        .call_raw(
+            Method::PATCH,
+            &agent_path,
+            Some(json!({"engine_id":other})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(moved["engine_id"], other.as_str());
+    assert!(moved["implicit_engine"].is_null());
+    assert_eq!(moved["title"], "Lead");
+    let fresh = env.call(Method::POST, &path, None, 200).await;
+    assert_ne!(fresh["id"], agent["id"]);
+    assert_eq!(fresh["implicit_engine"], engine.as_str());
     env.call(Method::POST, &path, Some(json!({"space_id":5})), 400)
         .await;
     let res = env

@@ -56,7 +56,7 @@ const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) =>
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
 function hasSetup(agent: Schema['Agent']) {
-  return Boolean(agent.ready || (agent.implicit_engine && agent.character));
+  return Boolean(agent.ready || agent.character);
 }
 
 export default function App() {

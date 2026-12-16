@@ -2231,7 +2231,7 @@ components:
         - type: object
           properties:
             id: {type: string}
-            implicit_engine: {type: string, description: "Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent"}
+            implicit_engine: {type: string, description: "Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent. Cleared when the agent's engine_id changes (D39)"}
             status: {type: string, enum: [idle, working, waiting]}
             doing: {type: string, examples: ["Running go test ./..."]}
             spend: {$ref: "#/components/schemas/Spend"}
