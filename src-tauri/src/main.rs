@@ -21,6 +21,14 @@ fn data_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".legos")))
 }
 
+fn create_data_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
 fn healthy() -> bool {
     let Ok(addr) = NODE.parse::<SocketAddr>() else {
         return false;
@@ -79,7 +87,7 @@ fn start_node() -> Option<Child> {
     }
     let exe = std::env::current_exe().ok()?.parent()?.join("studio");
     let data = data_dir()?;
-    std::fs::create_dir_all(&data).ok()?;
+    create_data_dir(&data).ok()?;
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -121,7 +129,7 @@ fn pairing_file() -> Result<PathBuf, String> {
 fn write_pairing(value: &str) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let path = pairing_file()?;
-    std::fs::create_dir_all(path.parent().ok_or("no data dir")?).map_err(|e| e.to_string())?;
+    create_data_dir(path.parent().ok_or("no data dir")?).map_err(|e| e.to_string())?;
     let temp = path.with_extension("json.tmp");
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -275,6 +283,17 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn data_dir_is_created_private() {
+        let dir = std::env::temp_dir().join(format!("legos-datadir-{}", std::process::id()));
+        create_data_dir(&dir).unwrap();
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn pairing_round_trips_through_a_private_file() {
