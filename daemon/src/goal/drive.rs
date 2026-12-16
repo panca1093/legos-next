@@ -1129,7 +1129,7 @@ mod tests {
         let out = scope_section(&review, &[review.clone(), parent], &checks);
         assert!(!out.contains("no extra reads") && !out.contains("Parent"));
 
-        let lone = scope_section(&ready, &[ready.clone()], &checks[1..]);
+        let lone = scope_section(&ready, std::slice::from_ref(&ready), &checks[1..]);
         assert!(!lone.contains("Other issues") && !lone.contains("Done when"));
     }
 
