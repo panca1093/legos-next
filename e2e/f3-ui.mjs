@@ -144,7 +144,8 @@ try {
   assert.equal((await api(`${worktree}/diff`, 'GET', undefined, 422)).code, 'unsupported_preview');
   git('restore', 'docs/large.txt');
   git('switch', '-c', 'other');
-  assert.equal((await api(`${worktree}/files`, 'GET', undefined, 409)).code, 'invalid_transition');
+  await api(`${worktree}/files`);
+  assert.equal((await api(`${worktree}/diff`)).branch_changed, true);
   git('switch', 'main');
   chmodSync(join(repo, 'docs/mode.sh'), 0o755);
   rmSync(join(repo, 'docs/delete.txt'));
