@@ -424,8 +424,8 @@ try {
   const drawer = page.getByLabel('Edit Mira');
   await drawer.waitFor();
   assert.equal(await drawer.getByRole('button', { name: 'Remove' }).count(), 0);
-  assert.ok(await drawer.getByRole('button', { name: /^Codex/ }).isDisabled());
-  pass('personalized agent can be edited without changing or deleting its engine');
+  assert.ok(await drawer.getByRole('button', { name: /^Codex/ }).isEnabled());
+  pass('personalized agent can be edited and can change engine (D39) but not be deleted');
   pass(`Start lands in the standing chat with Mira, maker, Claude Code, ${chosen} and no space`);
   await drawer.getByRole('button', { name: 'Close drawer' }).click();
   await page.getByRole('button', { name: 'Hire agent', exact: true }).click();
