@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { UpdateRow } from './UpdateCard';
+import { FoundInHarnesses, ServerScope } from './CapabilitiesSettings';
 import type { AppUpdate } from './UpdateCard';
 import {
   Check,
@@ -33,6 +34,7 @@ interface SettingsViewProps {
   onToggleMcp: (id: string) => void;
   onDeleteMcp: (id: string) => void;
   onUpdateMcpStatus: (id: string, status: McpServer['status'], latencyMs: number) => void;
+  onUpdateMcp: (server: McpServer) => void;
   skills: PluginSkill[];
   agents: AgentProfile[];
   onToggleSkill: (id: string) => void;
@@ -53,6 +55,7 @@ export function SettingsView({
   onToggleMcp,
   onDeleteMcp,
   onUpdateMcpStatus,
+  onUpdateMcp,
   skills,
   agents,
   onToggleSkill,
@@ -448,6 +451,25 @@ export function SettingsView({
               </form>
             ) : null}
 
+            <FoundInHarnesses
+              kind="mcp"
+              onCopy={(item) =>
+                onAddMcp({
+                  id: `mcp-${item.id}`,
+                  name: item.name,
+                  transport: item.detail.startsWith('stdio') ? 'stdio' : 'sse',
+                  endpoint: item.detail,
+                  status: 'connected',
+                  latencyMs: 0,
+                  tools: ['search', 'read'],
+                  enabled: true,
+                  description: `Copied from ${item.harness}; tokens sealed in Studio.`,
+                  harnesses: [item.harness],
+                  source: `${item.harness} config`,
+                })
+              }
+            />
+
             <div className="space-y-3">
               {mcpServers.map((srv) => {
                 const isTesting = testingId === srv.id;
@@ -540,6 +562,7 @@ export function SettingsView({
                         </span>
                       ))}
                     </div>
+                    <ServerScope server={srv} agents={agents} onChange={onUpdateMcp} />
                   </div>
                 );
               })}
@@ -550,6 +573,7 @@ export function SettingsView({
         {/* TAB 3: PLUGIN SKILLS */}
         {activeTab === 'skills' ? (
           <div className="space-y-4">
+            <FoundInHarnesses kind="skill" onCopy={() => undefined} />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">

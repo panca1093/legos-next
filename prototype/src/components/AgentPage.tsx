@@ -1,0 +1,290 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronLeft,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  House,
+  MessagesSquare,
+  Pin,
+  Plug,
+  Settings,
+  ShieldAlert,
+} from 'lucide-react';
+import { ENGINES } from '../data/initialData';
+import { AGENT_CHATS, AGENT_FILES, AGENT_NEEDS, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS } from '../data/agentHome';
+import { AgentIcon } from './AgentIcon';
+import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
+import type { AgentProfile, McpServer, SettingsTab } from '../types/studio';
+
+type PanelTab = 'home' | 'chats' | 'tools' | 'files';
+
+const TABS: { id: PanelTab; label: string; icon: typeof House }[] = [
+  { id: 'home', label: 'Home', icon: House },
+  { id: 'chats', label: 'Chats', icon: MessagesSquare },
+  { id: 'tools', label: 'Tools', icon: Plug },
+  { id: 'files', label: 'Files', icon: FolderOpen },
+];
+
+function serverReaches(srv: McpServer, agent: AgentProfile) {
+  if (agent.id && srv.agentsOff?.includes(agent.id)) return false;
+  if (srv.agentsOn?.includes(agent.id)) return true;
+  return !srv.harnesses || srv.harnesses.includes(agent.engine);
+}
+
+/** The agent page (G11 D45): an addition to the Edit panel, laid out like Orca's bot page. */
+export function AgentPage({
+  agent,
+  mcpServers,
+  onBack,
+  onEdit,
+  onOpenSettings,
+  initialTarget,
+}: {
+  agent: AgentProfile;
+  initialTarget?: AgentSettingsTarget;
+  mcpServers: McpServer[];
+  onBack: () => void;
+  onEdit: () => void;
+  onOpenSettings: (tab: SettingsTab) => void;
+}) {
+  const [tab, setTab] = useState<PanelTab>(
+    initialTarget === 'tools' || initialTarget === 'skills' ? 'tools' : initialTarget ? 'files' : 'home',
+  );
+  const [settings, setSettings] = useState(false);
+  const firstFile = initialTarget === 'instructions' ? 'AGENTS.md' : 'SOUL.md';
+  const [file, setFile] = useState(firstFile);
+  const [files, setFiles] = useState(AGENT_FILES);
+  const [draft, setDraft] = useState(AGENT_FILES[firstFile]);
+  const [changedOnDisk, setChangedOnDisk] = useState(false);
+  const [notes, setNotes] = useState(AGENT_NOTES);
+  const needs = AGENT_NEEDS[agent.id] ?? [];
+  const routines = AGENT_ROUTINES[agent.id] ?? [];
+  const shared = mcpServers.filter((s) => s.enabled && serverReaches(s, agent));
+  const missing = mcpServers.filter((s) => s.enabled && !serverReaches(s, agent));
+  const soulLine = (files['SOUL.md'].split('\n').find((l) => l && !l.startsWith('#')) ?? '').slice(0, 90);
+
+  const openFile = (name: string) => { setFile(name); setDraft(files[name]); setChangedOnDisk(false); };
+  const open = (target: AgentSettingsTarget) => {
+    setSettings(false);
+    if (target === 'tools' || target === 'skills') setTab('tools');
+    else { setTab('files'); if (target !== 'memory') openFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md'); }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+        <button type="button" onClick={onBack} className="flex items-center gap-2 text-label text-[var(--ink-muted)] hover:text-[var(--ink)]">
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+          Agents
+        </button>
+        <button type="button" onClick={onEdit} className="rounded-ds-md px-3 py-1 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]">
+          Edit {agent.name}
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <section aria-label={`Chat with ${agent.name}`} className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+          <div className="flex items-center gap-2">
+            <AgentIcon agent={agent} size="sm" />
+            <div>
+              <div className="text-body font-semibold text-[var(--ink)]">{agent.name}</div>
+              <div className="text-label text-[var(--ink-muted)]">{ENGINES[agent.engine].name} · {agent.role}</div>
+            </div>
+          </div>
+          <p className="flex items-center gap-2 text-label text-[var(--ink-muted)]">
+            <FileText className="h-3.5 w-3.5" aria-hidden />
+            Soul updated from file · Instructions updated
+          </p>
+          <div className="self-end rounded-ds-md bg-[var(--surface-hover)] px-3 py-2 text-body text-[var(--ink)]">Review PR #71 in payments-api</div>
+          <p className="text-body text-[var(--ink-secondary)]">I proposed one review goal with one review job. Accept the card to start.</p>
+          <div className="mt-auto rounded-ds-md border border-[var(--border-subtle)] px-3 py-3 text-body text-[var(--ink-muted)]">Message {agent.name}…</div>
+        </section>
+
+        <aside aria-label={`${agent.name} panel`} className="flex w-[380px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface)]">
+          <div role="tablist" aria-label="Agent panel" className="flex gap-1 border-b border-[var(--border-subtle)] p-2">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id && !settings}
+                onClick={() => { setTab(id); setSettings(false); }}
+                className={`flex items-center gap-1 rounded-ds-sm px-2 py-1 text-label ${tab === id && !settings ? 'bg-[var(--surface-hover)] text-[var(--ink)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden />
+                {label}
+                {id === 'home' && needs.length ? <span className="rounded-full bg-[var(--warn-soft)] px-1 text-label text-[var(--warn)]">{needs.length}</span> : null}
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            {settings ? (
+              <>
+                <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-label text-[var(--ink-muted)]">
+                  <button type="button" onClick={() => setSettings(false)} aria-label="Back" className="rounded-ds-sm p-1 hover:bg-[var(--surface-hover)]">
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                  {agent.name} / <span className="font-medium text-[var(--ink)]">Settings</span>
+                </nav>
+                <AgentSettings agent={agent} onOpen={open} />
+              </>
+            ) : null}
+
+            {!settings && tab === 'home' ? (
+              <>
+                <div className="flex items-start gap-3">
+                  <AgentIcon agent={agent} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-body font-semibold text-[var(--ink)]">{agent.name}</div>
+                    <p className="truncate text-label text-[var(--ink-muted)]">{soulLine}</p>
+                  </div>
+                  <button type="button" onClick={() => setSettings(true)} aria-label={`${agent.name} settings`} className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
+                    <Settings className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Needs you</h3>
+                  {needs.length ? needs.map((n) => (
+                    <div key={n.id} className="flex items-start gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                      {n.kind === 'approval' ? <ShieldAlert className="h-4 w-4 text-[var(--warn)]" aria-hidden /> : <AlertTriangle className="h-4 w-4 text-[var(--warn)]" aria-hidden />}
+                      <div>
+                        <div className="text-body text-[var(--ink)]">{n.title}</div>
+                        <div className="text-label text-[var(--ink-muted)]">{n.detail}</div>
+                      </div>
+                    </div>
+                  )) : <p className="text-label text-[var(--ink-muted)]">Nothing needs you</p>}
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Working on</h3>
+                  <div className="rounded-ds-md border border-[var(--border-subtle)] p-3 text-body text-[var(--ink)]">Review PR #71 <span className="text-label text-[var(--accent)]">· running</span></div>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Routines</h3>
+                  {routines.length ? routines.map((r) => (
+                    <div key={r.id} className="flex justify-between rounded-ds-md border border-[var(--border-subtle)] p-3 text-body text-[var(--ink)]">
+                      {r.title}<span className="text-label text-[var(--ink-muted)]">{r.on ? r.schedule : 'Off'}</span>
+                    </div>
+                  )) : <p className="text-label text-[var(--ink-muted)]">No routines yet</p>}
+                </section>
+              </>
+            ) : null}
+
+            {!settings && tab === 'chats' ? (
+              <ul className="space-y-2">
+                {AGENT_CHATS.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3">
+                    <span className="flex items-center gap-2 text-body text-[var(--ink)]">
+                      {c.kind === 'home' ? <Pin className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden /> : null}
+                      {c.title}
+                    </span>
+                    <span className="text-label text-[var(--ink-muted)]">{c.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {!settings && tab === 'tools' ? (
+              <>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Its own skills · folder</h3>
+                  <button type="button" onClick={() => { setTab('files'); openFile('skills/review-checklist/SKILL.md'); }} className="w-full rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+                    review-checklist
+                  </button>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Shared · set in Settings</h3>
+                  <button type="button" onClick={() => onOpenSettings('mcp')} className="flex w-full items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+                    <span>{shared.slice(0, 2).map((s) => s.name).join(', ')}{shared.length > 2 ? ` · ${shared.length - 2} more` : ''}{!shared.length ? 'None for this agent' : ''}</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden />
+                  </button>
+                  <button type="button" onClick={() => onOpenSettings('skills')} className="flex w-full items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+                    <span>{agent.skills.join(', ') || 'No shared skills'}</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden />
+                  </button>
+                </section>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Inherited from {ENGINES[agent.engine].name}</h3>
+                  <p className="rounded-ds-md border border-[var(--border-subtle)] p-3 text-label text-[var(--ink-muted)]">
+                    Servers and plugins in {ENGINES[agent.engine].name}'s own config load for every {ENGINES[agent.engine].name} agent; Studio shows them, it does not hand them over.
+                  </p>
+                </section>
+                {missing.length || HARNESS_LIMITS[agent.engine] ? (
+                  <section className="space-y-2">
+                    <h3 className="text-label font-medium text-[var(--ink-muted)]">Not available</h3>
+                    {missing.map((s) => (
+                      <p key={s.id} className="rounded-ds-md border border-[var(--border-subtle)] p-3 text-label text-[var(--ink-muted)]">
+                        {s.name} · not for {ENGINES[agent.engine].name} agents
+                      </p>
+                    ))}
+                    {HARNESS_LIMITS[agent.engine] ? <p className="text-label text-[var(--warn)]">{HARNESS_LIMITS[agent.engine]}</p> : null}
+                  </section>
+                ) : null}
+              </>
+            ) : null}
+
+            {!settings && tab === 'files' ? (
+              <>
+                <section className="space-y-1">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">~/.legos/agents/{agent.id}/</h3>
+                  {Object.keys(files).map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => openFile(name)}
+                      aria-current={file === name ? 'true' : undefined}
+                      className={`flex w-full items-center gap-2 rounded-ds-sm px-2 py-1 text-left font-mono text-label ${file === name ? 'bg-[var(--surface-hover)] text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`}
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden />
+                      {name}
+                    </button>
+                  ))}
+                </section>
+                {changedOnDisk ? (
+                  <p className="flex items-center justify-between gap-2 rounded-ds-md bg-[var(--warn-soft)] p-2 text-label text-[var(--warn)]">
+                    {file} changed on disk.
+                    <button type="button" onClick={() => openFile(file)} className="font-medium underline">Reload</button>
+                  </p>
+                ) : null}
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  aria-label={file}
+                  rows={8}
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 font-mono text-label text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                />
+                <div className="flex items-center justify-between">
+                  <button type="button" onClick={() => setChangedOnDisk(true)} className="text-label text-[var(--ink-muted)] underline">Simulate an edit outside Studio</button>
+                  <button type="button" onClick={() => setFiles((f) => ({ ...f, [file]: draft }))} className="rounded-ds-md bg-[var(--accent)] px-3 py-1 text-label font-medium text-[var(--on-accent)] hover:opacity-90">Save</button>
+                </div>
+                <section className="space-y-2">
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Memory · from the database</h3>
+                  {notes.map((n) => (
+                    <div key={n.id} className="flex items-start justify-between gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                      <div>
+                        <div className="text-body text-[var(--ink)]">{n.title}</div>
+                        <div className="text-label text-[var(--ink-muted)]">{n.body}</div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={n.pinned}
+                        aria-label={n.pinned ? `Unpin ${n.title}` : `Pin ${n.title}`}
+                        onClick={() => setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, pinned: !x.pinned } : x)))}
+                        className={`rounded-ds-sm p-1 ${n.pinned ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'} hover:bg-[var(--surface-hover)]`}
+                      >
+                        <Pin className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              </>
+            ) : null}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

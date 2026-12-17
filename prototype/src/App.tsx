@@ -138,7 +138,7 @@ function nowTime(): string {
 
 export default function App() {
   const [dark, setDark] = useState(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
-  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : new URLSearchParams(window.location.search).get('view') === 'settings' ? 'settings' : 'home');
+  const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : (['settings', 'agents'] as const).find((v) => v === new URLSearchParams(window.location.search).get('view')) ?? 'home');
   const update = useAppUpdate();
   const openWorkerRef = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
@@ -2137,6 +2137,9 @@ export default function App() {
           onMessageAgent={handleMessageAgent}
           onSaveAgent={handleSaveAgent}
           onDispatchA2A={handleDispatchA2A}
+          mcpServers={mcpServers}
+          onOpenSettings={(tab) => { setSettingsTab(tab); setView('settings'); }}
+          initialAgentId={new URLSearchParams(window.location.search).get('agent') ?? undefined}
         />
       ) : null}
 
@@ -2181,6 +2184,9 @@ export default function App() {
           }
           onDeleteMcp={(id) =>
             setMcpServers((prev) => prev.filter((m) => m.id !== id))
+          }
+          onUpdateMcp={(server) =>
+            setMcpServers((prev) => prev.map((m) => (m.id === server.id ? server : m)))
           }
           onUpdateMcpStatus={(id, status, latencyMs) =>
             setMcpServers((prev) =>

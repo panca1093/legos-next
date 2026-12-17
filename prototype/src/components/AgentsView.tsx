@@ -13,12 +13,16 @@ import {
 } from 'lucide-react';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
 import { AgentFigure, FIGURE_OUTFITS } from './AgentFigure';
+import { AgentPage } from './AgentPage';
+import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
 import type {
   A2APacket,
   A2APacketType,
   AgentProfile,
   EngineId,
   HealthzWorkflowState,
+  McpServer,
+  SettingsTab,
 } from '../types/studio';
 
 interface AgentsViewProps {
@@ -28,6 +32,9 @@ interface AgentsViewProps {
   typingAgentId: string | null;
   onMessageAgent: (agentName: string) => void;
   onSaveAgent: (agent: AgentProfile, isNew: boolean) => void;
+  mcpServers: McpServer[];
+  onOpenSettings: (tab: SettingsTab) => void;
+  initialAgentId?: string;
   onDispatchA2A: (packet: Omit<A2APacket, 'id' | 'timestamp'>) => void;
 }
 
@@ -55,7 +62,11 @@ export function AgentsView({
   onMessageAgent,
   onSaveAgent,
   onDispatchA2A,
+  mcpServers,
+  onOpenSettings,
+  initialAgentId,
 }: AgentsViewProps) {
+  const [page, setPage] = useState<{ id: string; target?: AgentSettingsTarget } | null>(initialAgentId ? { id: initialAgentId } : null);
   const [subView, setSubView] = useState<'org' | 'roster'>('org');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('rhea');
   const [editing, setEditing] = useState<{ agent: AgentProfile; isNew: boolean } | null>(null);
@@ -184,6 +195,23 @@ export function AgentsView({
 
   const workingCount = agents.filter((a) => getRuntimeStatus(a).spin).length;
   const needsCount = healthzState.approval === 'pending' ? 1 : 0;
+
+  const pageAgent = page ? agents.find((a) => a.id === page.id) : undefined;
+  if (pageAgent) {
+    return (
+      <main className="flex min-h-0 flex-1 flex-col bg-[var(--canvas)]">
+        <AgentPage
+          key={`${pageAgent.id}:${page?.target ?? ''}`}
+          agent={pageAgent}
+          initialTarget={page?.target}
+          mcpServers={mcpServers}
+          onBack={() => setPage(null)}
+          onEdit={() => setEditing({ agent: { ...pageAgent }, isNew: false })}
+          onOpenSettings={onOpenSettings}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="relative flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-6">
@@ -763,6 +791,14 @@ export function AgentsView({
                   <div className="mt-5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
                     <button
                       type="button"
+                      onClick={() => setPage({ id: ag.id })}
+                      className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                      Open
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onMessageAgent(ag.name)}
                       className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
                     >
@@ -954,6 +990,7 @@ export function AgentsView({
                 />
               </label>
 
+              {editing.isNew ? (<>
               <label className="block space-y-1">
                 <span className="text-label font-medium text-[var(--ink-muted)]">
                   Working principle (soul)
@@ -1036,6 +1073,13 @@ export function AgentsView({
                   })}
                 </div>
               </div>
+              </>) : (
+                <AgentSettings
+                  agent={editing.agent}
+                  onOpen={(target) => { const id = editing.agent.id; setEditing(null); setPage({ id, target }); }}
+                  onEngineChange={(engine) => setEditing({ ...editing, agent: { ...editing.agent, engine } })}
+                />
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">

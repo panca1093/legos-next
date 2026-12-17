@@ -221,6 +221,17 @@ export interface McpServer {
   tools: string[];
   enabled: boolean;
   description: string;
+  /** Harnesses whose agents get this server; absent means every harness (G12). */
+  harnesses?: EngineId[];
+  /** Per-agent exceptions on top of the harness scope (G12). */
+  agentsOff?: string[];
+  agentsOn?: string[];
+  /** Per-agent tool allow-list; an agent missing here may call every tool (G12). */
+  toolsAllowed?: Record<string, string[]>;
+  /** Where the definition came from. */
+  source?: string;
+  /** Harnesses where Studio installed a stub for use outside Studio (G12). */
+  installedIn?: EngineId[];
 }
 
 export interface PluginSkill {
