@@ -60,7 +60,7 @@ function MdCode({ code, lang }: { code: string; lang: string }) {
   </figure>;
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, document = false }: { text: string; document?: boolean }) {
   const lines = text.split('\n');
   const startsTable = (index: number) => lines[index].includes('|') && isSeparator(lines[index + 1]);
   const blocks: ReactNode[] = [];
@@ -86,7 +86,14 @@ export function Markdown({ text }: { text: string }) {
       const list = items.map((item, index) => <li key={index}>{inline(item)}</li>);
       blocks.push(ordered ? <ol start={start} key={blocks.length}>{list}</ol> : <ul key={blocks.length}>{list}</ul>);
     } else if (heading.test(line)) {
-      blocks.push(<p className="md-heading" key={blocks.length}>{inline(line.replace(/^#+\s+/, ''))}</p>);
+      const level = line.match(/^#+/)?.[0].length ?? 1;
+      const content = inline(line.replace(/^#+\s+/, ''));
+      if (document) {
+        const Heading = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5';
+        blocks.push(<Heading className={`md-heading ${level === 1 ? 'text-title' : 'text-heading'}`} key={blocks.length}>{content}</Heading>);
+      } else {
+        blocks.push(<p className="md-heading" key={blocks.length}>{content}</p>);
+      }
       i++;
     } else if (!line.trim()) {
       i++;
@@ -96,5 +103,5 @@ export function Markdown({ text }: { text: string }) {
       blocks.push(<p key={blocks.length}>{para.flatMap((value, index) => index ? [<br key={`br${index}`} />, ...inline(value)] : inline(value))}</p>);
     }
   }
-  return <div className="message-text markdown">{blocks}</div>;
+  return <div className={document ? "markdown markdown-document" : "message-text markdown"}>{blocks}</div>;
 }

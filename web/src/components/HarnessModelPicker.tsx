@@ -147,12 +147,12 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
             {item.engine === agent.engine_id && item.id === current?.current_model_id && <Icon name="check" size={14} />}
           </button>
         </li>)}
-        {!options.length && <li className="px-3 py-2 text-label text-[var(--ink-muted)]">{loading ? 'Loading models…' : search ? 'No advertised model matches' : 'Models unavailable'}</li>}
+        {!options.length && <li className="px-3 py-2 text-body-sm text-[var(--ink-muted)]">{loading ? 'Loading models…' : search ? 'No advertised model matches' : 'Models unavailable'}</li>}
         {!search && harness !== agent.engine_id && <li><Button variant="quiet" size="sm" disabled={saving}
           onClick={() => void apply(harness)}>Use {available.find((item) => item.id === harness)?.name}</Button></li>}
       </ul>
     </div>
-    <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3 py-2 text-label text-[var(--ink-muted)]">
+    <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3 py-2 text-body-sm text-[var(--ink-muted)]">
       Effort
       {dropdown && !search && harness !== agent.engine_id ? <span>Select a model first</span>
         : dropdown && efforts.length > 1 && effort && current?.current_model_id ? <>
@@ -173,7 +173,7 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
         {current.efforts.map((item) => <option key={item.id} value={item.id}>{item.name ?? item.id}</option>)}
       </select> : <span>{loading ? 'Loading…' : 'Unavailable'}</span>}
     </div>
-    {error && <div className="flex items-center justify-between gap-2 px-3 py-2 text-label text-[var(--danger)]">
+    {error && <div className="flex items-center justify-between gap-2 px-3 py-2 text-body-sm text-[var(--danger)]">
       <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
     </div>}
   </div>;
@@ -191,6 +191,6 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
       <Icon name="chevronDown" className={open ? "rotate-180" : undefined} size={14} />
     </button>
     {open && <div id={menuId} className="absolute inset-x-0 z-10 mt-1 max-w-sm">{menu}</div>}
-    {!open && error && <p role="alert" className="mt-1 text-label text-[var(--danger)]">{error}</p>}
+    {!open && error && <p role="alert" className="mt-1 text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
 }

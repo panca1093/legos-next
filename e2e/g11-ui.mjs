@@ -222,7 +222,25 @@ try {
   assert.match((await api(files + 'SOUL.md')).text, /^# Writer/);
   assert.equal((await api(files + 'AGENTS.md')).text, 'Check ancestry before opening a second PR.');
   await button('Back to settings', panel).click();
-  await button('Edit profile', panel).waitFor();
+  const profileCard = button('Edit profile', panel);
+  await profileCard.waitFor();
+  const breadcrumb = panel.getByRole('navigation', { name: 'Breadcrumb' });
+  assert(await breadcrumb.getByText(name, { exact: true }).evaluate(element => element.clientWidth >= element.scrollWidth));
+  const typography = locator => locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.fontFamily, style.fontSize, style.fontWeight];
+  });
+  const sectionTitle = await typography(panel.getByRole('heading', { name: 'Settings', exact: true }));
+  const groupLabel = await typography(panel.getByRole('heading', { name: 'Schedule', exact: true }));
+  const rowText = await typography(button('Soul', panel));
+  const profileRole = await typography(profileCard.getByText('writer', { exact: true }));
+  assert.match(sectionTitle[0], /Geist/);
+  assert.equal(groupLabel[0], sectionTitle[0]);
+  assert.equal(rowText[0], sectionTitle[0]);
+  assert.deepEqual(sectionTitle.slice(1), ['17px', '600']);
+  assert.deepEqual(groupLabel.slice(1), ['13.5px', '600']);
+  assert.deepEqual(rowText.slice(1), ['13.5px', '400']);
+  assert.deepEqual(profileRole.slice(1), ['12.5px', '400']);
   await shot('profile-settings');
   console.log('PASS Profile saves avatar and role, preserves Soul until confirmed, and rejects stale previews');
   await button(/^Harness and model/, panel).click();

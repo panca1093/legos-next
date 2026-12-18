@@ -13,7 +13,7 @@ export type AgentTransition = 'archive' | 'restore' | 'delete';
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="space-y-2">
-    <h3 className="px-1 text-body font-medium text-[var(--ink-muted)]">{title}</h3>
+    <h3 className="px-3 text-heading text-[var(--ink)]">{title}</h3>
     <div className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
       {children}
     </div>
@@ -24,7 +24,7 @@ function Row({ label, value, onClick }: { label: string; value?: React.ReactNode
   return <button type="button" onClick={onClick} data-ds-raw="full-width settings navigation row"
     className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
     <span>{label}</span>
-    <span className="flex items-center gap-2 text-body text-[var(--ink-muted)]">
+    <span className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]">
       {value}
       <Icon name="chevronRight" size={14} />
     </span>
@@ -117,11 +117,11 @@ export function AgentProfileEditor({ api, agent, onReload }: {
     <section className="space-y-3" aria-label="Edit profile">
       <div className="flex items-center gap-3">
         <AgentIcon agent={{ ...agent, role, character }} size="lg" />
-        <h2 className="min-w-0 truncate text-title font-semibold">{agent.name}</h2>
+        <h2 className="min-w-0 truncate text-title">{agent.name}</h2>
       </div>
       <fieldset disabled={busy} className="space-y-3">
         <div className="space-y-2">
-          <span className="text-body-sm font-medium text-[var(--ink-muted)]">Avatar</span>
+          <span className="text-body-sm font-medium text-[var(--ink)]">Avatar</span>
           <CharacterPicker value={character} onChange={value => { setCharacter(value); setPreview(undefined); }} />
         </div>
         <Field id={roleId} label="Role" maxLength={48} value={role}
@@ -131,13 +131,13 @@ export function AgentProfileEditor({ api, agent, onReload }: {
         onClick={() => void run(saveProfile)}>Save profile</Button>
     </section>
     <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4" aria-label="Role Soul">
-      <h3 className="text-heading font-semibold">Soul</h3>
+      <h3 className="text-heading">Soul</h3>
       <p className="text-body text-[var(--ink-muted)]">A role change keeps your current Soul. You can preview and apply the default for the saved role here.</p>
       {!preview ? <Button variant="quiet" size="sm" disabled={busy || changed} onClick={() => void run(previewSoul)}>Preview role Soul</Button>
         : <>
           <div className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
-            <p className="text-body-sm font-semibold">Proposed SOUL.md</p>
-            <Markdown text={preview.text} />
+            <p className="text-heading">Proposed SOUL.md</p>
+            <Markdown document text={preview.text} />
           </div>
           <p className="text-body-sm text-[var(--ink-muted)]">Applying this template replaces the current SOUL.md.</p>
           <div className="flex flex-wrap gap-2">
@@ -201,10 +201,9 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
     onSwitch={(engineId) => patch({ engine_id: engineId })} />;
 
   if (modelPage) return <section className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3">
-    <h3 className="text-body font-medium text-[var(--ink)]">Harness and model</h3>
     <p className="text-body-sm text-[var(--ink-muted)]">Changes apply to {agent.name}’s next message.</p>
     {picker}
-    {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
+    {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
   </section>;
 
   return <div className={onEditProfile ? 'space-y-5' : 'space-y-4'}>
@@ -212,8 +211,8 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
       className="flex w-full items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3 text-left hover:bg-[var(--surface-hover)]">
       <AgentIcon agent={agent} size="lg" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-title font-semibold">{agent.name}</span>
-        <span className="block truncate text-body text-[var(--ink-muted)]">{agent.role}</span>
+        <span className="block truncate text-title">{agent.name}</span>
+        <span className="block truncate text-body-sm text-[var(--ink-muted)]">{agent.role}</span>
       </span>
       <Icon name="chevronRight" size={14} />
     </button>}
@@ -233,18 +232,18 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
         </div>
       </Group>
       <Group title="Schedule">
-        {routineList.error ? <div className="px-3 py-2 text-label text-[var(--danger)]">
+        {routineList.error ? <div className="px-3 py-2 text-body-sm text-[var(--danger)]">
           <p role="alert">{routineList.error}</p><Button variant="quiet" size="sm" onClick={routineList.reload}>Retry</Button>
         </div> : routineList.routines?.length ? routineList.routines.map((item) =>
           <label key={item.id} className="settings-toggle-row cursor-pointer items-center justify-between gap-3 px-3 py-2">
             <span><span className="block text-body text-[var(--ink)]">{item.title}</span>
-              <span className="block text-label text-[var(--ink-muted)]">{item.cron}</span></span>
+              <span className="block text-mono font-mono text-[var(--ink-muted)]">{item.cron}</span></span>
             <input type="checkbox" checked={item.enabled} disabled={saving} className="settings-checkbox"
               onChange={(e) => {
                 const enabled = e.target.checked;
                 void update(async () => { await patchCurrent(`/routines/${item.id}`, { enabled }); routineList.reload(); });
               }} />
-          </label>) : <p className="px-3 py-2 text-label text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
+          </label>) : <p className="px-3 py-2 text-body-sm text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
       </Group>
     </>}
     <Group title="Soul and memory">
@@ -259,7 +258,7 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
     <Group title="Archive">
       <div className="space-y-2 px-3 py-2">
         {confirming ? <>
-          <p className="text-label text-[var(--ink-muted)]">{confirming === 'delete'
+          <p className="text-body-sm text-[var(--ink-muted)]">{confirming === 'delete'
             ? `Permanently delete ${agent.name}, its identity files and private memory? Shared memory and historical attribution are kept.`
             : `Archive ${agent.name} and stop it from accepting new work? You can restore it at any time.`}</p>
           <div className="flex flex-wrap gap-2">
@@ -272,10 +271,10 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
         </> : archived ? <div className="flex flex-wrap gap-2">
           <Button variant="quiet" size="sm" disabled={saving} onClick={() => void update(() => onTransition('restore'))}>Restore</Button>
           <Button variant="danger" size="sm" disabled={saving} onClick={() => setConfirming('delete')}>Delete permanently</Button>
-        </div> : protectedAgent ? <p className="text-label text-[var(--ink-muted)]">This agent is protected from archiving.</p>
+        </div> : protectedAgent ? <p className="text-body-sm text-[var(--ink-muted)]">This agent is protected from archiving.</p>
           : <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming('archive')}>Archive agent</Button>}
       </div>
     </Group>
-    {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
+    {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
 }

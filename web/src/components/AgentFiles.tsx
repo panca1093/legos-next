@@ -65,7 +65,10 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
   return <section className="code-viewer" aria-label={file}>
     <div className="code-toolbar">
       <div className="flex w-full items-center justify-between gap-2">
-        <span className="truncate font-mono">{file}{draft && draft.text !== draft.base.text && ' · Unsaved'}</span>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+          <span className="truncate font-mono text-mono">{file}</span>
+          {draft && draft.text !== draft.base.text && <span className="text-body-sm text-[var(--ink-muted)]">Unsaved</span>}
+        </span>
         <div className="flex items-center gap-1">
           <Button variant={editing ? 'quiet' : 'primary'} size="sm" onClick={() => setEditing(false)}>Read</Button>
           {!archived && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
@@ -74,12 +77,12 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
         </div>
       </div>
     </div>
-    {error && <div className="flex items-center justify-between gap-2 text-label text-[var(--danger)]">
+    {error && <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--danger)]">
       <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt(count => count + 1)}>Retry</Button>
     </div>}
-    {!draft ? !error && <p role="status" className="text-label text-[var(--ink-muted)]">Loading {file}…</p> : <>
-      {draft.base.truncated && <p role="status" className="text-label text-[var(--warn)]">Only the first {file === 'SOUL.md' ? '4,000' : '8,000'} characters reach the agent.</p>}
-      {draft.newer && <div role="status" className="space-y-2 rounded-ds-md bg-[var(--warn-tint)] p-2 text-label text-[var(--warn)]">
+    {!draft ? !error && <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading {file}…</p> : <>
+      {draft.base.truncated && <p role="status" className="text-body-sm text-[var(--warn)]">Only the first {file === 'SOUL.md' ? '4,000' : '8,000'} characters reach the agent.</p>}
+      {draft.newer && <div role="status" className="space-y-2 rounded-ds-md bg-[var(--warn-tint)] p-2 text-body-sm text-[var(--warn)]">
         <p>{file} changed on disk. Your draft is still here.</p>
         <details><summary>View current file</summary>
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-mono-sm">{draft.newer.text}</pre>
@@ -91,7 +94,7 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
       </div>}
       {editing && !archived ? <div className="flex min-h-40 flex-1 flex-col"><CodeEditor label={file} content={draft.text} language="markdown"
           onChange={archived ? undefined : text => setDraft(current => ({ ...current!, text }))} /></div>
-        : <div className="min-h-0 flex-1 overflow-auto p-3"><Markdown text={draft.text} /></div>}
+        : <div className="min-h-0 flex-1 overflow-auto p-3"><Markdown document text={draft.text} /></div>}
     </>}
   </section>;
 }
@@ -142,7 +145,7 @@ function SkillFile({ api, skill }: { api: Client; skill: Schema['AgentSkill'] })
     <summary className="cursor-pointer text-body">{skill.name ?? skill.slug}</summary>
     <div className="mt-2">
       {error ? <><p role="alert">{error}</p><Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button></>
-        : text ? <Markdown text={text} />
+        : text ? <Markdown document text={text} />
         : <p className="text-body-sm text-[var(--ink-muted)]">{text === undefined && skill.hash ? 'Loading SKILL.md…' : 'SKILL.md unavailable.'}</p>}
     </div>
   </details>;
@@ -207,9 +210,9 @@ export function InstructionReview({ api, id, proposal, onResolved }: {
   return <details className="rounded-ds-md border border-[var(--border-subtle)] p-3">
     <summary className="cursor-pointer text-body text-[var(--ink)]">Review instructions change</summary>
     <div className="mt-2 space-y-2">
-      <p className="whitespace-pre-wrap text-label text-[var(--ink-muted)]">{proposal.reason}</p>
+      <p className="whitespace-pre-wrap text-body-sm text-[var(--ink-muted)]">{proposal.reason}</p>
       <div className="max-h-60 overflow-auto"><DiffView path="AGENTS.md" lines={diffLines(proposal.before, proposal.text)} /></div>
-      {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
+      {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="quiet" size="sm" disabled={saving} onClick={() => void resolve('reject')}>Reject</Button>
         <Button variant="accent" size="sm" disabled={saving} onClick={() => void resolve('approve')}>Approve</Button>

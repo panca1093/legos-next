@@ -25,15 +25,15 @@ const TABS = [
   { id: 'files', label: 'Files', icon: 'folder' },
 ] as const;
 const ACTIVE = ['queued', 'starting', 'running', 'awaiting_permission', 'cancelling'];
-const rowClass = 'flex w-full items-center justify-between gap-2 rounded-ds-sm px-2 py-2 text-left text-body-sm text-[var(--ink)] hover:bg-[var(--surface-hover)]';
-const muted = 'text-label text-[var(--ink-muted)]';
+const rowClass = 'flex w-full items-center justify-between gap-2 rounded-ds-sm px-2 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]';
+const muted = 'text-body-sm text-[var(--ink-muted)]';
 
 function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="mb-2 text-body-sm font-semibold text-[var(--ink-muted)]">{children}</h3>;
+  return <h3 className="mb-2 text-heading text-[var(--ink)]">{children}</h3>;
 }
 
 function Retry({ message, onRetry, label = 'Retry' }: { message: string; onRetry: () => void; label?: string }) {
-  return <div className="text-label text-[var(--danger)]"><p role="alert">{message}</p>
+  return <div className="text-body-sm text-[var(--danger)]"><p role="alert">{message}</p>
     <Button variant="quiet" size="sm" onClick={onRetry}>{label}</Button></div>;
 }
 
@@ -160,16 +160,19 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
     </div>, header)}
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
       {inSettings && <>
-        <div role="navigation" aria-label="Breadcrumb" className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
-          <span className="flex min-w-0 items-center gap-2">
-            <IconButton icon="arrowLeft" label={settingsSection ? "Back to settings" : "Back to agent home"} onClick={() => setTab(settingsSection ? 'settings' : 'home')} />
-            <span className="truncate">{agent.name}</span> / {settingsSection ? <>
-              <button type="button" className="hover:text-[var(--ink)]" onClick={() => setTab('settings')}>Settings</button>
-              / <span className="shrink-0 font-medium text-[var(--ink)]">{settingsSection}</span>
-            </> : <span className="font-medium text-[var(--ink)]">Settings</span>}
-          </span>
-          {archived ? <span>Archived</span> : null}
-        </div>
+        <header className="space-y-2 border-b border-[var(--border-subtle)] pb-3">
+          <div role="navigation" aria-label="Breadcrumb" className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]">
+            <IconButton icon="arrowLeft" label={settingsSection ? "Back to settings" : "Back to agent home"}
+              onClick={() => setTab(settingsSection ? 'settings' : 'home')} />
+            <span className="truncate">{agent.name}</span>
+            {settingsSection && <>
+              <span aria-hidden>/</span>
+              <button type="button" className="shrink-0 hover:text-[var(--ink)]" onClick={() => setTab('settings')}>Settings</button>
+            </>}
+            {archived && <span className="ml-auto">Archived</span>}
+          </div>
+          <h2 className="text-title text-[var(--ink)]">{settingsSection || 'Settings'}</h2>
+        </header>
         {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onEditProfile={() => setTab('profile')} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
           protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />}
         {tab === 'profile' && !archived && <AgentProfileEditor api={api} agent={agent} onReload={onReload} />}
@@ -181,7 +184,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
         <div className="flex items-start gap-3">
           <AgentIcon agent={agent} size="lg" working={Boolean(activeRuns.length)} />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-heading font-semibold text-[var(--ink)]">{agent.name}</div>
+            <div className="truncate text-title text-[var(--ink)]">{agent.name}</div>
             {soulLine && <p className="mt-1 line-clamp-2 text-body-sm text-[var(--ink-muted)]" title={soulLine}>{soulLine}</p>}
           </div>
           <IconButton icon="settings" label={`${agent.name} settings`} onClick={() => setTab('settings')} />
@@ -233,13 +236,13 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
           {match('Home chat') && <li><button type="button" className={rowClass} onClick={onHomeChat}>
             <Icon name="home" size={16} />
             <span className="min-w-0 flex-1"><span className="block font-medium">Home chat</span>
-              {lastRequest && <span className="block truncate text-label text-[var(--ink-muted)]">{lastRequest}</span>}
+              {lastRequest && <span className="block truncate text-body-sm text-[var(--ink-muted)]">{lastRequest}</span>}
             </span><span className={muted}>Pinned</span>
           </button></li>}
           {led.map((item) => <li key={item.id}><button type="button" className={rowClass} onClick={() => onSession(item)}>
             <MessageSquare size={15} className="shrink-0 text-[var(--ink-muted)]" aria-hidden />
             <span className="min-w-0 flex-1"><span className="block truncate">{item.title || 'Session'}</span>
-              {item.snippet && <span className="block truncate text-label text-[var(--ink-muted)]">{item.snippet}</span>}
+              {item.snippet && <span className="block truncate text-body-sm text-[var(--ink-muted)]">{item.snippet}</span>}
             </span><span className={muted}>{shortTime(item.last_message_at)}</span></button></li>)}
           {runRows(background)}
         </ul>
@@ -248,7 +251,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
       </section>}
       {tab === 'files' && <section className="space-y-2" aria-label="Agent files">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-body-sm text-[var(--ink)]" title={agent.identity_folder}>{agent.name}</span>
+          <span className="truncate text-title text-[var(--ink)]" title={agent.identity_folder}>{agent.name}</span>
           {(local || agent.identity_folder) && <IconButton icon={local ? 'folder' : 'copy'} size="sm"
             label={local ? 'Show agent folder in Finder' : 'Copy agent folder path'} onClick={() => void folderAction()} />}
         </div>
