@@ -42,11 +42,11 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
 
 ```json
 {
-  "id": 1,
-  "level & conf": "FIX - 7",
-  "detail": "path:line, then the input or state and the wrong result.",
-  "impact": "What the user sees if it ships.",
-  "fix": "Smallest change, prefer deleting."
+  "id": "<number>",
+  "level & conf": "<LEVEL> - <1-10>",
+  "detail": "<path:line>. <input or state, and the wrong result>",
+  "impact": "<what the user sees if it ships>",
+  "fix": "<smallest change, prefer deleting>"
 }
 ```
 `level & conf` is `<LEVEL> - <confidence 1-10>`. Levels:
@@ -55,15 +55,15 @@ A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule yo
 - **TEST** changed behaviour no test pins, or a missing doc or verify entry.
 - **NIT** lean, duplication, small speed-ups, anything uncitable.
 
-**Verification**, one row per check. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A, then a count or one word (at most four words). Evidence is what proved it: the command, file or link, at most six words. Details live in the findings, cited by `id` as `#N`. Example:
+**Verification**, one row per check. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A, then a count or one word (at most four words). Evidence is what proved it: the command, file or link, at most six words. Details live in the findings, cited by `id` as `#N`:
 
 | Check | Result | Evidence |
 |---|---|---|
-| Checks | ✅ 8/8 green | `gh pr checks 62` |
-| Repo rules | ❌ 2 broken (#1, #2) | `AGENTS.md:29`, `:87` |
-| Docs | ✅ Complete | `plan.md`, `agent-manager.md` |
-| Missing tests | ⚠️ 1 specified (#5) | `tests/lifecycle.rs` |
-| UI | ✅ Passed | `ui-inventory.mjs`, lint green |
-| Security | ➖ N/A | no governed files changed |
+| Checks | `<icon> <result>` | `<command, file or link>` |
+| Repo rules | `<icon> <result>` | `<command, file or link>` |
+| Docs | `<icon> <result>` | `<command, file or link>` |
+| Missing tests | `<icon> <result>` | `<command, file or link>` |
+| UI | `<icon> <result>` | `<command, file or link>` |
+| Security | `<icon> <result>` | `<command, file or link>` |
 
-**Verdict:** `✅ APPROVE` (every row ✅ or ➖, no BLOCKER or TEST), `❌ REQUEST_CHANGES: fix 1, 3`, or `⚠️ ABSTAIN: <check> could not run`. Then `Not checked:` one line if anything relevant was skipped.
+**Verdict:** `✅ APPROVE` (every row ✅ or ➖, no BLOCKER or TEST), `❌ REQUEST_CHANGES: fix <ids>`, or `⚠️ ABSTAIN: <check> could not run`. Then `Not checked:` one line if anything relevant was skipped.
