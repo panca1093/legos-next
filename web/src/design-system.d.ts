@@ -20,6 +20,9 @@ declare module 'virtual:legos-design-system' {
   export const Meter: Component<import('../../design/system/components').MeterProps>;
   export const TourHint: Component<import('../../design/system/components').TourHintProps>;
   export const QuickReplies: Component<import('../../design/system/components').QuickRepliesProps>;
+  export const SettingsGroup: Component<import('../../design/system/components').SettingsGroupProps>;
+  export const SettingsRow: Component<import('../../design/system/components').SettingsRowProps>;
+  export const HarnessPicker: Component<import('../../design/system/components').HarnessPickerProps>;
   export const Segmented: Component<import('../../design/system/components').SegmentedProps>;
   export const Status: Component<import('../../design/system/components').StatusProps>;
   export const AgentCharacter: Component<import('../../design/system/components').AgentCharacterProps>;

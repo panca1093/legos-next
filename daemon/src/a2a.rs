@@ -479,6 +479,9 @@ async fn dispatch_packet(daemon: Inject<Daemon>, req: Request) -> Result<Respons
                         by: "you",
                         pinned: note["pinned"] == true,
                         goal: None,
+                        source: None,
+                        evidence: None,
+                        review: false,
                     },
                 )
                 .await?;
@@ -1166,17 +1169,30 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                 "space" => format!("space:{space_id}"),
                 _ => return Err(Error::invalid("input.scope must be agent or space")),
             };
-            let allowed = vec![
-                "user".to_owned(),
-                format!("space:{space_id}"),
-                format!("agent:{}", scope.agent),
-            ];
+            if scope.chat.space() != space_id {
+                return Err(Error::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Memory sync requires the current space",
+                ));
+            }
+            let mut allowed = vec!["user".to_owned(), format!("space:{space_id}")];
+            if target_scope.starts_with("space:") {
+                allowed.push(format!("agent:{}", scope.agent));
+            }
             let notes = load_syncable_notes(&mut tx, &note_ids, &allowed).await?;
             insert_packet(&mut tx, &packet).await?;
             update_packet(&mut tx, &packet_id, "awaiting", |_| {}).await?;
             let by = format!("agent:{}", scope.agent);
             let mut created_notes = Vec::with_capacity(notes.len());
+            let turn = daemon.turns.memory(scope.chat.id(), &scope.agent);
             for note in &notes {
+                let shared = target_scope.starts_with("space:");
+                let goal = if shared {
+                    memory::current_goal(&mut tx, &goal_id).await?
+                } else {
+                    None
+                };
                 let saved = memory::insert(
                     &mut tx,
                     &memory::Input {
@@ -1185,7 +1201,10 @@ async fn a2a_send(daemon: &Arc<Daemon>, scope: &Scope, args: &Value) -> Result<V
                         body: field(note, "body"),
                         by: &by,
                         pinned: note["pinned"] == true,
-                        goal: None,
+                        goal,
+                        source: turn.as_deref().map(|turn| memory::source(scope, turn)),
+                        evidence: shared.then(|| json!({"kind":"unverified","reference":format!("Memory note {}", field(note, "id"))})),
+                        review: shared,
                     },
                 )
                 .await?;

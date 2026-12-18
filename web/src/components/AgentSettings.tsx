@@ -1,0 +1,130 @@
+import { useEffect, useId, useState } from 'react';
+import { Button, Field, SettingsGroup as Group, SettingsRow as Row } from 'virtual:legos-design-system';
+import { errorText, type Client, type Page, type Schema } from '../lib/client';
+import { AccessPicker } from './AccessPicker';
+import { HarnessModelPicker } from './HarnessModelPicker';
+
+type Agent = Schema['Agent'];
+type Routine = Schema['Routine'];
+export type AgentSettingsTarget = 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
+export type AgentTransition = 'archive' | 'restore' | 'delete';
+
+export function suggestedAccess(role: string): Schema['AccessLevel'] {
+  return ['builder', 'writer'].includes(role.trim().toLowerCase()) ? 'accept-edits' : 'plan';
+}
+
+export function useAgentRoutines(api: Client, agentId: string | undefined, spaces: Schema['Space'][], refresh: number) {
+  const [routines, setRoutines] = useState<Routine[]>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const spaceIds = spaces.flatMap((space) => space.id ? [space.id] : []).join(',');
+  useEffect(() => {
+    if (!agentId) return;
+    let active = true;
+    setError('');
+    Promise.all(spaceIds.split(',').filter(Boolean).map((id) => api.request<Page<Routine>>(`/spaces/${id}/routines`)))
+      .then((pages) => {
+        if (active) setRoutines(pages.flatMap(({ data }) => data.items ?? []).filter((item) => item.agent_id === agentId));
+      }).catch((err) => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [agentId, api, attempt, refresh, spaceIds]);
+  return { routines, error, reload: () => setAttempt((count) => count + 1) };
+}
+
+export function AgentSettings({ api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
+  api: Client;
+  agent: Agent;
+  agents: Agent[];
+  engines: Schema['Engine'][];
+  routineList: ReturnType<typeof useAgentRoutines>;
+  archived?: boolean;
+  protectedAgent?: boolean;
+  onOpen: (target: AgentSettingsTarget) => void;
+  onReload: () => Promise<void>;
+  onTransition: (action: AgentTransition) => Promise<void>;
+}) {
+  const roleId = useId();
+  const [role, setRole] = useState(agent.role);
+  const [picking, setPicking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState<AgentTransition>();
+  const engine = engines.find((item) => item.id === agent.engine_id);
+  const path = `/agents/${agent.id}`;
+
+  async function update(action: () => Promise<unknown>) {
+    setSaving(true);
+    setError('');
+    try { await action(); return true; }
+    catch (err) { setError(errorText(err)); return false; }
+    finally { setSaving(false); }
+  }
+
+  function patch(changes: Partial<Agent>) {
+    return update(async () => { await api.request(path, 'PATCH', changes); await onReload(); });
+  }
+
+  return <div className="space-y-4">
+    {!archived && <>
+      <Group title="Agent">
+        <Row label="Harness and model" value={engine?.name} onClick={() => setPicking((value) => !value)} />
+        {picking && <div className="p-2"><HarnessModelPicker api={api} agent={agent} agents={agents} engines={engines}
+          onSwitch={(engineId) => patch({ engine_id: engineId })} /></div>}
+        <div className="flex items-end gap-2 px-3 py-2">
+          <Field id={roleId} className="min-w-0 flex-1" label="Role" value={role}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRole(event.target.value.slice(0, 48))} />
+          <Button variant="quiet" size="sm" disabled={saving || !role.trim() || role.trim() === agent.role}
+            onClick={() => void patch({ role: role.trim() })}>Save role</Button>
+        </div>
+        <div className="flex items-center justify-between gap-2 px-3 py-2 text-body text-[var(--ink)]">
+          Home chat access
+          <AccessPicker key={engine?.id} api={api} activeEngine={engine} accessPath={`${path}/chat/access`} />
+        </div>
+      </Group>
+      <Group title="Schedule">
+        {routineList.error ? <div className="px-3 py-2 text-label text-[var(--danger)]">
+          <p role="alert">{routineList.error}</p><Button variant="quiet" size="sm" onClick={routineList.reload}>Retry</Button>
+        </div> : routineList.routines?.length ? routineList.routines.map((item) =>
+          <label key={item.id} className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2">
+            <span><span className="block text-body text-[var(--ink)]">{item.title}</span>
+              <span className="block text-label text-[var(--ink-muted)]">{item.cron}</span></span>
+            <input type="checkbox" checked={item.enabled} disabled={saving} className="h-4 w-4 accent-[var(--accent)]"
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                void update(async () => { await api.request(`/routines/${item.id}`, 'PATCH', { enabled }); routineList.reload(); });
+              }} />
+          </label>) : <p className="px-3 py-2 text-label text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
+      </Group>
+    </>}
+    <Group title="Soul and memory">
+      <Row label="Soul" onClick={() => onOpen('soul')} />
+      <Row label="Instructions" onClick={() => onOpen('instructions')} />
+      <Row label="Memory" onClick={() => onOpen('memory')} />
+    </Group>
+    {!archived && <Group title="Access">
+      <Row label="Tools" onClick={() => onOpen('tools')} />
+      <Row label="Skills" onClick={() => onOpen('skills')} />
+    </Group>}
+    <Group title="Archive">
+      <div className="space-y-2 px-3 py-2">
+        {confirming ? <>
+          <p className="text-label text-[var(--ink-muted)]">{confirming === 'delete'
+            ? `Permanently delete ${agent.name}, its identity files and private memory? Shared memory and historical attribution are kept.`
+            : `Archive ${agent.name} and stop it from accepting new work? You can restore it at any time.`}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming(undefined)}>Cancel</Button>
+            <Button variant="danger" size="sm" disabled={saving}
+              onClick={() => void update(() => onTransition(confirming)).then((ok) => { if (ok) setConfirming(undefined); })}>
+              {confirming === 'delete' ? 'Confirm permanent deletion' : 'Confirm archive'}
+            </Button>
+          </div>
+        </> : archived ? <div className="flex flex-wrap gap-2">
+          <Button variant="quiet" size="sm" disabled={saving} onClick={() => void update(() => onTransition('restore'))}>Restore</Button>
+          <Button variant="danger" size="sm" disabled={saving} onClick={() => setConfirming('delete')}>Delete permanently</Button>
+        </div> : protectedAgent ? <p className="text-label text-[var(--ink-muted)]">This agent is protected from archiving.</p>
+          : <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming('archive')}>Archive agent</Button>}
+      </div>
+    </Group>
+    {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
+  </div>;
+}

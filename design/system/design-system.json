@@ -96,9 +96,8 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-14T20:00:00+07:00",
-    "via": "Claude Code",
-    "note": "Composer autoGrow (one line, grows to eight) for running conversations; QuickReplies sit 12px above the Composer"
+    "at": "2026-12-18T08:13:38+07:00",
+    "note": "Shared agent settings groups, rows and harness picker panel"
   },
   "layout": "files",
   "libraries": [

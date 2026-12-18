@@ -63,6 +63,18 @@ export function Explorer({ api, worktree, diff, refresh, selected, onOpen, choic
   </div>;
 }
 
+export function ExplorerFileRow({ name, path, selected, onOpen, change }: {
+  name: string; path: string; selected?: string; onOpen: (path: string) => void; change?: DiffFile['change'];
+}) {
+  return <li>
+    <button type="button" className="explorer-row explorer-file" onClick={() => onOpen(path)}
+      aria-current={selected === path ? 'true' : undefined} title={path}>
+      <Icon name="file" size={14} /><span className="truncate">{name}</span>
+      {change && <span className="code-change" data-change={change} aria-label={changeName[change] || change}>{change}</span>}
+    </button>
+  </li>;
+}
+
 function Directory({ api, id, path, filter, refresh, modified, selected, onOpen }: DirectoryProps) {
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [collapsedInSearch, setCollapsedInSearch] = useState<ReadonlySet<string>>(new Set());
@@ -94,14 +106,8 @@ function Directory({ api, id, path, filter, refresh, modified, selected, onOpen 
           {open && <Directory api={api} id={id} path={child} filter={filter} refresh={refresh} modified={modified} selected={selected} onOpen={onOpen} />}
         </li>;
       }
-      const change = modified.get(child)?.change;
-      return <li key={child}>
-        <button type="button" className="explorer-row explorer-file" onClick={() => onOpen(child)}
-          aria-current={selected === child ? 'true' : undefined} title={child}>
-          <Icon name="file" size={14} /><span className="truncate">{name}</span>
-          {change && <span className="code-change" data-change={change} aria-label={changeName[change] || change}>{change}</span>}
-        </button>
-      </li>;
+      return <ExplorerFileRow key={child} name={name} path={child} selected={selected}
+        onOpen={onOpen} change={modified.get(child)?.change} />;
     })}
   </ul>;
 }

@@ -184,6 +184,29 @@ async fn read_local_token() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn reveal_agent_folder(id: String) -> Result<(), String> {
+    if !id.starts_with("agt_") || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err("Invalid agent ID".into());
+    }
+    let root = data_dir()
+        .ok_or("HOME is not set")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let folder = root.join("agents").join(id);
+    if !folder.is_dir() || folder.canonicalize().map_err(|e| e.to_string())? != folder {
+        return Err("Agent folder unavailable".into());
+    }
+    let status = Command::new("/usr/bin/open")
+        .arg(folder)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("Could not open agent folder".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn current_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -264,6 +287,7 @@ fn main() {
             save_pairing,
             clear_pairing,
             read_local_token,
+            reveal_agent_folder,
             current_version,
             check_update,
             install_update

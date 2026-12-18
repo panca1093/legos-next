@@ -83,6 +83,7 @@ func runScripted() {
 	prompts, cwd, cumulative, lastDraft := 0, "", 0.0, ""
 	cwd, _ = os.Getwd()
 	models, currentModel := loadFakeModels()
+	effort := "low"
 	configOptions := func() []map[string]any {
 		if len(models) == 0 {
 			return nil
@@ -91,7 +92,7 @@ func runScripted() {
 		for _, m := range models {
 			opts = append(opts, map[string]any{"value": m.ID, "name": m.Name})
 		}
-		return []map[string]any{{"id": "model", "category": "model", "type": "select", "currentValue": currentModel, "options": opts}}
+		return []map[string]any{{"id": "effort", "type": "select", "category": "thought_level", "currentValue": effort, "options": []map[string]any{{"value": "low"}, {"value": "high"}}}, {"id": "model", "category": "model", "type": "select", "currentValue": currentModel, "options": opts}}
 	}
 	for msg, ok := read(); ok; msg, ok = read() {
 		if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {
@@ -163,9 +164,11 @@ func runScripted() {
 					"sessionUpdate": "available_commands_update", "availableCommands": commands}})})
 			}
 		case "session/set_config_option":
-			var args struct{ Value string }
+			var args struct{ Value, ConfigID string }
 			_ = json.Unmarshal(msg.Params, &args)
-			if args.Value != "" {
+			if args.ConfigID == "effort" {
+				effort = args.Value
+			} else if args.Value != "" {
 				currentModel = args.Value
 			}
 			if path := os.Getenv("LEGOS_FAKE_LOG"); path != "" {

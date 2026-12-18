@@ -50,6 +50,24 @@ pub async fn unindex(db: &mut SqliteConnection, rowid: i64) -> Result<()> {
     Ok(())
 }
 
+pub async fn move_scope(db: &mut SqliteConnection, rowid: i64, scope: &str) -> Result<()> {
+    let vector: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT embedding FROM memory_vec WHERE note_id = ?")
+            .bind(rowid)
+            .fetch_optional(&mut *db)
+            .await?;
+    if let Some(vector) = vector {
+        unindex(db, rowid).await?;
+        sqlx::query("INSERT INTO memory_vec(note_id, scope_key, embedding) VALUES (?, ?, ?)")
+            .bind(rowid)
+            .bind(scope)
+            .bind(vector)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
 // Pinned saved notes in scope first, then up to k (max TOP_K) nearest saved notes; no query vector degrades to pinned only.
 // Every returned note has its uses incremented without a version bump, so a retrieval never stales an ETag.
 pub async fn retrieve(
@@ -65,25 +83,31 @@ pub async fn retrieve(
         .fetch_all(&mut *db)
         .await?;
     if let Some(query) = query {
-        let mut hits: Vec<(i64, f64)> = vec![];
+        let mut hits = vec![];
         for scope in scopes {
+            let hits_in_scope = sqlx::query_as::<_, (i64, f64)>(
+                "SELECT note_id, distance FROM memory_vec WHERE embedding MATCH ? AND scope_key = ? AND k = ? ORDER BY distance"
+            )
+            .bind(blob(query))
+            .bind(scope)
+            .bind(TOP_K as i64)
+            .fetch_all(&mut *db)
+            .await?;
             hits.extend(
-                sqlx::query_as::<_, (i64, f64)>("SELECT note_id, distance FROM memory_vec WHERE embedding MATCH ? AND scope_key = ? AND k = ? ORDER BY distance")
-                    .bind(blob(query))
-                    .bind(scope)
-                    .bind(TOP_K as i64)
-                    .fetch_all(&mut *db)
-                    .await?,
+                hits_in_scope
+                    .into_iter()
+                    .map(|(rowid, distance)| (rowid, distance, scope)),
             );
         }
         hits.sort_by(|a, b| a.1.total_cmp(&b.1));
         let mut picked = 0;
-        for (rowid, _) in hits {
+        for (rowid, _, scope) in hits {
             if picked == k {
                 break;
             }
-            let row: Option<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE rowid = ? AND kind = 'memory' AND json_extract(data, '$.state') = 'saved'")
+            let row: Option<(String, String)> = sqlx::query_as("SELECT id, data FROM entities WHERE rowid = ? AND parent = ? AND kind = 'memory' AND json_extract(data, '$.state') = 'saved'")
                 .bind(rowid)
+                .bind(scope)
                 .fetch_optional(&mut *db)
                 .await?;
             if let Some(row) = row.filter(|row| notes.iter().all(|seen| seen.0 != row.0)) {

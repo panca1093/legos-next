@@ -1,4 +1,5 @@
 pub mod device;
+pub mod identity;
 pub mod pairing;
 pub mod session;
 pub mod workspace;
@@ -35,6 +36,16 @@ impl Error {
             "scope":card["scope"],"scope_id":card["scope_id"],"unit":card["unit"],
             "limit":card["limit"],"spent":card["spent"],"resets_at":card["resets_at"]
         })));
+        error
+    }
+
+    pub fn changed_on_disk(current: &Value) -> Self {
+        let mut error = Self::new(
+            StatusCode::CONFLICT,
+            "changed_on_disk",
+            "The identity file changed on disk",
+        );
+        error.3 = Some(Box::new(json!({"current":current})));
         error
     }
 
@@ -91,7 +102,7 @@ internal_error!(
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let mut body = json!({"type":self.1,"title":self.1,"code":self.1,"status":self.0.as_u16(),"detail":self.2,"retryable":self.1 == "engine_error"});
+        let mut body = json!({"type":self.1,"title":self.1,"code":self.1,"status":self.0.as_u16(),"detail":self.2,"retryable":matches!(self.1, "engine_error" | "identity_unavailable")});
         if let (Some(body), Some(extra)) = (body.as_object_mut(), self.3)
             && let Value::Object(fields) = *extra
         {

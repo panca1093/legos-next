@@ -318,7 +318,7 @@ async fn accept(
         )));
     }
     let space_id = field(&handoff, "space_id").to_owned();
-    let mut agent = workspace::ensure_engine_agent(&mut tx, target).await?;
+    let mut agent = workspace::ensure_engine_agent(&mut tx, &daemon, target).await?;
     if !space_id.is_empty() {
         workspace::get_space(&mut tx, &space_id).await?;
         let before = agent.clone();

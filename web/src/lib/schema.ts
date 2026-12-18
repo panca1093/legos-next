@@ -443,11 +443,123 @@ export interface paths {
         get: operations["getAgent"];
         put?: never;
         post?: never;
+        /** @description Permanently delete a previously archived agent and its private notes. */
         delete: operations["deleteAgent"];
         options?: never;
         head?: never;
-        /** @description Changing engine_id keeps the agent's memory and skills. */
+        /** @description Changing engine_id keeps the agent's memory and skills. When updating soul send its file hash in If-Match. */
         patch: operations["updateAgent"];
+        trace?: never;
+    };
+    "/agents/{agent_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archiveAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restoreAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                name: "SOUL.md" | "AGENTS.md";
+            };
+            cookie?: never;
+        };
+        get: operations["getAgentFile"];
+        put: operations["saveAgentFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/instruction-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listInstructionProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/instruction-proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approveInstructionProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/instruction-proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rejectInstructionProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/agents/{agent_id}/skills": {
@@ -1556,6 +1668,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory/{note_id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["promoteMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{note_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reviewMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory/{note_id}": {
         parameters: {
             query?: never;
@@ -2480,6 +2628,11 @@ export interface components {
         };
         ChatModels: {
             current_model_id?: string;
+            current_effort_id?: string;
+            efforts?: {
+                id?: string;
+                name?: string;
+            }[];
             items?: {
                 id?: string;
                 name?: string;
@@ -2635,6 +2788,25 @@ export interface components {
          * @enum {string}
          */
         Access: "edits" | "commands" | "none";
+        AgentFile: {
+            /** @enum {string} */
+            name: "SOUL.md" | "AGENTS.md";
+            text: string;
+            hash: string;
+            truncated: boolean;
+            folder: string;
+        };
+        InstructionProposal: {
+            id?: string;
+            agent_id?: string;
+            base_hash?: string;
+            before?: string;
+            text?: string;
+            reason?: string;
+            state?: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
         AgentInput: {
             name: string;
             /**
@@ -2653,6 +2825,8 @@ export interface components {
             /** @default true */
             memory_on: boolean;
             access?: components["schemas"]["Access"];
+            /** @description Initial standing chat access on agent creation */
+            access_level?: components["schemas"]["AccessLevel"];
             engine_id: string;
             /** @default false */
             can_lead: boolean;
@@ -2671,6 +2845,12 @@ export interface components {
         };
         Agent: components["schemas"]["AgentInput"] & {
             id?: string;
+            archived?: boolean;
+            identity_folder?: string;
+            soul_hash?: string;
+            instructions_hash?: string;
+            soul_truncated?: boolean;
+            instructions_truncated?: boolean;
             /** @description Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent. Cleared when the agent's engine_id changes (D39) */
             implicit_engine?: string;
             /** @enum {string} */
@@ -2851,6 +3031,7 @@ export interface components {
             ref?: string;
         };
         Message: {
+            memory?: components["schemas"]["MemoryActivity"];
             id: string;
             session_id: string;
             seq: number;
@@ -3256,6 +3437,23 @@ export interface components {
             body?: string;
             pinned?: boolean;
         };
+        MemoryActivity: {
+            /** @enum {string} */
+            retrieval?: "available" | "disabled" | "unavailable";
+            included?: {
+                note_id?: string;
+                scope_key?: string;
+                partial?: boolean;
+            }[];
+            /** @enum {string} */
+            learning?: "saved" | "pending" | "none" | "disabled" | "unavailable" | "denied" | "failed";
+            writes?: {
+                note_id?: string;
+                scope_key?: string;
+                /** @enum {string} */
+                state?: "saved" | "pending";
+            }[];
+        };
         MemoryNote: {
             id: string;
             scope: components["schemas"]["MemoryScope"];
@@ -3269,9 +3467,26 @@ export interface components {
             /** @description you or agent:<agent_id> */
             saved_by: string;
             /** @enum {string} */
-            state: "pending" | "saved";
-            /** @description Present only while pending */
+            state: "pending" | "saved" | "discarded";
             goal_id?: string;
+            source?: {
+                chat_id: string;
+                agent_id?: string;
+                /** @enum {string} */
+                chat_kind: "session" | "agent" | "issue";
+                turn_id: string;
+                goal_id?: string;
+            };
+            evidence?: {
+                /** @enum {string} */
+                kind?: "project" | "owner" | "unverified";
+                reference?: string;
+            };
+            /** @enum {string} */
+            review?: "pending" | "approved" | "rejected" | "invalidated";
+            promoted_from?: string;
+            /** Format: date-time */
+            promoted_at?: string;
             /** Format: date-time */
             created_at: string;
         };
@@ -3315,6 +3530,7 @@ export interface components {
             created_at?: string;
         };
         AgentChatMessage: {
+            memory?: components["schemas"]["MemoryActivity"];
             id: string;
             chat_id: string;
             agent_id?: string;
@@ -3703,6 +3919,7 @@ export interface components {
             content: {
                 "application/json": {
                     model_id: string;
+                    effort_id?: string;
                 };
             };
         };
@@ -4445,7 +4662,10 @@ export interface operations {
     };
     listAgents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return only archived agents when true */
+                archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4516,7 +4736,9 @@ export interface operations {
     };
     deleteAgent: {
         parameters: {
-            query?: never;
+            query: {
+                confirm: true;
+            };
             header?: never;
             path: {
                 agent_id: components["parameters"]["AgentId"];
@@ -4562,6 +4784,180 @@ export interface operations {
                 };
             };
             412: components["responses"]["Problem"];
+        };
+    };
+    archiveAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    restoreAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    getAgentFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                name: "SOUL.md" | "AGENTS.md";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current file */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFile"];
+                };
+            };
+        };
+    };
+    saveAgentFile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description SHA-256 of the original file */
+                "If-Match": string;
+            };
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                name: "SOUL.md" | "AGENTS.md";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved file */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFile"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    listInstructionProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionProposal"][];
+                };
+            };
+        };
+    };
+    approveInstructionProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionProposal"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    rejectInstructionProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructionProposal"];
+                };
+            };
+            409: components["responses"]["Problem"];
         };
     };
     listAgentSkills: {
@@ -6703,6 +7099,8 @@ export interface operations {
             query?: {
                 scope?: components["schemas"]["MemoryScope"];
                 scope_id?: string;
+                review_agent_id?: string;
+                review?: "pending";
                 /** @description Case-insensitive substring match on title and body (not semantic) */
                 q?: string;
             };
@@ -6748,6 +7146,71 @@ export interface operations {
                     "application/json": components["schemas"]["MemoryNote"];
                 };
             };
+        };
+    };
+    promoteMemory: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    space_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryNote"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+        };
+    };
+    reviewMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    decision: "approve" | "reject";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryNote"];
+                };
+            };
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
         };
     };
     getMemory: {

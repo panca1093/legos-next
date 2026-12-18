@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Error, Result, assert_etag, body, json_response, required, snapshot};
 use crate::{
-    Daemon, acp, budget, chat, hub, observability,
+    Daemon, acp, budget, chat, hub, identity, observability,
     store::{self, field, items},
 };
 
@@ -19,10 +19,13 @@ pub fn routes(route: &mut Router) {
     route.post("/engines/{id}/test", test_engine);
     route.post("/engines/{id}/prepare", prepare_engine);
     route.post("/engines/{id}/agent", engine_agent);
+    super::identity::routes(route);
     route.get("/agents", agents);
     route.post("/agents", create_agent);
     route.get("/agents/{id}", agent);
     route.patch("/agents/{id}", update_agent);
+    route.post("/agents/{id}/archive", archive_agent);
+    route.post("/agents/{id}/restore", restore_agent);
     route.delete("/agents/{id}", delete_agent);
     route.get("/spaces", spaces);
     route.post("/spaces", create_space);
@@ -239,6 +242,7 @@ async fn agent_view(db: &mut SqliteConnection, daemon: &Daemon, mut data: Value)
         Ok(engine) => probe_result(db, engine).await?["ok"] == true && installed(engine),
         Err(_) => false,
     });
+    data["identity_folder"] = json!(identity::root(&daemon.config.data)?.join(field(&data, "id")));
     let status = daemon.turns.status(field(&data, "id"));
     data["status"] = json!(status);
     data["doing"] = json!(match status {
@@ -255,7 +259,12 @@ async fn agents(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
-    let mut rows = store::list(&mut tx, "agent", None).await?;
+    let kind = if super::query(&req, "archived").as_deref() == Some("true") {
+        "archived_agent"
+    } else {
+        "agent"
+    };
+    let mut rows = store::list(&mut tx, kind, None).await?;
     for row in &mut rows {
         *row = agent_view(&mut tx, &daemon, row.take()).await?;
     }
@@ -407,14 +416,28 @@ fn validate_character(data: &Value) -> Result<()> {
     }
 }
 
-pub const DEFAULT_SOUL: &str = "Ask what done looks like. Propose the smallest useful plan and concrete checks. Ask before consequential actions and report the evidence.";
-
 async fn create_agent(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let input = body(&req)?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let level = input
+        .get("access_level")
+        .map(crate::access::parse_level)
+        .transpose()?;
+    if level == Some("plan")
+        && !daemon
+            .engine(required(&input, "engine_id", 60)?)?
+            .read_only()
+    {
+        return Err(crate::turn::read_only_unsupported());
+    }
     let data = create_agent_in(&mut tx, &daemon, &input).await?;
+    if let Some(level) = level {
+        let mut chat = chat::ensure(&mut tx, chat::Kind::Agent, field(&data, "id")).await?;
+        chat.data["access"] = json!(level);
+        store::save(&mut tx, &chat.data).await?;
+    }
     tx.commit().await?;
     hub::notify(&daemon);
     Ok(json_response(
@@ -428,10 +451,14 @@ pub(crate) async fn create_agent_in(
     daemon: &Daemon,
     input: &Value,
 ) -> Result<Value> {
-    let mut data = json!({"id":store::id("agt"),"role":"lead","title":"","reports_to":"human","soul":DEFAULT_SOUL,
+    let mut data = json!({"id":store::id("agt"),"role":"lead","title":"","reports_to":"human",
         "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,"space_ids":[],"created_at":store::now()});
     pick(&mut data, input, AGENT_FIELDS);
+    if let Some(soul) = input.get("soul") {
+        identity::Name::Soul.validate(soul)?;
+    }
     validate_agent(tx, daemon, &mut data).await?;
+    identity::provision(&daemon.config.data, &mut data).await?;
     store::add(tx, "agent", "", &data).await?;
     link_agent(tx, &data, None).await?;
     hub::emit(tx, "node", "agent.created", &data).await?;
@@ -440,6 +467,7 @@ pub(crate) async fn create_agent_in(
 
 pub(crate) async fn ensure_engine_agent(
     db: &mut SqliteConnection,
+    daemon: &Daemon,
     engine: &acp::Engine,
 ) -> Result<Value> {
     let existing: Option<String> = sqlx::query_scalar(
@@ -451,9 +479,10 @@ pub(crate) async fn ensure_engine_agent(
     if let Some(id) = existing {
         return Ok(store::get(db, "agent", &id).await?.0);
     }
-    let data = json!({"id":store::id("agt"),"name":engine.name,"role":"lead","title":"","reports_to":"human",
-        "soul":DEFAULT_SOUL,"access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,
+    let mut data = json!({"id":store::id("agt"),"name":engine.name,"role":"lead","title":"","reports_to":"human",
+        "access":"edits","skills":[],"memory_on":true,"can_lead":true,"can_receive":true,
         "space_ids":[],"engine_id":engine.id(),"implicit_engine":engine.id(),"created_at":store::now()});
+    identity::provision(&daemon.config.data, &mut data).await?;
     store::add(db, "agent", "", &data).await?;
     hub::emit(db, "node", "agent.created", &data).await?;
     Ok(data)
@@ -500,7 +529,7 @@ async fn engine_agent(
     };
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let mut data = ensure_engine_agent(&mut tx, engine).await?;
+    let mut data = ensure_engine_agent(&mut tx, &daemon, engine).await?;
     let before = data.clone();
     if input.get("name").is_some() {
         data["name"] = json!(required(&input, "name", 40)?);
@@ -598,9 +627,23 @@ async fn update_agent(
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (before, version) = store::get(&mut tx, "agent", &id).await?;
-    assert_etag(req.headers(), version)?;
+    let soul = input
+        .get("soul")
+        .map(|text| {
+            Ok::<_, Error>((
+                super::identity::precondition(req.headers())?,
+                identity::Name::Soul.validate(text)?,
+            ))
+        })
+        .transpose()?;
+    if soul.is_none() {
+        assert_etag(req.headers(), version)?;
+    }
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
+    if soul.is_some() {
+        after["soul"] = before["soul"].clone();
+    }
     if after["engine_id"] != before["engine_id"] {
         if daemon.turns.status(&id) != "idle" {
             return Err(Error::conflict("Agent is busy"));
@@ -609,9 +652,17 @@ async fn update_agent(
         after["implicit_engine"] = Value::Null;
     }
     validate_agent(&mut tx, &daemon, &mut after).await?;
+    let changed = if let Some((expected, text)) = soul {
+        let folder = identity::folder(&daemon.config.data, &id)?;
+        identity::save(&folder, identity::Name::Soul, expected, text, &mut after)
+            .await?
+            .1
+    } else {
+        vec![]
+    };
     store::save(&mut tx, &after).await?;
     link_agent(&mut tx, &after, Some(&before)).await?;
-    hub::emit(&mut tx, "node", "agent.updated", &after).await?;
+    identity::announce(&mut tx, &after, &changed, None).await?;
     budget::reconcile(&mut tx, None, Some(&id)).await?;
     tx.commit().await?;
     if after["skills"] != before["skills"] {
@@ -625,6 +676,102 @@ async fn update_agent(
     ))
 }
 
+async fn check_removal(db: &mut SqliteConnection, daemon: &Daemon, agent: &Value) -> Result<()> {
+    let id = field(agent, "id");
+    if daemon.turns.status(id) != "idle" {
+        return Err(Error::conflict("Agent is busy"));
+    }
+
+    if !agent["implicit_engine"].is_null() {
+        return Err(Error::conflict(
+            "An engine's built-in agent cannot be archived or deleted",
+        ));
+    }
+    let home: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'home' AND json_extract(data, '$.agent_id') = ?)")
+        .bind(id).fetch_one(&mut *db).await?;
+    if home {
+        return Err(Error::conflict(
+            "The home agent cannot be archived or deleted",
+        ));
+    }
+    let active: bool = sqlx::query_scalar("SELECT EXISTS (
+        SELECT 1 FROM entities s WHERE s.kind='session' AND json_extract(s.data,'$.lead_agent_id')=?
+        AND NOT EXISTS (SELECT 1 FROM entities r WHERE r.kind='routine' AND json_extract(r.data,'$.session_id')=s.id)
+    )").bind(id).fetch_one(&mut *db).await?;
+    if active {
+        return Err(Error::conflict(
+            "Change the lead of this agent's sessions first",
+        ));
+    }
+    Ok(())
+}
+
+async fn archive_agent(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    set_archived(daemon, id, req, true).await
+}
+async fn restore_agent(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    set_archived(daemon, id, req, false).await
+}
+
+async fn set_archived(
+    daemon: Inject<Daemon>,
+    id: String,
+    req: Request,
+    archived: bool,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    // Existing dispatch and assignment paths only resolve active entities of kind agent.
+    let (from, to) = if archived {
+        ("agent", "archived_agent")
+    } else {
+        ("archived_agent", "agent")
+    };
+    let (mut agent, _) = store::get(&mut tx, from, &id).await?;
+    if archived {
+        check_removal(&mut tx, &daemon, &agent).await?;
+        let mut children = store::list(&mut tx, "agent", None).await?;
+        children.extend(store::list(&mut tx, "archived_agent", None).await?);
+        for mut child in children {
+            if child["reports_to"] == id {
+                child["reports_to"] = agent["reports_to"].clone();
+                store::save(&mut tx, &child).await?;
+                hub::emit(&mut tx, "node", "agent.updated", &child).await?;
+            }
+        }
+        let mut removed = agent.clone();
+        removed["space_ids"] = json!([]);
+        link_agent(&mut tx, &removed, Some(&agent)).await?;
+    } else {
+        validate_agent(&mut tx, &daemon, &mut agent).await?;
+    }
+    agent["archived"] = json!(archived);
+    sqlx::query("UPDATE entities SET kind=?, data=?, version=version+1 WHERE id=?")
+        .bind(to)
+        .bind(agent.to_string())
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    if !archived {
+        link_agent(&mut tx, &agent, None).await?;
+    }
+    hub::emit(&mut tx, "node", "agent.updated", &agent).await?;
+    let view = agent_view(&mut tx, &daemon, agent).await?;
+    tx.commit().await?;
+    daemon.invalidate_peers();
+    hub::notify(&daemon);
+    Ok(json_response(StatusCode::OK, view))
+}
+
 async fn delete_agent(
     daemon: Inject<Daemon>,
     Params(id): Params<String>,
@@ -633,43 +780,30 @@ async fn delete_agent(
     auth(req.headers()).await?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    if daemon.turns.status(&id) != "idle" {
-        return Err(Error::conflict("Agent is busy"));
-    }
-    let (agent, _) = store::get(&mut tx, "agent", &id).await?;
-    if !agent["implicit_engine"].is_null() {
+    if super::query(&req, "confirm").as_deref() != Some("true") {
         return Err(Error::conflict(
-            "An engine's built-in agent cannot be deleted",
+            "Archive the agent and confirm permanent deletion",
         ));
     }
-    let home: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'home' AND json_extract(data, '$.agent_id') = ?)")
-        .bind(&id).fetch_one(&mut *tx).await?;
-    if home {
-        return Err(Error::conflict("The home agent cannot be deleted"));
+    let (agent, _) = store::get(&mut tx, "archived_agent", &id).await?;
+    check_removal(&mut tx, &daemon, &agent).await?;
+    let notes: Vec<(i64, String)> =
+        sqlx::query_as("SELECT rowid,data FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
+            .bind(format!("agent:{id}"))
+            .fetch_all(&mut *tx)
+            .await?;
+    for (row, note) in notes {
+        crate::memory::remove(&mut tx, row, &store::parse(&note)?).await?;
     }
-    let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE kind = 'session' AND json_extract(data, '$.lead_agent_id') = ?)")
-        .bind(&id).fetch_one(&mut *tx).await?;
-    if active {
-        return Err(Error::conflict(
-            "Change the lead of this agent's sessions first",
-        ));
-    }
-    for mut child in store::list(&mut tx, "agent", None).await? {
-        if child["reports_to"] == id {
-            child["reports_to"] = agent["reports_to"].clone();
-            store::save(&mut tx, &child).await?;
-            hub::emit(&mut tx, "node", "agent.updated", &child).await?;
-        }
-    }
-    let mut removed = agent.clone();
-    removed["space_ids"] = json!([]);
-    link_agent(&mut tx, &removed, Some(&agent)).await?;
-    sqlx::query("DELETE FROM entities WHERE id = ?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM entities WHERE id = ?1 OR (kind='instruction_proposal' AND parent=?1)",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
     budget::reconcile(&mut tx, None, Some(&id)).await?;
+    crate::identity::delete_folder(&daemon.config.data, &id)?;
     tx.commit().await?;
     hub::notify(&daemon);
     budget::wake_waiting(daemon.into());

@@ -3572,8 +3572,20 @@ async fn f7_org_chart_reports_to_tree_and_cycle_rejection() {
     assert_eq!(err["code"], "validation_failed");
 
     // Deleting Kai re-parents Tess to Rhea.
-    env.call(Method::DELETE, &format!("/agents/{kai_id}"), None, 204)
-        .await;
+    env.call(
+        Method::POST,
+        &format!("/agents/{kai_id}/archive"),
+        None,
+        200,
+    )
+    .await;
+    env.call(
+        Method::DELETE,
+        &format!("/agents/{kai_id}?confirm=true"),
+        None,
+        204,
+    )
+    .await;
     let tess_after = env
         .call(Method::GET, &format!("/agents/{tess_id}"), None, 200)
         .await;
@@ -4523,12 +4535,12 @@ async fn f7_memory_sync_and_human_dispatch_packet() {
     let tess_id = tess["id"].as_str().unwrap();
     let outsider_id = outsider["id"].as_str().unwrap();
 
-    // Save a memory note in Kai's scope.
+    // Only already-shared knowledge may be copied directly to another agent.
     let note = env
         .call(
             Method::POST,
             "/memory",
-            Some(json!({"scope": "agent", "scope_id": kai_id, "title": "API convention", "body": "Always return problem+json"})),
+            Some(json!({"scope": "space", "scope_id": space_id, "title": "API convention", "body": "Always return problem+json"})),
             201,
         )
         .await;
@@ -4570,6 +4582,7 @@ async fn f7_memory_sync_and_human_dispatch_packet() {
         })
         .await;
 
+    let private=env.call(Method::POST,"/memory",Some(json!({"scope":"agent","scope_id":kai_id,"title":"Private","body":"Personal technique"})),201).await;
     // 1) MEMORY_SYNC copies note to Tess's scope without starting any turn.
     env.app
         .scope(async || {
@@ -4580,6 +4593,19 @@ async fn f7_memory_sync_and_human_dispatch_packet() {
                 },
                 agent: kai_id.to_owned(),
             };
+            let rejected = crate::a2a::call(
+                &env.daemon,
+                &scope,
+                "a2a_send",
+                &json!({
+                    "type":"MEMORY_SYNC","to":tess_id,"goal_id":goal_id,"summary":"Private copy",
+                    "input":{"note_ids":[private["id"]],"scope":"agent"}
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(rejected.1, "forbidden");
             let res = crate::a2a::call(
                 &env.daemon,
                 &scope,
@@ -4925,6 +4951,7 @@ mod askmode;
 mod cutover;
 mod handoff;
 mod home;
+mod lifecycle;
 mod login;
 mod network;
 mod onboarding;
@@ -7013,3 +7040,5 @@ async fn g1_6_side_question_requires_read_only_engine() {
     assert_eq!(st, 422, "{body}");
     assert_eq!(body["code"], json!("engine_unsupported"), "{body}");
 }
+
+mod memory_g11;
