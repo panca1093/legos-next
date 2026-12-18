@@ -3462,7 +3462,8 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    for _ in 0..200 {
+    // 30 s: CI runners under full-suite load can exceed 10 s for multi-process chains.
+    for _ in 0..600 {
         if check().await {
             return;
         }
