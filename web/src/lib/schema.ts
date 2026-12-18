@@ -487,6 +487,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{agent_id}/soul-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getAgentSoulTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{agent_id}/files/{name}": {
         parameters: {
             query?: never;
@@ -4830,6 +4848,32 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+        };
+    };
+    getAgentSoulTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Soul for the agent's current role */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        role: string;
+                        text: string;
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
         };
     };
     getAgentFile: {

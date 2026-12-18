@@ -7,7 +7,7 @@ import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AgentIcon } from './AgentIcon';
 import { AGENT_FILES, AgentFileEditor, AgentSkillFiles, InstructionReview, useInstructionProposals, type AgentFileName } from './AgentFiles';
-import { AgentSettings, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
+import { AgentProfileEditor, AgentSettings, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
 import { ExplorerFileRow } from './Explorer';
 import { MemoryPanel } from './MemoryPanel';
 
@@ -16,7 +16,7 @@ type Session = Schema['SessionSummary'];
 type Run = Schema['Run'];
 type Capability = { id?: string; name?: string; label?: string; delivery?: string | null; reason?: string | null };
 type MemorySource = { chat_id: string; chat_kind: 'session' | 'agent' | 'issue'; turn_id: string; goal_id?: string };
-type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools';
+type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'profile' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -140,8 +140,8 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
   const modelPage = tab === 'model' && !archived;
-  const settingsSection = { model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
-    memory: 'Memory', skills: 'Skills', 'agent-tools': 'Tools' }[tab as 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools'];
+  const settingsSection = { profile: 'Profile', model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
+    memory: 'Memory', skills: 'Skills', 'agent-tools': 'Tools' }[tab as 'profile' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools'];
   const inSettings = tab === 'settings' || Boolean(settingsSection);
   const identity = tab === 'soul' ? 'SOUL.md' : tab === 'instructions' ? 'AGENTS.md' : undefined;
   const memory = <MemoryPanel readOnly={archived} key={`agent:${id}`} api={api} target={{ scope: 'agent', id, label: 'Agent memory' }} agents={agents}
@@ -170,8 +170,9 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
           </span>
           {archived ? <span>Archived</span> : null}
         </div>
-        {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
+        {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onEditProfile={() => setTab('profile')} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
           protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />}
+        {tab === 'profile' && !archived && <AgentProfileEditor api={api} agent={agent} onReload={onReload} />}
         {identity && <div className="flex flex-col overflow-hidden rounded-ds-md border border-[var(--border-subtle)]"><AgentFileEditor key={identity} api={api} id={id} file={identity} archived={archived} refresh={String(refresh)} onSaved={onReload} /></div>}
         {tab === 'skills' && <AgentSkillFiles api={api} id={id} refresh={refresh} />}
         {tab === 'memory' && memory}
