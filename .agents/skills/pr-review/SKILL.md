@@ -1,0 +1,69 @@
+---
+name: pr-review
+description: "Read-only review of a Legos Studio PR or branch: reviewer-ordered walkthrough, findings proven by a concrete case, six verification checks, verdict APPROVE / REQUEST_CHANGES / ABSTAIN. Use for \"review PR 61\", \"review this branch\", \"is this PR ready\". Never edits code, never posts."
+---
+
+# PR review
+
+Observe and report. No edits, no commits, no PR comments. `git status` must be unchanged at the end.
+
+## 1. Scope and intent
+- PR: `gh pr view <n> --json title,body,headRefOid,files`, `gh pr diff <n>`. Branch: `git worktree add --detach ../legos-review origin/<branch>`, diff `origin/main...HEAD` there, `git worktree remove ../legos-review` at the end. Nothing named: current branch vs `origin/main`, else uncommitted changes.
+- State the intent in one sentence from the PR body and commits. If the diff contradicts it or it is unclear, stop and ask before reviewing.
+
+## 2. Read
+Read each hunk's surrounding code, callers and tests. When a signature, route, event or schema changes, grep every caller in `daemon/`, `web/`, `api/openapi.yaml`, `e2e/`. Assumed load: one user's daemon running several engines at once.
+
+## 3. Hunt, in this order
+1. **Bug:** wrong result, crash, edge case (empty, last item, reconnect, cancel mid-turn), broken caller, fix applied in one caller only.
+2. **Risk:** unchecked input from client or engine, tokens or stream tickets logged, swallowed error, write without transaction, state lost on restart.
+3. **Scale:** check-then-write race, unbounded growth, query per item, child process or task never reaped.
+4. **Tests:** changed behaviour no test pins.
+5. **Lean:** dead code, unused existing helper (name its path), dependency for a few lines, one-user abstraction.
+
+Every finding needs a concrete case: this input or state gives this wrong result. No case, no finding. Re-read the lines to confirm it. No style taste, no "consider".
+
+## 4. Checks (run each one)
+- **Checks (CI):** `gh pr checks <n>` on the head SHA (CI runs fmt, clippy `--all-targets`, `cargo test`, web lint and build). No CI result: run them yourself. Fakeengine only, never real engines.
+- **Repo rules** (`AGENTS.md`): openapi changed in the same PR; no raw `tokio::spawn`; engine env drops gh tokens; `web/` uses DS components and tokens only; no per-feature folders; replaced code deleted; no AI attribution; only the PR's own `plan.md` row changed among docs; DS changes published to the artifact.
+- **Docs:** `plan.md` row status; verify-legos `features/` entry; PR body has real Verify output.
+- **Missing tests:** for each TEST finding, the test file, what it asserts, the input that triggers it.
+- **UI** (only if `web/` or `prototype/` changed): `ui-inventory.mjs` shows no new hand-built components; `ui-render-diff.mjs` output in the PR body or run; light and dark screenshots next to the prototype. Contrast passes when `npm run lint` passes and no new colour token or text/background pair was added; otherwise measure 4.5:1. New clickable elements are buttons or links (keyboard reachable).
+- **Security** (only if `daemon/src/http/`, `access.rs`, `permission.rs`, `exec.rs`, `term*`, `acp.rs`, `login.rs`, `apikey.rs`, `mcp_proxy.rs` or engine env changed): every new route checks the token; no path escapes the space, worktree or agent folder; no argument or shell injection into `git`/`gh`/terminal; no token or stream ticket in logs or URLs; no gh token in engine env; engines stay within the chat's access level.
+
+A check that could not run is not a pass: the verdict becomes ABSTAIN. A rule you cannot quote is a NIT.
+
+## 5. Output
+**Intent:** one sentence, and whether the diff matches it.
+
+**Walkthrough**, never in file order: *Core logic* (why each change, how files connect; pseudocode only for dense control flow; a before/after trace of one small input only when the behaviour change is hard to predict; tag at most a few hunks **Subtle / Breaking / Race / Perf**), then *Wiring* one line per file, then *Mechanical* as a path list with `+/-`.
+
+**Findings**, one fenced `json` array ordered by level, `[]` when none. Each string is one or two plain sentences:
+
+```json
+{
+  "id": 1,
+  "level & conf": "FIX - 7",
+  "detail": "path:line, then the input or state and the wrong result.",
+  "impact": "What the user sees if it ships.",
+  "fix": "Smallest change, prefer deleting."
+}
+```
+`level & conf` is `<LEVEL> - <confidence 1-10>`. Levels:
+- **BLOCKER** users hit a wrong result, security hole, data loss, or a broken repo rule.
+- **FIX** a real bug or risk with small impact: rare input, easy workaround, no data lost.
+- **TEST** changed behaviour no test pins, or a missing doc or verify entry.
+- **NIT** lean, duplication, small speed-ups, anything uncitable.
+
+**Verification**, one row per check. Result starts with ✅ good, ❌ broken, ⚠️ partial or not run, ➖ N/A, then a count or one word (at most four words). Evidence is what proved it: the command, file or link, at most six words. Details live in the findings, cited by `id` as `#N`. Example:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Checks | ✅ 8/8 green | `gh pr checks 62` |
+| Repo rules | ❌ 2 broken (#1, #2) | `AGENTS.md:29`, `:87` |
+| Docs | ✅ Complete | `plan.md`, `agent-manager.md` |
+| Missing tests | ⚠️ 1 specified (#5) | `tests/lifecycle.rs` |
+| UI | ✅ Passed | `ui-inventory.mjs`, lint green |
+| Security | ➖ N/A | no governed files changed |
+
+**Verdict:** `✅ APPROVE` (every row ✅ or ➖, no BLOCKER or TEST), `❌ REQUEST_CHANGES: fix 1, 3`, or `⚠️ ABSTAIN: <check> could not run`. Then `Not checked:` one line if anything relevant was skipped.
