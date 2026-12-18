@@ -153,7 +153,7 @@ export function AgentProfileEditor({ api, agent, onReload }: {
   </div>;
 }
 
-export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
+export function AgentSettings({ modelPage, onOpenModel, onEditProfile, onOpenOrganization, api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
   api: Client;
   agent: Agent;
   agents: Agent[];
@@ -162,15 +162,13 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
   archived?: boolean;
   protectedAgent?: boolean;
   modelPage?: boolean;
-  onOpenModel?: () => void;
-  onEditProfile?: () => void;
+  onOpenModel: () => void;
+  onEditProfile: () => void;
+  onOpenOrganization?: () => void;
   onOpen: (target: AgentSettingsTarget) => void;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
 }) {
-  const roleId = useId();
-  const [role, setRole] = useState(agent.role);
-  const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<AgentTransition>();
@@ -206,8 +204,8 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
     {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
   </section>;
 
-  return <div className={onEditProfile ? 'space-y-5' : 'space-y-4'}>
-    {onEditProfile && !archived && <button type="button" aria-label="Edit profile" onClick={onEditProfile}
+  return <div className="space-y-5">
+    {!archived && <button type="button" aria-label="Edit profile" onClick={onEditProfile}
       className="flex w-full items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3 text-left hover:bg-[var(--surface-hover)]">
       <AgentIcon agent={agent} size="lg" />
       <span className="min-w-0 flex-1">
@@ -218,14 +216,8 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, api, agen
     </button>}
     {!archived && <>
       <Group title="Agent">
-        <Row label="Harness and model" value={onOpenModel ? <><HarnessIcon id={agent.engine_id} />{engine?.name}</> : engine?.name} onClick={onOpenModel ?? (() => setPicking((value) => !value))} />
-        {picking && <div className="p-2">{picker}</div>}
-        {!onEditProfile && <div className="flex flex-wrap items-end gap-2 px-3 py-2">
-          <Field id={roleId} className="min-w-0 flex-1" label="Role" value={role}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRole(event.target.value.slice(0, 48))} />
-          <Button variant="quiet" size="sm" disabled={saving || !role.trim() || role.trim() === agent.role}
-            onClick={() => void patch({ role: role.trim() })}>Save role</Button>
-        </div>}
+        <Row label="Harness and model" value={<><HarnessIcon id={agent.engine_id} />{engine?.name}</>} onClick={onOpenModel} />
+        {onOpenOrganization && <Row label="Organization" onClick={onOpenOrganization} />}
         <div className="flex items-center justify-between gap-2 px-3 py-2 text-body text-[var(--ink)]">
           Home chat access
           <AccessPicker key={engine?.id} api={api} activeEngine={engine} accessPath={`${path}/chat/access`} />

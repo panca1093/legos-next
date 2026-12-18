@@ -1167,7 +1167,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             hasMorePackets={Boolean(packetsCursor)}
             focusPacketId={focusPacketId}
             onClearFocusPacket={() => setFocusPacketId(undefined)}
-            onOpenAgent={showAgent} onTransition={transition}
+            onOpenAgent={showAgent} onTransition={transition} onMemorySource={showSource}
             refresh={homeTick} homeAgentId={home?.agent_id}
             onReload={async () => { await loadWorkspace(); }}
             onPacketsChanged={async (updated?: Schema['Packet']) => {

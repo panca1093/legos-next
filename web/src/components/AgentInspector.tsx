@@ -1,5 +1,5 @@
 import { CircleCheck, Clock, FileClock, ListChecks, MessageSquare, Plug } from 'lucide-react';
-import { shortTime } from './AgentsView';
+import { shortTime } from '../lib/conversations';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useId, useState, type ChangeEvent, type ReactNode } from 'react';
@@ -38,39 +38,41 @@ function Retry({ message, onRetry, label = 'Retry' }: { message: string; onRetry
 }
 
 // The agent's side of the workspace inspector: Home, Tools, Chats and Files for the active standing chat.
-export function AgentInspector({ header, lastRequest, api, agent, agents, engines, spaces, sessions, needs, refresh, memoryRefresh, local,
-  archived, protectedAgent, initialTarget, selectedMemoryNote, activeFile, onReload, onTransition, onSettings,
+export function AgentInspector({ header = null, lastRequest, api, agent, agents, engines, spaces, sessions = [], needs = [], refresh, memoryRefresh, local = false,
+  archived = false, protectedAgent, onCloseSettings, onOpenOrganization, initialTarget, selectedMemoryNote, activeFile, onReload, onTransition, onSettings,
   onHomeChat, onSession, onRun, onFile, onMemorySource, onError }: {
   lastRequest?: string;
-  header: HTMLDivElement | null;
+  header?: HTMLDivElement | null;
   api: Client;
   agent: Agent & { identity_folder?: string };
   agents: Agent[];
   engines: Schema['Engine'][];
   spaces: Schema['Space'][];
-  sessions: Session[];
-  needs: ReactNode[];
+  sessions?: Session[];
+  needs?: ReactNode[];
   refresh: number;
   memoryRefresh: number;
-  local: boolean;
-  archived: boolean;
+  local?: boolean;
+  archived?: boolean;
   protectedAgent: boolean;
+  onCloseSettings?: () => void;
+  onOpenOrganization?: () => void;
   initialTarget?: AgentSettingsTarget;
   selectedMemoryNote?: string;
   activeFile?: AgentFileName;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
-  onSettings: (tab: 'mcp' | 'skills') => void;
-  onHomeChat: () => void;
-  onSession: (session: Session) => void;
-  onRun: (run: Run) => void;
-  onFile: (file: AgentFileName) => void;
-  onMemorySource: (source: MemorySource) => void;
+  onSettings?: (tab: 'mcp' | 'skills') => void;
+  onHomeChat?: () => void;
+  onSession?: (session: Session) => void;
+  onRun?: (run: Run) => void;
+  onFile?: (file: AgentFileName) => void;
+  onMemorySource?: (source: MemorySource) => void;
   onError: (message: string) => void;
 }) {
   const id = agent.id!;
   const tabFor = (target?: AgentSettingsTarget): PanelTab => target === 'tools' || target === 'skills' ? 'tools' : target ? 'files' : 'home';
-  const [tab, setTab] = useState<PanelTab>(() => tabFor(initialTarget));
+  const [tab, setTab] = useState<PanelTab>(() => onCloseSettings ? 'settings' : tabFor(initialTarget));
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(initialTarget === 'memory');
   const [runs, setRuns] = useState<Run[]>();
@@ -89,12 +91,13 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const soulLine = (agent.soul ?? '').split('\n').find((line) => line.trim() && !line.startsWith('#'));
 
   useEffect(() => {
+    if (onCloseSettings) return;
     let active = true;
     api.request<Page<Run>>(`/runs?agent_id=${id}&limit=20`).then(({ data }) => {
       if (active) { setRuns(data.items ?? []); setRunsError(''); }
     }).catch((err) => { if (active) setRunsError(errorText(err)); });
     return () => { active = false; };
-  }, [api, id, refresh, runsRetry]);
+  }, [api, id, refresh, runsRetry, onCloseSettings]);
 
   useEffect(() => {
     if (tab !== 'tools' && tab !== 'agent-tools') return;
@@ -129,7 +132,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
 
   const sessionTitle = (run: Run) => sessions.find((item) => item.id === run.session_id)?.title || (run.goal_id ? 'Goal job' : 'Home chat');
   const runRows = (items: Run[]) => items.map((run) => <li key={run.id}>
-    <button type="button" className={rowClass} onClick={() => onRun(run)}>
+    <button type="button" className={rowClass} onClick={() => onRun?.(run)}>
       {run.state === 'ended' ? <CircleCheck size={15} className="shrink-0 text-[var(--accent)]" aria-label="Completed" />
         : <FileClock size={15} className="shrink-0 text-[var(--ink-muted)]" aria-hidden />}
       <span className="flex-1 truncate">{sessionTitle(run)}</span>
@@ -162,8 +165,8 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
       {inSettings && <>
         <header className="space-y-2 border-b border-[var(--border-subtle)] pb-3">
           <div role="navigation" aria-label="Breadcrumb" className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]">
-            <IconButton icon="arrowLeft" label={settingsSection ? "Back to settings" : "Back to agent home"}
-              onClick={() => setTab(settingsSection ? 'settings' : 'home')} />
+            <IconButton icon="arrowLeft" label={settingsSection ? 'Back to settings' : onCloseSettings ? 'Close drawer' : 'Back to agent home'}
+              onClick={() => { if (!settingsSection && onCloseSettings) onCloseSettings(); else setTab(settingsSection ? 'settings' : 'home'); }} />
             <span className="truncate">{agent.name}</span>
             {settingsSection && <>
               <span aria-hidden>/</span>
@@ -173,7 +176,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
           </div>
           <h2 className="text-title text-[var(--ink)]">{settingsSection || 'Settings'}</h2>
         </header>
-        {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onEditProfile={() => setTab('profile')} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
+        {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onOpenOrganization={onOpenOrganization} onEditProfile={() => setTab('profile')} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
           protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />}
         {tab === 'profile' && !archived && <AgentProfileEditor api={api} agent={agent} onReload={onReload} />}
         {identity && <div className="flex flex-col overflow-hidden rounded-ds-md border border-[var(--border-subtle)]"><AgentFileEditor key={identity} api={api} id={id} file={identity} archived={archived} refresh={String(refresh)} onSaved={onReload} /></div>}
@@ -225,8 +228,8 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
         {capabilities?.length === 0 && <p className={muted}>No capabilities reported.</p>}
         {toolsError && <Retry message={toolsError} onRetry={() => setToolsRetry((count) => count + 1)} />}
         {tab === 'tools' && <div className="flex flex-wrap justify-center gap-2 pt-3">
-          <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings('mcp')}>MCP settings</Button>
-          <Button variant="quiet" size="sm" trailing="arrowRight" onClick={() => onSettings('skills')}>Skills settings</Button>
+          <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings?.('mcp')}>MCP settings</Button>
+          <Button variant="quiet" size="sm" trailing="arrowRight" onClick={() => onSettings?.('skills')}>Skills settings</Button>
         </div>}
       </section>}
       {tab === 'chats' && <section className="space-y-2">
@@ -239,7 +242,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
               {lastRequest && <span className="block truncate text-body-sm text-[var(--ink-muted)]">{lastRequest}</span>}
             </span><span className={muted}>Pinned</span>
           </button></li>}
-          {led.map((item) => <li key={item.id}><button type="button" className={rowClass} onClick={() => onSession(item)}>
+          {led.map((item) => <li key={item.id}><button type="button" className={rowClass} onClick={() => onSession?.(item)}>
             <MessageSquare size={15} className="shrink-0 text-[var(--ink-muted)]" aria-hidden />
             <span className="min-w-0 flex-1"><span className="block truncate">{item.title || 'Session'}</span>
               {item.snippet && <span className="block truncate text-body-sm text-[var(--ink-muted)]">{item.snippet}</span>}
@@ -263,7 +266,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
           <li><button type="button" className="explorer-row" aria-expanded={skillsOpen} onClick={() => setSkillsOpen(open => !open)}>
             <Icon name={skillsOpen ? 'chevronDown' : 'chevronRight'} size={14} /><Icon name="folder" size={14} /><span>skills/</span>
           </button>{skillsOpen && <div className="py-2 pl-4"><AgentSkillFiles api={api} id={id} refresh={refresh} /></div>}</li>
-          {AGENT_FILES.map((name) => <ExplorerFileRow key={name} name={name} path={name} selected={activeFile} onOpen={() => onFile(name)} />)}
+          {AGENT_FILES.map((name) => <ExplorerFileRow key={name} name={name} path={name} selected={activeFile} onOpen={() => onFile?.(name)} />)}
         </ul>
         {memoryOpen && <div id={`agent-memory-${id}`}>
           {memory}

@@ -81,3 +81,10 @@ export function applyDelta(messages: Message[], delta: {
     return { ...message, parts };
   });
 }
+
+export function shortTime(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
