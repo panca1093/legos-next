@@ -7,7 +7,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
-use laravel::db::sqlx::{Connection, SqliteConnection};
+use laravel::db::sqlx::{self, Connection, SqliteConnection};
 use serde_json::{Value, json};
 
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
 
 const INSTRUCTIONS: &str = "Clarify the goal and what would count as done. Keep changes within the agreed scope and verify the outcome with concrete evidence. Ask the owner before consequential actions that need approval. Save only reusable lessons in the appropriate memory scope. To improve these working rules, propose an AGENTS.md change with a reason using instructions_propose and wait for the owner's decision.";
 const SETTLE: Duration = Duration::from_millis(30);
+pub const PURGE_KIND: &str = "agent_purge";
 
 pub fn default_soul(role: &str) -> &'static str {
     match role.trim().to_ascii_lowercase().as_str() {
@@ -170,12 +171,18 @@ pub fn folder(data: &Path, id: &str) -> Result<PathBuf> {
     Ok(root.join(id))
 }
 
-pub fn delete_folder(data: &Path, id: &str) -> Result<()> {
+pub async fn finish_purge(db: &mut SqliteConnection, data: &Path, id: &str) -> Result<()> {
     match fs::remove_dir_all(folder(data, id)?) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
+    sqlx::query("DELETE FROM entities WHERE kind=? AND id=?")
+        .bind(PURGE_KIND)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 fn directory(path: &Path) -> Result<()> {
@@ -381,6 +388,13 @@ pub async fn provision(data: &Path, agent: &mut Value) -> Result<()> {
 }
 
 pub async fn migrate(db: &mut SqliteConnection, data: &Path) -> Result<()> {
+    // The marker survives interruptions after the agent and its private notes are committed.
+    for purge in store::list(db, PURGE_KIND, None).await? {
+        let id = field(&purge, "id");
+        if let Err(error) = finish_purge(db, data, id).await {
+            eprintln!("Agent folder cleanup pending for {id}: {}", error.1);
+        }
+    }
     for mut agent in store::list(db, "agent", None).await? {
         if agent["instructions_hash"].is_string() && agent["soul_hash"].is_string() {
             continue;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Field, HarnessPicker, Icon } from 'virtual:legos-design-system';
+import { engineMark } from './StatusBar';
 import { errorText, type Client, type Schema } from '../lib/client';
 
 type Models = Schema['ChatModels'] & {
@@ -78,7 +79,7 @@ export function HarnessModelPicker({ api, agent, agents, engines, onSwitch }: {
         {available.map((item) => <button key={item.id} type="button" disabled={saving} title={item.name} aria-label={item.name}
           aria-pressed={item.id === harness && !search} onClick={() => { setHarness(item.id!); setQuery(''); }}
           className="h-8 w-8 rounded-ds-sm text-label font-semibold text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] aria-pressed:text-[var(--accent)]">
-          {item.name?.slice(0, 2)}
+          <span aria-hidden className="text-heading">{engineMark(item.id).mark}</span>
         </button>)}
       </div>
       <ul className="min-w-0 flex-1 p-2" aria-label="Models">

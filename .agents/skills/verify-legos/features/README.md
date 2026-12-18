@@ -38,6 +38,8 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
+- [Agent manager](./agent-manager.md) covers G11 identity, settings, lifecycle and private and shared learning.
+
 - [Onboarding](./onboarding.md) covers `studio doctor`, local pairing, onboarding wizard, and implicit engine agent creation.
 - [Sessions and chat](./sessions-and-chat.md) covers creating sessions, warm multi-turn chat, engine/model picker, and MCP handoff.
 - [Goals and board](./goals-and-board.md) covers proposing/running goals, budget caps, transient retry recovery, and Board views.

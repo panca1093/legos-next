@@ -1,8 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
-import { Button, DiffView, Icon, IconButton } from 'virtual:legos-design-system';
-import { ApiError, errorText, type Client, type Schema } from '../lib/client';
-import { ExplorerFileRow } from './Explorer';
+import { Button, DiffView } from 'virtual:legos-design-system';
+import { ApiError, errorText, type Client } from '../lib/client';
+import { CodeEditor } from './CodeEditor';
 
 export type AgentFileName = 'SOUL.md' | 'AGENTS.md';
 
@@ -15,84 +14,64 @@ type IdentityFile = {
 };
 
 type Draft = { base: IdentityFile; text: string; newer?: IdentityFile };
-const FILES: AgentFileName[] = ['SOUL.md', 'AGENTS.md'];
+export const AGENT_FILES: AgentFileName[] = ['SOUL.md', 'AGENTS.md'];
 
-export function AgentFiles({ api, id, folder, local, archived, file, refresh, onOpen, onSaved }: {
+// Opens in a workspace tab; reloads on `refresh`, keeping an unsaved draft when the file changed on disk.
+export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
   api: Client;
   id: string;
-  folder?: string;
-  local: boolean;
   archived: boolean;
   file: AgentFileName;
   refresh: string;
-  onOpen: (file: AgentFileName) => void;
   onSaved: () => Promise<void>;
 }) {
-  const [drafts, setDrafts] = useState<Partial<Record<AgentFileName, Draft>>>({});
-  const [errors, setErrors] = useState<Partial<Record<AgentFileName, string>>>({});
-  const [saving, setSaving] = useState<AgentFileName>();
+  const [draft, setDraft] = useState<Draft>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [folderStatus, setFolderStatus] = useState('');
   const path = `/agents/${id}/files/${file}`;
-  const draft = drafts[file];
-  const folderPath = folder ?? draft?.base.folder;
 
   useEffect(() => {
+    if (!refresh) return;
     let active = true;
     api.request<IdentityFile>(path).then(({ data }) => {
       if (!active) return;
-      setErrors((current) => ({ ...current, [file]: undefined }));
-      setDrafts((current) => {
-        const prior = current[file];
-        const next = prior && prior.text !== prior.base.text
-          ? { ...prior, newer: prior.base.hash === data.hash ? undefined : data }
-          : { base: data, text: data.text };
-        return { ...current, [file]: next };
-      });
-    }).catch((err) => { if (active) setErrors((current) => ({ ...current, [file]: errorText(err) })); });
+      setError('');
+      setDraft(prior => prior && prior.text !== prior.base.text
+        ? { ...prior, newer: prior.base.hash === data.hash ? undefined : data }
+        : { base: data, text: data.text });
+    }).catch(err => { if (active) setError(errorText(err)); });
     return () => { active = false; };
-  }, [api, attempt, file, path, refresh]);
+  }, [api, attempt, path, refresh]);
 
   async function save() {
     if (!draft || saving) return;
-    setSaving(file);
-    setErrors((current) => ({ ...current, [file]: undefined }));
+    setSaving(true);
+    setError('');
     try {
       const { data } = await api.request<IdentityFile>(path, 'PUT', { text: draft.text }, { 'If-Match': draft.base.hash });
-      setDrafts((current) => ({ ...current, [file]: { base: data, text: data.text } }));
+      setDraft(current => ({ base: data, text: current?.text === draft.text ? data.text : current!.text }));
       await onSaved();
     } catch (err) {
       const current = err instanceof ApiError && err.status === 409
         ? (err.problem as { current?: IdentityFile }).current : undefined;
-      if (current?.hash) setDrafts((drafts) => ({ ...drafts, [file]: { ...draft, newer: current } }));
-      else setErrors((errors) => ({ ...errors, [file]: errorText(err) }));
-    } finally { setSaving(undefined); }
+      if (current?.hash) setDraft(previous => ({ ...previous!, newer: current }));
+      else setError(errorText(err));
+    } finally { setSaving(false); }
   }
 
-  async function folderAction() {
-    try {
-      if (local) await invoke('reveal_agent_folder', { id });
-      else if (folderPath) await navigator.clipboard.writeText(folderPath);
-      setFolderStatus(local ? '' : 'Path copied');
-    } catch (err) { setFolderStatus(errorText(err)); }
-  }
-
-  return <section className="space-y-2" aria-label="Agent files">
-    {folderPath && <div className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
-      <span className="min-w-0 truncate font-mono" title={folderPath}>{folderPath}</span>
-      {local ? <Button variant="quiet" size="sm" onClick={() => void folderAction()}>Show in Finder</Button>
-        : <IconButton icon="copy" label="Copy agent folder path" size="sm" onClick={() => void folderAction()} />}
+  return <section className="code-viewer" aria-label={file}>
+    <div className="code-toolbar">
+      <div className="flex w-full items-center justify-between gap-2">
+        <span className="truncate font-mono">{file}{draft && draft.text !== draft.base.text && ' · Unsaved'}</span>
+        {!archived && <Button variant="accent" size="sm" disabled={!draft || Boolean(saving || draft.newer || draft.text === draft.base.text)}
+          onClick={() => void save()}>Save</Button>}
+      </div>
+    </div>
+    {error && <div className="flex items-center justify-between gap-2 text-label text-[var(--danger)]">
+      <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt(count => count + 1)}>Retry</Button>
     </div>}
-    {folderStatus && <p role="status" className="text-label text-[var(--ink-muted)]">{folderStatus}</p>}
-    <ul className="explorer-list" aria-label="Agent folder">
-      {FILES.map((name) => <ExplorerFileRow key={name} name={name} path={name} selected={file} onOpen={() => onOpen(name)} />)}
-      <li className="explorer-row"><Icon name="folder" size={14} /><span>skills/</span>
-        <span className="ml-auto text-label text-[var(--ink-muted)]">Managed in Skills</span></li>
-    </ul>
-    {errors[file] && <div className="flex items-center justify-between gap-2 text-label text-[var(--danger)]">
-      <span role="alert">{errors[file]}</span><Button variant="quiet" size="sm" onClick={() => setAttempt((count) => count + 1)}>Retry</Button>
-    </div>}
-    {!draft ? !errors[file] && <p role="status" className="text-label text-[var(--ink-muted)]">Loading {file}…</p> : <>
+    {!draft ? !error && <p role="status" className="text-label text-[var(--ink-muted)]">Loading {file}…</p> : <>
       {draft.base.truncated && <p role="status" className="text-label text-[var(--warn)]">Only the first {file === 'SOUL.md' ? '4,000' : '8,000'} characters reach the agent.</p>}
       {draft.newer && <div role="status" className="space-y-2 rounded-ds-md bg-[var(--warn-tint)] p-2 text-label text-[var(--warn)]">
         <p>{file} changed on disk. Your draft is still here.</p>
@@ -100,22 +79,12 @@ export function AgentFiles({ api, id, folder, local, archived, file, refresh, on
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-mono-sm">{draft.newer.text}</pre>
         </details>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" size="sm" onClick={() => setDrafts((current) => ({
-            ...current, [file]: { base: draft.newer!, text: draft.newer!.text },
-          }))}>Discard draft and reload</Button>
-          <Button variant="quiet" size="sm" onClick={() => setDrafts((current) => ({
-            ...current, [file]: { base: draft.newer!, text: draft.text },
-          }))}>Keep draft for next save</Button>
+          <Button variant="quiet" size="sm" onClick={() => setDraft({ base: draft.newer!, text: draft.newer!.text })}>Discard draft and reload</Button>
+          <Button variant="quiet" size="sm" onClick={() => setDraft({ base: draft.newer!, text: draft.text })}>Keep draft for next save</Button>
         </div>
       </div>}
-      <textarea data-ds-raw="multiline identity file editor" aria-label={file} value={draft.text} rows={8}
-        readOnly={archived || saving === file}
-        onChange={(e) => setDrafts((current) => ({ ...current, [file]: { ...draft, text: e.target.value } }))}
-        className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 font-mono text-mono-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
-      {!archived && <div className="flex justify-end">
-        <Button variant="accent" size="sm" disabled={Boolean(saving || draft.newer || draft.text === draft.base.text)}
-          onClick={() => void save()}>Save</Button>
-      </div>}
+      <CodeEditor label={file} content={draft.text} language="markdown"
+          onChange={archived ? undefined : text => setDraft(current => ({ ...current!, text }))} />
     </>}
   </section>;
 }

@@ -28,21 +28,22 @@ async function eventually(test) {
   }
   assert.fail('Timed out waiting for ' + test);
 }
-const name = 'Alfred' + Date.now().toString().slice(-5);
+const name = 'Alfred';
 const agent = await api('/agents', { name, role: 'builder', engine_id: 'eng_codex', space_ids: [space], can_lead: true });
 const base = '/agents/' + agent.id;
 const files = base + '/files/';
+const routine = await api('/spaces/' + space + '/routines', { agent_id: agent.id, title: 'Review open branches', cron: '0 8 * * 1', enabled: false });
 const rules = await api(files + 'AGENTS.md');
 const session = await api('/spaces/' + space + '/sessions', { mode: 'none', title: 'Branch review ' + name, lead_agent_id: lead });
 const fixture = join(state.state_dir, 'turns.json');
 const script = JSON.parse(readFileSync(fixture));
 script[name] = [[
-  { mcp: 'instructions_propose', args: { base_hash: rules.hash, text: 'Check ancestry before opening a second PR.', reason: 'Reuse the review correction.' } },
-  { mcp: 'memory_save', args: { title: 'Branch ancestry ' + name, body: 'Compare merge bases before creating a follow-up branch.' } },
-  { text: 'Review complete.' },
+  { quiet: true, mcp: 'instructions_propose', args: { base_hash: rules.hash, text: 'Check ancestry before opening a second PR.', reason: 'Reuse the review correction.' } },
+  { quiet: true, mcp: 'memory_save', args: { title: 'Branch ancestry ' + name, body: 'Compare merge bases before creating a follow-up branch.' } },
+  { text: 'Yes. The follow-up includes every commit from the original PR, plus one review fix. I’d update the original branch so the review history stays together.' },
 ]];
 writeFileSync(fixture, JSON.stringify(script));
-await api(base + '/chat/messages', { text: 'Check the two branches.' });
+await api(base + '/chat/messages', { text: 'Does the follow-up PR include the original fixes?' });
 const notes = async () => (await api('/memory?scope=agent&scope_id=' + agent.id)).items;
 await eventually(async () => (await notes()).length === 1 && (await api(base)).status === 'idle');
 const note = (await notes())[0];
@@ -51,12 +52,14 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.setDefaultTimeout(7500);
 const button = (name, root = page) => root.getByRole('button', { name, exact: typeof name === 'string' });
-const tab = name => page.getByRole('tab', { name, exact: typeof name === 'string' }).click();
-const panel = page.getByLabel(name + ' panel', { exact: true });
+const panel = page.getByLabel(name + ' inspector', { exact: true });
+const tab = name => page.getByRole('tab', { name, exact: true }).click();
+const roster = label => page.getByRole('tab', { name: label, exact: typeof label === 'string' }).click();
+const file = page.locator('section[aria-label="SOUL.md"]');
 const settings = () => button(name + ' settings', panel).click();
 const open = async (archived = false) => {
   await button('Org chart & A2A').click();
-  await tab(archived ? 'Archived' : /^Agent roster/);
+  await roster(archived ? 'Archived' : /^Agent roster/);
   await button('Open ' + name).click();
   await panel.waitFor();
 };
@@ -70,28 +73,58 @@ try {
   await page.addInitScript(value => sessionStorage.setItem('legos.pairing', value), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
   await page.goto(state.web_url);
   await open();
-  await panel.getByText('Review instructions change').click();
   await shot('home');
+  await panel.getByText('Review instructions change').click();
+  await shot('review');
   await button('Approve', panel).click();
   await eventually(async () => (await api(files + 'AGENTS.md')).text === 'Check ancestry before opening a second PR.');
   console.log('PASS AF-10 owner-approved diff applied');
+  await shot('home-after');
   await tab('Chats');
   await shot('chats');
+  await panel.getByPlaceholder('Search chats and workers').fill('no match');
+  assert.equal(await button(/Home chat/, panel).count(), 0);
+  await panel.getByPlaceholder('Search chats and workers').fill('');
+  await button(/Home chat/, panel).waitFor();
   await tab('Tools');
-  await panel.getByText(/capabilities unavailable/i).waitFor();
+  await panel.getByText(/Tool list unavailable/i).waitFor();
   await shot('tools');
+  const capabilities = '**' + base + '/capabilities';
+  await page.route(capabilities, route => route.fulfill({ json: { items: [
+    { id: 'review', name: 'Review', delivery: 'gateway http' },
+    { id: 'deploy', name: 'Deploy', reason: 'Disabled by owner' },
+  ] } }));
+  await tab('Home');
+  await tab('Tools');
+  await panel.getByText('gateway http').waitFor();
+  await panel.getByText('Disabled by owner').waitFor();
+  await shot('tools-contract-fixture');
+  await page.unroute(capabilities);
   await tab('Files');
-  const editor = panel.getByRole('textbox', { name: 'SOUL.md' });
+  await button('SOUL.md', panel).click();
+  await shot('files');
+  const editor = page.getByRole('textbox', { name: 'SOUL.md' });
   await editor.fill('Preserve my unfinished edit.');
-  const file = await api(files + 'SOUL.md');
-  await api(files + 'SOUL.md', { text: 'Changed in the IDE.' }, 'PUT', { 'If-Match': file.hash });
-  await button('Save', panel).click({ timeout: 900 }).catch(() => {});
-  await panel.getByText(/changed on disk/).waitFor();
-  assert.equal(await editor.inputValue(), 'Preserve my unfinished edit.');
+  await button('AGENTS.md', panel).click();
+  await page.getByRole('textbox', { name: 'AGENTS.md' }).waitFor();
+  await button('SOUL.md', panel).click();
+  assert.equal(await editor.innerText(), 'Preserve my unfinished edit.');
+  const disk = await api(files + 'SOUL.md');
+  await api(files + 'SOUL.md', { text: 'Changed in the IDE.' }, 'PUT', { 'If-Match': disk.hash });
+  await button('Save', file).click({ timeout: 900 }).catch(() => {});
+  await file.getByText(/changed on disk/).waitFor();
+  assert.equal(await editor.innerText(), 'Preserve my unfinished edit.');
   await shot('files-conflict');
-  await button('Discard draft and reload', panel).click();
-  assert.equal(await editor.inputValue(), 'Changed in the IDE.');
+  await button('Keep draft for next save', file).click();
+  assert.equal(await editor.innerText(), 'Preserve my unfinished edit.');
+  const newer = await api(files + 'SOUL.md');
+  await api(files + 'SOUL.md', { text: 'Another IDE save.' }, 'PUT', { 'If-Match': newer.hash });
+  await button('Save', file).click({ timeout: 900 }).catch(() => {});
+  await button('Discard draft and reload', file).click();
+  await eventually(async () => (await editor.innerText()) === 'Another IDE save.');
   console.log('PASS AF-3/4 conflict preserves the draft and reloads disk content');
+  await tab('Files');
+  await button('memory/', panel).click();
   await button(/Branch ancestry/, panel).click();
   await button('Open source', panel).waitFor();
   await button('Promote to Space Memory', panel).click();
@@ -108,6 +141,20 @@ try {
   console.log('PASS AF-15 cancellation and move update both scopes');
   await tab('Home');
   await settings();
+  const schedule = panel.getByRole('checkbox', { name: /Review open branches/ });
+  await schedule.click();
+  await eventually(() => schedule.isChecked());
+  await eventually(async () => (await api('/routines/' + routine.id)).enabled);
+  await schedule.click();
+  await eventually(async () => !(await schedule.isChecked()));
+  await eventually(async () => !(await api('/routines/' + routine.id)).enabled);
+  await button('Chat access level', panel).click();
+  await panel.locator('[role="menuitemradio"][data-level="plan"]').click();
+  await eventually(async () => (await api(base + '/chat/access')).level === 'plan');
+  await panel.getByLabel('Role', { exact: true }).fill('writer');
+  await button('Save role', panel).click();
+  await eventually(async () => (await api(base)).role === 'writer');
+  assert.equal((await api(base + '/chat/access')).level, 'plan');
   await button(/^Harness and model/, panel).click();
   const changed = page.waitForResponse(r => r.url().endsWith(base + '/chat/model') && r.request().method() === 'POST');
   await panel.getByLabel('Effort', { exact: true }).selectOption('high');
@@ -120,6 +167,16 @@ try {
   await shot('edit');
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
+  await button('Hire agent').click();
+  const hire = page.getByRole('dialog', { name: 'Hire agent' });
+  const suggestion = hire.getByLabel('Home chat access');
+  assert.match(await suggestion.locator('option').first().innerText(), /Accept edits/);
+  await hire.getByLabel('Role', { exact: true }).fill('finance');
+  assert.match(await suggestion.locator('option').first().innerText(), /Plan/);
+  await suggestion.selectOption('accept-edits');
+  await hire.getByLabel('Role', { exact: true }).fill('reviewer');
+  assert.equal(await suggestion.inputValue(), 'accept-edits');
+  await button('Cancel', hire).click();
   console.log('PASS AF-9 all tabs, shared settings, persisted effort and both themes');
   await button('Sessions & code').click();
   await page.getByText(session.title, { exact: true }).first().click();
@@ -130,18 +187,36 @@ try {
   await page.reload();
   await open();
   await tab('Files');
+  await button('memory/', panel).click();
   await panel.getByText(/0 saved/).waitFor();
   await tab('Home');
+  await settings();
+  await api('/routines/' + routine.id, undefined, 'DELETE');
+  await button('Archive agent', panel).click();
+  await button('Confirm archive', panel).click();
+  await panel.getByText(/Change the lead/).waitFor();
+  await api('/sessions/' + routine.session_id, { lead_agent_id: lead }, 'PATCH');
+  await button('Confirm archive', panel).click();
+  await eventually(async () => (await api('/agents?archived=true')).items.some(a => a.id === agent.id));
+  await open(true);
+  await settings();
+  await page.getByText('This chat is archived. Restore the agent to continue.').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Send message' }).count(), 0);
+  await shot('archived');
+  await button('Restore', panel).click();
+  await eventually(async () => (await api('/agents')).items.some(a => a.id === agent.id));
+  await open();
   await settings();
   await button('Archive agent', panel).click();
   await button('Confirm archive', panel).click();
   await eventually(async () => (await api('/agents?archived=true')).items.some(a => a.id === agent.id));
   await open(true);
   await settings();
-  await shot('archived');
-  await button('Restore', panel).click();
-  await eventually(async () => (await api('/agents')).items.some(a => a.id === agent.id));
-  console.log('PASS AF-8 archive and restore, AF-12 space visibility after move and private count after reload');
+  await button('Delete permanently', panel).click();
+  await button('Confirm permanent deletion', panel).click();
+  await eventually(async () => !(await api('/agents?archived=true')).items.some(a => a.id === agent.id));
+  assert((await api('/memory?scope=space&scope_id=' + space)).items.some(n => n.id === note.id));
+  console.log('PASS AF-8 protected archive, restore and confirmed deletion, AF-12 shared note survives and private count after reload');
 } catch (error) {
   await page.screenshot({ path: join(evidence, 'failure.png') });
   console.error((await page.locator('body').innerText()).slice(-1200));

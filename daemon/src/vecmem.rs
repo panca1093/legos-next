@@ -86,11 +86,19 @@ pub async fn retrieve(
         let mut hits = vec![];
         for scope in scopes {
             let hits_in_scope = sqlx::query_as::<_, (i64, f64)>(
-                "SELECT note_id, distance FROM memory_vec WHERE embedding MATCH ? AND scope_key = ? AND k = ? ORDER BY distance"
+                "SELECT note_id, distance FROM memory_vec
+                 WHERE embedding MATCH ? AND scope_key = ? AND k = ?
+                   AND note_id IN (
+                       SELECT rowid FROM entities WHERE kind = 'memory' AND parent = ?
+                         AND json_extract(data, '$.state') = 'saved'
+                         AND coalesce(json_extract(data, '$.pinned'), 0) != 1
+                   )
+                 ORDER BY distance",
             )
             .bind(blob(query))
             .bind(scope)
             .bind(TOP_K as i64)
+            .bind(scope)
             .fetch_all(&mut *db)
             .await?;
             hits.extend(

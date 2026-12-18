@@ -26,6 +26,7 @@ type step struct {
 	SleepMS    int                             `json:"sleep_ms"`
 	Permission *struct{ Kind, Title string }   `json:"permission"`
 	MCP        string                          `json:"mcp"`
+	Quiet      bool                            `json:"quiet"`
 	Args       any                             `json:"args"`
 	Stop       string                          `json:"stop"`
 	Skills     bool                            `json:"skills"`
@@ -273,7 +274,9 @@ func runScripted() {
 					if m := draftID.FindString(reply); m != "" {
 						lastDraft = m
 					}
-					update(reply)
+					if !s.Quiet || !strings.HasPrefix(reply, "MCP ok:") {
+						update(reply)
+					}
 				case s.Skills:
 					update("skills:" + strings.Join(skillDirs, ","))
 				case s.Absent != "":

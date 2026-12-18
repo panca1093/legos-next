@@ -321,6 +321,24 @@ async fn validate_agent(
         }
     }
     daemon.engine(required(data, "engine_id", 60)?)?;
+    validate_reporting(db, data).await?;
+    if let Some(ids) = data["space_ids"].as_array() {
+        for id in ids {
+            store::get(
+                db,
+                "space",
+                id.as_str()
+                    .ok_or_else(|| Error::invalid("Invalid space ID"))?,
+            )
+            .await?;
+        }
+    } else {
+        return Err(Error::invalid("space_ids must be an array"));
+    }
+    Ok(())
+}
+
+async fn validate_reporting(db: &mut SqliteConnection, data: &mut Value) -> Result<()> {
     if data["reports_to"].is_null() {
         data["reports_to"] = json!("human");
     }
@@ -349,30 +367,20 @@ async fn validate_agent(
                 "reports_to would create a cycle",
             ));
         }
-        let (parent, _) = store::get(db, "agent", &manager).await.map_err(|_| {
-            Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "validation_failed",
-                "reports_to must reference an existing agent or human",
-            )
-        })?;
+        let (parent, _) = match store::get(db, "agent", &manager).await {
+            Err(error) if error.1 == "not_found" => {
+                return Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation_failed",
+                    "reports_to must reference an existing agent or human",
+                ));
+            }
+            result => result?,
+        };
         manager = match field(&parent, "reports_to") {
             "" => "human".to_owned(),
             next => next.to_owned(),
         };
-    }
-    if let Some(ids) = data["space_ids"].as_array() {
-        for id in ids {
-            store::get(
-                db,
-                "space",
-                id.as_str()
-                    .ok_or_else(|| Error::invalid("Invalid space ID"))?,
-            )
-            .await?;
-        }
-    } else {
-        return Err(Error::invalid("space_ids must be an array"));
     }
     Ok(())
 }
@@ -641,6 +649,9 @@ async fn update_agent(
     }
     let mut after = before.clone();
     pick(&mut after, &input, AGENT_FIELDS);
+    if input.get("reports_to").is_some() {
+        after.as_object_mut().unwrap().remove("archived_managers");
+    }
     if soul.is_some() {
         after["soul"] = before["soul"].clone();
     }
@@ -743,6 +754,13 @@ async fn set_archived(
         children.extend(store::list(&mut tx, "archived_agent", None).await?);
         for mut child in children {
             if child["reports_to"] == id {
+                // Nested archives append fallbacks after the agent's original manager.
+                let mut managers = child["archived_managers"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                managers.push(json!(id));
+                child["archived_managers"] = json!(managers);
                 child["reports_to"] = agent["reports_to"].clone();
                 store::save(&mut tx, &child).await?;
                 hub::emit(&mut tx, "node", "agent.updated", &child).await?;
@@ -762,6 +780,7 @@ async fn set_archived(
         .execute(&mut *tx)
         .await?;
     if !archived {
+        update_archived_manager_links(&mut tx, &id, true).await?;
         link_agent(&mut tx, &agent, None).await?;
     }
     hub::emit(&mut tx, "node", "agent.updated", &agent).await?;
@@ -770,6 +789,44 @@ async fn set_archived(
     daemon.invalidate_peers();
     hub::notify(&daemon);
     Ok(json_response(StatusCode::OK, view))
+}
+
+async fn update_archived_manager_links(
+    db: &mut SqliteConnection,
+    id: &str,
+    restore: bool,
+) -> Result<()> {
+    let mut children = store::list(db, "agent", None).await?;
+    children.extend(store::list(db, "archived_agent", None).await?);
+    for mut child in children {
+        let Some(mut managers) = child["archived_managers"].as_array().cloned() else {
+            continue;
+        };
+        let Some(index) = managers.iter().position(|manager| manager == id) else {
+            continue;
+        };
+        if restore {
+            let fallback = std::mem::replace(&mut child["reports_to"], json!(id));
+            match validate_reporting(db, &mut child).await {
+                Ok(()) => managers.truncate(index),
+                Err(error) if error.1 == "validation_failed" => {
+                    child["reports_to"] = fallback;
+                    managers.remove(index);
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            managers.remove(index);
+        }
+        if managers.is_empty() {
+            child.as_object_mut().unwrap().remove("archived_managers");
+        } else {
+            child["archived_managers"] = json!(managers);
+        }
+        store::save(db, &child).await?;
+        hub::emit(db, "node", "agent.updated", &child).await?;
+    }
+    Ok(())
 }
 
 async fn delete_agent(
@@ -785,8 +842,19 @@ async fn delete_agent(
             "Archive the agent and confirm permanent deletion",
         ));
     }
+    match store::get(&mut tx, identity::PURGE_KIND, &id).await {
+        Ok(_) => {
+            identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+            tx.commit().await?;
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        Err(error) if error.1 == "not_found" => {}
+        Err(error) => return Err(error),
+    }
     let (agent, _) = store::get(&mut tx, "archived_agent", &id).await?;
     check_removal(&mut tx, &daemon, &agent).await?;
+    identity::folder(&daemon.config.data, &id)?;
+    update_archived_manager_links(&mut tx, &id, false).await?;
     let notes: Vec<(i64, String)> =
         sqlx::query_as("SELECT rowid,data FROM entities WHERE kind='memory' AND (parent=?1 OR (json_extract(data,'$.saved_by')=?1 AND json_extract(data,'$.review') IN ('pending','rejected','invalidated')))")
             .bind(format!("agent:{id}"))
@@ -803,10 +871,13 @@ async fn delete_agent(
     .await?;
     hub::emit(&mut tx, "node", "agent.deleted", &json!({"id":id})).await?;
     budget::reconcile(&mut tx, None, Some(&id)).await?;
-    crate::identity::delete_folder(&daemon.config.data, &id)?;
+    store::add(&mut tx, identity::PURGE_KIND, "", &json!({"id":id})).await?;
     tx.commit().await?;
     hub::notify(&daemon);
-    budget::wake_waiting(daemon.into());
+    budget::wake_waiting(daemon.clone().into());
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    identity::finish_purge(&mut tx, &daemon.config.data, &id).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

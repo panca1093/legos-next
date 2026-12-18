@@ -175,6 +175,7 @@ function read(file: File) {
 }
 
 type Props = {
+  archived?: boolean;
   label: string;
   kind: Tab['kind'];
   lead?: Schema['Agent'];
@@ -201,7 +202,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -509,6 +510,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
                 </p>;
+                if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
@@ -562,6 +564,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         </article>}
       </div>
     </div>
+    {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>
     {selection && (
       <div
         className="selection-popover"
@@ -745,5 +748,6 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         </form>
       </div>
     </div>
+    </>}
   </section>;
 }

@@ -2918,7 +2918,7 @@ async fn test_mcp_pause_edit_delete_apply_to_subsequent_turns_in_same_chat() {
 #[tokio::test]
 async fn test_unified_runs_include_chat_goal_issue_and_skill_studio() {
     let env = server().await;
-    let _script = set_fake_script(json!({
+    let script = set_fake_script(json!({
         "Kai": [
             [{"text": "ok"}],
             [
@@ -2928,6 +2928,13 @@ async fn test_unified_runs_include_chat_goal_issue_and_skill_studio() {
             [{"text": "studio reply"}]
         ]
     }));
+
+    let session_log = script.path().join("session-new");
+    let prompt_log = script.path().join("prompts");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_NEW_LOG", &session_log);
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
 
     let note_dir = write_skill_dir("Guide", "g", &[]);
     let note = env
@@ -2993,6 +3000,24 @@ async fn test_unified_runs_include_chat_goal_issue_and_skill_studio() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+
+    let cwd_log = fs::read_to_string(session_log).unwrap();
+    let issue_session: Value = serde_json::from_str(cwd_log.lines().last().unwrap()).unwrap();
+    let identity_root = env.data.join("agents");
+    assert!(
+        !issue_session
+            .to_string()
+            .contains(identity_root.to_str().unwrap())
+    );
+    let prompts = fs::read_to_string(prompt_log).unwrap();
+    let issue_prompt: Value = serde_json::from_str(prompts.lines().last().unwrap()).unwrap();
+    let issue_text = store::field(&issue_prompt["prompt"][0], "text");
+    assert!(
+        issue_text.contains("Run check")
+            && issue_text.contains("SOUL.md")
+            && issue_text.contains("AGENTS.md"),
+        "{issue_text}"
+    );
 
     // 3. Skill Studio test run
     env.call(

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, FolderGit2, GitBranch, Home, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
-import { AgentMark, Status, IconButton } from 'virtual:legos-design-system';
+import { AgentMark, Status } from 'virtual:legos-design-system';
 import { AgentIcon, characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
@@ -23,9 +23,9 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   return <Status state="done" compact />;
 }
 
-export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onAgent, onNew, onSpace, onRefresh }: {
+export function WorkspaceSidebar({ api, trees, agents, active, width, needs, visible, onOpen, onNew, onSpace, onRefresh }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; width?: number; needs: ReadonlySet<string>; visible: boolean;
-  onAgent: (agent: Schema['Agent']) => void; onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void; onRefresh?: () => void;
+  onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void; onRefresh?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
@@ -87,7 +87,6 @@ export function WorkspaceSidebar({ api, trees, agents, active, width, needs, vis
                 <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
               </span>
             </button>
-            <IconButton icon="settings" size="sm" label={`Manage ${agent.name}`} onClick={() => onAgent(agent)} />
             {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
               onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
           </div>;

@@ -103,7 +103,7 @@ function usdAmount(value: number | string | null | undefined): number {
   return 0;
 }
 
-function shortTime(iso?: string): string {
+export function shortTime(iso?: string): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -1466,8 +1466,9 @@ export function AgentsView({
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-label text-[var(--ink-secondary)]">
-                <label className="flex items-center gap-2">
+                <label className="settings-toggle-row items-center gap-2">
                   <input
+                    className="settings-checkbox"
                     type="checkbox"
                     checked={editing.draft.can_lead}
                     onChange={(e) =>
@@ -1479,8 +1480,9 @@ export function AgentsView({
                   />
                   Can lead
                 </label>
-                <label className="flex items-center gap-2">
+                <label className="settings-toggle-row items-center gap-2">
                   <input
+                    className="settings-checkbox"
                     type="checkbox"
                     checked={editing.draft.can_receive}
                     onChange={(e) =>

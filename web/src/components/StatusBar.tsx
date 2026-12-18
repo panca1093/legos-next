@@ -19,7 +19,7 @@ export interface StatusBarProps {
   onToggleTerminal?: () => void;
 }
 
-function engineMark(engineId?: string): { mark: string; tone: string } {
+export function engineMark(engineId?: string): { mark: string; tone: string } {
   const key = (engineId || '').replace(/^eng_/, '');
   if (key === 'claude') return { mark: '✳', tone: 'text-[var(--accent)]' };
   if (key === 'codex') return { mark: '◎', tone: 'text-[var(--ink-2)]' };

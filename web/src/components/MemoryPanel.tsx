@@ -167,6 +167,9 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
       {[...reviews, ...visible].map((note) => {
         const author = agents.find((agent) => `agent:${agent.id}` === note.saved_by);
         const isOpen = open === note.id;
+        const move = promotion?.note.id === note.id ? promotion : undefined;
+        const displayedNote = move?.note ?? note;
+        const byline = `By ${author?.name || (note.saved_by === 'you' ? 'you' : note.saved_by || 'unknown')} · used ${note.uses}×`;
         const awaitingReview = note.review === 'pending';
         const source = note.source?.chat_id && note.source.chat_kind && note.source.turn_id ? {
           ...note.source, chat_id: note.source.chat_id, chat_kind: note.source.chat_kind, turn_id: note.source.turn_id,
@@ -178,7 +181,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
               <span aria-hidden className="mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-3)] text-[var(--ink-secondary)]"><User className="h-3 w-3" /></span>}
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-label font-semibold text-[var(--ink)]">{note.title}</span>
+                <span className={`min-w-0 text-label font-semibold text-[var(--ink)] ${move ? 'break-words' : 'truncate'}`}>{displayedNote.title}</span>
                 {note.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />}
                 {note.state === 'pending' && <span className="text-label font-medium text-[var(--warn)]">{awaitingReview ? 'Review' : 'Pending'}</span>}
               </div>
@@ -188,10 +191,24 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
           {isOpen && <div className="space-y-3 border-t border-[var(--border-subtle)] px-3 py-3">
             {editing?.id === note.id ? <NoteEditor note={note} onCancel={() => setEditing(undefined)}
               onSave={(title, body) => void patch(note, { title, body }, editing.etag).then((ok) => ok && setEditing(undefined))} /> : <>
-              <p className="whitespace-pre-wrap text-label leading-5 text-[var(--ink-secondary)]">{note.body}</p>
-              <div className="flex items-center justify-between pt-1 text-label text-[var(--ink-muted)]">
-                <span>By {author?.name || (note.saved_by === 'you' ? 'you' : note.saved_by || 'unknown')} · used {note.uses}×</span>
-                {!readOnly && !awaitingReview && <div className="flex items-center gap-2">
+              <p className="whitespace-pre-wrap break-words text-label leading-5 text-[var(--ink-secondary)]">{displayedNote.body}</p>
+              <p className="truncate text-label text-[var(--ink-muted)]" title={byline}>{byline}</p>
+              {move ? <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+                <label className="block space-y-1 text-label text-[var(--ink)]">
+                  <span className="font-medium">Destination space</span>
+                  <select autoFocus className="block w-full rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] p-2"
+                    value={move.spaceId} onChange={(event) => setPromotion({ ...move, spaceId: event.target.value })}>
+                    <option value="">Choose a space</option>
+                    {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
+                  </select>
+                </label>
+                <p className="text-label text-[var(--ink-secondary)]">The note will move out of Agent Memory.</p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => setPromotion(undefined)}>Cancel</Button>
+                  <Button variant="accent" size="sm" disabled={busy || !move.spaceId} onClick={() => void confirmPromotion()}>Confirm move</Button>
+                </div>
+              </div> : <>
+                {!readOnly && !awaitingReview && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-label">
                   <button type="button" onClick={() => void patch(note, { pinned: !note.pinned })} className="flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink)]">
                     <Pin className="h-3 w-3" aria-hidden />{note.pinned ? 'Unpin' : 'Pin'}
                   </button>
@@ -202,35 +219,21 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
                     <Trash2 className="h-3 w-3" aria-hidden />Delete
                   </button>
                 </div>}
-              </div>
-              {source && onSource ? <Button variant="ghost" size="sm" onClick={() => onSource(source)}>Open source</Button>
-                : <p className="text-label text-[var(--ink-muted)]">{note.promoted_from ? 'Promoted from Agent Memory' : note.source ? `Source ${note.source.chat_id}` : 'Source unknown'}</p>}
-              {note.evidence && <p className="break-all text-label text-[var(--ink-muted)]">Evidence · {note.evidence.reference}</p>}
-              {!readOnly && awaitingReview && <div className="space-y-2">
-                <p className="text-label text-[var(--ink-secondary)]">Proposed for {destination?.name || 'this space'}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void review(note, 'reject')}>Reject</Button>
-                  <Button variant="accent" size="sm" disabled={busy} onClick={() => void review(note, 'approve')}>Approve sharing</Button>
+                <div className="flex flex-wrap items-center gap-1">
+                  {source && onSource ? <Button variant="ghost" size="sm" onClick={() => onSource(source)}>Open source</Button>
+                    : <p className="break-all text-label text-[var(--ink-muted)]">{note.promoted_from ? 'Promoted from Agent Memory' : note.source ? `Source ${note.source.chat_id}` : 'Source unknown'}</p>}
+                  {!readOnly && note.scope === 'agent' && note.state === 'saved' && spaces.length > 0
+                    && <Button variant="ghost" size="sm" onClick={() => void startPromotion(note)}>Promote to Space Memory</Button>}
                 </div>
-              </div>}
-              {!readOnly && note.scope === 'agent' && note.state === 'saved' && spaces.length > 0
-                && <Button variant="ghost" size="sm" onClick={() => void startPromotion(note)}>Promote to Space Memory</Button>}
-              {promotion?.note.id === note.id && <div className="space-y-2 rounded-ds-md border border-[var(--border-strong)] p-3">
-                <label className="block space-y-1 text-label text-[var(--ink)]">
-                  <span>Destination space</span>
-                  <select className="block w-full rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] p-2"
-                    value={promotion.spaceId} onChange={(event) => setPromotion({ ...promotion, spaceId: event.target.value })}>
-                    <option value="">Choose a space</option>
-                    {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-                  </select>
-                </label>
-                <p className="font-semibold text-label">{promotion.note.title}</p>
-                <p className="whitespace-pre-wrap text-label text-[var(--ink-secondary)]">{promotion.note.body}</p>
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => setPromotion(undefined)}>Cancel</Button>
-                  <Button variant="accent" size="sm" disabled={busy || !promotion.spaceId} onClick={() => void confirmPromotion()}>Confirm move</Button>
-                </div>
-              </div>}
+                {note.evidence && <p className="break-all text-label text-[var(--ink-muted)]">Evidence · {note.evidence.reference}</p>}
+                {!readOnly && awaitingReview && <div className="space-y-2">
+                  <p className="text-label text-[var(--ink-secondary)]">Proposed for {destination?.name || 'this space'}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => void review(note, 'reject')}>Reject</Button>
+                    <Button variant="accent" size="sm" disabled={busy} onClick={() => void review(note, 'approve')}>Approve sharing</Button>
+                  </div>
+                </div>}
+              </>}
             </>}
           </div>}
         </div>;

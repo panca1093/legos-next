@@ -145,8 +145,10 @@ fn topic(note: &Value) -> String {
     }
 }
 
+const TITLE_BYTES: usize = 128;
+
 fn check(title: &str, body: &str) -> Result<()> {
-    if title.trim().is_empty() || title.len() > 128 || body.len() > 4000 {
+    if title.trim().is_empty() || title.len() > TITLE_BYTES || body.len() > 4000 {
         return Err(Error::invalid(
             "title is required (at most 128 bytes) and body at most 4000 bytes",
         ));
@@ -693,7 +695,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({"name":"memory_search","description":"Search memory notes visible to this agent.",
             "inputSchema":{"type":"object","required":["query"],"properties":{"query":{"type":"string"},"k":{"type":"integer"}}}}),
-        json!({"name":"memory_save","description":"Save a durable lesson. Omitted scope means private agent memory. For space scope, cite a project file containing the exact lesson or an owner message starting with Remember for this space: and the exact lesson. Unverified space lessons require owner review. Goal notes stay pending until their goal is done.",
+        json!({"name":"memory_save","description":"Save a durable lesson. Omitted scope means private agent memory. For space scope, cite a project file containing the exact lesson or an owner message starting with Remember for this space: and the exact lesson. Verified space notes use a title derived from the verified text. Unverified space lessons require owner review. Goal notes stay pending until their goal is done.",
             "inputSchema":{"type":"object","required":["title","body"],"properties":{"title":{"type":"string"},"body":{"type":"string"},"scope":{"enum":["space","user","agent"]},"evidence":{"type":"object","properties":{"kind":{"enum":["project","owner"]},"reference":{"type":"string","description":"Repository-relative file for project evidence, or provenance to show during review"}}}}}}),
     ]
 }
@@ -776,6 +778,12 @@ async fn run(
         evidence = verified_evidence(scope, turn, proposed, text).await?;
     }
     let needs_review = key.starts_with("space:") && evidence.is_none();
+    let title = if evidence.is_some() {
+        let first_line = text.trim().lines().next().unwrap_or_default();
+        &first_line[..first_line.floor_char_boundary(TITLE_BYTES.min(first_line.len()))]
+    } else {
+        title
+    };
     if needs_review {
         let reference: String = field(proposed, "reference").chars().take(400).collect();
         if !reference.is_empty() {
@@ -1007,6 +1015,55 @@ mod tests {
                 titles(&down),
                 ["pinned"],
                 "no embedder returns pinned notes only"
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn pinned_notes_do_not_use_semantic_slots() {
+        in_app(|| async {
+            let mut db = store::connection().await.unwrap();
+            for i in 0..vecmem::TOP_K {
+                add(
+                    &mut db,
+                    "space:a",
+                    &format!("pinned {i}"),
+                    true,
+                    Some(0),
+                    None,
+                )
+                .await;
+            }
+            for i in 0..vecmem::TOP_K {
+                add(
+                    &mut db,
+                    "space:a",
+                    &format!("close {i}"),
+                    false,
+                    Some(1),
+                    None,
+                )
+                .await;
+            }
+            add(&mut db, "agent:a", "farther", false, Some(2), None).await;
+            let query: Vec<f32> = unit(0)
+                .into_iter()
+                .zip(unit(1))
+                .map(|(a, b)| a * 0.8 + b * 0.6)
+                .collect();
+            let scopes = ["space:a".into(), "agent:a".into()];
+            let notes = vecmem::retrieve(&mut db, &scopes, Some(&query), vecmem::TOP_K)
+                .await
+                .unwrap();
+            let (pinned, semantic) = notes.split_at(vecmem::TOP_K);
+            assert_eq!(pinned.len(), vecmem::TOP_K);
+            assert!(pinned.iter().all(|note| note["pinned"] == true));
+            assert_eq!(semantic.len(), vecmem::TOP_K);
+            assert!(
+                titles(semantic)
+                    .iter()
+                    .all(|title| title.starts_with("close "))
             );
         })
         .await;

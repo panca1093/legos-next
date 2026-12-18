@@ -60,8 +60,16 @@ export function AgentSettings({ api, agent, agents, engines, routineList, archiv
     finally { setSaving(false); }
   }
 
+  async function patchCurrent(resource: string, changes: Partial<Agent> | Partial<Routine>) {
+    const { etag } = await api.request(resource);
+    await api.request(resource, 'PATCH', changes, etag ? { 'If-Match': etag } : undefined);
+  }
+
   function patch(changes: Partial<Agent>) {
-    return update(async () => { await api.request(path, 'PATCH', changes); await onReload(); });
+    return update(async () => {
+      await patchCurrent(path, changes);
+      await onReload();
+    });
   }
 
   return <div className="space-y-4">
@@ -80,18 +88,19 @@ export function AgentSettings({ api, agent, agents, engines, routineList, archiv
           Home chat access
           <AccessPicker key={engine?.id} api={api} activeEngine={engine} accessPath={`${path}/chat/access`} />
         </div>
+        <p className="px-3 pb-2 text-label text-[var(--ink-muted)]">Home chat cannot edit workspace files. Each session has its own access level.</p>
       </Group>
       <Group title="Schedule">
         {routineList.error ? <div className="px-3 py-2 text-label text-[var(--danger)]">
           <p role="alert">{routineList.error}</p><Button variant="quiet" size="sm" onClick={routineList.reload}>Retry</Button>
         </div> : routineList.routines?.length ? routineList.routines.map((item) =>
-          <label key={item.id} className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2">
+          <label key={item.id} className="settings-toggle-row cursor-pointer items-center justify-between gap-3 px-3 py-2">
             <span><span className="block text-body text-[var(--ink)]">{item.title}</span>
               <span className="block text-label text-[var(--ink-muted)]">{item.cron}</span></span>
-            <input type="checkbox" checked={item.enabled} disabled={saving} className="h-4 w-4 accent-[var(--accent)]"
+            <input type="checkbox" checked={item.enabled} disabled={saving} className="settings-checkbox"
               onChange={(e) => {
                 const enabled = e.target.checked;
-                void update(async () => { await api.request(`/routines/${item.id}`, 'PATCH', { enabled }); routineList.reload(); });
+                void update(async () => { await patchCurrent(`/routines/${item.id}`, { enabled }); routineList.reload(); });
               }} />
           </label>) : <p className="px-3 py-2 text-label text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
       </Group>

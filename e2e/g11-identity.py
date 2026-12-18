@@ -45,6 +45,7 @@ def exercise(studio, fixture):
     soul = folder / "SOUL.md"
     rules = folder / "AGENTS.md"
     manifest = folder / "agent.json"
+    db = folder.parent.parent / "legos-rs.db"
     assert (folder / "skills").is_dir()
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in (soul, rules, manifest))
@@ -98,6 +99,13 @@ def exercise(studio, fixture):
     assert "SOUL.md" not in prompts()[2] and "AGENTS.md" not in prompts()[2]
     notices = [text_of(row) for row in studio.call(messages)[1]["items"] if row["author"]["kind"] == "system"]
     assert notices == ["Updated SOUL.md and AGENTS.md applied."], notices
+    with sqlite3.connect(db) as conn:
+        events = conn.execute(
+            "SELECT data FROM events WHERE type='agent.updated' "
+            "AND json_extract(data,'$.id')=? AND json_type(data,'$.changed_files')='array'",
+            (agent["id"],),
+        ).fetchall()
+    assert [json.loads(event)["changed_files"] for (event,) in events] == [["SOUL.md", "AGENTS.md"]]
     for line in (studio.directory / "session-new").read_text().splitlines():
         params = json.loads(line)
         assert str(folder) not in json.dumps(params)
@@ -116,7 +124,10 @@ def exercise(studio, fixture):
     stale_result = studio.call(stale + "/approve", "POST", expected=409)[1]
     assert stale_result["code"] == "changed_on_disk" and stale_result["current"]["text"] == approved["text"]
     assert rules.read_text() == approved["text"] and soul.read_text() == "Final soul"
-    print("PASS real MCP proposal, reject, approve, replay and stale review")
+    begin("rules changed")
+    assert all(row["state"] == "completed" for row in finish(5))
+    assert f"> {approved['text']}" in prompts()[4] and "> Final soul" in prompts()[4]
+    print("PASS real MCP proposal, reject, approve, replay, stale review and rules-only preamble refresh")
 
     _, before, headers = studio.call(soul_path)
     atomic_write(soul, "Saved outside Studio")
@@ -130,6 +141,9 @@ def exercise(studio, fixture):
     )[1]
     assert soul.read_text() == updated["soul"] == "Saved in Studio"
     assert json.loads(manifest.read_text())["hashes"]["SOUL.md"] == updated["soul_hash"]
+    begin("soul changed")
+    assert all(row["state"] == "completed" for row in finish(6))
+    assert "> Saved in Studio" in prompts()[5] and f"> {approved['text']}" in prompts()[5]
 
     outside = studio.directory / "outside"
     outside.write_text("Do not read me")
@@ -137,14 +151,13 @@ def exercise(studio, fixture):
     soul.symlink_to(outside)
     studio.call(soul_path, expected=503)
     begin("unreadable")
-    assert any(row["state"] == "failed" for row in finish(5))
-    assert len(prompts()) == 4 and outside.read_text() == "Do not read me"
+    assert any(row["state"] == "failed" for row in finish(7))
+    assert len(prompts()) == 6 and outside.read_text() == "Do not read me"
     soul.unlink()
     soul.write_text("Migrated disk soul")
-    print("PASS stale edit, conditional PATCH, manifest, rejected symlink and stopped dispatch")
+    print("PASS stale edit, conditional PATCH, manifest, soul-only preamble refresh, rejected symlink and stopped dispatch")
 
     studio.stop()
-    db = folder.parent.parent / "legos-rs.db"
     with sqlite3.connect(db) as conn:
         conn.execute(
             "UPDATE entities SET data=json_remove(data,'$.soul_hash','$.instructions_hash') WHERE id=?",
@@ -161,8 +174,23 @@ def exercise(studio, fixture):
     implicit = studio.call("/engines/eng_codex/agent", "POST", {})[1]
     studio.call(f"/agents/{implicit['id']}/archive", "POST", expected=409)
     guarded_space = studio.call("/spaces", "POST", {"name": "Led space", "agent_ids": [agent["id"]]}, 201)[1]
-    studio.call(f"/spaces/{guarded_space['id']}/sessions", "POST", {"mode": "none", "title": "Led session"}, 201)
+    session = studio.call(
+        f"/spaces/{guarded_space['id']}/sessions", "POST", {"mode": "none", "title": "Led session"}, 201
+    )[1]
     studio.call(base + "/archive", "POST", expected=409)
+    workspace = "/sessions/" + session["id"]
+    before = len(prompts())
+    studio.call(workspace + "/messages", "POST", {"text":"Workspace turn"}, 202, key="workspace")
+    wait_for(
+        lambda: studio.call(workspace + "/messages")[1]["items"],
+        lambda rows: any(row["author"]["kind"] == "agent" and row["state"] == "completed" for row in rows),
+    )
+    studio.call(workspace + "/side-question", "POST", {"question":"Side question"})
+    assert len(prompts()) == before + 2
+    assert all("> Migrated disk soul" in prompt for prompt in prompts()[-2:])
+    for line in (studio.directory / "session-new").read_text().splitlines():
+        assert str(folder.parent) not in json.dumps(json.loads(line))
+    print("PASS direct, workspace and side-question ACP sessions receive identity text without the identity path")
     private = studio.call("/memory", "POST", {"scope":"agent", "scope_id":custom["id"], "title":"Private", "body":"Check ancestry."}, 201)[1]
     shared = studio.call("/memory", "POST", {"scope":"space", "scope_id":guarded_space["id"], "title":"Shared", "body":"Keep evidence."}, 201)[1]
     studio.call(custom_base + "?confirm=true", "DELETE", expected=404)
@@ -189,6 +217,53 @@ def exercise(studio, fixture):
     studio.call(f"/memory/{private['id']}", expected=404)
     assert studio.call(f"/memory/{shared['id']}")[1]["body"] == shared["body"]
     print("PASS guarded archive, persisted archive across restart, readable files and history, restore, confirmed purge and shared note preservation")
+
+    interrupted = studio.call("/agents", "POST", {**engine, "name": "Interrupted"}, 201)[1]
+    interrupted_base = "/agents/" + interrupted["id"]
+    interrupted_folder = Path(interrupted["identity_folder"])
+    studio.call(interrupted_base + "/archive", "POST")
+    studio.stop()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE entities SET kind='agent_purge',data=json_object('id',id) WHERE id=?",
+            (interrupted["id"],),
+        )
+    assert interrupted_folder.exists()
+    studio.start()
+    assert not interrupted_folder.exists()
+    studio.call(interrupted_base + "?confirm=true", "DELETE", expected=404)
+    print("PASS startup finishes interrupted deletion and clears its marker")
+
+    policy = studio.call(
+        "/agents", "POST", {**engine, "name":"Policy", "role":"builder", "access_level":"accept-edits"}, 201
+    )[1]
+    policy_base = "/agents/" + policy["id"]
+    _, _, headers = studio.call(policy_base)
+    studio.call(policy_base, "PATCH", {"role":"Finance"}, headers={"If-Match":headers["ETag"]})
+    policy_access = policy_base + "/chat/access"
+    assert studio.call(policy_access)[1]["level"] == "accept-edits"
+    fixture.write_text(json.dumps({"Policy":[[
+        {"permission":{"kind":"edit", "title":"Update scratch note"}}, {"text":"Policy turn."}
+    ]]}))
+    def expect_edit_permission(messages, mode, count, denied):
+        studio.call(messages, "POST", {"text":f"Check {mode}"}, 202, key=f"{messages}-{mode}")
+        replies = wait_for(
+            lambda: [row for row in studio.call(messages)[1]["items"]
+                     if row["author"]["kind"] == "agent" and row["state"] == "completed"],
+            lambda rows: len(rows) == count,
+        )
+        assert ("Permission rejected." in text_of(replies[-1])) == denied, (mode, replies)
+
+    expect_edit_permission(policy_base + "/chat/messages", "accept-edits", 1, denied=True)
+    policy_space = studio.call("/spaces", "POST", {"name":"Policy Space", "agent_ids":[policy["id"]]}, 201)[1]
+    policy_session = studio.call(
+        f"/spaces/{policy_space['id']}/sessions", "POST", {"mode":"none", "title":"Policy workspace"}, 201
+    )[1]
+    policy_session_path = "/sessions/" + policy_session["id"]
+    for count, (mode, denied) in enumerate([("accept-edits", False), ("plan", True)], start=1):
+        studio.call(policy_session_path + "/access", "POST", {"level":mode})
+        expect_edit_permission(policy_session_path + "/messages", mode, count, denied)
+    print("PASS role change preserves explicit access, standing chat remains read-only, and workspace permission follows its effective mode")
 
     root = folder.parent
     original_agents = studio.call("/agents")[1]["items"]

@@ -94,6 +94,10 @@ async fn g11_memory_fakeengine_reflection_sharing_and_promotion() {
     assert_eq!(note["source"]["chat_id"], session);
     assert_eq!(note["source"]["turn_id"], messages[0]["id"]);
     assert_eq!(shared[0]["evidence"]["kind"], "owner");
+    assert_eq!(
+        shared[0]["title"],
+        "Update the existing PR branch for review fixes."
+    );
     assert_eq!(reviews[0]["evidence"]["kind"], "unverified");
 
     let review = format!("/memory/{}/review", reviews[0]["id"].as_str().unwrap());
@@ -135,7 +139,8 @@ async fn g11_memory_fakeengine_reflection_sharing_and_promotion() {
     assert_eq!(memory["included"][0]["note_id"], original_shared);
     let first_prompts = prompt_lines(&log);
     assert!(first_prompts[0].contains("Before finishing meaningful work"));
-    assert!(first_prompts[1].contains("Owner's PR rule"));
+    assert!(first_prompts[1].contains("Update the existing PR branch for review fixes."));
+    assert!(!first_prompts[1].contains("Owner's PR rule"));
     assert!(!first_prompts[1].contains("Private ancestry technique"));
     assert!(!first_prompts[1].contains("Unverified squash convention"));
 
@@ -170,6 +175,40 @@ async fn g11_memory_fakeengine_reflection_sharing_and_promotion() {
         )
         .await;
     assert_eq!(status, 404);
+    env.app.scope(async || {
+        let mut db = store::connection().await.unwrap();
+        let rowid: i64 = sqlx::query_scalar("SELECT rowid FROM entities WHERE id=?")
+            .bind(note_id)
+            .fetch_one(&mut *db)
+            .await
+            .unwrap();
+        let mut vector = vec![0.0; crate::embed::DIMS];
+        vector[0] = 1.0;
+        vecmem::index(&mut db, rowid, &format!("agent:{kai}"), &vector).await.unwrap();
+        sqlx::query("CREATE TRIGGER fail_memory_publish BEFORE INSERT ON events WHEN NEW.type = 'memory.saved' BEGIN SELECT RAISE(ABORT, 'injected publish failure'); END")
+            .execute(&mut *db)
+            .await
+            .unwrap();
+    }).await;
+    let (status, _, _) = env
+        .call_raw(
+            Method::POST,
+            &destination,
+            Some(json!({"space_id":space})),
+            &[("If-Match", &etag)],
+        )
+        .await;
+    env.app.scope(async || {
+        let mut db = store::connection().await.unwrap();
+        sqlx::query("DROP TRIGGER fail_memory_publish").execute(&mut *db).await.unwrap();
+        let vector_scope: String = sqlx::query_scalar("SELECT scope_key FROM memory_vec WHERE note_id = (SELECT rowid FROM entities WHERE id = ?)")
+            .bind(note_id).fetch_one(&mut *db).await.unwrap();
+        assert_eq!(vector_scope, format!("agent:{kai}"));
+    }).await;
+    assert_eq!(status, 500);
+    assert_eq!(memory_items(&env, &private_query).await.len(), 1);
+    assert_eq!(memory_items(&env, &shared_query).await.len(), 1);
+
     for _ in 0..2 {
         let (status, moved, _) = env
             .call_raw(
@@ -198,6 +237,78 @@ async fn g11_memory_fakeengine_reflection_sharing_and_promotion() {
             .any(|note| note["note_id"] == note_id)
     );
     assert!(prompt_lines(&log)[2].contains("Private ancestry technique"));
+
+    fs::write(
+        script.path().join("script.json"),
+        json!({"Kai": [[{"text":"Checked memory"}]], "Tess": [[{"text":"Checked memory"}]]})
+            .to_string(),
+    )
+    .unwrap();
+    let elsewhere = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({
+                "name":"Cross-space recall check","agent_ids":[kai,tess],"lead_agent_id":kai
+            })),
+            201,
+        )
+        .await;
+    let elsewhere_id = elsewhere["id"].as_str().unwrap();
+    for (space_id, agent, expected) in [
+        (space.as_str(), &kai, true),
+        (elsewhere_id, &kai, false),
+        (elsewhere_id, &tess, false),
+    ] {
+        let check = env
+            .call(
+                Method::POST,
+                &format!("/spaces/{space_id}/sessions"),
+                Some(json!({"title":"Check promotion recall","mode":"none","lead_agent_id":agent})),
+                201,
+            )
+            .await;
+        let id = check["id"].as_str().unwrap();
+        send_session_msg(&env, id, id, "Recall the private ancestry technique").await;
+        completed(&env, &format!("/sessions/{id}/messages"), 1).await;
+        assert_eq!(
+            prompt_lines(&log)
+                .last()
+                .unwrap()
+                .contains("- Private ancestry technique:"),
+            expected
+        );
+    }
+
+    for title in ["Pinned one", "Pinned two"] {
+        env.call(
+            Method::POST,
+            "/memory",
+            Some(json!({"scope":"space","scope_id":space,"title":title,"body":"é".repeat(2000),"pinned":true})),
+            201,
+        ).await;
+    }
+    send_session_msg(&env, second, "recall-cap", "Recall the long pinned lessons").await;
+    let capped = completed(&env, &second_path, 3).await;
+    let included = capped[2]["memory"]["included"].as_array().unwrap();
+    assert_eq!(included.last().unwrap()["partial"], true);
+    assert_eq!(
+        included
+            .iter()
+            .filter(|note| note["partial"] == true)
+            .count(),
+        1
+    );
+    let prompt: Value = serde_json::from_str(prompt_lines(&log).last().unwrap()).unwrap();
+    let text: String = prompt["prompt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    let start = text.find("Memory (saved notes:").unwrap();
+    let end = text[start..].find("</memory>\n").unwrap() + start + "</memory>\n".len();
+    assert!((5998..=6000).contains(&(end - start)));
 }
 
 #[tokio::test]
@@ -337,4 +448,122 @@ async fn g11_memory_fakeengine_outcomes_and_goal_gates() {
         );
     }
     assert_eq!(prompt_lines(&log).len(), 5);
+
+    let (space, kai, _, session) = setup_proposal_session(&env).await;
+    let goal = store::id("gol");
+    env.app.scope(async || {
+        let mut db = store::connection().await.unwrap();
+        let (mut data, _) = store::get(&mut db, "session", &session).await.unwrap();
+        data["goal_id"] = json!(goal);
+        store::save(&mut db, &data).await.unwrap();
+        store::add(
+            &mut db,
+            "goal",
+            &space,
+            &json!({"id":goal,"space_id":space,"status":"running","session_id":session,"title":"Discard notes"}),
+        ).await.unwrap();
+    }).await;
+    send_session_msg(&env, &session, "discard-lesson", "Do unfinished work").await;
+    let messages = completed(&env, &format!("/sessions/{session}/messages"), 1).await;
+    assert_eq!(messages[0]["memory"]["learning"], "pending");
+    let private = format!("scope=agent&scope_id={kai}");
+    let shared = format!("scope=space&scope_id={space}");
+    assert_eq!(memory_items(&env, &private).await.len(), 1);
+    let proposals = memory_items(&env, &format!("review=pending&{shared}")).await;
+    assert_eq!(proposals.len(), 2);
+    env.call(
+        Method::POST,
+        &format!("/goals/{goal}/cancel"),
+        Some(json!({})),
+        202,
+    )
+    .await;
+    assert!(memory_items(&env, &private).await.is_empty());
+    assert!(memory_items(&env, &shared).await.is_empty());
+    assert!(
+        memory_items(&env, &format!("review=pending&{shared}"))
+            .await
+            .is_empty()
+    );
+    for proposal in proposals {
+        let id = proposal["id"].as_str().unwrap();
+        env.call(
+            Method::POST,
+            &format!("/memory/{id}/review"),
+            Some(json!({"decision":"approve"})),
+            409,
+        )
+        .await;
+    }
+    assert_eq!(prompt_lines(&log).len(), 6);
+}
+
+#[tokio::test]
+async fn g11_memory_fakeengine_checks_committed_project_evidence() {
+    let env = server().await;
+    let (space, kai, _, _) = setup_proposal_session(&env).await;
+    let lesson = "Run cargo test --locked";
+    let fixture = set_fake_script(json!({"Kai": [[
+        {"mcp":"memory_save","args":{"scope":"space","title":"Test command","body":lesson,"evidence":{"kind":"project","reference":"TESTING.md"}}},
+        {"mcp":"memory_save","args":{"scope":"space","title":"Uncommitted command","body":"Run cargo test --release","evidence":{"kind":"project","reference":"TESTING.md"}}},
+        {"text":"Checked project evidence"}
+    ]]}));
+    let repo = fixture.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("TESTING.md"), format!("Testing\n\n{lesson}\n")).unwrap();
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "TESTING.md"],
+        &["commit", "-m", "Document how to test"],
+    ] {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    fs::write(repo.join("TESTING.md"), "Run cargo test --release\n").unwrap();
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space}/sources"),
+            Some(json!({"kind":"repo","name":"Source","path":repo})),
+            201,
+        )
+        .await;
+    let session = env.call(
+        Method::POST,
+        &format!("/spaces/{space}/sessions"),
+        Some(json!({"mode":"checkout","source_id":source["id"],"branch":"main","lead_agent_id":kai})),
+        201,
+    ).await;
+    let id = session["id"].as_str().unwrap();
+    probe_proposal_engines(&env).await;
+    send_session_msg(
+        &env,
+        id,
+        "project-evidence-lesson",
+        "Learn the testing rules",
+    )
+    .await;
+    completed(&env, &format!("/sessions/{id}/messages"), 1).await;
+    let scope = format!("scope=space&scope_id={space}");
+    let saved = memory_items(&env, &scope).await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["body"], lesson);
+    assert_eq!(saved[0]["title"], lesson);
+    let evidence = &saved[0]["evidence"];
+    assert_eq!(evidence["kind"], "project");
+    let (commit, path) = evidence["reference"]
+        .as_str()
+        .unwrap()
+        .split_once(':')
+        .unwrap();
+    assert_eq!(path, "TESTING.md");
+    assert_eq!(commit.len(), 40);
+    let reviews = memory_items(&env, &format!("review=pending&{scope}")).await;
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0]["title"], "Uncommitted command");
 }
