@@ -36,6 +36,7 @@ struct Active {
     engine: String,
     stop: watch::Sender<bool>,
     waiting: bool,
+    memory: Option<Arc<crate::memory::Turn>>,
 }
 pub struct Reservation {
     active: Arc<Mutex<HashMap<Key, Active>>>,
@@ -105,6 +106,7 @@ impl Turns {
                 engine: engine_id,
                 stop,
                 waiting: false,
+                memory: None,
             },
         );
         Ok(Reservation {
@@ -115,6 +117,12 @@ impl Turns {
             engine: engine.clone(),
             stop: rx,
         })
+    }
+
+    pub fn agent_running(&self, chat: &str, agent: &str) -> bool {
+        self.active
+            .lock()
+            .is_ok_and(|active| active.contains_key(&(chat.to_owned(), agent.to_owned())))
     }
 
     pub fn busy(&self, chat: &str) -> bool {
@@ -185,6 +193,23 @@ impl Turns {
             working = true;
         }
         if working { "working" } else { "idle" }
+    }
+
+    pub fn memory(&self, chat: &str, agent: &str) -> Option<Arc<crate::memory::Turn>> {
+        self.active
+            .lock()
+            .ok()?
+            .get(&(chat.to_owned(), agent.to_owned()))?
+            .memory
+            .clone()
+    }
+
+    fn set_memory(&self, chat: &str, agent: &str, turn: Option<Arc<crate::memory::Turn>>) {
+        if let Ok(mut active) = self.active.lock()
+            && let Some(item) = active.get_mut(&(chat.to_owned(), agent.to_owned()))
+        {
+            item.memory = turn;
+        }
     }
 
     pub fn waiting(&self, chat: &str, agent: &str, waiting: bool) {
@@ -439,6 +464,7 @@ pub async fn side_question(
 ) -> Result<String> {
     // TODO: side questions are not counted against the engine's two-turn limit or budget accounting
     can_start(engine, true)?;
+    let identity = crate::identity::sync(daemon, field(agent, "id"), None).await?;
     let cwd = daemon.config.data.join("scratch").join("side-question");
     tokio::fs::create_dir_all(&cwd).await?;
     let spawn_read_only = engine.read_only();
@@ -462,10 +488,10 @@ pub async fn side_question(
         .map_err(|err| Error::engine(err.to_string()))?;
 
     let mut prompt = format!(
-        "Agent: {} ({})\n{}\n",
+        "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        field(agent, "soul")
+        crate::identity::prompt(&identity)
     );
     prompt.push_str(
         "Answer the following isolated side question concisely and directly. This is a read-only side panel: do not modify files or run commands.\n\n",
@@ -589,6 +615,11 @@ async fn acquire(
     cwd: &Path,
     stats: Option<&Mutex<RunStats>>,
 ) -> anyhow::Result<(IdlePeer, bool)> {
+    let canonical_cwd = cwd.canonicalize()?;
+    let identity_root = crate::identity::root(&daemon.config.data)?;
+    if canonical_cwd.starts_with(&identity_root) || identity_root.starts_with(&canonical_cwd) {
+        anyhow::bail!("Agent folders cannot be exposed as an engine workspace");
+    }
     let engine = &reservation.engine;
     let engine_key = engine.probe_key();
     let config_rev = daemon.config_rev();
@@ -688,6 +719,9 @@ async fn acquire(
         && let Some(id) = requested["id"].as_str()
     {
         crate::model::select(&mut peer, id).await?;
+        if let Some(effort) = requested["effort_id"].as_str() {
+            crate::model::select_effort(&mut peer, effort).await?;
+        }
     }
     let resumed = native == Some(&peer.native_id);
     let cumulative_cost = saved.filter(|_| resumed).and_then(|(_, cost)| cost);
@@ -719,6 +753,7 @@ pub async fn configure_model(
     chat: &Chat,
     reservation: &Reservation,
     wanted: Option<&str>,
+    effort: Option<&str>,
 ) -> Result<Value> {
     let daemon = Arc::from(daemon.clone());
     let cwd = cwd(&daemon, chat, &reservation.agent).await?;
@@ -727,6 +762,9 @@ pub async fn configure_model(
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
         crate::model::select(&mut live.peer, wanted).await?;
+        if let Some(effort) = effort {
+            crate::model::select_effort(&mut live.peer, effort).await?;
+        }
     }
     let models = live.peer.models.response();
     keep_peer(&daemon, reservation, live);
@@ -765,7 +803,7 @@ fn keep_peer(daemon: &Arc<Daemon>, reservation: &Reservation, mut peer: IdlePeer
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn compose(
+async fn compose_prompt(
     daemon: &Daemon,
     chat: &Chat,
     agent: &Value,
@@ -774,14 +812,15 @@ pub(crate) async fn compose(
     trigger: &str,
     resumed: bool,
     last_preamble_hash: Option<&str>,
-) -> Result<(String, String)> {
+    memory_tools: bool,
+) -> Result<(String, String, Value)> {
     let mut db = store::connection().await?;
     let mut static_preamble = String::new();
     static_preamble.push_str(&format!(
-        "Agent: {} ({})\n{}\n",
+        "Agent: {} ({})\n{}",
         field(agent, "name"),
         field(agent, "role"),
-        field(agent, "soul")
+        crate::identity::prompt(agent)
     ));
     if ask_mode(chat, engine) {
         static_preamble.push_str(
@@ -830,6 +869,14 @@ pub(crate) async fn compose(
             ));
         }
     }
+    let learning = if !crate::memory::memory_on(&mut db, field(agent, "id")).await {
+        "disabled"
+    } else if !memory_tools {
+        "unavailable"
+    } else {
+        static_preamble.push_str(crate::memory::REFLECTION);
+        "none"
+    };
     let preamble_hash = crate::http::device::hash(&static_preamble);
 
     let mut prompt = String::new();
@@ -855,7 +902,7 @@ pub(crate) async fn compose(
             }
         }
     }
-    let notes = crate::memory::search(
+    let (notes, retrieval) = crate::memory::recall(
         daemon,
         field(agent, "id"),
         chat.space(),
@@ -863,11 +910,12 @@ pub(crate) async fn compose(
         crate::vecmem::TOP_K,
     )
     .await
-    .unwrap_or_default();
-    let mem = crate::memory::prompt_block(&notes);
-    if !mem.is_empty() {
-        prompt.push_str(&mem);
-    }
+    .unwrap_or_else(|error| {
+        eprintln!("memory recall failed: {error}");
+        (vec![], "unavailable")
+    });
+    let (memory, included) = crate::memory::prompt_block(&notes);
+    prompt.push_str(&memory);
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
         for message in history {
@@ -886,7 +934,38 @@ pub(crate) async fn compose(
         }
     }
     prompt.push_str(&format!("\nTask\n{task}"));
-    Ok((prompt, preamble_hash))
+    Ok((
+        prompt,
+        preamble_hash,
+        json!({"retrieval":retrieval,"included":included,"learning":learning}),
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn compose(
+    daemon: &Daemon,
+    chat: &Chat,
+    agent: &Value,
+    engine: &acp::Engine,
+    task: &str,
+    trigger: &str,
+    resumed: bool,
+    last_preamble_hash: Option<&str>,
+) -> Result<(String, String)> {
+    let (prompt, hash, _) = compose_prompt(
+        daemon,
+        chat,
+        agent,
+        engine,
+        task,
+        trigger,
+        resumed,
+        last_preamble_hash,
+        true,
+    )
+    .await?;
+    Ok((prompt, hash))
 }
 
 async fn run_turn(
@@ -938,6 +1017,8 @@ async fn run_turn(
     };
     let stats = Mutex::new(RunStats::default());
     let result = prompt(daemon, chat, reservation, task, trigger, &mut msg, &stats).await;
+    let memory_turn = daemon.turns.memory(chat.id(), &reservation.agent);
+    daemon.turns.set_memory(chat.id(), &reservation.agent, None);
     let stats = stats.into_inner().map_err(|_| Error::internal())?;
     let _ = permission::cancel_pending(daemon, chat, &reservation.agent).await;
     let (stop, stop_reason, usage, delivered_skills) = match &result {
@@ -971,6 +1052,18 @@ async fn run_turn(
     }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let reading = msg
+        .get("memory")
+        .cloned()
+        .unwrap_or_else(|| json!({"retrieval":"unavailable","included":[]}));
+    let learning = reading["learning"].as_str().unwrap_or("unavailable");
+    match crate::memory::receipt(&mut tx, memory_turn.as_deref(), reading.clone(), learning).await {
+        Ok(receipt) => msg["memory"] = receipt,
+        Err(error) => {
+            eprintln!("memory receipt failed: {error}");
+            msg["memory"] = json!({"retrieval":reading["retrieval"],"included":reading["included"],"learning":"failed","writes":[]});
+        }
+    }
     chat::save_message(&mut tx, &msg).await?;
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
         .execute(&mut *tx)
@@ -1072,6 +1165,7 @@ async fn prompt(
     msg: &mut Value,
     stats: &Mutex<RunStats>,
 ) -> anyhow::Result<TurnOutcome> {
+    let identity = crate::identity::sync(daemon, &reservation.agent, Some(chat)).await?;
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
@@ -1083,15 +1177,25 @@ async fn prompt(
         }),
     };
     let delivered_skills = live.delivered_skills.clone();
-    let (mut task, preamble_hash) = compose(
+    let mut profile = reservation.profile.clone();
+    for key in ["soul", "soul_hash", "instructions", "instructions_hash"] {
+        profile[key] = identity[key].clone();
+    }
+    let memory_tools = live
+        ._lease
+        .as_ref()
+        .and_then(|lease| lease.servers.as_array())
+        .is_some_and(|servers| servers.iter().any(|server| server["name"] == "legos"));
+    let (mut task, preamble_hash, memory) = compose_prompt(
         daemon,
         chat,
-        &reservation.profile,
+        &profile,
         &reservation.engine,
         task,
         trigger,
         resumed,
         live.preamble_hash.as_deref(),
+        memory_tools,
     )
     .await?;
     let images = crate::attachments::deliver(
@@ -1105,6 +1209,7 @@ async fn prompt(
     let mut prompt = vec![json!({"type":"text","text":task})];
     prompt.extend(images);
     let input = json!({"sessionId":live.peer.native_id,"prompt":prompt});
+    msg["memory"] = memory;
     let state = tokio::sync::Mutex::new(msg.clone());
     let budget_headroom = {
         let mut db = store::connection().await?;
@@ -1133,6 +1238,14 @@ async fn prompt(
             flushed: std::time::Instant::now(),
         }),
     };
+    daemon.turns.set_memory(
+        chat.id(),
+        &reservation.agent,
+        Some(Arc::new(crate::memory::Turn::new(
+            field(msg, "id"),
+            trigger,
+        ))),
+    );
     let idle_timeout = turn_idle_timeout();
     let result = tokio::select! {
         biased;

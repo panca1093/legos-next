@@ -49,6 +49,13 @@ async fn session_post(
     access(daemon, req, Kind::Session, id, true).await
 }
 
+pub(crate) fn parse_level(value: &Value) -> Result<&'static str> {
+    LEVELS
+        .into_iter()
+        .find(|level| value == *level)
+        .ok_or_else(|| Error::invalid("level must be plan, accept-edits or full-access"))
+}
+
 fn own(data: &Value) -> Option<&'static str> {
     LEVELS.into_iter().find(|level| data["access"] == *level)
 }
@@ -74,14 +81,7 @@ async fn access(
         match body.get("level") {
             None => return Err(Error::invalid("level is required")),
             Some(Value::Null) => Some(None),
-            Some(value) => Some(Some(
-                LEVELS
-                    .into_iter()
-                    .find(|level| value == level)
-                    .ok_or_else(|| {
-                        Error::invalid("level must be plan, accept-edits or full-access")
-                    })?,
-            )),
+            Some(value) => Some(Some(parse_level(value)?)),
         }
     } else {
         None

@@ -3,8 +3,11 @@ import { CircleAlert, Compass, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { AgentInspector } from './components/AgentInspector';
+import { AgentFileEditor } from './components/AgentFiles';
+import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
 import { AgentsView } from './components/AgentsView';
-import { MemoryPanel, type MemoryScope } from './components/MemoryPanel';
+import { MemoryPanel, type MemorySource, type MemoryScope } from './components/MemoryPanel';
 import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
@@ -43,7 +46,7 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isIdentityTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
@@ -263,6 +266,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
+  const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
+  const [profile, setProfile] = useState<{ agent: Schema['Agent']; target?: AgentSettingsTarget }>();
+  const [editingAgent, setEditingAgent] = useState<Schema['Agent']>();
+  const [memoryLink, setMemoryLink] = useState<{scope: string; id: string}>();
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
   const [explorerChoice, setExplorerChoice] = useState<Record<string, string>>({});
@@ -356,8 +363,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => window.removeEventListener('keydown', shortcut, true);
   }, [terminalAvailable, toggleTerminal]);
 
-  const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
-  const activeConversation = origin || tab;
+  const origin = isCodeTab(tab) || isIdentityTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
+  const fileOwner = isIdentityTab(tab) && (agents.find(agent => agent.id === tab.id) ?? (profile?.agent.id === tab.id ? profile.agent : undefined));
+  const activeConversation = origin ?? (fileOwner ? agentTab(fileOwner) : tab);
   const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
@@ -433,6 +441,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       workspaceFloor = Math.min(workspace.seq, board.seq);
       usageFloor = usageSnapshot?.seq ?? needs.seq;
       setHomeTick((value) => value + 1);
+      setMemoryTick(value => value + 1);
       return Math.min(permissionFloor, messageFloor, workspaceFloor, usageFloor, budgetSeq, packetSnapshot?.seq ?? needs.seq, terminalSeq);
     };
     function event(frame: StreamEvent) {
@@ -503,6 +512,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           if (id) refreshGoal(id);
         }
       }
+      if (frame.type.startsWith('instruction_proposal.')) setHomeTick(value => value + 1);
+      if (frame.type === 'memory.settlement_failed') {
+        const { goal_id } = frame.data as { goal_id: string };
+        const title = goalsRef.current.find(goal => goal.id === goal_id)?.title || goal_id;
+        setError(`Could not finalize memory for “${title}”. The goal result is unchanged. Check pending notes.`);
+      }
       if (frame.type.startsWith('memory.')) setMemoryTick((value) => value + 1);
       if (['worktree.updated', 'goal.status_changed', 'message.completed'].includes(frame.type)) {
         setCodeTick((value) => value + 1);
@@ -545,7 +560,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }] : []))), [trees]);
   const scopeOf = useCallback((item: Tab): string | null => {
     if (item.kind === 'new' || item.kind === 'terminal') return null;
-    if (item.kind === 'agent') return 'direct';
+    if (item.kind === 'agent' || item.kind === 'identity') return 'direct';
     if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
     return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
   }, [sessions, worktrees]);
@@ -1034,10 +1049,88 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     });
   }, [reviewGoal, reviewPath, agents, fixReviewNote]);
 
+  const spaces = trees.flatMap(({ space }) => space ? [space] : []);
+  function showAgent(agent: Schema['Agent'], target?: AgentSettingsTarget) {
+    setProfile({ agent, target });
+    setView('sessions');
+    setRight(true);
+    const chat = agentTab(agent);
+    open(chat);
+    if (chat && (target === 'soul' || target === 'instructions')) {
+      openIdentityFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md', chat);
+    }
+  }
+  const inspectedAgent = conversation?.kind === 'agent'
+    ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
+  function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
+    if (chat?.kind !== 'agent') return;
+    open({ kind: 'identity', id: chat.id, key: `identity:${chat.id}:${file}`, label: file, file, origin: chat.key });
+  }
+
+  async function transition(agent: Schema['Agent'], action: AgentTransition) {
+    if (action === 'delete') await api.request(`/agents/${agent.id}?confirm=true`, 'DELETE');
+    else await api.request(`/agents/${agent.id}/${action}`, 'POST');
+    setProfile(undefined);
+    if (action !== 'restore') {
+      const key = agentTab(agent)?.key;
+      setTabs(items => items.filter(item => item.key !== key && !(isIdentityTab(item) && item.id === agent.id)));
+      if (active === key || (isIdentityTab(tab) && tab.id === agent.id)) setActive(newSessionTab.key);
+    }
+    await loadWorkspace();
+  }
+
+  function showMemory(scope: string, id: string) {
+    setMemoryLink({ scope, id });
+    const owner = agents.find(a => scope === 'agent:' + a.id);
+    if (owner) showAgent(owner, 'memory');
+    else if (scope === 'space:' + memoryTarget?.id) {
+      setView('sessions');
+      setRight(true);
+      setInspectorTab('memory');
+    }
+  }
+
+  function showSource(source: MemorySource) {
+    const goal = goals.find(g => g.id === source.goal_id);
+    const direct = agents.find(a => a.id === source.agent_id);
+    const session = sessions.find(s => s.id === source.chat_id);
+    if (goal) openGoal(goal);
+    else if (source.chat_kind === 'agent' && direct) { setView('sessions'); open(agentTab(direct)); }
+    else if (session) { setView('sessions'); open(sessionTab(session)); }
+    else setError('The source is no longer available.');
+  }
+
+  const chatAgents = inspectedAgent?.archived ? [...agents, inspectedAgent] : agents;
+  const chatThread = conversation && <ChatThread archived={inspectedAgent?.archived} onOpenMemory={showMemory} key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
+                  kind={conversation.kind} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
+                  messages={messages} agents={chatAgents} permissions={permissions} goals={goals} handoffs={handoffs}
+                  busy={busy}
+                  accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
+                    accessPath={conversation.kind === 'agent'
+                      ? `/agents/${conversation.id}/chat/access`
+                      : `/sessions/${conversation.id}/access`} />}
+                  onSend={send} onCancelQueued={cancelQueued}
+                  onSideQuestion={askSideQuestion}
+                  onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
+                  onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
+                  engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
+                    modelPath={conversation.kind === 'agent'
+                      ? `/agents/${conversation.id}/chat/model`
+                      : `/sessions/${conversation.id}/model`}
+                    engines={engines} agents={agents} activeEngine={engine} activeAgent={lead} busy={busy}
+                    onSelectEngine={selectChatEngine} onSelectAgent={selectChatAgent} onOfferHandoff={offerHandoff} />}
+                  onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
+  const profileNeeds = inspectedAgent ? [
+    ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>
+      <PermissionCard key={item.id} value={item} agents={agents} onAnswer={answer} />),
+    ...goalNeeds.filter(goal => goal.proposed_by === inspectedAgent.id).map(goal =>
+      <button key={goal.id} type="button" className="inspector-approval" onClick={() => openGoal(goal)}>{goal.title} · {needsText(goal)}</button>),
+  ] : [];
+
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        {!phone && <NavRail view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={setView} onToggleAccount={() => setAccount(!account)} />}
+        {!phone && <NavRail view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => setAccount(!account)} />}
         {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
             <Settings size={15} aria-hidden />
@@ -1075,11 +1168,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             hasMorePackets={Boolean(packetsCursor)}
             focusPacketId={focusPacketId}
             onClearFocusPacket={() => setFocusPacketId(undefined)}
-            onMessageAgent={(agent) => {
-              const direct = agentTab(agent);
-              setView('sessions');
-              open(direct);
-            }}
+            onOpenAgent={showAgent} onTransition={transition} editAgent={editingAgent} onEditOpened={() => setEditingAgent(undefined)}
+            refresh={homeTick} homeAgentId={home?.agent_id}
             onReload={async () => { await loadWorkspace(); }}
             onPacketsChanged={async (updated?: Schema['Packet']) => {
               if (updated?.id) {
@@ -1130,17 +1220,17 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
-          <WorkbenchBar agents={agents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
+          <WorkbenchBar agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
-            inspectorTab={inspectorTab} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
+            inspectorTab={inspectorTab} agentInspector={inspectedAgent ? setAgentHeader : undefined} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && <>
-              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={active} width={width} needs={needsSessions} visible={view === 'sessions'}
-                onOpen={(next) => { open(next); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
+              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={conversation?.key ?? active} width={width} needs={needsSessions} visible={view === 'sessions'}
+                onOpen={(next) => { open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
                 onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
@@ -1157,26 +1247,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {conversation && <div className="conversation" hidden={Boolean(sessionTarget) || isCodeTab(tab)}>
-                <ChatThread key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
-                  kind={conversation.kind} lead={lead} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
-                  messages={messages} agents={agents} permissions={permissions} goals={goals} handoffs={handoffs}
-                  busy={busy}
-                  accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
-                    accessPath={conversation.kind === 'agent'
-                      ? `/agents/${conversation.id}/chat/access`
-                      : `/sessions/${conversation.id}/access`} />}
-                  onSend={send} onCancelQueued={cancelQueued}
-                  onSideQuestion={askSideQuestion}
-                  onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
-                  onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
-                  engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
-                    modelPath={conversation.kind === 'agent'
-                      ? `/agents/${conversation.id}/chat/model`
-                      : `/sessions/${conversation.id}/model`}
-                    engines={engines} agents={agents} activeEngine={engine} activeAgent={lead} busy={busy}
-                    onSelectEngine={selectChatEngine} onSelectAgent={selectChatAgent} onOfferHandoff={offerHandoff} />}
-                  onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />
+              {tabs.filter(isIdentityTab).map(item => <div key={item.key} className="workbench-main" hidden={Boolean(sessionTarget) || tab?.key !== item.key}>
+                <AgentFileEditor api={api} id={item.id} archived={!agents.some(a => a.id === item.id && !a.archived)}
+                  file={item.file} refresh={tab?.key === item.key ? `${codeTick}:${homeTick}` : ''} onSaved={async () => { await loadWorkspace(); }} />
+              </div>)}
+              {conversation && <div className="conversation" hidden={Boolean(sessionTarget) || isCodeTab(tab) || isIdentityTab(tab)}>
+                {chatThread}
               </div>}
               {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
@@ -1191,11 +1267,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
-                <header className="inspector-header">
+                <header className="inspector-header" hidden={Boolean(inspectedAgent)}>
                   <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : inspectorTab === 'explorer' ? 'Workspace Explorer' : 'Needs you & goals'}</h2>
                   {inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
-                <div className="inspector-content">
+                <div className="inspector-content" hidden={Boolean(inspectedAgent)}>
                   {inspectorTab === 'history' ? (historyTarget
                     ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
                     : <SessionHistoryPanel sessions={sessions} trees={trees} agents={agents} engines={engines}
@@ -1207,7 +1283,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
                     : <p>{activeSession?.worktree_id ? 'This session’s worktree was removed outside Studio. Start a new session on its branch from the sidebar to browse files.' : 'Open a repository session to browse its files.'}</p>
                   : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
-                    refresh={memoryTick} onError={setError} /> : <p>Open a conversation to see its memory.</p>
+                    refresh={memoryTick} onError={setError} spaces={spaces} onSource={showSource}
+                    selectedNoteId={memoryLink?.scope === memoryTarget.scope + ':' + memoryTarget.id ? memoryLink.id : undefined} /> : <p>Open a conversation to see its memory.</p>
                   : needsTotal ? <>
                     <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
                     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
@@ -1251,6 +1328,20 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     })}
                   </> : <p>Nothing needs you right now.</p>}
                 </div>
+                {inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
+                  spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
+                  archived={Boolean(inspectedAgent.archived)} protectedAgent={Boolean(inspectedAgent.implicit_engine || inspectedAgent.id === home?.agent_id)}
+                  initialTarget={profile?.agent.id === inspectedAgent.id ? profile.target : undefined}
+                  selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
+                  activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
+                  onEdit={() => { setEditingAgent(inspectedAgent); setProfile(undefined); setView('agents'); }}
+                  onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
+                  onSettings={next => { setSettingsTab(next); setView('settings'); }}
+                  onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
+                  onSession={session => open(sessionTab(session))}
+                  onRun={run => showSource({ chat_id: run.session_id || '', chat_kind: run.session_id ? 'session' : 'agent',
+                    agent_id: inspectedAgent.id, turn_id: run.id || '', goal_id: run.goal_id })}
+                  onMemorySource={showSource} onError={setError} />}
               </aside>
             </>}
           </div>
@@ -1270,7 +1361,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         terminalOpen={fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
-      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={setView} onToggleAccount={() => undefined} />}
+      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => undefined} />}
     </div>
     {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}

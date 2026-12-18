@@ -143,7 +143,13 @@ async fn get_history(req: Request, kind: Kind, id: &str) -> Result<Response> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let seq = store::head(&mut tx).await?;
-    let chat = ensure(&mut tx, kind, id).await?;
+    let chat = if kind == Kind::Agent
+        && let Some(data) = lookup(&mut tx, kind, id).await?
+    {
+        Chat { kind, data }
+    } else {
+        ensure(&mut tx, kind, id).await?
+    };
     let rows = messages(&mut tx, chat.id(), after, limit, latest).await?;
     tx.commit().await?;
     Ok(snapshot(store::items(rows), seq, None))

@@ -31,6 +31,7 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
       );
       setAccess(data);
       if (level !== undefined) {
+        window.dispatchEvent(new CustomEvent('legos:access', { detail: { accessPath, data } }));
         setOpen(false);
         triggerRef.current?.focus();
       }
@@ -44,6 +45,12 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
   useEffect(() => {
     setAccess(undefined);
     void load();
+    function sync(event: Event) {
+      const { detail } = event as CustomEvent<{ accessPath: string; data: Schema['ChatAccess'] }>;
+      if (detail.accessPath === accessPath) setAccess(detail.data);
+    }
+    window.addEventListener('legos:access', sync);
+    return () => window.removeEventListener('legos:access', sync);
   }, [accessPath]);
 
   useEffect(() => {

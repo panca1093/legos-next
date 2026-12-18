@@ -12,6 +12,30 @@ import { HandoffCard } from './HandoffCard';
 import { DraftCard, HomeEntriesCard, HomeNameCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
 import { Markdown } from './Markdown';
 
+function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory']>; onOpen?: (scopeKey: string, noteId: string) => void }) {
+  const label = {
+    saved: 'Saved memory', pending: 'Memory pending', none: 'No new memory notes',
+    disabled: 'Memory disabled', unavailable: 'Memory tools unavailable',
+    denied: 'Memory write denied', failed: 'Memory write failed',
+  }[memory.learning || 'unavailable'];
+  const scopeLabel = (scope = '') => scope.startsWith('agent:') ? 'Agent Memory' : scope.startsWith('space:') ? 'Space Memory' : 'User Memory';
+  return <details className="text-label text-[var(--ink-muted)]">
+    <summary className="cursor-pointer">{label} · {memory.included?.length || 0} recalled</summary>
+    {memory.retrieval === 'unavailable' && <p>Semantic memory retrieval unavailable</p>}
+    {memory.included?.map((note) => <div key={note.note_id}>
+      {onOpen && note.scope_key && note.note_id && note.scope_key !== 'user'
+        ? <button type="button" className="underline" onClick={() => onOpen(note.scope_key!, note.note_id!)}>Recalled from {scopeLabel(note.scope_key)}</button>
+        : <span>Recalled from {scopeLabel(note.scope_key)}</span>}
+      {note.partial && ' · partial'}
+    </div>)}
+    {memory.writes?.map((note) => <div key={note.note_id}>
+      {onOpen && note.scope_key && note.note_id && note.scope_key !== 'user'
+        ? <button type="button" className="underline" onClick={() => onOpen(note.scope_key!, note.note_id!)}>{note.state === 'saved' ? 'Saved in' : 'Pending in'} {scopeLabel(note.scope_key)}</button>
+        : <span>{note.state === 'saved' ? 'Saved in' : 'Pending in'} {scopeLabel(note.scope_key)}</span>}
+    </div>)}
+  </details>;
+}
+
 type Part = Message['parts'][number];
 
 function ToolStep({ part }: { part: Part }) {
@@ -151,6 +175,7 @@ function read(file: File) {
 }
 
 type Props = {
+  archived?: boolean;
   label: string;
   kind: Tab['kind'];
   lead?: Schema['Agent'];
@@ -169,6 +194,7 @@ type Props = {
   onCancelQueued?: (messageId: string) => Promise<void>;
   onSideQuestion?: (input: Schema['SideQuestionInput']) => Promise<{ answer: string }>;
   onStop: () => void;
+  onOpenMemory?: (scopeKey: string, noteId: string) => void;
   onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
   onDiff: (goal: Goal) => void;
   onGoal: (id: string, action: GoalAction) => Promise<void>;
@@ -176,7 +202,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -484,6 +510,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
                 </p>;
+                if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
                   return permission && <PermissionCard key={part.ref} value={permission} agents={agents} onAnswer={onAnswer} />;
@@ -522,6 +549,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
                 return null;
               })}
               {message.state === 'streaming' && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
+              {message.memory && message.state !== 'streaming' && <MemoryReceipt memory={message.memory} onOpen={onOpenMemory} />}
               {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}
               {message.state === 'cancelled' && <p className="text-[var(--muted)]">Stopped</p>}
             </div>
@@ -536,6 +564,7 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         </article>}
       </div>
     </div>
+    {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>
     {selection && (
       <div
         className="selection-popover"
@@ -719,5 +748,6 @@ export function ChatThread({ label, kind, lead, repo, branch, messages, agents, 
         </form>
       </div>
     </div>
+    </>}
   </section>;
 }

@@ -402,6 +402,7 @@ paths:
     get:
       tags: [agents]
       operationId: listAgents
+      parameters: [{name: archived, in: query, schema: {type: boolean, default: false}, description: Return only archived agents when true}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Agent"}}}}}}}
     post:
@@ -422,7 +423,7 @@ paths:
     patch:
       tags: [agents]
       operationId: updateAgent
-      description: Changing engine_id keeps the agent's memory and skills.
+      description: Changing engine_id keeps the agent's memory and skills. When updating soul send its file hash in If-Match.
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/AgentInput"}}}}
       responses:
@@ -431,8 +432,70 @@ paths:
     delete:
       tags: [agents]
       operationId: deleteAgent
+      description: Permanently delete a previously archived agent and its private notes.
+      parameters: [{name: confirm, in: query, required: true, schema: {type: boolean, const: true}}]
       responses:
         "204": {description: Deleted}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/archive:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    post:
+      tags: [agents]
+      operationId: archiveAgent
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/restore:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    post:
+      tags: [agents]
+      operationId: restoreAgent
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/files/{name}:
+    parameters:
+      - {$ref: "#/components/parameters/AgentId"}
+      - {name: name, in: path, required: true, schema: {type: string, enum: [SOUL.md, AGENTS.md]}}
+    get:
+      tags: [agents]
+      operationId: getAgentFile
+      responses:
+        "200": {description: Current file, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/AgentFile"}}}}
+    put:
+      tags: [agents]
+      operationId: saveAgentFile
+      parameters: [{name: If-Match, in: header, required: true, schema: {type: string}, description: SHA-256 of the original file}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}}}}}}
+      responses:
+        "200": {description: Saved file, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/AgentFile"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/instruction-proposals:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: listInstructionProposals
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/InstructionProposal"}}}}}
+  /agents/{agent_id}/instruction-proposals/{proposal_id}/approve:
+    parameters:
+      - {$ref: "#/components/parameters/AgentId"}
+      - {name: proposal_id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [agents]
+      operationId: approveInstructionProposal
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/InstructionProposal"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/instruction-proposals/{proposal_id}/reject:
+    parameters:
+      - {$ref: "#/components/parameters/AgentId"}
+      - {name: proposal_id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [agents]
+      operationId: rejectInstructionProposal
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/InstructionProposal"}}}}
         "409": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/skills:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
@@ -1236,6 +1299,8 @@ paths:
       parameters:
         - {name: scope, in: query, schema: {$ref: "#/components/schemas/MemoryScope"}}
         - {name: scope_id, in: query, schema: {type: string}}
+        - {name: review_agent_id, in: query, schema: {type: string}}
+        - {name: review, in: query, schema: {type: string, enum: [pending]}}
         - {name: q, in: query, schema: {type: string}, description: "Case-insensitive substring match on title and body (not semantic)"}
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/MemoryNote"}}}}}}}
@@ -1245,6 +1310,27 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryInput"}}}}
       responses:
         "201": {description: Saved, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+  /memory/{note_id}/promote:
+    parameters: [{name: note_id, in: path, required: true, schema: {type: string, pattern: "^mem_"}}]
+    post:
+      tags: [memory]
+      operationId: promoteMemory
+      parameters: [{$ref: "#/components/parameters/IfMatch"}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [space_id], properties: {space_id: {type: string}}}}}}
+      responses:
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
+  /memory/{note_id}/review:
+    parameters: [{name: note_id, in: path, required: true, schema: {type: string, pattern: "^mem_"}}]
+    post:
+      tags: [memory]
+      operationId: reviewMemory
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [decision], properties: {decision: {type: string, enum: [approve, reject]}}}}}}
+      responses:
+        "200": {description: OK, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/MemoryNote"}}}}
+        "409": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
   /memory/{note_id}:
     parameters: [{name: note_id, in: path, required: true, schema: {type: string, pattern: "^mem_"}}]
     get:
@@ -2015,7 +2101,7 @@ components:
       required: true
       content:
         application/json:
-          schema: {type: object, required: [model_id], properties: {model_id: {type: string}}}
+          schema: {type: object, required: [model_id], properties: {model_id: {type: string}, effort_id: {type: string}}}
   schemas:
     EngineLoginKind: {type: string, enum: [browser_code, device_code, browser_only]}
     EngineLogin:
@@ -2050,6 +2136,8 @@ components:
       type: object
       properties:
         current_model_id: {type: string}
+        current_effort_id: {type: string}
+        efforts: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}}}}
         items:
           type: array
           items: {type: object, properties: {id: {type: string}, name: {type: string}}}
@@ -2205,6 +2293,26 @@ components:
             load_session: {type: boolean}
 
     Access: {type: string, enum: [edits, commands, none], description: "Ask me before edits / commands / nothing"}
+    AgentFile:
+      type: object
+      required: [name, text, hash, truncated, folder]
+      properties:
+        name: {type: string, enum: [SOUL.md, AGENTS.md]}
+        text: {type: string}
+        hash: {type: string}
+        truncated: {type: boolean}
+        folder: {type: string}
+    InstructionProposal:
+      type: object
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        base_hash: {type: string}
+        before: {type: string}
+        text: {type: string}
+        reason: {type: string}
+        state: {type: string}
+        created_at: {type: string, format: date-time}
     AgentInput:
       type: object
       required: [name, engine_id]
@@ -2218,6 +2326,7 @@ components:
         skills: {type: array, items: {type: string}, description: "Library references: `slug` (latest version) or `slug@hash`; other text is kept as a label only"}
         memory_on: {type: boolean, default: true}
         access: {$ref: "#/components/schemas/Access"}
+        access_level: {allOf: [{$ref: "#/components/schemas/AccessLevel"}], writeOnly: true, description: Initial standing chat access on agent creation}
         engine_id: {type: string}
         can_lead: {type: boolean, default: false}
         can_delegate: {type: boolean, description: "May create sub-issues with issue_create. Omitted: on for the goal's lead, off for others"}
@@ -2231,6 +2340,12 @@ components:
         - type: object
           properties:
             id: {type: string}
+            archived: {type: boolean}
+            identity_folder: {type: string}
+            soul_hash: {type: string}
+            instructions_hash: {type: string}
+            soul_truncated: {type: boolean}
+            instructions_truncated: {type: boolean}
             implicit_engine: {type: string, description: "Set on the agent that backs direct chats on that engine (D20); clients show it as the engine, not as a custom agent. Cleared when the agent's engine_id changes (D39)"}
             status: {type: string, enum: [idle, working, waiting]}
             doing: {type: string, examples: ["Running go test ./..."]}
@@ -2387,6 +2502,7 @@ components:
       type: object
       required: [id, session_id, seq, author, parts]
       properties:
+        memory: {$ref: "#/components/schemas/MemoryActivity"}
         id: {type: string}
         session_id: {type: string}
         seq: {type: integer}
@@ -2700,6 +2816,13 @@ components:
         title: {type: string, description: "At most 128 bytes"}
         body: {type: string, maxLength: 4000}
         pinned: {type: boolean}
+    MemoryActivity:
+      type: object
+      properties:
+        retrieval: {type: string, enum: [available, disabled, unavailable]}
+        included: {type: array, items: {type: object, properties: {note_id: {type: string}, scope_key: {type: string}, partial: {type: boolean}}}}
+        learning: {type: string, enum: [saved, pending, none, disabled, unavailable, denied, failed]}
+        writes: {type: array, items: {type: object, properties: {note_id: {type: string}, scope_key: {type: string}, state: {type: string, enum: [saved, pending]}}}}
     MemoryNote:
       type: object
       required: [id, scope, scope_key, title, body, pinned, uses, saved_by, state, created_at]
@@ -2712,8 +2835,21 @@ components:
         pinned: {type: boolean}
         uses: {type: integer, description: Times retrieved into a prompt or memory_search}
         saved_by: {type: string, description: "you or agent:<agent_id>"}
-        state: {type: string, enum: [pending, saved]}
-        goal_id: {type: string, description: "Present only while pending"}
+        state: {type: string, enum: [pending, saved, discarded]}
+        goal_id: {type: string}
+        source:
+          type: object
+          required: [chat_id, chat_kind, turn_id]
+          properties:
+            chat_id: {type: string}
+            agent_id: {type: string}
+            chat_kind: {type: string, enum: [session, agent, issue]}
+            turn_id: {type: string}
+            goal_id: {type: string}
+        evidence: {type: object, properties: {kind: {type: string, enum: [project, owner, unverified]}, reference: {type: string}}}
+        review: {type: string, enum: [pending, approved, rejected, invalidated]}
+        promoted_from: {type: string}
+        promoted_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
 
     Frame:
@@ -2750,6 +2886,7 @@ components:
       type: object
       required: [id, chat_id, seq, author, parts]
       properties:
+        memory: {$ref: "#/components/schemas/MemoryActivity"}
         id: {type: string, pattern: "^msg_"}
         chat_id: {type: string, pattern: "^(ach|gch)_"}
         agent_id: {type: string}

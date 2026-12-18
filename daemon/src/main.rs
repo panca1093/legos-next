@@ -16,6 +16,7 @@ mod harness;
 mod home;
 mod http;
 mod hub;
+mod identity;
 mod install;
 mod login;
 mod mcp;

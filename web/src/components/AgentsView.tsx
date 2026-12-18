@@ -2,18 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Loader2,
-  MessageSquare,
   Pencil,
   Plus,
   ShieldAlert,
-  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import { Button } from 'virtual:legos-design-system';
+import { Button, Field } from 'virtual:legos-design-system';
 import { EngineSetup, type EngineSelection } from './FirstAgent';
-import { isStarterEngine } from '../lib/conversations';
+import { AgentSettings, suggestedAccess, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
 import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
+import { ACCESS_LEVELS, accessLabel, type AccessLevel } from '../lib/accessLevels';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
 import type { Goal } from '../lib/goals';
 
@@ -36,7 +35,12 @@ interface AgentsViewProps {
   hasMorePackets?: boolean;
   focusPacketId?: string;
   onClearFocusPacket?: () => void;
-  onMessageAgent: (agent: Agent) => void;
+  homeAgentId?: string;
+  refresh: number;
+  editAgent?: Agent;
+  onEditOpened: () => void;
+  onOpenAgent: (agent: Agent, target?: AgentSettingsTarget, archived?: boolean) => void;
+  onTransition: (agent: Agent, action: AgentTransition) => Promise<void>;
   onReload: () => Promise<void>;
   onPacketsChanged: (updated?: Packet) => Promise<void>;
   onLoadMorePackets?: () => Promise<void>;
@@ -74,6 +78,7 @@ type DraftAgent = {
   can_lead: boolean;
   can_delegate: TriBool;
   can_receive: boolean;
+  access_level?: AccessLevel;
 };
 
 type EditingState = {
@@ -98,7 +103,7 @@ function usdAmount(value: number | string | null | undefined): number {
   return 0;
 }
 
-function shortTime(iso?: string): string {
+export function shortTime(iso?: string): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -157,16 +162,29 @@ export function AgentsView({
   hasMorePackets = false,
   focusPacketId,
   onClearFocusPacket,
-  onMessageAgent,
+  homeAgentId,
+  refresh,
+  editAgent,
+  onEditOpened,
+  onOpenAgent,
+  onTransition,
   onReload,
   onPacketsChanged,
   onLoadMorePackets,
 }: AgentsViewProps) {
-  const [subView, setSubView] = useState<'org' | 'roster'>('org');
+  const [subView, setSubView] = useState<'org' | 'roster' | 'archived'>('org');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting' | 'completed'>('all');
   const [editing, setEditing] = useState<EditingState | null>(null);
-  const builtIn = editing && !editing.isNew && agents.some((a) => a.id === editing.draft.id && a.implicit_engine);
+  const editedAgent = !editing?.isNew ? agents.find((item) => item.id === editing?.draft.id) : undefined;
+  const hiringEngine = editing?.isNew ? engines.find((engine) => engine.id === editing.draft.engine_id) : undefined;
+  const suggestedLevel = editing?.isNew ? suggestedAccess(editing.draft.role) : undefined;
+  const unsupportedPlan = hiringEngine?.capabilities?.read_only_mode === false;
+  const blockedPlan = unsupportedPlan && (editing?.draft.access_level ?? suggestedLevel) === 'plan';
+  const routineList = useAgentRoutines(api, editedAgent?.id, spaces, refresh);
+  const [archived, setArchived] = useState<Agent[]>();
+  const [archiveError, setArchiveError] = useState('');
+  const [archiveAttempt, setArchiveAttempt] = useState(0);
   const [drawerError, setDrawerError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -414,7 +432,7 @@ export function AgentsView({
       role: 'builder',
       title: 'Engineer',
       reports_to: defaultManager,
-      soul: 'Ask what done looks like. Propose the smallest useful plan and concrete checks.',
+      soul: '',
       engine_id: '',
       space_ids: defaultSpaces,
       skills: [],
@@ -426,31 +444,43 @@ export function AgentsView({
     setEditing({ isNew: true, draft, initial: draft, etag: null });
   };
 
-  const openEditDrawer = async (ag: Agent) => {
+  const openEditDrawer = useCallback(async (ag: Agent) => {
+    if (!ag.id) return;
     triggerRef.current = document.activeElement as HTMLElement | null;
     setDrawerError('');
     const fallbackEngine = engines[0]?.id || 'eng_codex';
-    const optimistic = toDraft(ag, fallbackEngine);
-    setEditing({ isNew: false, draft: optimistic, initial: optimistic, etag: null });
-    if (!ag.id) return;
     try {
       const { data, etag } = await api.request<Agent>(`/agents/${ag.id}`);
       const fresh = toDraft(data, fallbackEngine);
-      setEditing((cur) =>
-        cur && cur.draft.id === ag.id
-          ? { isNew: false, draft: fresh, initial: fresh, etag }
-          : cur
-      );
+      setEditing({ isNew: false, draft: fresh, initial: fresh, etag });
     } catch (err) {
+      const optimistic = toDraft(ag, fallbackEngine);
+      setEditing({ isNew: false, draft: optimistic, initial: optimistic, etag: null });
       setDrawerError(errorText(err));
     }
-  };
+  }, [api, engines]);
+
+  useEffect(() => {
+    if (!editAgent) return;
+    onEditOpened();
+    void openEditDrawer(editAgent);
+  }, [editAgent, onEditOpened, openEditDrawer]);
+
+  useEffect(() => {
+    if (subView !== 'archived') return;
+    let active = true;
+    setArchiveError('');
+    api.request<Page<Agent>>('/agents?archived=true').then(({ data }) => {
+      if (active) setArchived(data.items ?? []);
+    }).catch((err) => { if (active) setArchiveError(errorText(err)); });
+    return () => { active = false; };
+  }, [api, archiveAttempt, refresh, subView]);
 
   const handleSaveAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    const { draft, initial, etag, isNew } = editing;
-    if (!draft.name.trim() || !draft.engine_id) return;
+    const { draft, initial, isNew } = editing;
+    if (!draft.name.trim() || !draft.engine_id || blockedPlan) return;
     setSaving(true);
     setDrawerError('');
     try {
@@ -467,7 +497,8 @@ export function AgentsView({
           role: draft.role.trim() || 'builder',
           title: draft.title.trim(),
           reports_to: draft.reports_to || 'human',
-          soul: draft.soul.trim(),
+          ...(draft.soul.trim() ? { soul: draft.soul } : {}),
+          access_level: draft.access_level ?? suggestedAccess(draft.role),
           engine_id: draft.engine_id,
           space_ids: draft.space_ids,
           skills: draft.skills,
@@ -485,8 +516,6 @@ export function AgentsView({
         if (draft.character !== initial.character) patch.character = draft.character;
         if (draft.title.trim() !== initial.title) patch.title = draft.title.trim();
         if (draft.reports_to !== initial.reports_to) patch.reports_to = draft.reports_to || 'human';
-        if (draft.soul.trim() !== initial.soul) patch.soul = draft.soul.trim();
-        if (draft.engine_id !== initial.engine_id) patch.engine_id = draft.engine_id;
         if (!sameList(draft.space_ids, initial.space_ids)) patch.space_ids = draft.space_ids;
         if (!sameList(draft.skills, initial.skills)) patch.skills = draft.skills;
         if (draft.budget_monthly_usd !== initial.budget_monthly_usd) {
@@ -499,29 +528,10 @@ export function AgentsView({
             draft.can_delegate === 'inherit' ? null : draft.can_delegate === 'true';
         }
         if (Object.keys(patch).length > 0) {
-          await api.request<Agent>(
-            `/agents/${draft.id}`,
-            'PATCH',
-            patch,
-            etag ? { 'if-match': etag } : undefined
-          );
+          const { etag } = await api.request<Agent>(`/agents/${draft.id}`);
+          await api.request<Agent>(`/agents/${draft.id}`, 'PATCH', patch, etag ? { 'If-Match': etag } : undefined);
         }
       }
-      await onReload();
-      closeDrawer();
-    } catch (err) {
-      setDrawerError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteAgent = async () => {
-    if (!editing?.draft.id) return;
-    setSaving(true);
-    setDrawerError('');
-    try {
-      await api.request(`/agents/${editing.draft.id}`, 'DELETE');
       await onReload();
       closeDrawer();
     } catch (err) {
@@ -674,10 +684,10 @@ export function AgentsView({
           <div className="mt-3 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2">
             <button
               type="button"
-              onClick={() => onMessageAgent(agent)}
+              onClick={() => onOpenAgent(agent)}
               className="text-label font-medium text-[var(--accent)] hover:underline"
             >
-              Message
+              Open
             </button>
             <button
               type="button"
@@ -762,6 +772,10 @@ export function AgentsView({
               >
                 Agent roster ({agents.length})
               </button>
+              <button type="button" role="tab" aria-selected={subView === 'archived'} onClick={() => setSubView('archived')}
+                className="whitespace-nowrap rounded-ds-md px-4 py-2 text-label font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] aria-selected:text-[var(--ink)]">
+                Archived
+              </button>
             </div>
 
             <Button variant="accent" icon="plus" onClick={openNewDrawer}>Hire agent</Button>
@@ -769,7 +783,19 @@ export function AgentsView({
         </div>
 
         {/* SUBVIEW 1: ORG CHART & A2A PROTOCOL */}
-        {subView === 'org' ? (
+        {subView === 'archived' ? (
+          <div className="space-y-3" aria-label="Archived agents">
+            {archiveError ? <div role="alert" className="space-y-2 text-label text-[var(--danger)]">
+              <p>{archiveError}</p><Button variant="quiet" size="sm" onClick={() => setArchiveAttempt((count) => count + 1)}>Retry</Button>
+            </div> : archived ? archived.length ? archived.map((agent) => <div key={agent.id}
+              className="flex items-center justify-between gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+              <div className="flex items-center gap-3"><AgentIcon agent={agent} size="sm" />
+                <span className="text-body text-[var(--ink)]">{agent.name}</span></div>
+              <Button variant="quiet" onClick={() => onOpenAgent(agent, undefined, true)}>Open {agent.name}</Button>
+            </div>) : <p className="text-label text-[var(--ink-muted)]">No archived agents</p>
+              : <p role="status" className="text-label text-[var(--ink-muted)]">Loading archived agents…</p>}
+          </div>
+        ) : subView === 'org' ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Org Tree Canvas (7 cols) */}
             <section className="rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-6 xl:col-span-7">
@@ -1280,11 +1306,11 @@ export function AgentsView({
                   <div className="mt-5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
                     <button
                       type="button"
-                      onClick={() => onMessageAgent(ag)}
+                      onClick={() => onOpenAgent(ag)}
                       className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
                     >
-                      <MessageSquare className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                      Message {ag.name}
+                      <ArrowRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                      Open {ag.name}
                     </button>
                     <button
                       type="button"
@@ -1440,8 +1466,9 @@ export function AgentsView({
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-label text-[var(--ink-secondary)]">
-                <label className="flex items-center gap-2">
+                <label className="settings-toggle-row items-center gap-2">
                   <input
+                    className="settings-checkbox"
                     type="checkbox"
                     checked={editing.draft.can_lead}
                     onChange={(e) =>
@@ -1453,8 +1480,9 @@ export function AgentsView({
                   />
                   Can lead
                 </label>
-                <label className="flex items-center gap-2">
+                <label className="settings-toggle-row items-center gap-2">
                   <input
+                    className="settings-checkbox"
                     type="checkbox"
                     checked={editing.draft.can_receive}
                     onChange={(e) =>
@@ -1486,59 +1514,29 @@ export function AgentsView({
                 </label>
               </div>
 
-              <label className="block space-y-1">
-                <span className="text-label font-medium text-[var(--ink-muted)]">
-                  Working principle (soul)
-                </span>
-                <textarea
-                  data-ds-raw="multiline"
-                  rows={2}
-                  value={editing.draft.soul}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      draft: { ...editing.draft, soul: e.target.value },
-                    })
-                  }
-                  className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-
-              {editing.isNew ? <EngineSetup api={api} onReady={selectEngine} /> : <div className="space-y-2">
-                <div className="text-label font-medium text-[var(--ink-muted)]">
-                  Engine runtime
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {engines.filter((eng) => isStarterEngine(eng) || eng.id === editing.draft.engine_id).map((eng) => {
-                    const eid = eng.id || '';
-                    const active = editing.draft.engine_id === eid;
-                    return (
-                      <button
-                        key={eid}
-                        type="button"
-                        onClick={() =>
-                          setEditing({
-                            ...editing,
-                            draft: { ...editing.draft, engine_id: eid },
-                          })
-                        }
-                        className={`flex flex-col rounded-ds-md border p-3 text-left transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                            : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <span className="text-label font-semibold text-[var(--ink)]">
-                          {eng.name}
-                        </span>
-                        <span className="truncate font-mono text-mono text-[var(--ink-muted)]">
-                          {eng.status}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>}
+              {editing.isNew && <>
+                <Field label="Role" value={editing.draft.role} onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setEditing({ ...editing, draft: { ...editing.draft, role: e.target.value.slice(0, 48) } })} />
+                <label className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
+                  Home chat access
+                  <select className="rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-label text-[var(--ink)]"
+                    value={editing.draft.access_level ?? ''} onChange={(e) => setEditing({ ...editing,
+                      draft: { ...editing.draft, access_level: e.target.value ? e.target.value as AccessLevel : undefined },
+                    })}>
+                    <option value="">Role suggestion ({accessLabel(suggestedLevel!)})</option>
+                    {ACCESS_LEVELS.map((item) => <option key={item.id} value={item.id} disabled={item.id === 'plan' && unsupportedPlan}>{item.label}</option>)}
+                  </select>
+                </label>
+                {blockedPlan && <p className="text-label text-[var(--warn)]">Plan is unavailable with this harness. Choose an access level to continue.</p>}
+                <label className="block space-y-1">
+                  <span className="text-label font-medium text-[var(--ink-muted)]">Working principle (soul)</span>
+                  <textarea data-ds-raw="multiline" rows={2} value={editing.draft.soul} maxLength={4000}
+                    placeholder="Use the role’s default"
+                    onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, soul: e.target.value } })}
+                    className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+                </label>
+                <EngineSetup api={api} onReady={selectEngine} />
+              </>}
 
               {spaces.length > 0 ? (
                 <div className="space-y-2">
@@ -1607,22 +1605,13 @@ export function AgentsView({
                   </div>
                 </div>
               ) : null}
+              {editedAgent && <AgentSettings key={editedAgent.id} api={api} agent={editedAgent} agents={agents} engines={engines}
+                routineList={routineList} protectedAgent={Boolean(editedAgent.implicit_engine || editedAgent.id === homeAgentId)}
+                onOpen={(target) => { closeDrawer(); onOpenAgent(editedAgent, target); }}
+                onReload={onReload} onTransition={async (action) => { await onTransition(editedAgent, action); closeDrawer(); }} />}
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
-              {!editing.isNew && !builtIn ? (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleDeleteAgent()}
-                  className="flex items-center gap-1 rounded-ds-md px-3 py-2 text-label font-medium text-[var(--danger)] hover:bg-[var(--danger-tint)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remove
-                </button>
-              ) : (
-                <span />
-              )}
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1631,7 +1620,7 @@ export function AgentsView({
                 >
                   Cancel
                 </button>
-                <Button type="submit" variant="accent" disabled={saving || !editing.draft.engine_id}>
+                <Button type="submit" variant="accent" disabled={saving || !editing.draft.engine_id || blockedPlan}>
                   {editing.isNew ? 'Hire agent' : 'Save changes'}
                 </Button>
               </div>

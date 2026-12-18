@@ -18,6 +18,9 @@ pub struct Models {
     config: String,
     current: String,
     items: Vec<Value>,
+    effort_config: String,
+    effort: String,
+    efforts: Vec<Value>,
 }
 
 fn collect(options: &Value, key: &str, items: &mut Vec<Value>) {
@@ -32,6 +35,23 @@ fn collect(options: &Value, key: &str, items: &mut Vec<Value>) {
 
 impl Models {
     pub fn observe(&mut self, value: &Value) {
+        if let Some(options) = value["configOptions"].as_array() {
+            self.efforts.clear();
+            self.effort.clear();
+            self.effort_config.clear();
+            if let Some(option) = options.iter().find(|v| {
+                v["type"] == "select"
+                    && (v["category"] == "thought_level"
+                        || matches!(
+                            field(v, "id"),
+                            "reasoning_effort" | "reasoningEffort" | "effort"
+                        ))
+            }) {
+                self.effort_config = field(option, "id").into();
+                self.effort = field(option, "currentValue").into();
+                collect(&option["options"], "value", &mut self.efforts);
+            }
+        }
         if let Some(config) = value["configOptions"]
             .as_array()
             .into_iter()
@@ -52,7 +72,12 @@ impl Models {
     }
 
     pub fn response(&self) -> Value {
-        json!({"current_model_id":self.current,"items":self.items})
+        let mut response = json!({"current_model_id":self.current,"items":self.items});
+        if !self.efforts.is_empty() {
+            response["efforts"] = json!(self.efforts);
+            response["current_effort_id"] = json!(self.effort);
+        }
+        response
     }
 }
 
@@ -84,6 +109,28 @@ pub async fn select(peer: &mut acp::Peer, model: &str) -> Result<()> {
     .map_err(|error| Error::engine(error.to_string()))?;
     if peer.models.current != model {
         return Err(Error::conflict("The engine did not select the model"));
+    }
+    Ok(())
+}
+
+pub async fn select_effort(peer: &mut acp::Peer, effort: &str) -> Result<()> {
+    if peer.models.effort == effort {
+        return Ok(());
+    }
+    if !peer.models.efforts.iter().any(|v| v["id"] == effort) {
+        return Err(Error::invalid("Choose an effort advertised by the engine"));
+    }
+    let input =
+        json!({"sessionId":peer.native_id,"configId":peer.models.effort_config,"value":effort});
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        peer.call("session/set_config_option", input, acp::setup),
+    )
+    .await
+    .map_err(|_| Error::engine("The engine did not answer the effort change"))?
+    .map_err(|e| Error::engine(e.to_string()))?;
+    if peer.models.effort != effort {
+        return Err(Error::conflict("The engine did not select the effort"));
     }
     Ok(())
 }
@@ -133,6 +180,12 @@ pub(crate) async fn save_selection(
 ) -> Result<()> {
     let (mut data, _) = store::get(db, chat.kind.name(), chat.id()).await?;
     data["model"] = json!({"id":wanted,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
+    if let Some(effort) = reply["current_effort_id"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+    {
+        data["model"]["effort_id"] = json!(effort);
+    }
     store::save(db, &data).await?;
     hub::emit(db, &chat.topic(), "chat.model_changed", reply).await?;
     Ok(())
@@ -176,7 +229,11 @@ async fn model(
         tx.commit().await?;
         (chat, agent, reservation)
     };
-    let reply = turn::configure_model(&daemon, &chat, &reservation, wanted).await?;
+    let effort = body
+        .get("effort_id")
+        .map(|_| http::required(&body, "effort_id", 256))
+        .transpose()?;
+    let reply = turn::configure_model(&daemon, &chat, &reservation, wanted, effort).await?;
     let mut db = store::connection().await?;
     if let Some(wanted) = wanted {
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -191,6 +248,16 @@ async fn model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_options_follow_the_current_engine_configuration() {
+        let mut models = Models::default();
+        models.observe(&json!({"configOptions":[{"id":"thinking","category":"thought_level","type":"select","currentValue":"low","options":[{"value":"low"},{"value":"high","name":"High"}]}]}));
+        assert_eq!(models.response()["current_effort_id"], "low");
+        assert_eq!(models.response()["efforts"][1]["name"], "High");
+        models.observe(&json!({"configOptions":[]}));
+        assert!(models.response().get("efforts").is_none());
+    }
 
     #[test]
     fn config_options_take_precedence_over_legacy_models() {

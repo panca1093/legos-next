@@ -20,6 +20,7 @@ type Props = {
   sidebarWidth?: number;
   inspectorWidth?: number;
   inspectorTab: InspectorTab;
+  agentInspector?: (node: HTMLDivElement | null) => void;
   canBack: boolean;
   canForward: boolean;
   label: (tab: Tab) => string;
@@ -41,7 +42,7 @@ const sections: { label: string; icon: typeof Inbox; tab?: InspectorTab }[] = [
 
 export function WorkbenchBar({
   agents, engines, tabs, active, needsCount, needsSessions, sidebarOpen, inspectorOpen,
-  sidebarWidth, inspectorWidth, inspectorTab, canBack, canForward, label, onInspectorTab, onToggleSidebar,
+  sidebarWidth, inspectorWidth, inspectorTab, agentInspector, canBack, canForward, label, onInspectorTab, onToggleSidebar,
   onToggleInspector, onNavigate, onOpen, onClose,
 }: Props) {
   const [picker, setPicker] = useState(false);
@@ -74,7 +75,7 @@ export function WorkbenchBar({
             <div className="tab" data-active={selected} key={tab.key}>
               <button type="button" className="tab-label" role="tab" aria-selected={selected} title={label(tab)}
                 onClick={() => { onOpen(tab); setPicker(false); }}>
-                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
+                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'identity' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
                     : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
                       : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}
@@ -91,7 +92,8 @@ export function WorkbenchBar({
       </div>
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
-        {inspectorOpen && <div className="flex items-center gap-1" aria-label="Inspector sections">
+        {inspectorOpen && agentInspector && <div className="agent-tab-strip min-w-0 flex-1" ref={agentInspector} />}
+        {inspectorOpen && !agentInspector && <div className="flex items-center gap-1" aria-label="Inspector sections">
           {sections.map(({ label, icon: Icon, tab }) => tab === 'explorer'
             ? <IconButton key={tab} icon="folder" label={label} pressed={inspectorTab === tab}
                 onClick={() => onInspectorTab(tab)} />

@@ -107,11 +107,12 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         let mut db = store::connection().await?;
         crate::home::is_home(&mut db, &scope.chat).await
     };
-    let tools = if home {
+    let mut tools = if home {
         crate::draft::tools()
     } else {
         tools(scope.chat.kind)
     };
+    tools.push(http::identity::tool());
     let result = match field(&request, "method") {
         "initialize" => {
             json!({"protocolVersion":if request["params"]["protocolVersion"] == "2024-11-05" {"2024-11-05"} else {"2025-03-26"},
@@ -129,8 +130,8 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         "tools/call" => {
             let name = field(&request["params"], "name");
             let args = &request["params"]["arguments"];
-            let memory = if daemon.turns.busy(scope.chat.id()) {
-                crate::memory::call(&daemon, &scope, name, args).await
+            let memory = if let Some(turn) = daemon.turns.memory(scope.chat.id(), &scope.agent) {
+                crate::memory::call(&daemon, &scope, &turn, name, args).await
             } else {
                 None
             };
@@ -144,6 +145,11 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
                 outcome
             } else if allowed_tool {
                 match name {
+                    "instructions_propose"
+                        if daemon.turns.agent_running(scope.chat.id(), &scope.agent) =>
+                    {
+                        http::identity::propose(&daemon, &scope, args).await
+                    }
                     "draft_propose" if daemon.turns.busy(scope.chat.id()) => {
                         crate::draft::propose(&daemon, &scope, args).await
                     }
