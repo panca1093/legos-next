@@ -6,7 +6,7 @@ import { useEffect, useId, useState, type ChangeEvent, type ReactNode } from 're
 import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AgentIcon } from './AgentIcon';
-import { AGENT_FILES, InstructionReview, useInstructionProposals, type AgentFileName } from './AgentFiles';
+import { AGENT_FILES, AgentFileEditor, AgentSkillFiles, InstructionReview, useInstructionProposals, type AgentFileName } from './AgentFiles';
 import { AgentSettings, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
 import { ExplorerFileRow } from './Explorer';
 import { MemoryPanel } from './MemoryPanel';
@@ -16,7 +16,7 @@ type Session = Schema['SessionSummary'];
 type Run = Schema['Run'];
 type Capability = { id?: string; name?: string; label?: string; delivery?: string | null; reason?: string | null };
 type MemorySource = { chat_id: string; chat_kind: 'session' | 'agent' | 'issue'; turn_id: string; goal_id?: string };
-type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'model';
+type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -39,7 +39,7 @@ function Retry({ message, onRetry, label = 'Retry' }: { message: string; onRetry
 
 // The agent's side of the workspace inspector: Home, Tools, Chats and Files for the active standing chat.
 export function AgentInspector({ header, lastRequest, api, agent, agents, engines, spaces, sessions, needs, refresh, memoryRefresh, local,
-  archived, protectedAgent, initialTarget, selectedMemoryNote, activeFile, onEdit, onReload, onTransition, onSettings,
+  archived, protectedAgent, initialTarget, selectedMemoryNote, activeFile, onReload, onTransition, onSettings,
   onHomeChat, onSession, onRun, onFile, onMemorySource, onError }: {
   lastRequest?: string;
   header: HTMLDivElement | null;
@@ -58,7 +58,6 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   initialTarget?: AgentSettingsTarget;
   selectedMemoryNote?: string;
   activeFile?: AgentFileName;
-  onEdit: () => void;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
   onSettings: (tab: 'mcp' | 'skills') => void;
@@ -72,6 +71,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const id = agent.id!;
   const tabFor = (target?: AgentSettingsTarget): PanelTab => target === 'tools' || target === 'skills' ? 'tools' : target ? 'files' : 'home';
   const [tab, setTab] = useState<PanelTab>(() => tabFor(initialTarget));
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(initialTarget === 'memory');
   const [runs, setRuns] = useState<Run[]>();
   const [runsError, setRunsError] = useState('');
@@ -97,7 +97,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   }, [api, id, refresh, runsRetry]);
 
   useEffect(() => {
-    if (tab !== 'tools') return;
+    if (tab !== 'tools' && tab !== 'agent-tools') return;
     let active = true;
     setLoadingTools(true);
     setToolsError('');
@@ -116,9 +116,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   }, [selectedMemoryNote]);
 
   function openTarget(target: AgentSettingsTarget) {
-    setTab(tabFor(target));
-    if (target === 'soul' || target === 'instructions') onFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md');
-    setMemoryOpen(target === 'memory');
+    setTab(target === 'tools' ? 'agent-tools' : target);
   }
 
   async function folderAction() {
@@ -142,32 +140,41 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
   const modelPage = tab === 'model' && !archived;
+  const settingsSection = { model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
+    memory: 'Memory', skills: 'Skills', 'agent-tools': 'Tools' }[tab as 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools'];
+  const inSettings = tab === 'settings' || Boolean(settingsSection);
+  const identity = tab === 'soul' ? 'SOUL.md' : tab === 'instructions' ? 'AGENTS.md' : undefined;
+  const memory = <MemoryPanel readOnly={archived} key={`agent:${id}`} api={api} target={{ scope: 'agent', id, label: 'Agent memory' }} agents={agents}
+    refresh={memoryRefresh} onError={onError} spaces={spaces} onSource={onMemorySource} selectedNoteId={selectedMemoryNote} />;
   const match = (text?: string) => !q || (text ?? '').toLowerCase().includes(q);
   const led = sessions.filter((item) => item.lead_agent_id === id && match(item.title));
   const background = (runs ?? []).filter((run) => (run.goal_id || run.wake_reason === 'routine') && match(sessionTitle(run)));
 
   return <div className="flex min-h-0 flex-1 flex-col" aria-label={`${agent.name} inspector`}>
     {header && createPortal(<div role="tablist" aria-label="Agent inspector" className="flex items-center gap-1">
-      {TABS.map(({ id: key, label, icon }) => <button key={key} type="button" role="tab" aria-selected={tab === key || (key === 'home' && (tab === 'settings' || modelPage))}
+      {TABS.map(({ id: key, label, icon }) => <button key={key} type="button" role="tab" aria-selected={tab === key || (key === 'home' && inSettings)}
         onClick={() => setTab(key)} aria-label={label} title={label} className="flex shrink-0 items-center gap-1 rounded-ds-sm px-1 py-1 text-body-sm text-[var(--ink-muted)] hover:text-[var(--ink)] aria-selected:bg-[var(--surface-hover)] aria-selected:text-[var(--ink)]">
         <Icon name={icon} size={14} /><span className="agent-tab-title">{label}</span>
         {key === 'home' && needsCount > 0 && <span className="rounded-full bg-[var(--warn-tint)] px-1 text-[var(--warn)]">{needsCount}</span>}
       </button>)}
     </div>, header)}
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-      {(tab === 'settings' || tab === 'model') && <>
+      {inSettings && <>
         <div role="navigation" aria-label="Breadcrumb" className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
           <span className="flex min-w-0 items-center gap-2">
-            <IconButton icon="arrowLeft" label={modelPage ? "Back to settings" : "Back to agent home"} onClick={() => setTab(modelPage ? 'settings' : 'home')} />
-            <span className="truncate">{agent.name}</span> / {modelPage ? <>
+            <IconButton icon="arrowLeft" label={settingsSection ? "Back to settings" : "Back to agent home"} onClick={() => setTab(settingsSection ? 'settings' : 'home')} />
+            <span className="truncate">{agent.name}</span> / {settingsSection ? <>
               <button type="button" className="hover:text-[var(--ink)]" onClick={() => setTab('settings')}>Settings</button>
-              / <span className="shrink-0 font-medium text-[var(--ink)]">Harness and model</span>
+              / <span className="shrink-0 font-medium text-[var(--ink)]">{settingsSection}</span>
             </> : <span className="font-medium text-[var(--ink)]">Settings</span>}
           </span>
-          {archived ? <span>Archived</span> : !modelPage && <Button variant="quiet" size="sm" onClick={onEdit}>Edit</Button>}
+          {archived ? <span>Archived</span> : null}
         </div>
-        <AgentSettings modelPage={modelPage} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
-          protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />
+        {(tab === 'settings' || modelPage) && <AgentSettings modelPage={modelPage} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
+          protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />}
+        {identity && <div className="flex flex-col overflow-hidden rounded-ds-md border border-[var(--border-subtle)]"><AgentFileEditor key={identity} api={api} id={id} file={identity} archived={archived} refresh={String(refresh)} onSaved={onReload} /></div>}
+        {tab === 'skills' && <AgentSkillFiles api={api} id={id} refresh={refresh} />}
+        {tab === 'memory' && memory}
       </>}
       {tab === 'home' && <>
         <div className="flex items-start gap-3">
@@ -201,7 +208,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
             </li>)}</ul> : <p className={muted}>{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
         </section>
       </>}
-      {tab === 'tools' && <section className="space-y-1">
+      {(tab === 'tools' || tab === 'agent-tools') && <section className="space-y-1">
         {capabilities?.length ? <Heading>Available tools</Heading> : null}
         {capabilities ? <ul>{capabilities.map((item) => <li key={item.id || item.name} className={rowClass}>
           <span className="truncate">{item.name || item.label || item.id}</span>
@@ -209,14 +216,14 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
         </li>)}</ul> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
           <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
           <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
-          {!loadingTools && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
+          {!loadingTools && tab === 'tools' && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
         </div>}
         {capabilities?.length === 0 && <p className={muted}>No capabilities reported.</p>}
         {toolsError && <Retry message={toolsError} onRetry={() => setToolsRetry((count) => count + 1)} />}
-        <div className="flex flex-wrap justify-center gap-2 pt-3">
+        {tab === 'tools' && <div className="flex flex-wrap justify-center gap-2 pt-3">
           <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings('mcp')}>MCP settings</Button>
           <Button variant="quiet" size="sm" trailing="arrowRight" onClick={() => onSettings('skills')}>Skills settings</Button>
-        </div>
+        </div>}
       </section>}
       {tab === 'chats' && <section className="space-y-2">
         <Field id={queryId} className="explorer-filter" label="Search chats" icon="search" placeholder="Search chats and workers" value={query}
@@ -249,14 +256,13 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
           <li><button type="button" className="explorer-row" aria-expanded={memoryOpen} onClick={() => setMemoryOpen((open) => !open)}>
             <Icon name={memoryOpen ? 'chevronDown' : 'chevronRight'} size={14} /><Icon name="folder" size={14} /><span>memory/</span>
           </button></li>
-          <li><button type="button" className="explorer-row" onClick={() => onSettings('skills')}>
-            <Icon name="chevronRight" size={14} /><Icon name="folder" size={14} /><span>skills/</span><Icon name="arrowRight" size={14} />
-          </button></li>
+          <li><button type="button" className="explorer-row" aria-expanded={skillsOpen} onClick={() => setSkillsOpen(open => !open)}>
+            <Icon name={skillsOpen ? 'chevronDown' : 'chevronRight'} size={14} /><Icon name="folder" size={14} /><span>skills/</span>
+          </button>{skillsOpen && <div className="py-2 pl-4"><AgentSkillFiles api={api} id={id} refresh={refresh} /></div>}</li>
           {AGENT_FILES.map((name) => <ExplorerFileRow key={name} name={name} path={name} selected={activeFile} onOpen={() => onFile(name)} />)}
         </ul>
         {memoryOpen && <div id={`agent-memory-${id}`}>
-          <MemoryPanel readOnly={archived} key={`agent:${id}`} api={api} target={{ scope: 'agent', id, label: 'Agent memory' }} agents={agents}
-            refresh={memoryRefresh} onError={onError} spaces={spaces} onSource={onMemorySource} selectedNoteId={selectedMemoryNote} />
+          {memory}
         </div>}
       </section>}
     </div>

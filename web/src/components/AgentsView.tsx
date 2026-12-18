@@ -37,8 +37,6 @@ interface AgentsViewProps {
   onClearFocusPacket?: () => void;
   homeAgentId?: string;
   refresh: number;
-  editAgent?: Agent;
-  onEditOpened: () => void;
   onOpenAgent: (agent: Agent, target?: AgentSettingsTarget, archived?: boolean) => void;
   onTransition: (agent: Agent, action: AgentTransition) => Promise<void>;
   onReload: () => Promise<void>;
@@ -164,8 +162,6 @@ export function AgentsView({
   onClearFocusPacket,
   homeAgentId,
   refresh,
-  editAgent,
-  onEditOpened,
   onOpenAgent,
   onTransition,
   onReload,
@@ -460,11 +456,6 @@ export function AgentsView({
     }
   }, [api, engines]);
 
-  useEffect(() => {
-    if (!editAgent) return;
-    onEditOpened();
-    void openEditDrawer(editAgent);
-  }, [editAgent, onEditOpened, openEditDrawer]);
 
   useEffect(() => {
     if (subView !== 'archived') return;
@@ -1237,7 +1228,7 @@ export function AgentsView({
 
                     {ag.soul ? (
                       <p className="text-label italic leading-5 text-[var(--ink-secondary)]">
-                        “{ag.soul}”
+                        “{ag.soul.split('\n').find(line => line.trim() && !line.startsWith('#')) || ag.soul}”
                       </p>
                     ) : null}
 

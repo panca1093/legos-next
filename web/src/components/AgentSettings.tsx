@@ -11,7 +11,7 @@ export type AgentTransition = 'archive' | 'restore' | 'delete';
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="space-y-1">
-    <h3 className="px-1 text-label font-medium text-[var(--ink-muted)]">{title}</h3>
+    <h3 className="px-1 text-body-sm font-semibold text-[var(--ink-muted)]">{title}</h3>
     <div className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
       {children}
     </div>
@@ -22,7 +22,7 @@ function Row({ label, value, onClick }: { label: string; value?: React.ReactNode
   return <button type="button" onClick={onClick} data-ds-raw="full-width settings navigation row"
     className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
     <span>{label}</span>
-    <span className="flex items-center gap-1 text-label text-[var(--ink-muted)]">
+    <span className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]">
       {value}
       <Icon name="chevronRight" size={14} />
     </span>
@@ -66,6 +66,7 @@ export function AgentSettings({ modelPage, onOpenModel, api, agent, agents, engi
   onTransition: (action: AgentTransition) => Promise<void>;
 }) {
   const roleId = useId();
+  const [editingRole, setEditingRole] = useState(false);
   const [role, setRole] = useState(agent.role);
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -109,17 +110,22 @@ export function AgentSettings({ modelPage, onOpenModel, api, agent, agents, engi
       <Group title="Agent">
         <Row label="Harness and model" value={onOpenModel ? <><HarnessIcon id={agent.engine_id} />{engine?.name}</> : engine?.name} onClick={onOpenModel ?? (() => setPicking((value) => !value))} />
         {picking && <div className="p-2">{picker}</div>}
-        <div className="flex items-end gap-2 px-3 py-2">
+        {onOpenModel && !editingRole ? <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body">
+          <span>Role</span>
+          <span className="flex min-w-0 items-center gap-2"><span className="truncate text-[var(--ink-muted)]">{agent.role}</span>
+            <Button variant="quiet" size="sm" onClick={() => { setRole(agent.role); setEditingRole(true); }}>Edit role</Button>
+          </span>
+        </div> : <div className="flex flex-wrap items-end gap-2 px-3 py-2">
           <Field id={roleId} className="min-w-0 flex-1" label="Role" value={role}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRole(event.target.value.slice(0, 48))} />
           <Button variant="quiet" size="sm" disabled={saving || !role.trim() || role.trim() === agent.role}
-            onClick={() => void patch({ role: role.trim() })}>Save role</Button>
-        </div>
+            onClick={async () => { if (await patch({ role: role.trim() })) setEditingRole(false); }}>Save role</Button>
+          {onOpenModel && <Button variant="quiet" size="sm" disabled={saving} onClick={() => setEditingRole(false)}>Cancel</Button>}
+        </div>}
         <div className="flex items-center justify-between gap-2 px-3 py-2 text-body text-[var(--ink)]">
           Home chat access
           <AccessPicker key={engine?.id} api={api} activeEngine={engine} accessPath={`${path}/chat/access`} />
         </div>
-        <p className="px-3 pb-2 text-label text-[var(--ink-muted)]">Home chat cannot edit workspace files. Each session has its own access level.</p>
       </Group>
       <Group title="Schedule">
         {routineList.error ? <div className="px-3 py-2 text-label text-[var(--danger)]">

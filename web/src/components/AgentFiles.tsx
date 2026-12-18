@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, DiffView } from 'virtual:legos-design-system';
-import { ApiError, errorText, type Client } from '../lib/client';
+import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
 import { CodeEditor } from './CodeEditor';
+import { Markdown } from './Markdown';
 
 export type AgentFileName = 'SOUL.md' | 'AGENTS.md';
 
@@ -16,7 +17,7 @@ type IdentityFile = {
 type Draft = { base: IdentityFile; text: string; newer?: IdentityFile };
 export const AGENT_FILES: AgentFileName[] = ['SOUL.md', 'AGENTS.md'];
 
-// Opens in a workspace tab; reloads on `refresh`, keeping an unsaved draft when the file changed on disk.
+
 export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
   api: Client;
   id: string;
@@ -25,6 +26,7 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
   refresh: string;
   onSaved: () => Promise<void>;
 }) {
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -64,8 +66,12 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
     <div className="code-toolbar">
       <div className="flex w-full items-center justify-between gap-2">
         <span className="truncate font-mono">{file}{draft && draft.text !== draft.base.text && ' · Unsaved'}</span>
-        {!archived && <Button variant="accent" size="sm" disabled={!draft || Boolean(saving || draft.newer || draft.text === draft.base.text)}
+        <div className="flex items-center gap-1">
+          <Button variant={editing ? 'quiet' : 'primary'} size="sm" onClick={() => setEditing(false)}>Read</Button>
+          {!archived && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
+          {!archived && editing && <Button variant="accent" size="sm" disabled={!draft || Boolean(saving || draft.newer || draft.text === draft.base.text)}
           onClick={() => void save()}>Save</Button>}
+        </div>
       </div>
     </div>
     {error && <div className="flex items-center justify-between gap-2 text-label text-[var(--danger)]">
@@ -83,10 +89,63 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
           <Button variant="quiet" size="sm" onClick={() => setDraft({ base: draft.newer!, text: draft.text })}>Keep draft for next save</Button>
         </div>
       </div>}
-      <CodeEditor label={file} content={draft.text} language="markdown"
-          onChange={archived ? undefined : text => setDraft(current => ({ ...current!, text }))} />
+      {editing && !archived ? <div className="flex min-h-40 flex-1 flex-col"><CodeEditor label={file} content={draft.text} language="markdown"
+          onChange={archived ? undefined : text => setDraft(current => ({ ...current!, text }))} /></div>
+        : <div className="min-h-0 flex-1 overflow-auto p-3"><Markdown text={draft.text} /></div>}
     </>}
   </section>;
+}
+
+export function AgentSkillFiles({ api, id, refresh }: { api: Client; id: string; refresh: number }) {
+  const [skills, setSkills] = useState<Schema['AgentSkill'][]>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError('');
+    api.request<Page<Schema['AgentSkill']>>(`/agents/${id}/skills`).then(({ data }) => {
+      if (active) setSkills(data.items ?? []);
+    }).catch(err => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [api, id, refresh, attempt]);
+
+  if (error) return <div className="flex items-center justify-between gap-2 text-label">
+    <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry</Button>
+  </div>;
+  if (!skills) return <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading skills…</p>;
+  if (!skills.length) return <p className="text-body-sm text-[var(--ink-muted)]">No skills assigned.</p>;
+  return <ul className="space-y-2">{skills.map(skill => <li key={skill.slug}>
+    <SkillFile key={skill.hash} api={api} skill={skill} />
+  </li>)}</ul>;
+}
+
+function SkillFile({ api, skill }: { api: Client; skill: Schema['AgentSkill'] }) {
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState('');
+  const requested = useRef(false);
+  async function load() {
+    if (!skill.slug || !skill.hash || requested.current) return;
+    requested.current = true;
+    setError('');
+    try {
+      const path = `/skills/${encodeURIComponent(skill.slug)}/versions/${encodeURIComponent(skill.hash)}/files`;
+      const { data } = await api.request<{ files: Record<string, string> }>(path);
+      setText(data.files['SKILL.md'] ?? '');
+    } catch (err) {
+      setError(errorText(err));
+      requested.current = false;
+    }
+  }
+  return <details className="rounded-ds-md border border-[var(--border-subtle)] p-2" onToggle={event => {
+    if (event.currentTarget.open) void load();
+  }}>
+    <summary className="cursor-pointer text-body">{skill.name ?? skill.slug}</summary>
+    <div className="mt-2">
+      {error ? <><p role="alert">{error}</p><Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button></>
+        : text ? <Markdown text={text} />
+        : <p className="text-body-sm text-[var(--ink-muted)]">{text === undefined && skill.hash ? 'Loading SKILL.md…' : 'SKILL.md unavailable.'}</p>}
+    </div>
+  </details>;
 }
 
 type Proposal = {
