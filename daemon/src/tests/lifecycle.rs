@@ -81,6 +81,49 @@ async fn g11_restore_reinstates_only_valid_unchanged_reporting_lines() {
 }
 
 #[tokio::test]
+async fn g11_routine_owner_can_archive_but_cannot_be_deleted() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name":"Schedules"})),
+            201,
+        )
+        .await;
+    let id = env.new_skill_agent(&[]).await;
+    let path = format!("/agents/{id}");
+    let routine = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{}/routines", store::field(&space, "id")),
+            Some(json!({"agent_id":id,"title":"Review","cron":"0 8 * * 1","enabled":false})),
+            201,
+        )
+        .await;
+    env.call(Method::POST, &format!("{path}/archive"), None, 200)
+        .await;
+    env.call(Method::DELETE, &format!("{path}?confirm=true"), None, 409)
+        .await;
+    let routine_path = format!("/routines/{}", store::field(&routine, "id"));
+    let (_, saved, etag) = env.call_raw(Method::GET, &routine_path, None, &[]).await;
+    assert_eq!(saved["agent_id"], id);
+    let replacement = env.new_skill_agent(&[]).await;
+    let (status, updated, _) = env
+        .call_raw(
+            Method::PATCH,
+            &routine_path,
+            Some(json!({"agent_id":replacement})),
+            &[("if-match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(updated["agent_id"], replacement);
+    env.call(Method::DELETE, &format!("{path}?confirm=true"), None, 204)
+        .await;
+}
+
+#[tokio::test]
 async fn g11_archive_restore_and_purge_only_private_memory() {
     let env = server().await;
     let id = env.new_skill_agent(&[]).await;

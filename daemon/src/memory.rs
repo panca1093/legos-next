@@ -695,7 +695,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({"name":"memory_search","description":"Search memory notes visible to this agent.",
             "inputSchema":{"type":"object","required":["query"],"properties":{"query":{"type":"string"},"k":{"type":"integer"}}}}),
-        json!({"name":"memory_save","description":"Save a durable lesson. Omitted scope means private agent memory. For space scope, cite a project file containing the exact lesson or an owner message starting with Remember for this space: and the exact lesson. Verified space notes use a title derived from the verified text. Unverified space lessons require owner review. Goal notes stay pending until their goal is done.",
+        json!({"name":"memory_save","description":"Save a durable lesson. Omitted scope means private agent memory. For space scope, cite a committed project file whose entire text matches the lesson or an owner message starting with Remember for this space: and the exact lesson. Verified space notes use a title derived from the verified text. Unverified space lessons require owner review. Goal notes stay pending until their goal is done.",
             "inputSchema":{"type":"object","required":["title","body"],"properties":{"title":{"type":"string"},"body":{"type":"string"},"scope":{"enum":["space","user","agent"]},"evidence":{"type":"object","properties":{"kind":{"enum":["project","owner"]},"reference":{"type":"string","description":"Repository-relative file for project evidence, or provenance to show during review"}}}}}}),
     ]
 }
@@ -918,8 +918,7 @@ async fn verified_evidence(
                     .and_then(|size| size.trim().parse::<usize>().ok())
                     .is_some_and(|size| size <= 64_000)
                     && let Ok(file) = http::workspace::git_for(cwd, &["show", &object], 2).await
-                    && (file.trim() == body.trim()
-                        || file.lines().any(|line| line.trim() == body.trim()))
+                    && file.trim() == body.trim()
                 {
                     return Ok(Some(json!({"kind":"project","reference":object})));
                 }

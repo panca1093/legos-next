@@ -263,11 +263,3 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-menu-note { font-size: 11.5px; color: var(--muted); }
 .lx-menu-check { flex: none; color: var(--accent); }
 .lx-chip:disabled { opacity: .6; cursor: default; }
-
-.lx-settings-group > h3 { margin: 0 0 var(--space-1); padding-inline: var(--space-1); color: var(--muted); font-size: var(--type-label-size); font-weight: 500; }
-.lx-settings-group > div, .lx-harness-picker { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
-.lx-settings-group > div > * + * { border-top: 1px solid var(--line); }
-.lx-settings-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); color: var(--ink); background: transparent; cursor: pointer; text-align: left; font-size: var(--type-body-size); }
-.lx-settings-row:hover { background: var(--surface-2); }
-.lx-settings-row > span:last-child { display: flex; align-items: center; gap: var(--space-1); font-size: var(--type-label-size); color: var(--muted); }
-.lx-harness-picker { overflow: hidden; box-shadow: var(--shadow-pop); }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Field, HarnessPicker, Icon } from 'virtual:legos-design-system';
+import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { engineMark } from './StatusBar';
 import { errorText, type Client, type Schema } from '../lib/client';
 
@@ -69,7 +69,7 @@ export function HarnessModelPicker({ api, agent, agents, engines, onSwitch }: {
     }
   }
 
-  return <HarnessPicker>
+  return <div className="overflow-hidden rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] shadow-[var(--shadow-pop)]">
     <div className="border-b border-[var(--border-subtle)] p-2">
       <Field label="Search all models and harnesses" placeholder="Search models and harnesses" icon="search" value={query}
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} />
@@ -108,5 +108,5 @@ export function HarnessModelPicker({ api, agent, agents, engines, onSwitch }: {
     {error && <div className="flex items-center justify-between gap-2 px-3 py-2 text-label text-[var(--danger)]">
       <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
     </div>}
-  </HarnessPicker>;
+  </div>;
 }

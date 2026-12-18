@@ -400,7 +400,14 @@ pub async fn migrate(db: &mut SqliteConnection, data: &Path) -> Result<()> {
             continue;
         }
         let previous = agent["soul"].clone();
-        provision(data, &mut agent).await?;
+        if let Err(error) = provision(data, &mut agent).await {
+            eprintln!(
+                "Identity migration skipped for {}: {}",
+                field(&agent, "id"),
+                error.1
+            );
+            continue;
+        }
         if previous.is_string() && previous != agent["soul"] {
             eprintln!(
                 "Existing SOUL.md superseded cached identity for {}",
@@ -531,6 +538,42 @@ pub fn prompt(agent: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn migration_skips_unsafe_identity_and_retries_after_repair() {
+        store::in_app(async || {
+            let data = tempfile::tempdir().unwrap();
+            let mut db = store::connection().await.unwrap();
+            let bad = store::id("agt");
+            let good = store::id("agt");
+            for id in [&bad, &good] {
+                store::add(&mut db, "agent", "", &json!({"id":id,"soul":"Legacy"}))
+                    .await
+                    .unwrap();
+            }
+            let root = data.path().join("agents");
+            let outside = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(outside.path(), &root).unwrap();
+            migrate(&mut db, data.path()).await.unwrap();
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+            fs::remove_file(&root).unwrap();
+            fs::create_dir_all(root.join(&bad)).unwrap();
+            let soul = root.join(&bad).join("SOUL.md");
+            fs::write(&soul, "Manual").unwrap();
+            let link = data.path().join("other");
+            fs::hard_link(&soul, &link).unwrap();
+            migrate(&mut db, data.path()).await.unwrap();
+            assert!(store::get(&mut db, "agent", &bad).await.unwrap().0["soul_hash"].is_null());
+            assert!(store::get(&mut db, "agent", &good).await.unwrap().0["soul_hash"].is_string());
+            fs::remove_file(link).unwrap();
+            migrate(&mut db, data.path()).await.unwrap();
+            assert_eq!(
+                store::get(&mut db, "agent", &bad).await.unwrap().0["soul"],
+                "Manual"
+            );
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn migration_prefers_disk_and_preserves_permissions() {

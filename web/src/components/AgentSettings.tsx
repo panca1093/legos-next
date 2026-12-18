@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Button, Field, SettingsGroup as Group, SettingsRow as Row } from 'virtual:legos-design-system';
+import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AccessPicker } from './AccessPicker';
 import { HarnessModelPicker } from './HarnessModelPicker';
@@ -8,6 +8,26 @@ type Agent = Schema['Agent'];
 type Routine = Schema['Routine'];
 export type AgentSettingsTarget = 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
 export type AgentTransition = 'archive' | 'restore' | 'delete';
+
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section className="space-y-1">
+    <h3 className="px-1 text-label font-medium text-[var(--ink-muted)]">{title}</h3>
+    <div className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+      {children}
+    </div>
+  </section>;
+}
+
+function Row({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
+  return <button type="button" onClick={onClick} data-ds-raw="full-width settings navigation row"
+    className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+    <span>{label}</span>
+    <span className="flex items-center gap-1 text-label text-[var(--ink-muted)]">
+      {value}
+      <Icon name="chevronRight" size={14} />
+    </span>
+  </button>;
+}
 
 export function suggestedAccess(role: string): Schema['AccessLevel'] {
   return ['builder', 'writer'].includes(role.trim().toLowerCase()) ? 'accept-edits' : 'plan';

@@ -853,6 +853,17 @@ async fn delete_agent(
     }
     let (agent, _) = store::get(&mut tx, "archived_agent", &id).await?;
     check_removal(&mut tx, &daemon, &agent).await?;
+    let owns_routines: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM entities WHERE kind='routine' AND json_extract(data,'$.agent_id')=?)",
+    )
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if owns_routines {
+        return Err(Error::conflict(
+            "Reassign this agent's routines before deleting it",
+        ));
+    }
     identity::folder(&daemon.config.data, &id)?;
     update_archived_manager_links(&mut tx, &id, false).await?;
     let notes: Vec<(i64, String)> =

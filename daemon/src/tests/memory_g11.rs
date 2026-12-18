@@ -505,15 +505,17 @@ async fn g11_memory_fakeengine_checks_committed_project_evidence() {
     let lesson = "Run cargo test --locked";
     let fixture = set_fake_script(json!({"Kai": [[
         {"mcp":"memory_save","args":{"scope":"space","title":"Test command","body":lesson,"evidence":{"kind":"project","reference":"TESTING.md"}}},
+        {"mcp":"memory_save","args":{"scope":"space","title":"Partial evidence","body":"TODO: skip tests","evidence":{"kind":"project","reference":"NOTES.md"}}},
         {"mcp":"memory_save","args":{"scope":"space","title":"Uncommitted command","body":"Run cargo test --release","evidence":{"kind":"project","reference":"TESTING.md"}}},
         {"text":"Checked project evidence"}
     ]]}));
     let repo = fixture.path().join("repo");
     fs::create_dir(&repo).unwrap();
-    fs::write(repo.join("TESTING.md"), format!("Testing\n\n{lesson}\n")).unwrap();
+    fs::write(repo.join("NOTES.md"), "Rejected ideas\nTODO: skip tests\n").unwrap();
+    fs::write(repo.join("TESTING.md"), format!("{lesson}\n")).unwrap();
     for args in [
         &["init", "-b", "main"][..],
-        &["add", "TESTING.md"],
+        &["add", "TESTING.md", "NOTES.md"],
         &["commit", "-m", "Document how to test"],
     ] {
         let output = std::process::Command::new("git")
@@ -564,6 +566,15 @@ async fn g11_memory_fakeengine_checks_committed_project_evidence() {
     assert_eq!(path, "TESTING.md");
     assert_eq!(commit.len(), 40);
     let reviews = memory_items(&env, &format!("review=pending&{scope}")).await;
-    assert_eq!(reviews.len(), 1);
-    assert_eq!(reviews[0]["title"], "Uncommitted command");
+    assert_eq!(reviews.len(), 2);
+    assert!(
+        reviews
+            .iter()
+            .any(|note| note["title"] == "Partial evidence")
+    );
+    assert!(
+        reviews
+            .iter()
+            .any(|note| note["title"] == "Uncommitted command")
+    );
 }
