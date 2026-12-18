@@ -160,7 +160,7 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
             <IconButton icon="arrowLeft" label="Back to agent home" onClick={() => setTab('home')} />
             <span className="truncate">{agent.name}</span> / <span className="font-medium text-[var(--ink)]">Settings</span>
           </span>
-          {archived ? <span>Archived</span> : <Button variant="quiet" size="sm" aria-label={`Edit ${agent.name}`} onClick={onEdit}>Edit</Button>}
+          {archived ? <span>Archived</span> : <Button variant="quiet" size="sm" onClick={onEdit}>Edit</Button>}
         </div>
         <AgentSettings api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
           protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />

@@ -161,7 +161,7 @@ try {
   assert((await changed).ok());
   await eventually(async () => (await api(base + '/chat/model')).current_effort_id === 'high');
   await shot('settings');
-  await button('Edit ' + name).click();
+  await button('Edit', panel).click();
   const drawer = page.getByRole('dialog', { name: 'Edit ' + name });
   await button(/^Harness and model/, drawer).waitFor();
   await shot('edit');
