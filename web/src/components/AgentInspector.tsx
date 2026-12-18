@@ -16,7 +16,7 @@ type Session = Schema['SessionSummary'];
 type Run = Schema['Run'];
 type Capability = { id?: string; name?: string; label?: string; delivery?: string | null; reason?: string | null };
 type MemorySource = { chat_id: string; chat_kind: 'session' | 'agent' | 'issue'; turn_id: string; goal_id?: string };
-type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings';
+type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'model';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -141,28 +141,32 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const activeRuns = runs?.filter((run) => ACTIVE.includes(run.state ?? '')) ?? [];
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
+  const modelPage = tab === 'model' && !archived;
   const match = (text?: string) => !q || (text ?? '').toLowerCase().includes(q);
   const led = sessions.filter((item) => item.lead_agent_id === id && match(item.title));
   const background = (runs ?? []).filter((run) => (run.goal_id || run.wake_reason === 'routine') && match(sessionTitle(run)));
 
   return <div className="flex min-h-0 flex-1 flex-col" aria-label={`${agent.name} inspector`}>
     {header && createPortal(<div role="tablist" aria-label="Agent inspector" className="flex items-center gap-1">
-      {TABS.map(({ id: key, label, icon }) => <button key={key} type="button" role="tab" aria-selected={tab === key || (key === 'home' && tab === 'settings')}
+      {TABS.map(({ id: key, label, icon }) => <button key={key} type="button" role="tab" aria-selected={tab === key || (key === 'home' && (tab === 'settings' || modelPage))}
         onClick={() => setTab(key)} aria-label={label} title={label} className="flex shrink-0 items-center gap-1 rounded-ds-sm px-1 py-1 text-body-sm text-[var(--ink-muted)] hover:text-[var(--ink)] aria-selected:bg-[var(--surface-hover)] aria-selected:text-[var(--ink)]">
         <Icon name={icon} size={14} /><span className="agent-tab-title">{label}</span>
         {key === 'home' && needsCount > 0 && <span className="rounded-full bg-[var(--warn-tint)] px-1 text-[var(--warn)]">{needsCount}</span>}
       </button>)}
     </div>, header)}
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-      {tab === 'settings' && <>
+      {(tab === 'settings' || tab === 'model') && <>
         <div role="navigation" aria-label="Breadcrumb" className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
           <span className="flex min-w-0 items-center gap-2">
-            <IconButton icon="arrowLeft" label="Back to agent home" onClick={() => setTab('home')} />
-            <span className="truncate">{agent.name}</span> / <span className="font-medium text-[var(--ink)]">Settings</span>
+            <IconButton icon="arrowLeft" label={modelPage ? "Back to settings" : "Back to agent home"} onClick={() => setTab(modelPage ? 'settings' : 'home')} />
+            <span className="truncate">{agent.name}</span> / {modelPage ? <>
+              <button type="button" className="hover:text-[var(--ink)]" onClick={() => setTab('settings')}>Settings</button>
+              / <span className="shrink-0 font-medium text-[var(--ink)]">Harness and model</span>
+            </> : <span className="font-medium text-[var(--ink)]">Settings</span>}
           </span>
-          {archived ? <span>Archived</span> : <Button variant="quiet" size="sm" onClick={onEdit}>Edit</Button>}
+          {archived ? <span>Archived</span> : !modelPage && <Button variant="quiet" size="sm" onClick={onEdit}>Edit</Button>}
         </div>
-        <AgentSettings api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
+        <AgentSettings modelPage={modelPage} onOpenModel={() => setTab('model')} api={api} agent={agent} agents={agents} engines={engines} routineList={routineList} archived={archived}
           protectedAgent={protectedAgent} onOpen={openTarget} onReload={onReload} onTransition={onTransition} />
       </>}
       {tab === 'home' && <>

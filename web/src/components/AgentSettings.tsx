@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AccessPicker } from './AccessPicker';
-import { HarnessModelPicker } from './HarnessModelPicker';
+import { HarnessIcon, HarnessModelPicker } from './HarnessModelPicker';
 
 type Agent = Schema['Agent'];
 type Routine = Schema['Routine'];
@@ -18,7 +18,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   </section>;
 }
 
-function Row({ label, value, onClick }: { label: string; value?: string; onClick: () => void }) {
+function Row({ label, value, onClick }: { label: string; value?: React.ReactNode; onClick: () => void }) {
   return <button type="button" onClick={onClick} data-ds-raw="full-width settings navigation row"
     className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
     <span>{label}</span>
@@ -51,7 +51,7 @@ export function useAgentRoutines(api: Client, agentId: string | undefined, space
   return { routines, error, reload: () => setAttempt((count) => count + 1) };
 }
 
-export function AgentSettings({ api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
+export function AgentSettings({ modelPage, onOpenModel, api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
   api: Client;
   agent: Agent;
   agents: Agent[];
@@ -59,6 +59,8 @@ export function AgentSettings({ api, agent, agents, engines, routineList, archiv
   routineList: ReturnType<typeof useAgentRoutines>;
   archived?: boolean;
   protectedAgent?: boolean;
+  modelPage?: boolean;
+  onOpenModel?: () => void;
   onOpen: (target: AgentSettingsTarget) => void;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
@@ -92,12 +94,21 @@ export function AgentSettings({ api, agent, agents, engines, routineList, archiv
     });
   }
 
+  const picker = <HarnessModelPicker dropdown={modelPage} api={api} agent={agent} agents={agents} engines={engines}
+    onSwitch={(engineId) => patch({ engine_id: engineId })} />;
+
+  if (modelPage) return <section className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3">
+    <h3 className="text-body font-medium text-[var(--ink)]">Harness and model</h3>
+    <p className="text-body-sm text-[var(--ink-muted)]">Changes apply to {agent.name}’s next message.</p>
+    {picker}
+    {error && <p role="alert" className="text-label text-[var(--danger)]">{error}</p>}
+  </section>;
+
   return <div className="space-y-4">
     {!archived && <>
       <Group title="Agent">
-        <Row label="Harness and model" value={engine?.name} onClick={() => setPicking((value) => !value)} />
-        {picking && <div className="p-2"><HarnessModelPicker api={api} agent={agent} agents={agents} engines={engines}
-          onSwitch={(engineId) => patch({ engine_id: engineId })} /></div>}
+        <Row label="Harness and model" value={onOpenModel ? <><HarnessIcon id={agent.engine_id} />{engine?.name}</> : engine?.name} onClick={onOpenModel ?? (() => setPicking((value) => !value))} />
+        {picking && <div className="p-2">{picker}</div>}
         <div className="flex items-end gap-2 px-3 py-2">
           <Field id={roleId} className="min-w-0 flex-1" label="Role" value={role}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRole(event.target.value.slice(0, 48))} />

@@ -10,7 +10,7 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## How to get to it (user POV)
 
-Open a direct chat or use Org chart & A2A → Agent roster → Open. Use Home → gear or the existing Edit drawer. Open Files → memory/ for private lessons or a workspace session → Space memory for shared notes. Restore or delete from Archived → Open → gear.
+Open a direct chat or use Org chart & A2A → Agent roster → Open. Use Home → gear or the existing Edit drawer. In the inspector, open Harness and model, expand the current selection, search across harnesses, choose a model and adjust effort. Escape closes the picker and the back arrow returns to Settings. Open Files → memory/ for private lessons or a workspace session → Space memory for shared notes. Restore or delete from Archived → Open → gear.
 
 ## Driving it with verify-legos
 
