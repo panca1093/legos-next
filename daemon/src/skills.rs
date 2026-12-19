@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Daemon, acp,
     http::{Error, Result, body, device::auth, json_response, snapshot},
-    hub, node,
+    hub, mcp, node,
     store::{self, field},
 };
 
@@ -26,7 +26,7 @@ pub fn routes(route: &mut Router) {
     route.get("/skills", list_skills);
     route.post("/skills/import", import_skill);
     route.get("/skills/{slug}", get_skill);
-    route.patch("/skills/{slug}", toggle_skill);
+    route.patch("/skills/{slug}", update_skill);
     route.put("/skills/{slug}", edit_skill);
     route.get("/skills/{slug}/versions/{hash}", get_skill_version);
     route.get("/skills/{slug}/versions/{hash}/files", skill_files);
@@ -85,6 +85,7 @@ fn skill_row_to_json(
     row: SkillRow,
     enabled: bool,
     assigned_agent_ids: Vec<String>,
+    policy: &Value,
 ) -> Result<Value> {
     let (slug, hash, name, description, category, version, trigger, trust, source, created_at) =
         row;
@@ -102,8 +103,45 @@ fn skill_row_to_json(
         "assigned_agent_ids": assigned_agent_ids,
         "trust": trust,
         "source": source_val,
+        "scope": policy["scope"],
+        "private_agent_id": policy["private_agent_id"],
+        "provenance": policy["provenance"],
         "created_at": created_at,
     }))
+}
+
+#[derive(Default)]
+pub(crate) struct SkillPolicy {
+    pub scope: Option<Value>,
+    pub private_agent_id: Option<String>,
+    pub provenance: Option<Value>,
+}
+
+/// Scope, private owner and provenance of a skill; no row means the shared all-agents default.
+pub(crate) async fn skill_policy(db: &mut SqliteConnection, slug: &str) -> Result<Value> {
+    let row: Option<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT scope, owner_agent, provenance FROM skill_settings WHERE slug = ?")
+            .bind(slug)
+            .fetch_optional(db)
+            .await?;
+    let (scope, owner, provenance) = row.unwrap_or_default();
+    let parse = |text: Option<String>| {
+        text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null)
+    };
+    Ok(json!({
+        "scope": if scope.is_some() { parse(scope) } else { mcp::default_scope() },
+        "private_agent_id": owner,
+        "provenance": parse(provenance),
+    }))
+}
+
+/// A private skill belongs only to its agent; otherwise scope decides. Enablement and exec confirmation stay separate gates.
+pub(crate) fn skill_visible(policy: &Value, harness: Option<&str>, agent: &str) -> bool {
+    match policy["private_agent_id"].as_str() {
+        Some(owner) => owner == agent,
+        None => mcp::scope_allows(&policy["scope"], harness, agent),
+    }
 }
 
 pub async fn skill_enabled(db: &mut SqliteConnection, slug: &str) -> Result<bool> {
@@ -152,11 +190,12 @@ async fn load_skill_version(
         return Ok(None);
     };
     let enabled = skill_enabled(db, slug).await?;
+    let policy = skill_policy(db, slug).await?;
     let assigned = assigned_agents_map(db)
         .await?
         .remove(slug)
         .unwrap_or_default();
-    Ok(Some(skill_row_to_json(row, enabled, assigned)?))
+    Ok(Some(skill_row_to_json(row, enabled, assigned, &policy)?))
 }
 
 async fn list_skills(req: Request) -> Result<Response> {
@@ -178,7 +217,8 @@ async fn list_skills(req: Request) -> Result<Response> {
         let slug = row.0.clone();
         let enabled = skill_enabled(&mut tx, &slug).await?;
         let assigned = assigned_map.get(&slug).cloned().unwrap_or_default();
-        out.push(skill_row_to_json(row, enabled, assigned)?);
+        let policy = skill_policy(&mut tx, &slug).await?;
+        out.push(skill_row_to_json(row, enabled, assigned, &policy)?);
     }
     Ok(snapshot(store::items(out), seq, None))
 }
@@ -199,13 +239,14 @@ async fn get_skill(Params(slug): Params<String>, req: Request) -> Result<Respons
         return Err(Error::not_found());
     }
     let enabled = skill_enabled(&mut tx, &slug).await?;
+    let policy = skill_policy(&mut tx, &slug).await?;
     let assigned = assigned_agents_map(&mut tx)
         .await?
         .remove(&slug)
         .unwrap_or_default();
     let mut versions = Vec::with_capacity(rows.len());
     for row in rows {
-        versions.push(skill_row_to_json(row, enabled, assigned.clone())?);
+        versions.push(skill_row_to_json(row, enabled, assigned.clone(), &policy)?);
     }
     let latest = versions[0].clone();
     Ok(snapshot(
@@ -215,16 +256,19 @@ async fn get_skill(Params(slug): Params<String>, req: Request) -> Result<Respons
     ))
 }
 
-async fn toggle_skill(
+async fn update_skill(
     daemon: Inject<Daemon>,
     Params(slug): Params<String>,
     req: Request,
 ) -> Result<Response> {
     auth(req.headers()).await?;
     let input = body(&req)?;
-    let enabled = input["enabled"]
-        .as_bool()
-        .ok_or_else(|| Error::invalid("enabled must be a boolean"))?;
+    let enabled = match input.get("enabled") {
+        Some(Value::Bool(flag)) => Some(*flag),
+        None if input.get("scope").is_some() => None,
+        _ => return Err(Error::invalid("enabled must be a boolean")),
+    };
+    let scope = input.get("scope").map(mcp::validate_scope).transpose()?;
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let latest_hash: Option<String> = sqlx::query_scalar(
@@ -236,7 +280,7 @@ async fn toggle_skill(
     let Some(hash) = latest_hash else {
         return Err(Error::not_found());
     };
-    if !enabled {
+    if enabled == Some(false) {
         let harnesses: Vec<String> =
             sqlx::query_scalar("DELETE FROM skill_harness_sync WHERE slug=? RETURNING harness")
                 .bind(&slug)
@@ -250,11 +294,14 @@ async fn toggle_skill(
         }
     }
     sqlx::query(
-        "INSERT INTO skill_settings(slug, enabled) VALUES (?, ?)
-         ON CONFLICT(slug) DO UPDATE SET enabled = excluded.enabled",
+        "INSERT INTO skill_settings(slug, enabled, scope) VALUES (?, COALESCE(?, 1), ?)
+         ON CONFLICT(slug) DO UPDATE SET enabled = COALESCE(?, enabled), scope = COALESCE(?, scope)",
     )
     .bind(&slug)
-    .bind(if enabled { 1_i64 } else { 0_i64 })
+    .bind(enabled.map(i64::from))
+    .bind(scope.as_ref().map(Value::to_string))
+    .bind(enabled.map(i64::from))
+    .bind(scope.as_ref().map(Value::to_string))
     .execute(&mut *tx)
     .await?;
     let view = load_skill_version(&mut tx, &slug, &hash)
@@ -346,7 +393,11 @@ async fn import_skill(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
         (path, json!({"kind": "folder", "path": raw}))
     };
 
-    let (version, created) = add_skill(&daemon, &src, source).await?;
+    let policy = SkillPolicy {
+        scope: input.get("scope").map(mcp::validate_scope).transpose()?,
+        ..SkillPolicy::default()
+    };
+    let (version, created) = save_skill(&daemon, &src, source, policy).await?;
     Ok(json_response(
         if created {
             StatusCode::CREATED
@@ -357,7 +408,13 @@ async fn import_skill(daemon: Inject<Daemon>, req: Request) -> Result<Response> 
     ))
 }
 
-async fn add_skill(daemon: &Daemon, src: &Path, source: Value) -> Result<(Value, bool)> {
+/// Stores a complete skill tree as a version and applies the initial policy; returns the read-back view.
+pub(crate) async fn save_skill(
+    daemon: &Daemon,
+    src: &Path,
+    source: Value,
+    policy: SkillPolicy,
+) -> Result<(Value, bool)> {
     let library = daemon.config.data.join("skills");
     fs::create_dir_all(&library)?;
     let stage = tempfile::Builder::new()
@@ -423,6 +480,21 @@ async fn add_skill(daemon: &Daemon, src: &Path, source: Value) -> Result<(Value,
             &format!("{slug}@{hash}"),
             Some(&json!({"trust": trust})),
         )
+        .await?;
+    }
+    if policy.scope.is_some() || policy.private_agent_id.is_some() || policy.provenance.is_some() {
+        sqlx::query(
+            "INSERT INTO skill_settings(slug, enabled, scope, owner_agent, provenance) VALUES (?, 1, ?, ?, ?)
+             ON CONFLICT(slug) DO UPDATE SET scope = COALESCE(?, scope), owner_agent = COALESCE(?, owner_agent), provenance = COALESCE(?, provenance)",
+        )
+        .bind(&slug)
+        .bind(policy.scope.as_ref().map(Value::to_string))
+        .bind(&policy.private_agent_id)
+        .bind(policy.provenance.as_ref().map(Value::to_string))
+        .bind(policy.scope.as_ref().map(Value::to_string))
+        .bind(&policy.private_agent_id)
+        .bind(policy.provenance.as_ref().map(Value::to_string))
+        .execute(&mut *tx)
         .await?;
     }
     let view = load_skill_version(&mut tx, &slug, &hash)
@@ -693,7 +765,13 @@ async fn edit_skill(
         };
         fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
     }
-    let (mut version, created) = add_skill(&daemon, stage.path(), json!({"kind": "edit"})).await?;
+    let (mut version, created) = save_skill(
+        &daemon,
+        stage.path(),
+        json!({"kind": "edit"}),
+        SkillPolicy::default(),
+    )
+    .await?;
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -948,6 +1026,15 @@ async fn delete_skill_input(
 }
 
 pub async fn agent_skills(db: &mut SqliteConnection, agent_id: &str) -> Result<Vec<SkillRef>> {
+    agent_skills_for(db, agent_id, None).await
+}
+
+/// With a harness, harness-scoped skills are matched against it; without one only all-harness skills and agent inclusions apply.
+pub(crate) async fn agent_skills_for(
+    db: &mut SqliteConnection,
+    agent_id: &str,
+    harness: Option<&str>,
+) -> Result<Vec<SkillRef>> {
     let (agent, _) = store::get(db, "agent", agent_id).await?;
     let mut refs = Vec::new();
     for entry in agent["skills"]
@@ -970,6 +1057,9 @@ pub async fn agent_skills(db: &mut SqliteConnection, agent_id: &str) -> Result<V
         let Some((resolved_hash, name, trust)) = row else {
             continue;
         };
+        if !skill_visible(&skill_policy(db, slug).await?, harness, agent_id) {
+            continue;
+        }
         let confirmed: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM skill_confirmations WHERE agent_id = ? AND slug = ? AND hash = ?)",
         )

@@ -13,7 +13,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell, watch};
 
-use crate::{Daemon, acp, api, mcp, node, routines, store, vecmem};
+use crate::{Daemon, acp, api, mcp, node, routines, skills, store, vecmem};
 
 struct Env {
     base: String,
@@ -7068,3 +7068,387 @@ async fn g1_6_side_question_requires_read_only_engine() {
 }
 
 mod memory_g11;
+
+// ---------- G12 scope, policy and sealed secrets ----------
+
+impl Env {
+    async fn patch_server(&self, id: &str, body: Value) -> Value {
+        let (_, _, etag) = self
+            .call_raw(Method::GET, &format!("/mcp-servers/{id}"), None, &[])
+            .await;
+        let (status, val, _) = self
+            .call_raw(
+                Method::PATCH,
+                &format!("/mcp-servers/{id}"),
+                Some(body),
+                &[("If-Match", etag.as_deref().unwrap())],
+            )
+            .await;
+        assert_eq!(status, 200, "{val}");
+        val
+    }
+}
+
+#[tokio::test]
+async fn g12_migration_defaults_legacy_servers_once_and_keeps_edits() {
+    let env = server().await;
+    let id = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.expect("db");
+            let id = store::id("mcs");
+            store::add(
+                &mut db,
+                "mcp_server",
+                "",
+                &json!({"id": id, "name": "Legacy", "transport": "http", "endpoint": "https://example.org/mcp",
+                    "enabled": true, "confirmed": true, "tools": [], "last_error": false, "created_at": store::now()}),
+            )
+            .await
+            .expect("add");
+            mcp::migrate(&mut db).await.expect("migrate");
+            id
+        })
+        .await;
+    let view = env
+        .call(Method::GET, &format!("/mcp-servers/{id}"), None, 200)
+        .await;
+    assert_eq!(view["scope"], json!({"harnesses": "all", "agents": {}}));
+    assert_eq!(view["tools_allowed"], json!({}));
+    assert_eq!(view["enabled"], true);
+    env.patch_server(
+        &id,
+        json!({"scope": {"harnesses": ["codex"], "agents": {"agt_a": "exclude"}}, "tools_allowed": {"agt_b": []}}),
+    )
+    .await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.expect("db");
+            mcp::migrate(&mut db).await.expect("migrate again");
+        })
+        .await;
+    let view = env
+        .call(Method::GET, &format!("/mcp-servers/{id}"), None, 200)
+        .await;
+    assert_eq!(view["scope"]["harnesses"], json!(["codex"]));
+    assert_eq!(view["tools_allowed"], json!({"agt_b": []}));
+}
+
+#[tokio::test]
+async fn g12_scope_round_trip_overrides_gates_and_tool_subsets() {
+    let env = server().await;
+    let created = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(
+                json!({"name": "Docs", "transport": "http", "endpoint": "https://example.org/mcp"}),
+            ),
+            201,
+        )
+        .await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["scope"], json!({"harnesses": "all", "agents": {}}));
+    for bad in [
+        json!({"harnesses": ["nope"], "agents": {}}),
+        json!({"harnesses": "all", "agents": {"a": "maybe"}}),
+        json!({"harnesses": ["codex", "codex"], "agents": {}}),
+    ] {
+        let (status, _, etag) = env
+            .call_raw(Method::GET, &format!("/mcp-servers/{id}"), None, &[])
+            .await;
+        assert_eq!(status, 200);
+        let (status, _, _) = env
+            .call_raw(
+                Method::PATCH,
+                &format!("/mcp-servers/{id}"),
+                Some(json!({"scope": bad})),
+                &[("If-Match", etag.as_deref().unwrap())],
+            )
+            .await;
+        assert_eq!(status, 400);
+    }
+    let scope =
+        json!({"harnesses": ["claude"], "agents": {"agt_in": "include", "agt_out": "exclude"}});
+    let tools = json!({"agt_in": ["search"], "agt_none": [], "agt_all": "all"});
+    let view = env
+        .patch_server(&id, json!({"scope": scope, "tools_allowed": tools}))
+        .await;
+    assert_eq!(view["scope"], scope);
+    assert_eq!(view["tools_allowed"], tools);
+    assert_eq!(view["enabled"], true);
+
+    let (server, _) = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.expect("db");
+            store::get(&mut db, "mcp_server", &id).await.expect("get")
+        })
+        .await;
+    assert!(mcp::server_access(&server, Some("claude"), "agt_x"));
+    assert!(!mcp::server_access(&server, Some("codex"), "agt_x"));
+    assert!(mcp::server_access(&server, Some("codex"), "agt_in"));
+    assert!(!mcp::server_access(&server, Some("claude"), "agt_out"));
+    assert!(mcp::tool_permitted(&server, "agt_in", "search"));
+    assert!(!mcp::tool_permitted(&server, "agt_in", "write"));
+    assert!(!mcp::tool_permitted(&server, "agt_none", "search"));
+    assert!(mcp::tool_permitted(&server, "agt_all", "anything"));
+    assert!(mcp::tool_permitted(&server, "agt_unlisted", "anything"));
+
+    let paused = env.patch_server(&id, json!({"enabled": false})).await;
+    assert_eq!(paused["scope"], scope);
+    let mut paused_server = server.clone();
+    paused_server["enabled"] = json!(false);
+    assert!(!mcp::server_access(
+        &paused_server,
+        Some("claude"),
+        "agt_in"
+    ));
+    let mut unconfirmed = server.clone();
+    unconfirmed["confirmed"] = json!(false);
+    assert!(!mcp::server_access(&unconfirmed, Some("claude"), "agt_in"));
+}
+
+#[tokio::test]
+async fn g12_catalog_scope_and_stdio_import_stay_gated() {
+    let env = server().await;
+    let view = env
+        .app
+        .scope(async || {
+            let daemon = env.daemon.clone();
+            mcp::save_server(
+                &daemon,
+                &json!({"name": "Linear", "transport": "http", "endpoint": "https://example.org/linear"}),
+                Some(mcp::catalog_scope(Some("agt_a"))),
+                Some(json!({"source_id": "s", "harness": "codex", "path": "/x", "action": "copy"})),
+            )
+            .await
+            .expect("save")
+        })
+        .await;
+    assert_eq!(
+        view["scope"],
+        json!({"harnesses": [], "agents": {"agt_a": "include"}})
+    );
+    assert_eq!(view["provenance"]["harness"], "codex");
+    let stdio = env
+        .app
+        .scope(async || {
+            mcp::save_server(
+                &env.daemon,
+                &json!({"name": "Local", "transport": "stdio", "endpoint": "/bin/echo hi"}),
+                Some(mcp::import_scope("codex")),
+                None,
+            )
+            .await
+            .expect("save stdio")
+        })
+        .await;
+    assert_eq!(
+        stdio["scope"],
+        json!({"harnesses": ["codex"], "agents": {}})
+    );
+    assert_eq!(stdio["status"], "unconfirmed");
+}
+
+#[tokio::test]
+async fn g12_sealed_secrets_never_surface() {
+    let env = server().await;
+    fs::write(env.daemon.config.data.join("secret.key"), [7_u8; 32]).unwrap();
+    let created = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(
+                json!({"name": "Secure", "transport": "http", "endpoint": "https://example.org/mcp",
+                "authorization": "Bearer sekret-auth", "headers": {"X-Key": "sekret-header"}}),
+            ),
+            201,
+        )
+        .await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["has_authorization"], true);
+    assert_eq!(created["has_headers"], true);
+    assert_eq!(created["has_env"], false);
+    let stdio = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(json!({"name": "Env", "transport": "stdio", "endpoint": "/bin/echo", "env": {"TOKEN": "sekret-env"}})),
+            201,
+        )
+        .await;
+    assert_eq!(stdio["has_env"], true);
+    for (path, body) in [
+        (
+            "/mcp-servers",
+            json!({"name": "Bad", "transport": "http", "endpoint": "https://example.org/b", "env": {"A": "b"}}),
+        ),
+        (
+            "/mcp-servers",
+            json!({"name": "Bad2", "transport": "http", "endpoint": "https://example.org/b", "headers": {"Authorization": "x"}}),
+        ),
+        (
+            "/mcp-servers",
+            json!({"name": "Bad3", "transport": "stdio", "endpoint": "/bin/echo", "headers": {"A": "b"}}),
+        ),
+    ] {
+        let (status, _, _) = env.call_raw(Method::POST, path, Some(body), &[]).await;
+        assert_eq!(status, 400);
+    }
+    let read = env
+        .call(Method::GET, &format!("/mcp-servers/{id}"), None, 200)
+        .await;
+    let list = env.call(Method::GET, "/mcp-servers", None, 200).await;
+    let events: Vec<String> = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.expect("db");
+            sqlx::query_scalar("SELECT data FROM events")
+                .fetch_all(&mut *db)
+                .await
+                .expect("events")
+        })
+        .await;
+    let surfaced = format!("{created}{read}{list}{}{}", stdio, events.join(""));
+    assert!(!surfaced.contains("sekret"), "{surfaced}");
+    let (stored, _) = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.expect("db");
+            store::get(&mut db, "mcp_server", &id).await.expect("get")
+        })
+        .await;
+    assert!(!stored.to_string().contains("sekret"));
+    let ok = env
+        .app
+        .scope(async || {
+            mcp::credentials_usable(&env.daemon.config.data, &id)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert!(ok);
+
+    let data = &env.daemon.config.data;
+    let sealed = mcp::seal_secret(data, "oauth", "mcs_1", "token").expect("seal");
+    assert_eq!(
+        mcp::open_secret(data, "oauth", "mcs_1", &sealed).unwrap(),
+        "token"
+    );
+    assert!(mcp::open_secret(data, "composio", "mcs_1", &sealed).is_err());
+    assert!(mcp::open_secret(data, "oauth", "mcs_2", &sealed).is_err());
+}
+
+#[tokio::test]
+async fn g12_skill_scope_private_owner_and_content_round_trip() {
+    let env = server().await;
+    let dir = write_skill_dir("Scoped Skill", "body", &[("references/a.md", "a")]);
+    let imported = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": dir.path(), "scope": {"harnesses": ["claude"], "agents": {}}})),
+            201,
+        )
+        .await;
+    assert_eq!(imported["scope"]["harnesses"], json!(["claude"]));
+    let shared_dir = write_skill_dir("Shared Skill", "s", &[]);
+    let shared = env
+        .call(
+            Method::POST,
+            "/skills/import",
+            Some(json!({"path": shared_dir.path()})),
+            201,
+        )
+        .await;
+    assert_eq!(shared["scope"], json!({"harnesses": "all", "agents": {}}));
+    assert!(shared["private_agent_id"].is_null());
+
+    let agent = env.new_skill_agent(&["scoped-skill", "shared-skill"]).await;
+    let slugs = |refs: Vec<skills::SkillRef>| refs.into_iter().map(|r| r.slug).collect::<Vec<_>>();
+    let visible = |harness: Option<&'static str>, agent: String| {
+        let env = &env;
+        async move {
+            env.app
+                .scope(async || {
+                    let mut db = store::connection().await.expect("db");
+                    slugs(
+                        skills::agent_skills_for(&mut db, &agent, harness)
+                            .await
+                            .expect("skills"),
+                    )
+                })
+                .await
+        }
+    };
+    assert_eq!(
+        visible(Some("claude"), agent.clone()).await,
+        ["scoped-skill", "shared-skill"]
+    );
+    assert_eq!(
+        visible(Some("codex"), agent.clone()).await,
+        ["shared-skill"]
+    );
+
+    env.call(
+        Method::PATCH,
+        "/skills/scoped-skill",
+        Some(json!({"scope": {"harnesses": ["claude"], "agents": {agent.clone(): "include"}}})),
+        200,
+    )
+    .await;
+    assert_eq!(
+        visible(Some("codex"), agent.clone()).await,
+        ["scoped-skill", "shared-skill"]
+    );
+    let toggled = env
+        .call(
+            Method::PATCH,
+            "/skills/scoped-skill",
+            Some(json!({"enabled": false})),
+            200,
+        )
+        .await;
+    assert_eq!(toggled["scope"]["agents"][&agent], "include");
+    env.call(Method::PATCH, "/skills/scoped-skill", Some(json!({})), 400)
+        .await;
+
+    let private_dir = write_skill_dir("Private Skill", "p", &[("notes/n.md", "n")]);
+    let (view, created) = env
+        .app
+        .scope(async || {
+            skills::save_skill(
+                &env.daemon,
+                private_dir.path(),
+                json!({"kind": "folder", "path": private_dir.path()}),
+                skills::SkillPolicy {
+                    scope: None,
+                    private_agent_id: Some(agent.clone()),
+                    provenance: Some(json!({"source_id": "s", "harness": "claude", "path": "/x", "action": "move"})),
+                },
+            )
+            .await
+            .expect("save skill")
+        })
+        .await;
+    assert!(created);
+    assert_eq!(view["private_agent_id"], agent.as_str());
+    assert_eq!(view["provenance"]["action"], "move");
+    let other = env
+        .new_skill_agent(&["scoped-skill", "private-skill"])
+        .await;
+    assert_eq!(visible(Some("claude"), other).await, ["scoped-skill"]);
+    let files = env
+        .call(
+            Method::GET,
+            &format!(
+                "/skills/private-skill/versions/{}/files",
+                view["hash"].as_str().unwrap()
+            ),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(files["files"]["notes/n.md"], "n");
+}
