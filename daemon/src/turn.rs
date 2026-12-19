@@ -253,6 +253,7 @@ struct IdlePeer {
     images: bool,
     delivered_skills: Vec<Value>,
     config_rev: u64,
+    selection_rev: String,
     read_only: bool,
     cumulative_cost: Option<i64>,
     preamble_hash: Option<String>,
@@ -626,9 +627,31 @@ async fn acquire(
     let read_only = effective_read_only(chat, engine).await?;
     let fs_read_only = read_only || chat.read_only();
     can_start(engine, read_only)?;
+    let chat_kind = {
+        let mut db = store::connection().await?;
+        if crate::home::is_home(&mut db, chat).await {
+            "home"
+        } else {
+            chat.kind.name()
+        }
+    };
+    let current_rev = {
+        let mut db = store::connection().await?;
+        mcp::select(
+            &mut db,
+            &daemon.config.data,
+            &engine.key,
+            &reservation.agent,
+            chat_kind,
+            mcp::negotiated(&engine.key),
+        )
+        .await?
+        .revision
+    };
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
         && cached.config_rev == config_rev
+        && cached.selection_rev == current_rev
         && cached.read_only == read_only
         && cached.engine == engine_key
         && cached.cwd == cwd
@@ -636,10 +659,6 @@ async fn acquire(
     {
         return Ok((cached, true));
     }
-    let skill_refs = {
-        let mut db = store::connection().await?;
-        crate::skills::agent_skills(&mut db, &reservation.agent).await?
-    };
     let engine_auth = daemon
         .apikeys
         .engine_auth(&engine.key)
@@ -660,10 +679,27 @@ async fn acquire(
     let capability = &caps["agentCapabilities"];
     let allow_http = capability["mcpCapabilities"]["http"] == true;
     let allow_sse = capability["mcpCapabilities"]["sse"] == true;
-    let extra_mcp = {
+    mcp::remember_negotiated(
+        &engine.key,
+        mcp::Negotiated {
+            http: allow_http,
+            sse: allow_sse,
+            skill_dirs: peer.supports_additional_directories(),
+        },
+    );
+    let selection = {
         let mut db = store::connection().await?;
-        mcp::enabled_acp_servers(&mut db, &engine.key, allow_http, allow_sse).await?
+        mcp::select(
+            &mut db,
+            &daemon.config.data,
+            &engine.key,
+            &reservation.agent,
+            chat_kind,
+            mcp::negotiated(&engine.key),
+        )
+        .await?
     };
+    let (extra_mcp, skill_refs) = (selection.servers, selection.skills);
     let (skill_dirs, delivered_skills) = if peer.supports_additional_directories() {
         (
             crate::skills::skill_dirs(&daemon.config.data, &skill_refs),
@@ -740,6 +776,7 @@ async fn acquire(
             images: capability["promptCapabilities"]["image"] == true,
             delivered_skills,
             config_rev,
+            selection_rev: selection.revision,
             read_only,
             cumulative_cost,
             preamble_hash: None,

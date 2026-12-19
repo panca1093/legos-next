@@ -1760,6 +1760,7 @@ async fn synced_server_is_not_injected_into_its_harness_sessions() {
         )
         .await;
     let id = server["id"].as_str().unwrap();
+    let probe_agent = env.new_skill_agent(&[]).await;
     env.app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
@@ -1767,9 +1768,21 @@ async fn synced_server_is_not_injected_into_its_harness_sessions() {
             row["harness_sync"] = json!({"claude":"installed"});
             store::save(&mut db, &row).await.unwrap();
             for (engine, expected) in [("claude", false), ("codex", true)] {
-                let servers = mcp::enabled_acp_servers(&mut db, engine, true, false)
-                    .await
-                    .unwrap();
+                let servers = mcp::select(
+                    &mut db,
+                    &env.data,
+                    engine,
+                    &probe_agent,
+                    "agent_chat",
+                    Some(mcp::Negotiated {
+                        http: true,
+                        sse: false,
+                        skill_dirs: true,
+                    }),
+                )
+                .await
+                .unwrap()
+                .servers;
                 assert_eq!(
                     servers.iter().any(|entry| entry["name"] == server["name"]),
                     expected
@@ -7451,4 +7464,132 @@ async fn g12_skill_scope_private_owner_and_content_round_trip() {
         )
         .await;
     assert_eq!(files["files"]["notes/n.md"], "n");
+}
+
+#[tokio::test]
+async fn g12_capabilities_follow_agent_harness_and_negotiation() {
+    let env = server().await;
+    let created = env
+        .call(
+            Method::POST,
+            "/mcp-servers",
+            Some(
+                json!({"name": "Docs", "transport": "http", "endpoint": "https://example.org/mcp"}),
+            ),
+            201,
+        )
+        .await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let skill_dir = write_skill_dir("Cap Skill", "body", &[]);
+    env.call(
+        Method::POST,
+        "/skills/import",
+        Some(json!({"path": skill_dir.path()})),
+        201,
+    )
+    .await;
+    let inside = env.new_skill_agent(&["cap-skill"]).await;
+    let outside = env.new_skill_agent(&["cap-skill"]).await;
+    env.patch_server(
+        &id,
+        json!({
+            "scope": {"harnesses": ["claude"], "agents": {inside.clone(): "include", outside.clone(): "exclude"}},
+            "tools_allowed": {inside.clone(): ["search"]},
+        }),
+    )
+    .await;
+
+    let delivery = |items: &Value, kind: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == kind && item["name"] != "legos")
+            .map(|item| (item["delivery"].clone(), item.clone()))
+            .unwrap()
+    };
+    let pick = |engine: &'static str, agent: String, negotiated: Option<mcp::Negotiated>| {
+        let env = &env;
+        async move {
+            env.app
+                .scope(async || {
+                    let mut db = store::connection().await.expect("db");
+                    mcp::select(&mut db, &env.data, engine, &agent, "agent_chat", negotiated)
+                        .await
+                        .expect("select")
+                })
+                .await
+        }
+    };
+    let full = Some(mcp::Negotiated {
+        http: true,
+        sse: false,
+        skill_dirs: true,
+    });
+
+    let granted = pick("codex", inside.clone(), full).await;
+    assert_eq!(
+        delivery(&Value::Array(granted.items.clone()), "server").0,
+        "gateway_http"
+    );
+    assert_eq!(granted.items[1]["tools"], json!(["search"]));
+    assert_eq!(granted.servers.len(), 1);
+    let denied = pick("codex", outside.clone(), full).await;
+    let (state, row) = delivery(&Value::Array(denied.items.clone()), "server");
+    assert_eq!(
+        (state, row["reason"].as_str().is_some()),
+        (json!("omitted"), true)
+    );
+    assert!(denied.servers.is_empty());
+    assert_ne!(granted.revision, denied.revision);
+    assert_eq!(
+        granted.revision,
+        pick("codex", inside.clone(), full).await.revision
+    );
+
+    let unknown = pick("claude", inside.clone(), None).await;
+    assert_eq!(
+        delivery(&Value::Array(unknown.items.clone()), "server").0,
+        "uncertain"
+    );
+    assert_eq!(unknown.items[0]["delivery"], "uncertain");
+
+    let pi = pick("pi", inside.clone(), full).await;
+    assert!(pi.servers.is_empty());
+    assert_eq!(
+        delivery(&Value::Array(pi.items.clone()), "server").1["reason"],
+        "Pi ignores session MCP servers"
+    );
+    assert_eq!(
+        delivery(&Value::Array(pi.items.clone()), "skill").0,
+        "session_skills"
+    );
+
+    let gemini = pick("gemini", inside.clone(), None).await;
+    let (state, row) = delivery(&Value::Array(gemini.items.clone()), "skill");
+    assert_eq!(state, "omitted");
+    assert!(row["reason"].as_str().unwrap().contains("explicit"));
+    let claude = pick("claude", inside.clone(), full).await;
+    assert_eq!(
+        delivery(&Value::Array(claude.items.clone()), "skill").0,
+        "session_skills"
+    );
+
+    let route = env
+        .call(
+            Method::GET,
+            &format!("/agents/{inside}/capabilities?chat_kind=issue"),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(route["chat_kind"], "issue");
+    assert_eq!(route["items"][0]["name"], "legos");
+    env.call(
+        Method::GET,
+        &format!("/agents/{inside}/capabilities?chat_kind=nope"),
+        None,
+        400,
+    )
+    .await;
 }
