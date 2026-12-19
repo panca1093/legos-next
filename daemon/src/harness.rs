@@ -618,12 +618,12 @@ fn parse_jsonc(bytes: &[u8]) -> Option<Value> {
             }
             cleaned.push(b' ');
             continue;
-        } else if !quoted && matches!(byte, b'}' | b']') {
-            if let Some(last) = cleaned.iter().rposition(|b| !b.is_ascii_whitespace())
-                && cleaned[last] == b','
-            {
-                cleaned.truncate(last);
-            }
+        } else if !quoted
+            && matches!(byte, b'}' | b']')
+            && let Some(last) = cleaned.iter().rposition(|b| !b.is_ascii_whitespace())
+            && cleaned[last] == b','
+        {
+            cleaned.truncate(last);
         }
         cleaned.push(byte);
     }
@@ -694,17 +694,17 @@ fn discover_servers(home: &Path, harness: &'static str, found: &mut Vec<Discover
         } else {
             serde_json::from_slice::<Value>(&bytes).ok()
         } {
-            if harness == "claude" {
-                if let Some(connectors) = config["claudeAiMcpServers"].as_object() {
-                    for key in connectors.keys() {
-                        found.push(discovered_item(
-                            harness,
-                            &path,
-                            key,
-                            DiscoveryKind::Connector,
-                            true,
-                        ));
-                    }
+            if harness == "claude"
+                && let Some(connectors) = config["claudeAiMcpServers"].as_object()
+            {
+                for key in connectors.keys() {
+                    found.push(discovered_item(
+                        harness,
+                        &path,
+                        key,
+                        DiscoveryKind::Connector,
+                        true,
+                    ));
                 }
             }
             let mcp = if harness == "opencode" {
