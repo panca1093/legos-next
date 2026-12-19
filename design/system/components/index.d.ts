@@ -33,3 +33,4 @@ export interface PromptBarProps { dir: string; branch: string; modified?: number
 export interface UsageItem { name: string; plan?: string; pct: number; reset: string; windows?: { label: string; pct: number; reset: string }[] }
 export interface UsageListProps { items: UsageItem[]; defaultOpen?: string | null }
 export interface StatusBarProps { usage?: { name: string; mark: string; pct: number }[]; host: string; needs?: number; terminalOpen?: boolean; onNeeds?: () => void; onTerminal?: () => void }
+export interface AppRowProps { name: string; line: string; state?: "Connected" | "Allowed" | "Sign in again"; onAdd?: () => void }

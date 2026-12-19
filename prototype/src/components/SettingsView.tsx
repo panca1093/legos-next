@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { UpdateRow } from './UpdateCard';
 import type { FoundItem, FoundSource } from '../data/agentHome';
-import { FoundInHarnesses, ServerScope, type SourceOutcome } from './CapabilitiesSettings';
+import { AddAppsButton, FoundInHarnesses, ServerScope, type SourceOutcome } from './CapabilitiesSettings';
 import type { AppUpdate } from './UpdateCard';
 import {
   Check,
@@ -398,6 +398,7 @@ export function SettingsView({
                   Connect local stdio or remote SSE MCP servers so agents can query databases, telemetry, and issue trackers safely.
                 </p>
               </div>
+              <div className="flex items-center gap-2"><AddAppsButton agents={agents} />
               <button
                 type="button"
                 onClick={() => setAddingMcp((v) => !v)}
@@ -405,7 +406,7 @@ export function SettingsView({
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add MCP server
-              </button>
+              </button></div>
             </div>
 
             {addingMcp ? (

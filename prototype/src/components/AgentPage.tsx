@@ -17,6 +17,7 @@ import { ENGINES } from '../data/initialData';
 import { AGENT_CHATS, AGENT_FILES, AGENT_NEEDS, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS } from '../data/agentHome';
 import { AgentIcon } from './AgentIcon';
 import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
+import { AgentConnectors } from './CapabilitiesSettings';
 import type { AgentProfile, McpServer, SettingsTab } from '../types/studio';
 
 type PanelTab = 'home' | 'chats' | 'tools' | 'files';
@@ -37,6 +38,7 @@ function serverReaches(srv: McpServer, agent: AgentProfile) {
 /** The agent page (G11 D45): an addition to the Edit panel, laid out like Orca's bot page. */
 export function AgentPage({
   agent,
+  agents,
   mcpServers,
   onBack,
   onEdit,
@@ -44,6 +46,7 @@ export function AgentPage({
   initialTarget,
 }: {
   agent: AgentProfile;
+  agents: AgentProfile[];
   initialTarget?: AgentSettingsTarget;
   mcpServers: McpServer[];
   onBack: () => void;
@@ -62,7 +65,6 @@ export function AgentPage({
   const [notes, setNotes] = useState(AGENT_NOTES);
   const needs = AGENT_NEEDS[agent.id] ?? [];
   const routines = AGENT_ROUTINES[agent.id] ?? [];
-  const shared = mcpServers.filter((s) => s.enabled && serverReaches(s, agent));
   const missing = mcpServers.filter((s) => s.enabled && !serverReaches(s, agent));
   const soulLine = (files['SOUL.md'].split('\n').find((l) => l && !l.startsWith('#')) ?? '').slice(0, 90);
 
@@ -195,22 +197,13 @@ export function AgentPage({
                     review-checklist
                   </button>
                 </section>
+                <AgentConnectors agent={agent} agents={agents} inherited={ENGINES[agent.engine].name} />
                 <section className="space-y-2">
-                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Shared · set in Settings</h3>
-                  <button type="button" onClick={() => onOpenSettings('mcp')} className="flex w-full items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
-                    <span>{shared.slice(0, 2).map((s) => s.name).join(', ')}{shared.length > 2 ? ` · ${shared.length - 2} more` : ''}{!shared.length ? 'None for this agent' : ''}</span>
-                    <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden />
-                  </button>
+                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Skills · shared, set in Settings</h3>
                   <button type="button" onClick={() => onOpenSettings('skills')} className="flex w-full items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
                     <span>{agent.skills.join(', ') || 'No shared skills'}</span>
                     <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden />
                   </button>
-                </section>
-                <section className="space-y-2">
-                  <h3 className="text-label font-medium text-[var(--ink-muted)]">Inherited from {ENGINES[agent.engine].name}</h3>
-                  <p className="rounded-ds-md border border-[var(--border-subtle)] p-3 text-label text-[var(--ink-muted)]">
-                    Servers and plugins in {ENGINES[agent.engine].name}'s own config load for every {ENGINES[agent.engine].name} agent; Studio shows them, it does not hand them over.
-                  </p>
                 </section>
                 {missing.length || HARNESS_LIMITS[agent.engine] ? (
                   <section className="space-y-2">

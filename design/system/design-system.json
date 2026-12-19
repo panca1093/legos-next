@@ -96,8 +96,8 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-19T09:00:00+07:00",
-    "note": "Prototype Settings source choice, confirmed Move, recovery and native access notices for MCP servers and skills"
+    "at": "2026-12-19T13:00:00+07:00",
+    "note": "Add apps catalog row (AppRow) for the shared connector catalog in Settings and the agent drawer"
   },
   "layout": "files",
   "libraries": [
