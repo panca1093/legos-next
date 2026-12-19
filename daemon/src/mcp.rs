@@ -20,6 +20,7 @@ use crate::{
 
 pub fn routes(route: &mut Router) {
     route.get("/gateway", gateway_status);
+    route.get("/agents/{agent_id}/capabilities", agent_capabilities);
     route.put("/mcp-servers/{id}/sync/{harness}", sync_server);
     route.put("/skills/{slug}/sync/{harness}", sync_skill);
     route.get("/mcp-servers", list_servers);
@@ -419,62 +420,308 @@ fn server_view(mut data: Value) -> Value {
     data
 }
 
-pub async fn enabled_acp_servers(
+#[derive(Clone, Copy)]
+pub(crate) struct Negotiated {
+    pub http: bool,
+    pub sse: bool,
+    pub skill_dirs: bool,
+}
+
+static NEGOTIATED: std::sync::Mutex<Option<std::collections::HashMap<String, Negotiated>>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn remember_negotiated(engine: &str, negotiated: Negotiated) {
+    if let Ok(mut map) = NEGOTIATED.lock() {
+        map.get_or_insert_default()
+            .insert(engine.into(), negotiated);
+    }
+}
+
+pub(crate) fn negotiated(engine: &str) -> Option<Negotiated> {
+    NEGOTIATED.lock().ok()?.as_ref()?.get(engine).copied()
+}
+
+pub(crate) struct Selection {
+    pub servers: Vec<Value>,
+    pub skills: Vec<crate::skills::SkillRef>,
+    pub items: Vec<Value>,
+    pub revision: String,
+}
+
+pub(crate) fn harness_of(engine: &str) -> Option<&str> {
+    [
+        "claude",
+        "codex",
+        "gemini",
+        "antigravity",
+        "pi",
+        "opencode",
+        "kimi",
+        "copilot",
+    ]
+    .into_iter()
+    .find(|name| *name == engine)
+}
+
+/// Skill-directory support checked for each engine (g12-plan §2); `None` means unverified.
+fn known_skill_dirs(harness: Option<&str>) -> Option<bool> {
+    match harness? {
+        "claude" | "codex" | "antigravity" | "opencode" => Some(true),
+        "gemini" => Some(false),
+        _ => None,
+    }
+}
+
+/// One selection feeds both the session and GET /agents/{id}/capabilities.
+pub(crate) async fn select(
     db: &mut SqliteConnection,
+    data: &Path,
     engine: &str,
-    allow_http: bool,
-    allow_sse: bool,
-) -> Result<Vec<Value>> {
-    let rows = store::list(db, "mcp_server", None).await?;
-    let mut out = Vec::new();
-    for srv in rows {
-        if srv["enabled"] != true
-            || srv["confirmed"] != true
-            || srv["harness_sync"][engine].is_string()
-            || srv["sealed_authorization"].is_string()
-            || srv["sealed_headers"].is_string()
-            || srv["sealed_env"].is_string()
-        {
-            continue;
-        }
+    agent: &str,
+    chat_kind: &str,
+    negotiated: Option<Negotiated>,
+) -> Result<Selection> {
+    let harness = harness_of(engine);
+    let mut servers = Vec::new();
+    let mut items = Vec::new();
+    let mut revision = Vec::new();
+    for srv in store::list(db, "mcp_server", None).await? {
         let name = field(&srv, "name");
         if name.eq_ignore_ascii_case("legos") {
             continue;
         }
-        let transport = field(&srv, "transport");
-        let endpoint = field(&srv, "endpoint");
-        match transport {
-            "http" if allow_http => {
-                out.push(json!({
-                    "type": "http",
-                    "name": name,
-                    "url": endpoint,
-                    "headers": [],
-                }));
-            }
-            "sse" if allow_sse => {
-                out.push(json!({
-                    "type": "sse",
-                    "name": name,
-                    "url": endpoint,
-                    "headers": [],
-                }));
-            }
-            "stdio" => {
-                if let Ok((command, args)) = split_command(endpoint) {
-                    out.push(json!({
-                        "type": "stdio",
-                        "name": name,
-                        "command": command,
-                        "args": args,
-                        "env": [],
-                    }));
-                }
-            }
-            _ => {}
+        let (delivery, reason, entry) = classify(&srv, engine, harness, agent, negotiated);
+        let mut item = json!({
+            "kind": "server", "name": name, "origin": "managed", "delivery": delivery,
+            "managed": {"kind": "server", "id": field(&srv, "id")},
+        });
+        if let Some(reason) = reason {
+            item["reason"] = json!(reason);
         }
+        let policy = tool_policy(&srv, agent);
+        if let (Some(list), "gateway_http" | "gateway_stdio") = (&policy, delivery) {
+            item["tools"] = json!(list);
+        }
+        revision.push(json!([
+            field(&srv, "id"),
+            name,
+            field(&srv, "transport"),
+            field(&srv, "endpoint"),
+            delivery,
+            policy,
+            srv["sealed_authorization"],
+            srv["sealed_headers"],
+            srv["sealed_env"],
+        ]));
+        servers.extend(entry);
+        items.push(item);
     }
-    Ok(out)
+    let skills = crate::skills::agent_skills_for(db, agent, harness).await?;
+    let dirs = negotiated
+        .map(|n| n.skill_dirs)
+        .or_else(|| known_skill_dirs(harness));
+    for skill in &skills {
+        let private =
+            crate::skills::skill_policy(db, &skill.slug).await?["private_agent_id"] == agent;
+        let installed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM skill_harness_sync WHERE slug=? AND harness=?)",
+        )
+        .bind(&skill.slug)
+        .bind(engine)
+        .fetch_one(&mut *db)
+        .await?;
+        let (delivery, reason) = if !skill.enabled {
+            ("omitted", Some("Turned off"))
+        } else if !skill.delivered() {
+            ("omitted", Some("Waiting for confirmation"))
+        } else if installed {
+            (
+                "harness_install",
+                Some("Installed in the harness's own skills folder"),
+            )
+        } else {
+            match dirs {
+                Some(true) => ("session_skills", None),
+                Some(false) => (
+                    "omitted",
+                    Some("This harness needs an explicit skill install"),
+                ),
+                None => (
+                    "uncertain",
+                    Some("Skill directory support is not verified for this harness"),
+                ),
+            }
+        };
+        let mut item = json!({
+            "kind": "skill", "name": skill.name,
+            "origin": if private { "private" } else { "managed" }, "delivery": delivery,
+        });
+        if !private {
+            item["managed"] = json!({"kind": "skill", "id": skill.slug});
+        }
+        if let Some(reason) = reason {
+            item["reason"] = json!(reason);
+        }
+        if delivery == "session_skills" {
+            item["skill_directory"] =
+                json!(data.join("skills").join(&skill.slug).join(&skill.hash));
+        }
+        revision.push(json!([skill.slug, skill.hash, delivery]));
+        items.push(item);
+    }
+    let legos = match negotiated.map(|n| n.http) {
+        Some(false) => (
+            "omitted",
+            Some("This engine does not accept HTTP session servers"),
+        ),
+        Some(true) => ("builtin", None),
+        None => (
+            "uncertain",
+            Some("HTTP session support is not negotiated yet"),
+        ),
+    };
+    let mut legos_tools = if chat_kind == "home" {
+        crate::draft::tools()
+    } else {
+        tools(match chat_kind {
+            "session" => Kind::Session,
+            "issue" => Kind::Issue,
+            _ => Kind::Agent,
+        })
+    };
+    legos_tools.push(http::identity::tool());
+    if crate::memory::memory_on(db, agent).await {
+        legos_tools.extend(crate::memory::tools());
+    }
+    let mut legos_item = json!({
+        "kind": "legos", "name": "legos", "origin": "builtin", "delivery": legos.0,
+        "tools": legos_tools.iter().filter_map(|tool| tool["name"].as_str()).collect::<Vec<_>>(),
+    });
+    if let Some(reason) = legos.1 {
+        legos_item["reason"] = json!(reason);
+    }
+    items.insert(0, legos_item);
+    Ok(Selection {
+        servers,
+        skills,
+        items,
+        revision: device::hash(&Value::Array(revision).to_string()),
+    })
+}
+
+fn classify(
+    srv: &Value,
+    engine: &str,
+    harness: Option<&str>,
+    agent: &str,
+    negotiated: Option<Negotiated>,
+) -> (&'static str, Option<&'static str>, Option<Value>) {
+    let name = field(srv, "name");
+    let endpoint = field(srv, "endpoint");
+    if srv["enabled"] != true {
+        return ("omitted", Some("Turned off"), None);
+    }
+    if srv["confirmed"] != true {
+        return ("omitted", Some("Waiting for confirmation"), None);
+    }
+    if !scope_allows(&srv["scope"], harness, agent) {
+        return (
+            "omitted",
+            Some("Not allowed for this agent or harness"),
+            None,
+        );
+    }
+    if srv["harness_sync"][engine].is_string() {
+        return (
+            "harness_install",
+            Some("Installed in the harness's own configuration"),
+            None,
+        );
+    }
+    if harness == Some("pi") {
+        return ("omitted", Some("Pi ignores session MCP servers"), None);
+    }
+    if ["sealed_authorization", "sealed_headers", "sealed_env"]
+        .iter()
+        .any(|key| srv[*key].is_string())
+    {
+        return (
+            "omitted",
+            Some("Credentials stay sealed and need the Studio gateway"),
+            None,
+        );
+    }
+    let transport = field(srv, "transport");
+    match (transport, negotiated) {
+        ("http" | "sse", None) => (
+            "uncertain",
+            Some("HTTP session support is not negotiated yet"),
+            None,
+        ),
+        ("http", Some(n)) if n.http => (
+            "gateway_http",
+            None,
+            Some(json!({"type": "http", "name": name, "url": endpoint, "headers": []})),
+        ),
+        ("sse", Some(n)) if n.sse => (
+            "gateway_http",
+            None,
+            Some(json!({"type": "sse", "name": name, "url": endpoint, "headers": []})),
+        ),
+        ("http" | "sse", Some(_)) => (
+            "omitted",
+            Some("This engine does not accept this transport"),
+            None,
+        ),
+        ("stdio", _) => match split_command(endpoint) {
+            Ok((command, args)) => (
+                "gateway_stdio",
+                None,
+                Some(
+                    json!({"type": "stdio", "name": name, "command": command, "args": args, "env": []}),
+                ),
+            ),
+            Err(_) => ("omitted", Some("The command cannot be parsed"), None),
+        },
+        _ => ("omitted", Some("Unknown transport"), None),
+    }
+}
+
+async fn agent_capabilities(
+    daemon: Inject<Daemon>,
+    Params(agent_id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let chat_kind = http::query(&req, "chat_kind").unwrap_or_else(|| "agent_chat".into());
+    if !matches!(
+        chat_kind.as_str(),
+        "agent_chat" | "home" | "session" | "issue"
+    ) {
+        return Err(Error::invalid(
+            "chat_kind must be agent_chat, home, session or issue",
+        ));
+    }
+    let mut db = store::connection().await?;
+    let (agent, _) = store::get(&mut db, "agent", &agent_id).await?;
+    let engine = daemon.engine(field(&agent, "engine_id"))?;
+    let selection = select(
+        &mut db,
+        &daemon.config.data,
+        &engine.key,
+        &agent_id,
+        &chat_kind,
+        negotiated(&engine.key),
+    )
+    .await?;
+    let mut out = json!({
+        "agent_id": agent_id, "engine_id": engine.id(),
+        "chat_kind": chat_kind, "items": selection.items,
+    });
+    if let Some(harness) = harness_of(&engine.key) {
+        out["harness"] = json!(harness);
+    }
+    Ok(json_response(StatusCode::OK, out))
 }
 
 async fn list_servers(req: Request) -> Result<Response> {
