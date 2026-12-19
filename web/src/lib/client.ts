@@ -229,3 +229,47 @@ export async function clearPairing() {
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
+
+export type MoveOutcome = { kind: 'moved' | 'partial'; detail?: string } | { kind: 'conflict'; message: string };
+
+export const copyCapability = (api: Client, sourceId: string) =>
+  api.request<Schema['ManagedCapabilityRef']>('/harness/found/copy', 'POST', { source_id: sourceId });
+
+// Move confirmation is the snapshot from a fresh discovery, so a source that drifted since the dialog opened is refused here.
+export async function moveCapability(api: Client, sourceId: string): Promise<MoveOutcome> {
+  const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
+  const source = data.items.flatMap((item) => item.sources).find((entry) => entry.source_id === sourceId);
+  if (!source?.confirmation) return { kind: 'conflict', message: source?.reason || 'This source changed or can no longer be moved. Refresh and try again.' };
+  try {
+    const { data: result } = await api.request<Schema['HarnessMoveResult']>('/harness/found/move', 'POST', { source_id: sourceId, confirmation: source.confirmation });
+    return { kind: result.status, detail: result.detail };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) return { kind: 'conflict', message: errorText(error) };
+    throw error;
+  }
+}
+
+export async function patchMcpServer(api: Client, id: string, patch: Schema['McpServerInput']) {
+  const fresh = await api.request<Schema['McpServer']>(`/mcp-servers/${id}`);
+  return api.request<Schema['McpServer']>(`/mcp-servers/${id}`, 'PATCH', patch, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
+}
+
+export async function setAgentAccess(api: Client, server: Schema['McpServer'], agentId: string, allowed: boolean) {
+  const scope = server.scope ?? { harnesses: 'all' as const, agents: {} };
+  const agents = { ...scope.agents };
+  if (allowed) agents[agentId] = 'include'; else delete agents[agentId];
+  return patchMcpServer(api, server.id!, { scope: { ...scope, agents } });
+}
+
+export async function setAgentTools(api: Client, server: Schema['McpServer'], agentId: string, tools: string[] | 'all') {
+  return patchMcpServer(api, server.id!, { tools_allowed: { ...server.tools_allowed, [agentId]: tools } });
+}
+
+export const CONNECTOR_CATEGORIES: { id: Schema['ConnectorCategory']; label: string }[] = [
+  { id: 'coding', label: 'Coding' }, { id: 'chat', label: 'Chat' }, { id: 'monitoring', label: 'Monitoring' }, { id: 'docs', label: 'Docs' },
+  { id: 'mail', label: 'Mail' }, { id: 'sales', label: 'Sales' }, { id: 'design', label: 'Design' },
+];
+
+export function openAuthorization(url: string) {
+  if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener');
+}

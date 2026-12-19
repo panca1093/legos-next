@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useId, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
-import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
+import { ApiError, errorText, setAgentAccess, type Client, type Page, type Schema } from '../lib/client';
+import { AgentCapabilityList } from './CapabilitiesSettings';
+import { ConnectorCatalog } from './ConnectorCatalog';
 import { AgentIcon } from './AgentIcon';
 import { AGENT_FILES, InstructionReview, useInstructionProposals, type AgentFileName } from './AgentFiles';
 import { AgentSettings, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
@@ -14,7 +16,6 @@ import { MemoryPanel } from './MemoryPanel';
 type Agent = Schema['Agent'];
 type Session = Schema['SessionSummary'];
 type Run = Schema['Run'];
-type Capability = { id?: string; name?: string; label?: string; delivery?: string | null; reason?: string | null };
 type MemorySource = { chat_id: string; chat_kind: 'session' | 'agent' | 'issue'; turn_id: string; goal_id?: string };
 type PanelTab = 'home' | 'tools' | 'chats' | 'files' | 'settings' | 'model';
 
@@ -76,7 +77,9 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
   const [runs, setRuns] = useState<Run[]>();
   const [runsError, setRunsError] = useState('');
   const [runsRetry, setRunsRetry] = useState(0);
-  const [capabilities, setCapabilities] = useState<Capability[]>();
+  const [capabilities, setCapabilities] = useState<Schema['AgentCapability'][]>();
+  const [available, setAvailable] = useState<Schema['ConnectorCatalogEntry'][]>([]);
+  const [adding, setAdding] = useState(false);
   const [loadingTools, setLoadingTools] = useState(false);
   const [toolsError, setToolsError] = useState('');
   const [toolsRetry, setToolsRetry] = useState(0);
@@ -101,13 +104,16 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
     let active = true;
     setLoadingTools(true);
     setToolsError('');
-    api.request<{ items?: Capability[] }>(`/agents/${id}/capabilities`).then(({ data }) => {
+    api.request<Schema['AgentCapabilities']>(`/agents/${id}/capabilities`).then(({ data }) => {
       if (active) setCapabilities(data.items);
     }).catch((err) => {
       if (!active) return;
       setCapabilities(undefined);
       setToolsError(err instanceof ApiError && err.status === 404 ? '' : errorText(err));
     }).finally(() => { if (active) setLoadingTools(false); });
+    api.request<{ items: Schema['ConnectorCatalogEntry'][] }>(`/connectors/catalog?agent_id=${id}`).then(({ data }) => {
+      if (active) setAvailable(data.items.filter((entry) => entry.server_id && entry.state === 'connected' && !entry.allowed));
+    }).catch(() => { if (active) setAvailable([]); });
     return () => { active = false; };
   }, [api, id, refresh, tab, toolsRetry]);
 
@@ -202,16 +208,28 @@ export function AgentInspector({ header, lastRequest, api, agent, agents, engine
         </section>
       </>}
       {tab === 'tools' && <section className="space-y-1">
-        {capabilities?.length ? <Heading>Available tools</Heading> : null}
-        {capabilities ? <ul>{capabilities.map((item) => <li key={item.id || item.name} className={rowClass}>
-          <span className="truncate">{item.name || item.label || item.id}</span>
-          {(item.delivery || item.reason) && <span className={muted}>{item.delivery || item.reason}</span>}
-        </li>)}</ul> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
+        <div className="flex items-center justify-between gap-2 pb-2">
+          <Heading>Tools and skills</Heading>
+          <Button variant="quiet" size="sm" icon="plus" onClick={() => setAdding(true)}>Add apps</Button>
+        </div>
+        {adding && <ConnectorCatalog api={api} agents={agents} agent={agent} onChanged={() => setToolsRetry((count) => count + 1)} onClose={() => setAdding(false)} />}
+        {capabilities?.length ? <AgentCapabilityList items={capabilities} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
           <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
           <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
           {!loadingTools && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
         </div>}
         {capabilities?.length === 0 && <p className={muted}>No capabilities reported.</p>}
+        {available.length > 0 && <div className="space-y-1 pt-3">
+          <Heading>Available in Studio</Heading>
+          <ul>{available.map((entry) => <li key={entry.id} className={rowClass}>
+            <span className="truncate">{entry.name}</span>
+            <Button variant="quiet" size="sm" onClick={() => {
+              api.request<Schema['McpServer']>(`/mcp-servers/${entry.server_id}`)
+                .then(({ data }) => setAgentAccess(api, data, id, true))
+                .then(() => setToolsRetry((count) => count + 1), (err) => setToolsError(errorText(err)));
+            }}>Allow {agent.name}</Button>
+          </li>)}</ul>
+        </div>}
         {toolsError && <Retry message={toolsError} onRetry={() => setToolsRetry((count) => count + 1)} />}
         <div className="flex flex-wrap justify-center gap-2 pt-3">
           <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings('mcp')}>MCP settings</Button>
