@@ -9,7 +9,9 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { Client, errorText, type Page, type Schema } from '../lib/client';
+import { Client, errorText, openAuthorization, patchMcpServer, type Page, type Schema } from '../lib/client';
+import { ConnectorCatalog } from './ConnectorCatalog';
+import { FoundInHarnesses, ScopeEditor } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 import { UpdateRow, type AppUpdate } from './AppUpdate';
 import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
@@ -33,6 +35,9 @@ interface SettingsViewProps {
   onTerminalChanged: () => Promise<number>;
   pairRequests: ReturnType<typeof usePendingPairRequests>;
 }
+
+const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
+const SKILL_KINDS: Schema['HarnessFoundItem']['kind'][] = ['skill', 'plugin'];
 
 const SKILL_CATEGORIES = [
   'Testing',
@@ -112,6 +117,8 @@ export function SettingsView({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testErrors, setTestErrors] = useState<Record<string, string>>({});
   const [addingMcp, setAddingMcp] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [foundRefresh, setFoundRefresh] = useState(0);
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http' | 'sse'>('http');
   const [mcpEndpoint, setMcpEndpoint] = useState('');
@@ -202,6 +209,40 @@ export function SettingsView({
   useEffect(() => {
     void loadAll();
   }, [loadAll, revision]);
+
+  const capabilitiesChanged = useCallback(() => {
+    setFoundRefresh((n) => n + 1);
+    void loadAll();
+    void loadGateway();
+  }, [loadAll, loadGateway]);
+
+  useEffect(() => {
+    if (activeTab !== 'mcp') return;
+    window.addEventListener('focus', loadAll);
+    return () => window.removeEventListener('focus', loadAll);
+  }, [activeTab, loadAll]);
+
+  async function handleSignIn(srv: Schema['McpServer']) {
+    setError('');
+    try {
+      const { data } = await api.request<Schema['McpSignInStart']>(`/mcp-servers/${srv.id}/sign-in`, 'POST');
+      openAuthorization(data.authorization_url);
+      setNotice(`Finish signing in to ${srv.name} in your browser, then return here.`);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function handleSignOut(srv: Schema['McpServer']) {
+    setError('');
+    try {
+      const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${srv.id}/sign-in`, 'DELETE');
+      setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
+      capabilitiesChanged();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
 
   async function patchWorkspace(patch: Partial<Schema['WorkspaceSettings']>) {
     setError('');
@@ -718,17 +759,21 @@ export function SettingsView({
                   Connect local stdio or remote SSE MCP servers so agents can query databases, telemetry, and issue trackers safely.
                 </p>
               </div>
-              <Button
-                variant="accent"
-                icon="plus"
-                onClick={() => {
-                  setAddingMcp((v) => !v);
-                  setMcpAuthorization('');
-                }}
-              >
-                Add MCP server
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    setAddingMcp((v) => !v);
+                    setMcpAuthorization('');
+                  }}
+                >
+                  Add MCP server
+                </Button>
+              </div>
             </div>
+            {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onClose={() => setCatalogOpen(false)} /> : null}
+            <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={capabilitiesChanged} />
 
             {addingMcp ? (
               <form
@@ -882,6 +927,11 @@ export function SettingsView({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
+                        {srv.sign_in === 'signed_in' ? (
+                          <Button size="sm" onClick={() => void handleSignOut(srv)}>Sign out</Button>
+                        ) : srv.sign_in === 'needs_sign_in' || srv.sign_in === 'sign_in_again' ? (
+                          <Button size="sm" variant="accent" onClick={() => void handleSignIn(srv)}>{srv.sign_in === 'sign_in_again' ? 'Sign in again' : 'Sign in'}</Button>
+                        ) : null}
                         <Button
                           size="sm"
                           icon={isTesting ? 'spinner' : 'refresh'}
@@ -963,6 +1013,16 @@ export function SettingsView({
                         onChange={(harness, enabled) => syncHarness(`/mcp-servers/${srv.id}`, harness, enabled)}
                       />
                     )}
+                    {srv.id && (
+                      <ScopeEditor
+                        scope={srv.scope}
+                        agents={agents}
+                        tools={srv.tools}
+                        toolsAllowed={srv.tools_allowed}
+                        onScope={async (scope) => { await patchMcpServer(api, srv.id!, { scope }); capabilitiesChanged(); }}
+                        onTools={async (agentId, next) => { await patchMcpServer(api, srv.id!, { tools_allowed: { ...srv.tools_allowed, [agentId]: next } }); capabilitiesChanged(); }}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -984,6 +1044,7 @@ export function SettingsView({
               </div>
               <Button variant="accent" icon="plus" onClick={() => setAddingSkill((v) => !v)}>Install / create skill</Button>
             </div>
+            <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={foundRefresh} onChanged={capabilitiesChanged} />
 
             {addingSkill ? (
               <form
@@ -1191,6 +1252,13 @@ export function SettingsView({
                         states={gateway?.skills[slug]}
                         blockEnable={!enabled || sk.trust === 'exec'}
                         onChange={(harness, enabled) => syncHarness(`/skills/${slug}`, harness, enabled)}
+                      />
+                    )}
+                    {slug && (
+                      <ScopeEditor
+                        scope={sk.scope}
+                        agents={agents}
+                        onScope={async (scope) => { await api.request(`/skills/${slug}`, 'PATCH', { scope }); capabilitiesChanged(); }}
                       />
                     )}
                   </section>
