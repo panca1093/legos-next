@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Loader2,
   Pencil,
@@ -10,7 +11,10 @@ import {
 } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { EngineSetup, type EngineSelection } from './FirstAgent';
-import { AgentSettings, suggestedAccess, useAgentRoutines, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
+import { suggestedAccess, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
+import { AgentInspector } from './AgentInspector';
+import type { MemorySource } from './MemoryPanel';
+import { shortTime } from '../lib/conversations';
 import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { ACCESS_LEVELS, accessLabel, type AccessLevel } from '../lib/accessLevels';
 import { Client, errorText, type Page, type Schema } from '../lib/client';
@@ -37,11 +41,10 @@ interface AgentsViewProps {
   onClearFocusPacket?: () => void;
   homeAgentId?: string;
   refresh: number;
-  editAgent?: Agent;
-  onEditOpened: () => void;
   onOpenAgent: (agent: Agent, target?: AgentSettingsTarget, archived?: boolean) => void;
   onTransition: (agent: Agent, action: AgentTransition) => Promise<void>;
   onReload: () => Promise<void>;
+  onMemorySource: (source: MemorySource) => void;
   onPacketsChanged: (updated?: Packet) => Promise<void>;
   onLoadMorePackets?: () => Promise<void>;
 }
@@ -103,13 +106,6 @@ function usdAmount(value: number | string | null | undefined): number {
   return 0;
 }
 
-export function shortTime(iso?: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 function shortPacketId(id?: string): string {
   if (!id) return '';
   return id.length > 12 ? `pkt_…${id.slice(-6)}` : id;
@@ -164,11 +160,10 @@ export function AgentsView({
   onClearFocusPacket,
   homeAgentId,
   refresh,
-  editAgent,
-  onEditOpened,
   onOpenAgent,
   onTransition,
   onReload,
+  onMemorySource,
   onPacketsChanged,
   onLoadMorePackets,
 }: AgentsViewProps) {
@@ -181,7 +176,8 @@ export function AgentsView({
   const suggestedLevel = editing?.isNew ? suggestedAccess(editing.draft.role) : undefined;
   const unsupportedPlan = hiringEngine?.capabilities?.read_only_mode === false;
   const blockedPlan = unsupportedPlan && (editing?.draft.access_level ?? suggestedLevel) === 'plan';
-  const routineList = useAgentRoutines(api, editedAgent?.id, spaces, refresh);
+  const [editingOrganization, setEditingOrganization] = useState(false);
+  const settingsDrawerRef = useRef<HTMLDivElement>(null);
   const [archived, setArchived] = useState<Agent[]>();
   const [archiveError, setArchiveError] = useState('');
   const [archiveAttempt, setArchiveAttempt] = useState(0);
@@ -317,7 +313,8 @@ export function AgentsView({
 
   useEffect(() => {
     if (!editing) return;
-    drawerNameRef.current?.focus();
+    if (editing.isNew || editingOrganization) drawerNameRef.current?.focus();
+    else settingsDrawerRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -326,10 +323,17 @@ export function AgentsView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing]);
+  }, [editing, editingOrganization]);
+
+  const backToSettings = () => {
+    if (editing) setEditing({ ...editing, draft: editing.initial });
+    setDrawerError('');
+    setEditingOrganization(false);
+  };
 
   const closeDrawer = () => {
     setEditing(null);
+    setEditingOrganization(false);
     setDrawerError('');
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
@@ -460,11 +464,6 @@ export function AgentsView({
     }
   }, [api, engines]);
 
-  useEffect(() => {
-    if (!editAgent) return;
-    onEditOpened();
-    void openEditDrawer(editAgent);
-  }, [editAgent, onEditOpened, openEditDrawer]);
 
   useEffect(() => {
     if (subView !== 'archived') return;
@@ -533,7 +532,11 @@ export function AgentsView({
         }
       }
       await onReload();
-      closeDrawer();
+      if (isNew) closeDrawer();
+      else {
+        setEditing({ ...editing, draft, initial: draft });
+        setEditingOrganization(false);
+      }
     } catch (err) {
       setDrawerError(errorText(err));
     } finally {
@@ -1237,7 +1240,7 @@ export function AgentsView({
 
                     {ag.soul ? (
                       <p className="text-label italic leading-5 text-[var(--ink-secondary)]">
-                        “{ag.soul}”
+                        “{ag.soul.split('\n').find(line => line.trim() && !line.startsWith('#')) || ag.soul}”
                       </p>
                     ) : null}
 
@@ -1351,40 +1354,52 @@ export function AgentsView({
           className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
           onClick={closeDrawer}
         >
+          {editedAgent && !editingOrganization ? <div
+            ref={settingsDrawerRef} tabIndex={-1} onClick={event => event.stopPropagation()}
+            className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
+          >
+            <AgentInspector api={api} agent={editedAgent} agents={agents} engines={engines} spaces={spaces}
+              refresh={refresh} memoryRefresh={refresh} protectedAgent={Boolean(editedAgent.implicit_engine || editedAgent.id === homeAgentId)}
+              onCloseSettings={closeDrawer} onOpenOrganization={() => setEditingOrganization(true)}
+              onTransition={async action => { await onTransition(editedAgent, action); closeDrawer(); }}
+              onReload={onReload} onError={setDrawerError}
+              onMemorySource={source => { closeDrawer(); onMemorySource(source); }} />
+            {drawerError && <p className="p-4 text-body-sm text-[var(--danger)]" role="alert">{drawerError}</p>}
+          </div> :
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleSaveAgent(e)}
             className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
-              <h2 className="font-display text-title font-semibold text-[var(--ink)]">
-                {editing.isNew ? 'Hire agent into org chart' : `Edit ${editing.draft.name}`}
+              <h2 className="text-title text-[var(--ink)]">
+                {editing.isNew ? 'Hire agent into org chart' : 'Organization'}
               </h2>
               <button
                 type="button"
-                onClick={closeDrawer}
-                aria-label="Close drawer"
+                onClick={editing.isNew ? closeDrawer : backToSettings}
+                aria-label={editing.isNew ? 'Close drawer' : 'Back to settings'}
                 className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
               >
-                <X className="h-4 w-4" />
+                {editing.isNew ? <X className="h-4 w-4" /> : <ArrowLeft className="h-4 w-4" />}
               </button>
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
               {drawerError ? (
-                <p role="alert" className="rounded-ds-md bg-[var(--danger-tint)] px-3 py-2 text-label text-[var(--danger)]">
+                <p role="alert" className="rounded-ds-md bg-[var(--danger-tint)] px-3 py-2 text-body-sm text-[var(--danger)]">
                   {drawerError}
                 </p>
               ) : null}
 
-              <div className="space-y-1">
-                <span className="text-label font-medium text-[var(--ink-muted)]">Character</span>
+              {editing.isNew && <div className="space-y-1">
+                <span className="text-body-sm font-medium text-[var(--ink-muted)]">Character</span>
                 <CharacterPicker value={editing.draft.character} onChange={(character) => setEditing({ ...editing, draft: { ...editing.draft, character } })} />
-              </div>
+              </div>}
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--ink-muted)]">Name</span>
+                  <span className="text-body-sm font-medium text-[var(--ink-muted)]">Name</span>
                   <input
                     data-ds-raw="needs ref and required"
                     ref={drawerNameRef}
@@ -1401,7 +1416,7 @@ export function AgentsView({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--ink-muted)]">Title</span>
+                  <span className="text-body-sm font-medium text-[var(--ink-muted)]">Title</span>
                   <input
                     data-ds-raw="inline in custom drawer layout"
                     type="text"
@@ -1419,7 +1434,7 @@ export function AgentsView({
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--ink-muted)]">
+                  <span className="text-body-sm font-medium text-[var(--ink-muted)]">
                     Reports to
                   </span>
                   <select
@@ -1444,7 +1459,7 @@ export function AgentsView({
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--ink-muted)]">
+                  <span className="text-body-sm font-medium text-[var(--ink-muted)]">
                     Monthly cap (USD)
                   </span>
                   <input
@@ -1465,7 +1480,7 @@ export function AgentsView({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 text-label text-[var(--ink-secondary)]">
+              <div className="flex flex-wrap items-center gap-4 text-body-sm text-[var(--ink-secondary)]">
                 <label className="settings-toggle-row items-center gap-2">
                   <input
                     className="settings-checkbox"
@@ -1505,7 +1520,7 @@ export function AgentsView({
                         draft: { ...editing.draft, can_delegate: e.target.value as TriBool },
                       })
                     }
-                    className="rounded-ds-xs border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1 text-label text-[var(--ink)]"
+                    className="rounded-ds-xs border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-2 py-1 text-body-sm text-[var(--ink)]"
                   >
                     <option value="inherit">Default (lead)</option>
                     <option value="true">Allowed</option>
@@ -1517,9 +1532,9 @@ export function AgentsView({
               {editing.isNew && <>
                 <Field label="Role" value={editing.draft.role} onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setEditing({ ...editing, draft: { ...editing.draft, role: e.target.value.slice(0, 48) } })} />
-                <label className="flex items-center justify-between gap-2 text-label text-[var(--ink-muted)]">
+                <label className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink-muted)]">
                   Home chat access
-                  <select className="rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-label text-[var(--ink)]"
+                  <select className="rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-body-sm text-[var(--ink)]"
                     value={editing.draft.access_level ?? ''} onChange={(e) => setEditing({ ...editing,
                       draft: { ...editing.draft, access_level: e.target.value ? e.target.value as AccessLevel : undefined },
                     })}>
@@ -1527,9 +1542,9 @@ export function AgentsView({
                     {ACCESS_LEVELS.map((item) => <option key={item.id} value={item.id} disabled={item.id === 'plan' && unsupportedPlan}>{item.label}</option>)}
                   </select>
                 </label>
-                {blockedPlan && <p className="text-label text-[var(--warn)]">Plan is unavailable with this harness. Choose an access level to continue.</p>}
+                {blockedPlan && <p className="text-body-sm text-[var(--warn)]">Plan is unavailable with this harness. Choose an access level to continue.</p>}
                 <label className="block space-y-1">
-                  <span className="text-label font-medium text-[var(--ink-muted)]">Working principle (soul)</span>
+                  <span className="text-body-sm font-medium text-[var(--ink-muted)]">Working principle (soul)</span>
                   <textarea data-ds-raw="multiline" rows={2} value={editing.draft.soul} maxLength={4000}
                     placeholder="Use the role’s default"
                     onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, soul: e.target.value } })}
@@ -1540,7 +1555,7 @@ export function AgentsView({
 
               {spaces.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-label font-medium text-[var(--ink-muted)]">Spaces</div>
+                  <div className="text-body-sm font-medium text-[var(--ink-muted)]">Spaces</div>
                   <div className="flex flex-wrap gap-2">
                     {spaces.map((sp) => {
                       const sid = sp.id || '';
@@ -1558,7 +1573,7 @@ export function AgentsView({
                               draft: { ...editing.draft, space_ids: next },
                             });
                           }}
-                          className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
+                          className={`rounded-ds-md border px-3 py-1 text-body-sm transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1574,7 +1589,7 @@ export function AgentsView({
 
               {skills.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-label font-medium text-[var(--ink-muted)]">Skills</div>
+                  <div className="text-body-sm font-medium text-[var(--ink-muted)]">Skills</div>
                   <div className="flex flex-wrap gap-2">
                     {skills.map((sk) => {
                       const slug = sk.slug || '';
@@ -1592,7 +1607,7 @@ export function AgentsView({
                               draft: { ...editing.draft, skills: next },
                             });
                           }}
-                          className={`rounded-ds-md border px-3 py-1 text-label transition-colors ${
+                          className={`rounded-ds-md border px-3 py-1 text-body-sm transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                               : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -1605,18 +1620,15 @@ export function AgentsView({
                   </div>
                 </div>
               ) : null}
-              {editedAgent && <AgentSettings key={editedAgent.id} api={api} agent={editedAgent} agents={agents} engines={engines}
-                routineList={routineList} protectedAgent={Boolean(editedAgent.implicit_engine || editedAgent.id === homeAgentId)}
-                onOpen={(target) => { closeDrawer(); onOpenAgent(editedAgent, target); }}
-                onReload={onReload} onTransition={async (action) => { await onTransition(editedAgent, action); closeDrawer(); }} />}
+
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={closeDrawer}
-                  className="rounded-ds-md px-4 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
+                  onClick={editing.isNew ? closeDrawer : backToSettings}
+                  className="rounded-ds-md px-4 py-2 text-body-sm font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
                 >
                   Cancel
                 </button>
@@ -1625,7 +1637,7 @@ export function AgentsView({
                 </Button>
               </div>
             </div>
-          </form>
+          </form>}
         </div>
       ) : null}
     </main>

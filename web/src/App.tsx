@@ -268,7 +268,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
   const [profile, setProfile] = useState<{ agent: Schema['Agent']; target?: AgentSettingsTarget }>();
-  const [editingAgent, setEditingAgent] = useState<Schema['Agent']>();
   const [memoryLink, setMemoryLink] = useState<{scope: string; id: string}>();
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
@@ -1168,7 +1167,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             hasMorePackets={Boolean(packetsCursor)}
             focusPacketId={focusPacketId}
             onClearFocusPacket={() => setFocusPacketId(undefined)}
-            onOpenAgent={showAgent} onTransition={transition} editAgent={editingAgent} onEditOpened={() => setEditingAgent(undefined)}
+            onOpenAgent={showAgent} onTransition={transition} onMemorySource={showSource}
             refresh={homeTick} homeAgentId={home?.agent_id}
             onReload={async () => { await loadWorkspace(); }}
             onPacketsChanged={async (updated?: Schema['Packet']) => {
@@ -1263,7 +1262,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               </div>}
             </div>
             {right && <>
-              <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={420}
+              <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={Math.max(220, Math.floor(window.innerWidth * 0.54))}
                 defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
@@ -1334,7 +1333,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   initialTarget={profile?.agent.id === inspectedAgent.id ? profile.target : undefined}
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
                   activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
-                  onEdit={() => { setEditingAgent(inspectedAgent); setProfile(undefined); setView('agents'); }}
                   onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
                   onSettings={next => { setSettingsTab(next); setView('settings'); }}
                   onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}

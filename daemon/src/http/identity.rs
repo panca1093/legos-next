@@ -15,6 +15,7 @@ use crate::{
 
 pub fn routes(route: &mut Router) {
     route.get("/agents/{id}/files/{name}", get_file);
+    route.get("/agents/{id}/soul-template", soul_template);
     route.put("/agents/{id}/files/{name}", save_file);
     route.get("/agents/{id}/instruction-proposals", proposals);
     route.post(
@@ -72,6 +73,17 @@ async fn readable_agent(db: &mut SqliteConnection, id: &str) -> Result<()> {
         }
         Err(error) => Err(error),
     }
+}
+
+async fn soul_template(Params(id): Params<String>, req: Request) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let (agent, _) = store::get(&mut db, "agent", &id).await?;
+    let role = field(&agent, "role");
+    Ok(http::json_response(
+        StatusCode::OK,
+        json!({"role": role, "text": identity::default_soul(role)}),
+    ))
 }
 
 async fn get_file(

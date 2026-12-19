@@ -307,3 +307,68 @@ async fn g11_initial_access_is_effective_and_invalid_choice_creates_nothing() {
     assert_eq!(access["level"], "plan");
     assert_eq!(access["source"], "chat");
 }
+
+#[tokio::test]
+async fn g11_soul_template_follows_role_and_requires_auth() {
+    let env = server().await;
+    let agent = env
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({"name":"Iris","role":"reviewer","engine_id":"eng_fake"})),
+            201,
+        )
+        .await;
+    let path = format!("/agents/{}/soul-template", store::field(&agent, "id"));
+    let template = env.call(Method::GET, &path, None, 200).await;
+    assert_eq!(template["role"], "reviewer");
+    assert_eq!(template["text"], crate::identity::default_soul("reviewer"));
+    assert!(template["text"].as_str().unwrap().starts_with("# Reviewer"));
+    env.call(Method::GET, "/agents/agt_missing/soul-template", None, 404)
+        .await;
+    let anonymous = env
+        .client
+        .get(format!("{}{path}", env.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status().as_u16(), 401);
+}
+
+#[tokio::test]
+async fn g11_role_change_reaches_the_next_turn_prompt() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "first"}], [{"text": "second"}]]}));
+    let log_dir = tempfile::tempdir().unwrap();
+    let prompt_log = log_dir.path().join("prompts.log");
+    unsafe {
+        std::env::set_var("LEGOS_FAKE_PROMPT_LOG", &prompt_log);
+    }
+    probe_proposal_engines(&env).await;
+    send_session_body(&env, &session_id, "g11-role-1", json!({"text": "hello"})).await;
+    wait_for_session_text(&env, &session_id, "first").await;
+    wait_for(
+        || async { env.daemon.turns.status(&kai_id) == "idle" },
+        "kai idle",
+    )
+    .await;
+
+    let path = format!("/agents/{kai_id}");
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let (status, _, _) = env
+        .call_raw(
+            Method::PATCH,
+            &path,
+            Some(json!({"role":"reviewer"})),
+            &[("if-match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    send_session_body(&env, &session_id, "g11-role-2", json!({"text": "again"})).await;
+    wait_for_session_text(&env, &session_id, "second").await;
+
+    let log = fs::read_to_string(&prompt_log).unwrap();
+    assert!(log.contains("Agent: Kai (lead)"), "{log}");
+    assert!(log.contains("Agent: Kai (reviewer)"), "{log}");
+}

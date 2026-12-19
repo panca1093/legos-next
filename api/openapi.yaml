@@ -453,6 +453,23 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Agent"}}}}
         "409": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/soul-template:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgentSoulTemplate
+      responses:
+        "200":
+          description: Default Soul for the agent's current role
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, text]
+                properties:
+                  role: {type: string}
+                  text: {type: string}
+        "404": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/files/{name}:
     parameters:
       - {$ref: "#/components/parameters/AgentId"}
