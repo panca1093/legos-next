@@ -116,6 +116,7 @@ fn api(route: &mut Router) {
     memory::routes(route);
     permission::routes(route);
     mcp::routes(route);
+    harness::routes(route);
     skills::routes(route);
     routines::routes(route);
     budget::routes(route);
