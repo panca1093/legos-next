@@ -1,8 +1,10 @@
 # G12 · MCP and skills manager
 
-## Status (2026-12-17)
+## Status (2026-12-19)
 
-**Proposed. Nothing is built.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](adr.md) and [spec.md](spec.md) only when accepted. The plan row is in [plan.md](plan.md) (G12). The agent page that shows an agent's tools is [G11](g11-plan.md).
+**Revised 2026-12-19 (owner): Studio manages connectors like Orca.** One "Add apps" catalog, the same in Settings and in the agent drawer; Studio is the OAuth client for catalog apps in this row; connectors are Studio-wide and assigned to agents. See §1.1 and D59–D63, which replace D50 and D56 where they disagree. Branch `codex/g12-mcp-skills` keeps the contract (`api/openapi.yaml`), discovery (`daemon/src/harness.rs`) and the Settings prototype; the catalog, sign-in and drawer flow are added on top.
+
+**Proposed. Gateway, delivery and install are not built.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](adr.md) and [spec.md](spec.md) only when accepted. The plan row is in [plan.md](plan.md) (G12). The agent page that shows an agent's tools is [G11](g11-plan.md).
 
 **Prototype (2026-12-17):** `prototype/` → `?view=settings`, then MCP Connections: **Found in your harnesses** (Copy or Inherited) and, on each server, the harness scope, per-agent exceptions, the per-tool allow-list and Install in a harness; Plugin Skills shows the skills found. The agent page's Tools tab (G11) shows the read-only result. Code: `prototype/src/components/CapabilitiesSettings.tsx` (wired in `SettingsView.tsx`), mock data in `prototype/src/data/agentHome.ts`. Screenshots: `prototype/screenshots/g11-g12/`. Not done yet: the design system artifact and `design/system/` mirror for these patterns.
 
@@ -30,6 +32,16 @@
 | **Harness files only as a fallback**, for CLIs that read nothing else (Grok, Cursor, Droid): one stub per server, written only with consent, with a ledger so Orca removes exactly its own entries; the stub carries the app's own CLI path | `mcp-agent-file-sync.ts:1-5`, `mcp-agent-file-ledger.ts:1-4`, `mcp-agent-file-entry.ts:1-3` |
 | **One owner per thing in the UI**: servers are managed in Settings › MCP servers; the bot page shows its own tools, then one folded read-only row for the others with a link | `BotToolsSection.tsx`, `BotHostMcpServersRow.tsx:1-2` |
 | No per-tool allow-list | Checked: the relay grants a token access per server folder (`tool-relay/bot-tool-relay-grants.ts:1-4`); its `tools/list` handling only normalises the format for Antigravity; tool-level flags exist only for Claude's read-only look-around runs |
+
+### 1.1 Orca's connectors: catalog and sign-in (checked 2026-12-19)
+
+| Orca | Evidence |
+|---|---|
+| **One catalog dialog, "Add apps to <bot>"**: search, Add by URL, category chips (Coding, Chat, Monitoring, Docs and projects, Mail and meetings, Sales and support, Design), Composio and Custom. Each app is listed once, under its direct route | `renderer/.../bots/AddConnectorDialog.tsx:1-3`, `apps/bot-app-catalog.ts:1-3,58-80` |
+| **The catalog is data**: about 20 vendors' own MCP servers (Vercel, Sentry, Datadog, PostHog, Cloudflare, Supabase, Neon, Netlify, GitLab, Context7, Atlassian, Notion, Stripe, ClickUp, Airtable, Todoist, Zapier, Granola, Intercom), each `{id, name, line, url, variable?, signIn: browser \| none, category}`; a URL may have a blank filled on add (Datadog site, GitLab host). Checked weekly by a script | `shared/bots/bot-mcp-apps.ts:1-30,120-310` |
+| **Orca is the OAuth client**: one sign-in per bot and tool, kept on the host, refreshed and revoked there; OAuth 2.1 with PKCE, dynamic client registration, resource indicators, issuer checks and revocation, per the MCP authorization spec. The agent never holds a token | `main/bots/tool-oauth/bot-tool-oauth.ts:1-5` |
+| **One sign-in face everywhere**: signed in, needs sign-in, sign in again, waiting, finishing, unreachable, unsupported | `shared/bots/bot-tool-sign-in-face.ts` |
+| **Chat channels are a different kind of connector** (Slack, Telegram, Lark, Discord, iMessage, GitHub and Linear mentions): a bot account that listens for people and starts the bot's chats; shown in the same catalog under Chat | `apps/bot-app-catalog.ts:58-66` |
 
 ## 2. What is true on this machine and in Studio today (checked)
 
@@ -70,6 +82,18 @@
 
 Decided (owner, 2026-12-17): the default scope follows the harness (D50). Open for the owner: whether Move is needed in this row. **Decided (owner, 2026-12-17):** a Studio-owned OAuth sign-in for sign-in-only servers comes later, not in this row.
 
+### 3.1 Revision 2026-12-19 (owner)
+
+| # | Topic | Decision |
+|---|---|---|
+| D59 | One catalog | One **Add apps** catalog component, opened from Settings › Connectors and from the agent drawer, with the same rows, chips, search, Add by URL and Custom. Each row shows its state for Studio: **Connected** (signed in), **Needs sign-in**, **Sign in again**, or **Add**. Catalog entries are data in the daemon (`{id, name, line, url, url_variable?, sign_in: oauth \| key \| none, category}`), started from Orca's list of vendor servers |
+| D60 | Studio-wide, assigned to agents (replaces D50's default) | A connector is added and signed in **once for Studio**. An agent uses it only when it is **allowed** (`scope.agents[agent] = include`). Imported harness items keep D50's harness scope; anything added from the catalog starts with no agents, unless added from an agent's drawer, which allows that agent |
+| D61 | Studio OAuth in this row (replaces "later") | The daemon is the OAuth client for `sign_in: oauth` apps: OAuth 2.1 with PKCE, dynamic client registration, resource indicators, discovery from the server's 401 and metadata, refresh and revocation, following the MCP authorization spec. Tokens are sealed in the daemon and added by the gateway (D49); the engine never sees one. The browser returns to a loopback callback on the daemon; on a VPS the callback URL can be pasted back |
+| D62 | Same flow from both places | **Agent drawer** › Connectors › Add: pick an app → if Studio is not signed in, sign in (OAuth) → allow this agent (and pick tools, D51) → done. **Settings** › Connectors › Add: pick an app → sign in → optionally choose agents. Both run the same steps component; the drawer only adds "allow this agent" as the last step and pre-selects it |
+| D63 | One owner per thing (replaces D56) | The connection (URL, sign-in, secrets) is edited only in Settings and in the shared sign-in step. Who may use it is edited in both places, as the same switch: Settings shows the list of agents, the drawer shows this agent's switch and tool picker. The drawer lists the agent's allowed connectors first, then "Available in Studio" (connected, not allowed), then inherited harness items read-only |
+
+**Open for the owner:** chat channels (people reaching an agent from Slack, Telegram, Lark) are proposed out of this row; the catalog keeps a Chat category for them later.
+
 ## 4. Architecture
 
 ### 4.1 Data
@@ -96,6 +120,8 @@ Decided (owner, 2026-12-17): the default scope follows the harness (D50). Open f
 | `POST /harness/found/copy` | Copies chosen items, sealing env and headers |
 | `PATCH /mcp-servers/{id}` and `/skills/{slug}` | Scope, `agent_ids`, per-agent `tools_allowed` |
 | `PUT /mcp-servers/{id}/install/{harness}`, `PUT /skills/{slug}/install/{harness}` | Explicit install and uninstall through the ledger (today's `sync` routes) |
+| `GET /connectors/catalog` | Catalog entries with Studio's state per entry (added server id, sign-in state) |
+| `POST /mcp-servers/{id}/sign-in` | Starts OAuth: returns the authorization URL; the daemon's loopback callback (or a pasted callback URL, `POST .../sign-in/finish`) completes it. `DELETE .../sign-in` revokes |
 | `GET /agents/{id}/capabilities` | What the agent's next run gets, per item: delivered how (gateway http, gateway stdio, session skills, harness install, inherited) or why not. Built by the same function that builds the session |
 
 ### 4.4 Gateway flow
@@ -128,6 +154,8 @@ Settings › MCP servers and Settings › Skills: the list with scope chips, a p
 | CP-6 | Changing scope or tools rebuilds the session on its next turn | `cargo test` |
 | CP-7 | Capabilities equals what the session received, with reasons (Pi no MCP, Gemini skills via install) | `cargo test` |
 | CP-8 | Settings and the Tools tab as D56; light and dark | verify-legos entry, `e2e/g12-ui.mjs`, screenshots |
+| CP-10 | A catalog OAuth app: sign-in against a fake authorization server (PKCE, dynamic registration, refresh); the token is stored sealed, added by the gateway, absent from the engine's `mcpServers`; revoke removes it | `cargo test` |
+| CP-11 | The same catalog and sign-in steps from Settings and from the agent drawer; from the drawer the agent ends allowed; state chips match | `e2e/g12-ui.mjs`, screenshots light and dark |
 | CP-9 | **Owner-run, small token cost:** a gateway server works in one real Codex and one real Claude Code session, and an unassigned one is absent | Owner |
 
 ## 6. Build order
@@ -140,14 +168,16 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 | U1 | Scope and per-agent delivery; capabilities; revision hash | `cargo test` (CP-1, CP-6, CP-7) |
 | U2 | Gateway: lease route per server, sealed secrets, shared command servers, allow-lists, audit | `cargo test` (CP-2, CP-3) |
 | U3 | Discovery and Copy | `cargo test` (CP-4) |
+| U3b | Catalog data, OAuth client and sign-in routes | `cargo test` (CP-10) |
 | U4 | Install in harness with ledger and reconcile; migration of today's toggles | `cargo test` (CP-5) |
-| U5 | Prototype, design system, `web/` Settings and Tools tab | lint, type check, build, `ui-render-diff.mjs` |
+| U5 | Prototype (shared catalog and sign-in steps in Settings and the drawer), design system, `web/` |  lint, type check, build, `ui-render-diff.mjs` |
 | U6 | verify-legos entry, `e2e/g12-ui.mjs`; owner-run CP-9 | CP-8, CP-9 |
 
 ## 7. Risks and not verified
 
 - **Gateway size and latency**: every tool call goes through the daemon; command servers become daemon children. Measure on CP-9.
-- **Sign-in servers** (claude.ai connectors, Codex OAuth) cannot be relayed without Studio owning the sign-in; they stay inherited and unscoped in this row.
+- **Sign-in servers already signed in inside a harness** (claude.ai connectors, Codex OAuth) stay inherited and unscoped; to scope one, add the same app from the catalog and sign in through Studio (D61).
+- **OAuth variety**: not every vendor supports dynamic client registration; those need a pre-registered client id or stay key-only. Not checked per vendor.
 - **Pi** has no session MCP; Pi agents get no MCP servers unless Pi itself supports them (not verified).
 - **Kimi** http support and session skills, and **Copilot** session skills, are not verified.
 - **Plugins**: treated as inherited; whether individual plugin skills can be addressed inside each plugin cache is not verified.
