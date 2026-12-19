@@ -2569,6 +2569,7 @@ export interface paths {
         };
         get: operations["listMcpServers"];
         put?: never;
+        /** @description Settings adds a catalog entry as a Studio-wide server allowed to no agent. Set allow_agent from an agent drawer to allow that agent only. catalog_id and url_variable resolve the entry's URL on the daemon. */
         post: operations["createMcpServer"];
         delete?: never;
         options?: never;
@@ -2628,6 +2629,133 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["testMcpServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Discovers OAuth metadata from the upstream 401 challenge, registers a client dynamically and returns an authorization URL with PKCE and resource. Tokens are sealed in the daemon and never returned. */
+        post: operations["startMcpServerSignIn"];
+        /** @description Revokes and deletes the stored tokens. */
+        delete: operations["signOutMcpServer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/sign-in/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes sign-in from a pasted callback URL when the loopback callback was not reachable. The state in the URL must match the pending sign-in. */
+        post: operations["finishMcpServerSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Loopback redirect target for connector sign-in. Bound to a pending sign-in by state and rejected otherwise; it takes no device authentication. Returns a small HTML page. */
+        get: operations["mcpOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connectors/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Vendor MCP entries, Add by URL (custom) and Composio's curated apps, each with Studio's state. An app with a direct route is listed once. */
+        get: operations["listConnectorCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Owner only. Seals the Composio key. It is never returned. */
+        put: operations["setComposioKey"];
+        post?: never;
+        /** @description Owner only. Removes the sealed key. */
+        delete: operations["deleteComposioKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Curated apps before a key is saved, the full list after. */
+        get: operations["listComposioApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/apps/{slug}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns Composio's sign-in URL for the app. Requires a saved key. */
+        post: operations["connectComposioApp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3949,6 +4077,50 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /** @description Catalog entry this server was added from. Resolves endpoint and sign-in kind on the daemon. */
+            catalog_id?: string;
+            /** @description Value for the entry url_variable, substituted into its URL. */
+            url_variable?: string;
+            /** @description Agent ID to allow on creation (agent drawer). Omit from Settings. */
+            allow_agent?: string;
+        };
+        /** @enum {string} */
+        McpSignInState: "signed_in" | "needs_sign_in" | "sign_in_again" | "waiting" | "unreachable" | "unsupported";
+        McpSignInStart: {
+            authorization_url: string;
+            /** Format: date-time */
+            expires_at?: string;
+        };
+        /** @enum {string} */
+        ConnectorCategory: "coding" | "chat" | "monitoring" | "docs" | "mail" | "sales" | "design";
+        ConnectorUrlVariable: {
+            key: string;
+            label: string;
+            default?: string;
+            placeholder?: string;
+            choices?: string[];
+        };
+        ConnectorCatalogEntry: {
+            id: string;
+            name: string;
+            line?: string;
+            category: components["schemas"]["ConnectorCategory"];
+            url?: string;
+            url_variable?: components["schemas"]["ConnectorUrlVariable"];
+            /** @enum {string} */
+            sign_in: "oauth" | "key" | "none";
+            /** @enum {string} */
+            route: "mcp" | "composio" | "custom";
+            logo?: string;
+            /** @description Studio server added from this entry */
+            server_id?: string | null;
+            /** @enum {string} */
+            state: "add" | "connected" | "needs_sign_in" | "sign_in_again";
+            /** @description Present when agent_id was requested */
+            allowed?: boolean;
+        };
+        ComposioKeyState: {
+            readonly has_key: boolean;
         };
         McpServer: components["schemas"]["McpServerDefinition"] & {
             id?: string;
@@ -3959,6 +4131,8 @@ export interface components {
             provenance?: components["schemas"]["CapabilityProvenance"];
             /** @enum {string} */
             status?: "connected" | "paused" | "error" | "unconfirmed";
+            sign_in?: components["schemas"]["McpSignInState"];
+            catalog_id?: string;
             latency_ms?: number | null;
             tools?: string[];
             /** Format: date-time */
@@ -9194,6 +9368,250 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+        };
+    };
+    startMcpServerSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorization URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpSignInStart"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    signOutMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    finishMcpServerSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    callback_url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    mcpOAuthCallback: {
+        parameters: {
+            query: {
+                state: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in complete */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Unknown state or failed exchange */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    listConnectorCatalog: {
+        parameters: {
+            query?: {
+                category?: components["schemas"]["ConnectorCategory"];
+                /** @description When set, entries report whether this agent is allowed. */
+                agent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ConnectorCatalogEntry"][];
+                    };
+                };
+            };
+        };
+    };
+    setComposioKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposioKeyState"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+        };
+    };
+    deleteComposioKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposioKeyState"];
+                };
+            };
+            403: components["responses"]["Problem"];
+        };
+    };
+    listComposioApps: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_key: boolean;
+                        items: components["schemas"]["ConnectorCatalogEntry"][];
+                        next_cursor?: string | null;
+                    };
+                };
+            };
+            502: components["responses"]["Problem"];
+        };
+    };
+    connectComposioApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     listPackets: {
