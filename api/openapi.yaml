@@ -25,6 +25,7 @@ tags:
   - name: terminals
   - name: packets
   - name: mcp-servers
+  - name: harness
 
 paths:
   /health:
@@ -565,9 +566,11 @@ paths:
     patch:
       tags: [skills]
       operationId: toggleSkill
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      description: Update shared skill enablement or scope. Omitted fields retain their values. Existing approval and assignment gates still apply.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SkillUpdate"}}}}
       responses:
         "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
     put:
       tags: [skills]
@@ -669,6 +672,19 @@ paths:
       operationId: getSkillVersion
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /agents/{agent_id}/capabilities:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    get:
+      tags: [agents]
+      operationId: getAgentCapabilities
+      description: |
+        Predicts the agent's next session from the launch selection. Returns Studio delivery and omissions, plus independently available native items discovered or installed in the selected harness. Pi receives no session MCP. Gemini needs explicit harness installation for shared skills. Unverified delivery is shown as uncertain.
+      parameters:
+        - {name: chat_kind, in: query, schema: {$ref: "#/components/schemas/CapabilityChatKind"}, description: "Defaults to agent_chat. Selects the built-in legos capabilities appropriate to the chat kind."}
+      responses:
+        "200": {description: Redacted next-session capabilities, content: {application/json: {schema: {$ref: "#/components/schemas/AgentCapabilities"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
   /agents/{agent_id}/stats:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
@@ -1858,12 +1874,59 @@ paths:
       responses:
         "200": {description: Refreshed subscription usage, content: {application/json: {schema: {$ref: "#/components/schemas/UsagePage"}}}}
         "429": {$ref: "#/components/responses/Problem"}
+  /harness/found:
+    get:
+      tags: [harness]
+      operationId: discoverHarnessCapabilities
+      description: Read-only scan of local harness definitions, connectors, skills and plugins. Matching servers are grouped by name and URL or command. Each exact source and its Studio matches remain selectable separately. This response contains redacted metadata only.
+      responses:
+        "200": {description: Discovered capabilities, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessDiscovery"}}}}
+  /harness/found/copy:
+    post:
+      tags: [harness]
+      operationId: copyHarnessCapability
+      description: Import one exact user-managed source, keeping native access intact. Seal upstream credentials or persist the complete skill tree. The default scope is the source harness.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessCopyInput"}}}}
+      responses:
+        "200": {description: Verified Studio copy, content: {application/json: {schema: {$ref: "#/components/schemas/ManagedCapabilityRef"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /harness/found/move:
+    post:
+      tags: [harness]
+      operationId: moveHarnessCapability
+      description: |
+        Move exactly one user-managed source. Display its harness, path, entry and loss of native access before requesting individual confirmation. Revalidate the confirmed source and verify a durable Studio copy before removing the selected original. Other sources in a discovery group are unaffected.
+        Ambiguity, drift, destination conflict or failed copy verification returns 409 and preserves the original. Removal failure returns a partial result with the verified Studio copy. Refresh discovery and individually confirm again to retry. When the verified destination and confirmed source still match, retry reuses the existing copy.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessMoveInput"}}}}
+      responses:
+        "200": {description: Original removed or verified copy retained after a removal failure, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessMoveResult"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /gateway:
     get:
       tags: [mcp-servers, skills]
       operationId: getGateway
       responses:
         "200": {description: Current harness state and configuration drift, content: {application/json: {schema: {$ref: "#/components/schemas/GatewayState"}}}}
+  /mcp-servers/{server_id}/install/{harness}:
+    parameters:
+      - {name: server_id, in: path, required: true, schema: {type: string}}
+      - {name: harness, in: path, required: true, schema: {$ref: "#/components/schemas/Harness"}}
+    put:
+      tags: [mcp-servers]
+      operationId: installMcpServer
+      description: Set the requested harness install state. Enable installs a absolute Studio gateway stub owned by Studio. Disable removes only a verified Studio-owned install. A foreign edit is preserved and reported as a conflict.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
+      responses:
+        "204": {description: Requested install state applied}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
   /mcp-servers/{server_id}/sync/{harness}:
     parameters:
       - {name: server_id, in: path, required: true, schema: {type: string}}
@@ -1871,10 +1934,24 @@ paths:
     put:
       tags: [mcp-servers]
       operationId: syncMcpServer
-      description: Enable, disable, or re-sync a Studio-managed entry in a verified harness.
+      description: Existing sync interface with the same safe install and uninstall behavior as PUT /mcp-servers/{server_id}/install/{harness}.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
       responses:
         "204": {description: Harness configuration updated}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /skills/{slug}/install/{harness}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: harness, in: path, required: true, schema: {$ref: "#/components/schemas/Harness"}}
+    put:
+      tags: [skills]
+      operationId: installSkill
+      description: Set the requested harness install state. Enable installs a Studio skill copy owned by Studio. Disable removes only a verified Studio-owned install. A foreign edit is preserved and reported as a conflict.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
+      responses:
+        "204": {description: Requested install state applied}
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
@@ -1885,7 +1962,7 @@ paths:
     put:
       tags: [skills]
       operationId: syncSkill
-      description: Enable, disable, or re-sync a Studio-managed entry in a verified harness.
+      description: Existing sync interface with the same safe install and uninstall behavior as PUT /skills/{slug}/install/{harness}.
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/HarnessSync"}}}}
       responses:
         "204": {description: Harness configuration updated}
@@ -1916,6 +1993,7 @@ paths:
     patch:
       tags: [mcp-servers]
       operationId: updateMcpServer
+      description: Update the definition, credential inputs or access policy. Omitted fields retain their values unless their credential-bearing endpoint changes. Scope and tool edits preserve existing enablement and confirmation gates.
       parameters: [{$ref: "#/components/parameters/IfMatch"}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/McpServerInput"}}}}
       responses:
@@ -2207,7 +2285,7 @@ components:
         type: {type: string}
         title: {type: string}
         status: {type: integer}
-        code: {type: string, enum: [validation_failed, unauthenticated, invalid_ticket, budget_exhausted, forbidden, file_unavailable, unsupported_preview, confirmation_required, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, rate_limited, internal_error, engine_error, shutting_down, repo_required, invalid_repo, repo_conflict, auth_required, api_key_rejected, network_error, keychain_unavailable]}
+        code: {type: string, enum: [validation_failed, unauthenticated, invalid_ticket, budget_exhausted, forbidden, file_unavailable, unsupported_preview, confirmation_required, not_found, invalid_transition, already_answered, idempotency_conflict, precondition_failed, plan_invalid, outside_space, engine_unsupported, rate_limited, internal_error, engine_error, shutting_down, repo_required, invalid_repo, repo_conflict, auth_required, api_key_rejected, network_error, keychain_unavailable, source_ambiguous, source_drift, destination_conflict, copy_verification_failed]}
         detail: {type: string}
         scope: {type: string, enum: [workspace, space, agent]}
         scope_id: {type: string}
@@ -2632,6 +2710,8 @@ components:
         requires_approval: {type: boolean}
         enabled: {type: boolean, default: true}
         assigned_agent_ids: {type: array, items: {type: string}}
+        scope: {$ref: "#/components/schemas/CapabilityScope"}
+        provenance: {$ref: "#/components/schemas/CapabilityProvenance"}
         trust: {type: string, enum: [text, exec], description: "text only if every file is markdown; exec if there is scripts/, an executable file or any non-markdown file"}
         source: {type: object, additionalProperties: true, description: "{kind: folder, path}, {kind: git, url, commit} or {kind: edit}"}
         created_at: {type: string, format: date-time}
@@ -3007,23 +3087,151 @@ components:
       properties:
         servers: {type: object, additionalProperties: {type: array, items: {$ref: "#/components/schemas/HarnessState"}}}
         skills: {type: object, additionalProperties: {type: array, items: {$ref: "#/components/schemas/HarnessState"}}}
-    McpServerInput:
+    HarnessDiscovery:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/HarnessFoundItem"}}
+    HarnessFoundItem:
+      type: object
+      required: [kind, name, sources, studio_matches]
+      properties:
+        kind: {type: string, enum: [server, connector, skill, plugin]}
+        name: {type: string}
+        description: {type: string}
+        transport: {type: string, enum: [stdio, http, sse]}
+        sources: {type: array, minItems: 1, items: {$ref: "#/components/schemas/HarnessFoundSource"}}
+        studio_matches: {type: array, items: {$ref: "#/components/schemas/ManagedCapabilityRef"}}
+    HarnessFoundSource:
+      type: object
+      required: [source_id, harness, access, has_env, has_headers]
+      properties:
+        source_id: {type: string, description: Opaque identity of this exact source}
+        harness: {$ref: "#/components/schemas/CapabilityHarness"}
+        path: {type: string, description: Local source path when known}
+        key: {type: string, description: Exact config entry key when applicable}
+        access: {type: string, enum: [copyable, inherited]}
+        reason: {type: string, description: Explanation of inherited access or unavailable Move}
+        has_env: {type: boolean}
+        has_headers: {type: boolean}
+        confirmation: {type: string, description: Opaque snapshot binding to this exact source and content. Present only for an individually movable source.}
+    ManagedCapabilityRef:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: {type: string, enum: [server, skill]}
+        id: {type: string, description: MCP server ID or shared skill slug}
+    HarnessCopyInput:
+      type: object
+      required: [source_id]
+      properties:
+        source_id: {type: string}
+    HarnessMoveInput:
+      type: object
+      required: [source_id, confirmation]
+      properties:
+        source_id: {type: string}
+        confirmation: {type: string, description: The selected source snapshot from fresh discovery. Submit only after the user confirms removal of that exact native source.}
+    HarnessMoveResult:
+      type: object
+      required: [status, destination, source_id]
+      properties:
+        status: {type: string, enum: [moved, partial]}
+        destination: {$ref: "#/components/schemas/ManagedCapabilityRef"}
+        source_id: {type: string}
+        detail: {type: string, description: Redacted removal failure and recovery guidance when partial}
+    CapabilityChatKind: {type: string, enum: [agent_chat, home, session, issue]}
+    AgentCapabilities:
+      type: object
+      required: [agent_id, engine_id, chat_kind, items]
+      properties:
+        agent_id: {type: string}
+        engine_id: {type: string}
+        harness: {$ref: "#/components/schemas/CapabilityHarness"}
+        chat_kind: {$ref: "#/components/schemas/CapabilityChatKind"}
+        items: {type: array, items: {$ref: "#/components/schemas/AgentCapability"}}
+    AgentCapability:
+      type: object
+      description: A capability may have separate rows for Studio delivery and independent native access.
+      required: [kind, name, origin, delivery]
+      properties:
+        kind: {type: string, enum: [server, skill, connector, plugin, legos]}
+        name: {type: string}
+        origin: {type: string, enum: [managed, private, native, builtin]}
+        delivery: {type: string, enum: [gateway_http, gateway_stdio, session_skills, harness_install, inherited, builtin, omitted, uncertain]}
+        managed: {$ref: "#/components/schemas/ManagedCapabilityRef"}
+        source_id: {type: string, description: Source identity for independent native access when known}
+        skill_directory: {type: string, description: Additional directory for a session-delivered skill}
+        reason: {type: string, description: Redacted delivery explanation including omitted or uncertain delivery and independent native access}
+        tools: {type: array, items: {type: string}, description: Tool names when known for the next session}
+    CapabilityHarness:
+      type: string
+      enum: [claude, codex, gemini, antigravity, pi, opencode, kimi, copilot]
+    CapabilityScope:
+      type: object
+      description: Harness selection with per-agent overrides. Manual and legacy definitions default to all harnesses. Imports default to their selected source harness. Overrides do not bypass enablement, confirmation or approval gates.
+      required: [harnesses, agents]
+      properties:
+        harnesses:
+          description: Use all harnesses or an explicit selection. An empty selection grants access only through agent inclusions.
+          oneOf:
+            - {type: string, const: all}
+            - {type: array, uniqueItems: true, items: {$ref: "#/components/schemas/CapabilityHarness"}}
+        agents:
+          type: object
+          description: Override by agent ID. An absent entry inherits harness scope.
+          additionalProperties: {type: string, enum: [include, exclude]}
+    CapabilityProvenance:
+      type: object
+      description: Original source of an imported item. Its presence does not imply the native source still exists.
+      required: [source_id, harness, path, action]
+      properties:
+        source_id: {type: string, description: Opaque identity of the original entry}
+        harness: {$ref: "#/components/schemas/CapabilityHarness"}
+        path: {type: string, description: Source config file or skill directory}
+        key: {type: string, description: Exact entry key within a config file when applicable}
+        action: {type: string, enum: [copy, move]}
+    SkillUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        enabled: {type: boolean}
+        scope: {$ref: "#/components/schemas/CapabilityScope"}
+    McpServerDefinition:
       type: object
       properties:
         name: {type: string}
         transport: {type: string, enum: [stdio, http, sse]}
-        endpoint: {type: string}
+        endpoint: {type: string, description: Credential-free URL or command. Supply upstream credentials in the dedicated inputs.}
         description: {type: string}
         enabled: {type: boolean}
-        authorization: {type: [string, "null"], writeOnly: true, description: "HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear."}
+        scope: {$ref: "#/components/schemas/CapabilityScope"}
+        tools_allowed:
+          type: object
+          description: Tool policy by agent ID. An absent entry allows all tools. An empty list allows none. Replaces the map when provided.
+          additionalProperties:
+            oneOf:
+              - {type: string, const: all}
+              - {type: array, uniqueItems: true, items: {type: string}}
+    McpServerInput:
+      allOf:
+        - {$ref: "#/components/schemas/McpServerDefinition"}
+        - type: object
+          properties:
+            authorization: {type: [string, "null"], writeOnly: true, description: "HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear."}
+            headers: {type: [object, "null"], additionalProperties: {type: string}, writeOnly: true, description: HTTP/SSE upstream headers. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear. Use authorization for the Authorization header.}
+            env: {type: [object, "null"], additionalProperties: {type: string}, writeOnly: true, description: Stdio upstream environment. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear.}
     McpServer:
       allOf:
-        - {$ref: "#/components/schemas/McpServerInput"}
+        - {$ref: "#/components/schemas/McpServerDefinition"}
         - type: object
           properties:
             id: {type: string}
             confirmed: {type: boolean}
             has_authorization: {type: boolean, readOnly: true}
+            has_headers: {type: boolean, readOnly: true}
+            has_env: {type: boolean, readOnly: true}
+            provenance: {$ref: "#/components/schemas/CapabilityProvenance"}
             status: {type: string, enum: [connected, paused, error, unconfirmed]}
             latency_ms: {type: [number, "null"]}
             tools: {type: array, items: {type: string}}
