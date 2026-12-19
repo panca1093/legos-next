@@ -404,7 +404,14 @@ fn compute_status(data: &Value) -> &'static str {
 fn server_view(mut data: Value) -> Value {
     let status = compute_status(&data);
     data["status"] = json!(status);
+    let sign_in = data["oauth"]
+        .is_object()
+        .then(|| crate::mcp_oauth::sign_in_state(&data));
     if let Some(obj) = data.as_object_mut() {
+        obj.remove("oauth");
+        if let Some(sign_in) = sign_in {
+            obj.insert("sign_in".into(), json!(sign_in));
+        }
         obj.remove("last_error");
         obj.remove("confirmed_at");
         obj.remove("harness_sync");
