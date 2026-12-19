@@ -69,7 +69,7 @@ impl ProxyTarget {
     }
 }
 
-fn call_timeout(request: &Value) -> Duration {
+pub(crate) fn call_timeout(request: &Value) -> Duration {
     Duration::from_secs(if field(request, "method") == "tools/call" {
         300
     } else {
@@ -77,13 +77,47 @@ fn call_timeout(request: &Value) -> Duration {
     })
 }
 
-fn unavailable_rpc(request: &Value) -> Value {
+pub(crate) fn unavailable_rpc(request: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"Studio MCP server unavailable"}})
+}
+
+async fn lease_cli(server: &str, token: &str) -> anyhow::Result<()> {
+    let port = std::env::var("STUDIO_MCP_PORT").unwrap_or_default();
+    let url = format!("http://127.0.0.1:{port}/mcp/s/{server}");
+    let client = reqwest::Client::new();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut output = tokio::io::stdout();
+    while let Some(line) = lines.next_line().await? {
+        let Ok(request) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let reply = async {
+            let response = client
+                .post(&url)
+                .bearer_auth(token)
+                .timeout(call_timeout(&request) + Duration::from_secs(2))
+                .json(&request)
+                .send()
+                .await
+                .ok()?;
+            response.json::<Value>().await.ok()
+        }
+        .await;
+        if request.get("id").is_some() {
+            let reply = reply.unwrap_or_else(|| unavailable_rpc(&request));
+            output.write_all(format!("{reply}\n").as_bytes()).await?;
+            output.flush().await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn proxy_cli(server: &str) -> anyhow::Result<()> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
+    if let Ok(token) = std::env::var("STUDIO_MCP_TOKEN") {
+        return lease_cli(server, &token).await;
+    }
     let data = std::env::var_os("STUDIO_MCP_DATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {

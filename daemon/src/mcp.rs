@@ -13,7 +13,7 @@ use crate::{
     chat::{self, Chat, Kind},
     harness,
     http::{self, Error, Result, assert_etag, body, device, json_response, required, snapshot},
-    hub,
+    hub, mcp_gateway,
     mcp_transport::Upstream,
     store::{self, field},
 };
@@ -41,6 +41,7 @@ pub struct Scope {
 pub struct Lease {
     daemon: Weak<Daemon>,
     digest: Option<String>,
+    gateway: Vec<String>,
     pub servers: Value,
 }
 impl Lease {
@@ -49,8 +50,10 @@ impl Lease {
         scope: Scope,
         include_legos_http: bool,
         extra: Vec<Value>,
+        engine: &str,
     ) -> Result<Self> {
         let mut servers = Vec::new();
+        let mut gateway = Vec::new();
         let digest = if include_legos_http {
             let token = device::token()?;
             let digest = device::hash(&token);
@@ -58,7 +61,7 @@ impl Lease {
                 .mcp
                 .lock()
                 .map_err(|_| Error::internal())?
-                .insert(digest.clone(), scope);
+                .insert(digest.clone(), scope.clone());
             let url = format!("http://127.0.0.1:{}/mcp", daemon.config.port);
             servers.push(json!({
                 "type": "http",
@@ -70,16 +73,52 @@ impl Lease {
         } else {
             None
         };
-        servers.extend(extra);
+        for entry in extra {
+            let Some(server) = entry["gateway"].as_str() else {
+                servers.push(entry);
+                continue;
+            };
+            let token = device::token()?;
+            let digest = device::hash(&token);
+            mcp_gateway::register(
+                digest.clone(),
+                mcp_gateway::Grant {
+                    scope: scope.clone(),
+                    server: server.into(),
+                    harness: harness_of(engine).map(str::to_owned),
+                },
+            );
+            gateway.push(digest);
+            let port = daemon.config.port;
+            servers.push(if entry["mode"] == "http" {
+                json!({
+                    "type": "http", "name": entry["name"],
+                    "url": format!("http://127.0.0.1:{port}/mcp/s/{server}"),
+                    "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
+                })
+            } else {
+                let exe = std::env::current_exe().map_err(|_| Error::internal())?;
+                json!({
+                    "type": "stdio", "name": entry["name"],
+                    "command": exe.to_string_lossy(), "args": ["mcp-proxy", server],
+                    "env": [
+                        {"name": "STUDIO_MCP_TOKEN", "value": token},
+                        {"name": "STUDIO_MCP_PORT", "value": port.to_string()}
+                    ]
+                })
+            });
+        }
         Ok(Self {
             daemon: std::sync::Arc::downgrade(daemon),
             digest,
+            gateway,
             servers: Value::Array(servers),
         })
     }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        mcp_gateway::revoke(&self.gateway);
         if let Some(digest) = &self.digest
             && let Some(daemon) = self.daemon.upgrade()
             && let Ok(mut scopes) = daemon.mcp.lock()
@@ -648,49 +687,22 @@ fn classify(
     if harness == Some("pi") {
         return ("omitted", Some("Pi ignores session MCP servers"), None);
     }
-    if ["sealed_authorization", "sealed_headers", "sealed_env"]
-        .iter()
-        .any(|key| srv[*key].is_string())
-    {
-        return (
-            "omitted",
-            Some("Credentials stay sealed and need the Studio gateway"),
-            None,
-        );
-    }
     let transport = field(srv, "transport");
+    if !matches!(transport, "http" | "sse" | "stdio") {
+        return ("omitted", Some("Unknown transport"), None);
+    }
+    if transport == "stdio" && split_command(endpoint).is_err() {
+        return ("omitted", Some("The command cannot be parsed"), None);
+    }
+    let entry = |mode: &str| Some(json!({"gateway": field(srv, "id"), "name": name, "mode": mode}));
     match (transport, negotiated) {
         ("http" | "sse", None) => (
             "uncertain",
             Some("HTTP session support is not negotiated yet"),
             None,
         ),
-        ("http", Some(n)) if n.http => (
-            "gateway_http",
-            None,
-            Some(json!({"type": "http", "name": name, "url": endpoint, "headers": []})),
-        ),
-        ("sse", Some(n)) if n.sse => (
-            "gateway_http",
-            None,
-            Some(json!({"type": "sse", "name": name, "url": endpoint, "headers": []})),
-        ),
-        ("http" | "sse", Some(_)) => (
-            "omitted",
-            Some("This engine does not accept this transport"),
-            None,
-        ),
-        ("stdio", _) => match split_command(endpoint) {
-            Ok((command, args)) => (
-                "gateway_stdio",
-                None,
-                Some(
-                    json!({"type": "stdio", "name": name, "command": command, "args": args, "env": []}),
-                ),
-            ),
-            Err(_) => ("omitted", Some("The command cannot be parsed"), None),
-        },
-        _ => ("omitted", Some("Unknown transport"), None),
+        (_, Some(n)) if n.http => ("gateway_http", None, entry("http")),
+        _ => ("gateway_stdio", None, entry("stdio")),
     }
 }
 
@@ -1614,18 +1626,56 @@ async fn sync_skill(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Default)]
+pub(crate) struct Credentials {
+    pub authorization: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub env: Vec<(String, String)>,
+}
+
+fn sealed_pairs(data: &Path, server: &Value, kind: &str) -> anyhow::Result<Vec<(String, String)>> {
+    let Some(sealed) = server[format!("sealed_{kind}")].as_str() else {
+        return Ok(vec![]);
+    };
+    let plain = open_secret(data, kind, field(server, "id"), sealed)
+        .map_err(|_| anyhow::anyhow!("Sealed {kind} cannot be opened"))?;
+    Ok(
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&plain)?
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// The one place upstream credentials are resolved; OAuth bearer and Composio session credentials (Task 18) plug in here.
+pub(crate) fn credentials(data: &Path, server: &Value) -> anyhow::Result<Credentials> {
+    Ok(Credentials {
+        authorization: server["sealed_authorization"]
+            .as_str()
+            .map(|sealed| open_authorization(data, field(server, "id"), sealed))
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("Sealed authorization cannot be opened"))?,
+        headers: sealed_pairs(data, server, "headers")?,
+        env: sealed_pairs(data, server, "env")?,
+    })
+}
+
 pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
-    let authorization = server["sealed_authorization"]
-        .as_str()
-        .map(|sealed| open_authorization(data, field(server, "id"), sealed))
-        .transpose()?;
+    let credentials = credentials(data, server)?;
     let endpoint = field(server, "endpoint");
     match field(server, "transport") {
         "stdio" => {
             let (program, args) = split_command(endpoint)?;
-            Upstream::stdio(&program, &args)
+            Upstream::stdio(&program, &args, &credentials.env)
         }
-        transport => Upstream::http(endpoint, transport == "sse", authorization.as_deref()).await,
+        transport => {
+            Upstream::http(
+                endpoint,
+                transport == "sse",
+                credentials.authorization.as_deref(),
+                &credentials.headers,
+            )
+            .await
+        }
     }
 }
 

@@ -279,6 +279,7 @@ sys.exit(proc.wait())
                     routing.api(api).api_prefix("/api/v1");
                     routing.routes(|route| {
                         route.post("/mcp", mcp::handle);
+                        route.post("/mcp/s/{id}", crate::mcp_gateway::handle);
                     });
                 })
                 .try_create()
@@ -2667,28 +2668,30 @@ async fn test_mcp_http_and_legacy_sse_lifecycle_and_acp_capabilities() {
     let log1 = fs::read_to_string(&log_path).unwrap();
     let frame1: Value = serde_json::from_str(log1.lines().last().unwrap()).unwrap();
     let servers1 = frame1["mcpServers"].as_array().unwrap();
+    assert!(servers1.iter().any(|s| s["name"] == "Streamable Server"
+        && s["type"] == "http"
+        && s["url"].as_str().unwrap().contains("/mcp/s/")));
+    assert!(servers1.iter().any(|s| s["name"] == "Legacy SSE Server"
+        && s["type"] == "http"
+        && s["url"].as_str().unwrap().contains("/mcp/s/")));
     assert!(
-        servers1
-            .iter()
-            .any(|s| s["name"] == "Streamable Server" && s["type"] == "http")
-    );
-    assert!(
-        servers1
-            .iter()
-            .any(|s| s["name"] == "Legacy SSE Server" && s["type"] == "sse")
+        !frame1["mcpServers"]
+            .to_string()
+            .contains(&http_addr.to_string())
     );
 
     env.skill_turn(&sse_agent, space_id).await;
     let log2 = fs::read_to_string(&log_path).unwrap();
     let frame2: Value = serde_json::from_str(log2.lines().last().unwrap()).unwrap();
     let servers2 = frame2["mcpServers"].as_array().unwrap();
-    assert!(!servers2.iter().any(|s| s["name"] == "Streamable Server"));
     assert!(!servers2.iter().any(|s| s["name"] == "legos"));
-    assert!(
-        servers2
-            .iter()
-            .any(|s| s["name"] == "Legacy SSE Server" && s["type"] == "sse")
-    );
+    let stdio = servers2
+        .iter()
+        .find(|s| s["name"] == "Legacy SSE Server")
+        .unwrap();
+    assert_eq!(stdio["type"], "stdio");
+    assert!(Path::new(stdio["command"].as_str().unwrap()).is_absolute());
+    assert_eq!(stdio["args"][0], "mcp-proxy");
 }
 
 #[tokio::test]
@@ -2886,7 +2889,8 @@ async fn test_mcp_pause_edit_delete_apply_to_subsequent_turns_in_same_chat() {
     send_and_wait(&env, ses_id, &agent_id, "turn 1", 1).await;
     let log = fs::read_to_string(&log_path).unwrap();
     let f1: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-    assert!(f1["mcpServers"].to_string().contains("19991"));
+    assert!(f1["mcpServers"].to_string().contains("Dynamic MCP"));
+    assert!(!f1["mcpServers"].to_string().contains("127.0.0.1:19991"));
 
     // Pause server -> Turn 2 in SAME session must NOT include it
     let (st, _, etag2) = env
@@ -2916,8 +2920,8 @@ async fn test_mcp_pause_edit_delete_apply_to_subsequent_turns_in_same_chat() {
     send_and_wait(&env, ses_id, &agent_id, "turn 3", 3).await;
     let log = fs::read_to_string(&log_path).unwrap();
     let f3: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-    assert!(f3["mcpServers"].to_string().contains("19992"));
-    assert!(!f3["mcpServers"].to_string().contains("19991"));
+    assert!(f3["mcpServers"].to_string().contains("Dynamic MCP"));
+    assert!(!f3["mcpServers"].to_string().contains("127.0.0.1:1999"));
 
     // Delete server -> Turn 4 in SAME session does NOT include it
     env.call(Method::DELETE, &format!("/mcp-servers/{srv_id}"), None, 204)
@@ -7592,4 +7596,259 @@ async fn g12_capabilities_follow_agent_harness_and_negotiation() {
         400,
     )
     .await;
+}
+
+mod g12_gateway {
+    use super::*;
+
+    struct Session {
+        lease: mcp::Lease,
+        token: String,
+    }
+
+    async fn session(env: &Env, agent: &str, engine: &'static str, http: bool) -> Session {
+        let lease = env
+            .app
+            .scope(async || {
+                let mut db = store::connection().await.expect("db");
+                let selection = mcp::select(
+                    &mut db,
+                    &env.data,
+                    engine,
+                    agent,
+                    "agent_chat",
+                    Some(mcp::Negotiated {
+                        http,
+                        sse: false,
+                        skill_dirs: true,
+                    }),
+                )
+                .await
+                .expect("select");
+                mcp::Lease::issue(
+                    &env.daemon,
+                    mcp::Scope {
+                        chat: crate::chat::Chat {
+                            kind: crate::chat::Kind::Issue,
+                            data: json!({"id": "chat_gw", "space_id": "sp", "goal_id": "g"}),
+                        },
+                        agent: agent.to_owned(),
+                    },
+                    false,
+                    selection.servers,
+                    engine,
+                )
+                .expect("lease")
+            })
+            .await;
+        let token = lease.servers.get(0).map_or(String::new(), |entry| {
+            if entry["type"] == "http" {
+                entry["headers"][0]["value"].as_str().unwrap()["Bearer ".len()..].to_owned()
+            } else {
+                entry["env"][0]["value"].as_str().unwrap().to_owned()
+            }
+        });
+        Session { lease, token }
+    }
+
+    async fn post(env: &Env, server: &str, token: Option<&str>, body: Value) -> (u16, Value) {
+        let mut req = env
+            .client
+            .post(format!(
+                "{}/mcp/s/{server}",
+                env.base.trim_end_matches("/api/v1")
+            ))
+            .json(&body);
+        if let Some(token) = token {
+            req = req.bearer_auth(token);
+        }
+        let resp = req.send().await.expect("send");
+        let status = resp.status().as_u16();
+        let text = resp.text().await.unwrap_or_default();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    fn rpc(id: u64, method: &str) -> Value {
+        json!({"jsonrpc":"2.0","id":id,"method":method,"params":{}})
+    }
+
+    async fn create(env: &Env, body: Value) -> String {
+        let (status, val, etag) = env
+            .call_raw(Method::POST, "/mcp-servers", Some(body), &[])
+            .await;
+        assert_eq!(status, 201, "{val}");
+        let id = val["id"].as_str().unwrap().to_owned();
+        if val["confirmed"] == false {
+            let (status, _, _) = env
+                .call_raw(
+                    Method::POST,
+                    &format!("/mcp-servers/{id}/confirm"),
+                    Some(json!({"endpoint": val["endpoint"]})),
+                    &[("If-Match", etag.as_deref().unwrap())],
+                )
+                .await;
+            assert_eq!(status, 200);
+        }
+        id
+    }
+
+    #[tokio::test]
+    async fn http_headers_apply_upstream_and_leases_are_bound() {
+        let env = server().await;
+        fs::write(env.daemon.config.data.join("secret.key"), [9_u8; 32]).unwrap();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let captured = seen.clone();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                    let captured = captured.clone();
+                    async move {
+                        let header = |name: &str| {
+                            headers
+                                .get(name)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("")
+                                .to_owned()
+                        };
+                        captured
+                            .lock()
+                            .unwrap()
+                            .push((header("authorization"), header("x-key")));
+                        let result = match body["method"].as_str().unwrap_or("") {
+                            "initialize" => json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":true}}}),
+                            "tools/list" => json!({"tools":[{"name":"a"},{"name":"b"}]}),
+                            _ => json!({}),
+                        };
+                        axum::Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result}))
+                    }
+                },
+            ),
+        );
+        env.app
+            .scope(async move || {
+                laravel::task::spawn(async move {
+                    let _ = axum::serve(listener, router).await;
+                });
+            })
+            .await;
+        let id = create(
+            &env,
+            json!({"name":"Remote","transport":"http","endpoint":format!("http://{addr}/mcp"),
+                "authorization":"Bearer up-secret","headers":{"X-Key":"up-header"}}),
+        )
+        .await;
+        let agent = env.new_skill_agent(&[]).await;
+        let other = env.new_skill_agent(&[]).await;
+        env.patch_server(
+            &id,
+            json!({"scope":{"harnesses":"all","agents":{other.clone():"exclude"}}}),
+        )
+        .await;
+
+        let a = session(&env, &agent, "claude", true).await;
+        let entry = a.lease.servers.to_string();
+        for needle in ["up-secret", "up-header", &addr.to_string()] {
+            assert!(!entry.contains(needle), "{entry}");
+        }
+        assert_eq!(a.lease.servers[0]["type"], "http");
+        let (status, init) = post(&env, &id, Some(&a.token), rpc(1, "initialize")).await;
+        assert_eq!(status, 200);
+        assert!(init["result"]["capabilities"]["tools"]["listChanged"].is_null());
+        let (_, listed) = post(&env, &id, Some(&a.token), rpc(2, "tools/list")).await;
+        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 2);
+        let calls = seen.lock().unwrap().clone();
+        assert!(!calls.is_empty());
+        assert!(
+            calls
+                .iter()
+                .all(|(auth, key)| auth == "Bearer up-secret" && key == "up-header")
+        );
+
+        let excluded = session(&env, &other, "claude", true).await;
+        assert!(excluded.lease.servers.as_array().unwrap().is_empty());
+        let (status, _) = post(&env, &id, None, rpc(3, "tools/list")).await;
+        assert_eq!(status, 401);
+        let (status, _) = post(&env, &id, Some("nope"), rpc(3, "tools/list")).await;
+        assert_eq!(status, 401);
+        let (status, _) = post(&env, "mcs_other", Some(&a.token), rpc(3, "tools/list")).await;
+        assert_eq!(status, 403);
+
+        env.patch_server(
+            &id,
+            json!({"scope":{"harnesses":"all","agents":{agent.clone():"exclude"}}}),
+        )
+        .await;
+        let (_, denied) = post(&env, &id, Some(&a.token), rpc(4, "tools/list")).await;
+        assert!(denied["error"].is_object(), "{denied}");
+
+        env.patch_server(
+            &id,
+            json!({"scope":{"harnesses":"all","agents":{}},"tools_allowed":{agent.clone():["a"]}}),
+        )
+        .await;
+        let (_, closed) = post(&env, &id, Some(&a.token), rpc(5, "tools/list")).await;
+        assert_eq!(closed["result"]["tools"], json!([]));
+        let (_, refused) = post(
+            &env,
+            &id,
+            Some(&a.token),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"a","arguments":{}}}),
+        )
+        .await;
+        assert!(refused["error"].is_object(), "{refused}");
+
+        let token = a.token.clone();
+        drop(a);
+        let (status, _) = post(&env, &id, Some(&token), rpc(7, "tools/list")).await;
+        assert_eq!(status, 401);
+    }
+
+    #[tokio::test]
+    async fn stdio_env_reaches_one_shared_process_across_sessions() {
+        let env = server().await;
+        fs::write(env.daemon.config.data.join("secret.key"), [8_u8; 32]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let pids = dir.path().join("pids");
+        let script = dir.path().join("mcp.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\necho $$ >> \"$PIDLOG\"\nwhile IFS= read -r line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n  case \"$line\" in\n    *'\"method\":\"initialize\"'*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}}}}\\n' \"$id\" ;;\n    *'\"method\":\"tools/call\"'*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$id\" \"$SECRET_TOKEN\" ;;\n  esac\ndone\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let id = create(
+            &env,
+            json!({"name":"Local","transport":"stdio","endpoint":script.to_string_lossy(),
+                "env":{"SECRET_TOKEN":"sekret-env-value","PIDLOG":pids.to_string_lossy()}}),
+        )
+        .await;
+        let agent = env.new_skill_agent(&[]).await;
+        let first = session(&env, &agent, "claude", false).await;
+        let second = session(&env, &agent, "claude", false).await;
+        let entry = first.lease.servers[0].clone();
+        assert_eq!(entry["type"], "stdio");
+        assert!(Path::new(entry["command"].as_str().unwrap()).is_absolute());
+        assert_eq!(entry["args"], json!(["mcp-proxy", id]));
+        assert!(!entry.to_string().contains("sekret"));
+        for (n, session) in [&first, &second].into_iter().enumerate() {
+            let n = n as u64 * 10;
+            let (_, init) = post(&env, &id, Some(&session.token), rpc(n + 1, "initialize")).await;
+            assert!(init["result"].is_object(), "{init}");
+            let (_, called) = post(
+                &env,
+                &id,
+                Some(&session.token),
+                json!({"jsonrpc":"2.0","id":n + 2,"method":"tools/call","params":{"name":"t","arguments":{}}}),
+            )
+            .await;
+            assert_eq!(called["id"], n + 2);
+            assert_eq!(called["result"]["content"][0]["text"], "sekret-env-value");
+        }
+        assert_eq!(fs::read_to_string(&pids).unwrap().lines().count(), 1);
+    }
 }

@@ -717,6 +717,7 @@ async fn acquire(
             },
             allow_http,
             extra_mcp,
+            &engine.key,
         )?)
     } else {
         None
