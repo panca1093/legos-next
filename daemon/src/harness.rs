@@ -276,24 +276,28 @@ pub fn sync_server(
         return Ok(());
     };
 
+    write_config(&path, &before, &after)
+}
+
+fn write_config(path: &Path, before: &Option<Vec<u8>>, after: &[u8]) -> Result<()> {
     let parent = path
         .parent()
         .context("harness config has no parent directory")?;
     fs::create_dir_all(parent)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    if let Some(metadata) = metadata(&path)? {
+    if let Some(metadata) = metadata(path)? {
         staged.as_file().set_permissions(metadata.permissions())?;
     }
-    staged.write_all(&after)?;
+    staged.write_all(after)?;
     staged.as_file().sync_all()?;
     ensure!(
-        read_config(&path)? == before,
+        &read_config(path)? == before,
         "harness config changed while Studio was writing"
     );
     if before.is_some() {
-        staged.persist(&path)?;
+        staged.persist(path)?;
     } else {
-        staged.persist_noclobber(&path)?;
+        staged.persist_noclobber(path)?;
     }
     Ok(())
 }
@@ -948,6 +952,7 @@ use crate::{
 pub fn routes(route: &mut Router) {
     route.get("/harness/found", found);
     route.post("/harness/found/copy", copy_found);
+    route.post("/harness/found/move", move_found);
 }
 
 fn digest(parts: &[&str]) -> String {
@@ -1339,6 +1344,218 @@ async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response
     Ok(json_response(
         StatusCode::OK,
         json!({"kind": done.kind, "id": done.id}),
+    ))
+}
+
+fn move_problem(code: &'static str, detail: &str) -> HttpError {
+    problem(StatusCode::CONFLICT, code, detail)
+}
+
+/// Resolves the one confirmed, user-managed source at its canonical writable location.
+fn checked_source(home: &Path, id: &str, confirmation: &str) -> HttpResult<DiscoveredItem> {
+    let mut matches = discover(home)
+        .into_iter()
+        .filter(|item| source_id(&item.source) == id);
+    let item = matches.next().ok_or_else(HttpError::not_found)?;
+    if matches.next().is_some() {
+        return Err(move_problem(
+            "source_ambiguous",
+            "More than one source matches the selection",
+        ));
+    }
+    if item.inherited || !movable(&item) {
+        return Err(problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only user-managed sources of a writable harness can be moved",
+        ));
+    }
+    let canonical = match item.source.kind {
+        DiscoveryKind::Server => server_path(home, item.source.harness).ok().filter(|_| {
+            !item.source.key.starts_with("studio-")
+                && item
+                    .entry
+                    .as_ref()
+                    .is_some_and(|e| e["env"]["STUDIO_MCP_OWNER"] != "studio")
+        }),
+        _ => skill_path(home, item.source.harness, &item.source.key)
+            .ok()
+            .filter(|path| {
+                metadata(path)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|m| m.is_dir() && !m.is_symlink())
+            }),
+    };
+    if canonical.as_ref() != Some(&item.source.path) {
+        return Err(move_problem(
+            "source_ambiguous",
+            "The source is not a user-managed entry at the harness's own location",
+        ));
+    }
+    if snapshot_token(&item).ok().as_deref() != Some(confirmation) {
+        return Err(move_problem(
+            "source_drift",
+            "The source changed since it was confirmed. Refresh and confirm again",
+        ));
+    }
+    Ok(item)
+}
+
+async fn check_destination(item: &DiscoveredItem, id: &str) -> HttpResult<()> {
+    let mut db = store::connection().await?;
+    let clash = match item.source.kind {
+        DiscoveryKind::Server => store::list(&mut db, "mcp_server", None)
+            .await?
+            .into_iter()
+            .any(|s| {
+                s["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&item.name))
+                    && s["provenance"]["source_id"] != id
+            }),
+        _ => {
+            let slug = skills::slug_of(&item.name);
+            let exists: Option<String> = laravel::db::sqlx::query_scalar(
+                "SELECT slug FROM skill_versions WHERE slug = ? LIMIT 1",
+            )
+            .bind(&slug)
+            .fetch_optional(&mut *db)
+            .await?;
+            let provenance: Option<Option<String>> = laravel::db::sqlx::query_scalar(
+                "SELECT provenance FROM skill_settings WHERE slug = ?",
+            )
+            .bind(&slug)
+            .fetch_optional(&mut *db)
+            .await?;
+            let owner = provenance
+                .flatten()
+                .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+                .and_then(|p| p["source_id"].as_str().map(str::to_owned));
+            exists.is_some() && owner.as_deref() != Some(id)
+        }
+    };
+    if clash {
+        return Err(move_problem(
+            "destination_conflict",
+            "Studio already has a different capability with this name",
+        ));
+    }
+    Ok(())
+}
+
+async fn credentials_match(daemon: &Daemon, id: &str, input: &Value) -> HttpResult<bool> {
+    let mut db = store::connection().await?;
+    let (server, _) = store::get(&mut db, "mcp_server", id).await?;
+    for kind in ["env", "headers"] {
+        let got = server[format!("sealed_{kind}")]
+            .as_str()
+            .and_then(|sealed| mcp::open_secret(&daemon.config.data, kind, id, sealed).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if got.as_ref() != input.get(kind) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+enum Removal {
+    Rejected(HttpError),
+    Failed(String),
+}
+
+fn remove_source(home: &Path, id: &str, confirmation: &str) -> Result<(), Removal> {
+    let _lock = WRITE_LOCK
+        .lock()
+        .map_err(|_| Removal::Failed("harness write lock unavailable".into()))?;
+    let item = checked_source(home, id, confirmation).map_err(Removal::Rejected)?;
+    let path = &item.source.path;
+    let removed = (|| -> Result<()> {
+        if item.source.kind == DiscoveryKind::Skill {
+            let parent = path
+                .parent()
+                .context("skill path has no parent directory")?;
+            let trash = tempfile::Builder::new()
+                .prefix(".studio-move-")
+                .tempdir_in(parent)?;
+            fs::rename(path, trash.path().join("original"))?;
+            let _ = trash.close();
+            return Ok(());
+        }
+        let before = read_config(path)?;
+        let key = item.source.key.as_str();
+        let after = if item.source.harness == "codex" {
+            let mut config = codex_config(before.as_deref())?;
+            let servers = config["mcp_servers"]
+                .as_table_like_mut()
+                .context("mcp_servers must be a table")?;
+            ensure!(servers.remove(key).is_some(), "entry is gone");
+            config.to_string().into_bytes()
+        } else {
+            let mut config = json_config(before.as_deref())?;
+            let servers = config["mcpServers"]
+                .as_object_mut()
+                .context("mcpServers must be an object")?;
+            ensure!(servers.remove(key).is_some(), "entry is gone");
+            let mut bytes = serde_json::to_vec_pretty(&config)?;
+            bytes.push(b'\n');
+            bytes
+        };
+        write_config(path, &before, &after)
+    })();
+    removed.map_err(|e| Removal::Failed(e.to_string()))
+}
+
+pub(crate) async fn move_source(
+    daemon: &Daemon,
+    home: &Path,
+    id: &str,
+    confirmation: &str,
+) -> HttpResult<Value> {
+    let item = checked_source(home, id, confirmation)?;
+    check_destination(&item, id).await?;
+    let done = import_verified(daemon, home, id, "move")
+        .await
+        .map_err(|e| match e.0 {
+            StatusCode::CONFLICT => move_problem("copy_verification_failed", &e.2),
+            _ => e,
+        })?;
+    if item.source.kind == DiscoveryKind::Server {
+        let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
+        if !credentials_match(daemon, &done.id, &input).await? {
+            return Err(move_problem(
+                "copy_verification_failed",
+                "The Studio copy does not hold the source credentials",
+            ));
+        }
+    }
+    let mut result = json!({
+        "status": "moved",
+        "destination": {"kind": done.kind, "id": done.id},
+        "source_id": id,
+    });
+    match remove_source(home, id, confirmation) {
+        Ok(()) => {}
+        Err(Removal::Rejected(err)) => return Err(err),
+        Err(Removal::Failed(why)) => {
+            result["status"] = json!("partial");
+            result["detail"] = json!(format!(
+                "The verified Studio copy was kept but the original could not be removed ({why}). Refresh discovery and confirm again to retry"
+            ));
+        }
+    }
+    Ok(result)
+}
+
+async fn move_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
+    device::auth(req.headers()).await?;
+    let input = http::body(&req)?;
+    let id = http::required(&input, "source_id", 128)?;
+    let confirmation = http::required(&input, "confirmation", 128)?;
+    let home = default_home().map_err(|_| HttpError::internal())?;
+    Ok(json_response(
+        StatusCode::OK,
+        move_source(&daemon, &home, id, confirmation).await?,
     ))
 }
 
@@ -2017,5 +2234,323 @@ mod tests {
         assert!(sync_server(home.path(), "unknown", "grafana", 4400, home.path(), true).is_err());
         assert!(sync_skill(home.path(), "unknown", "grafana", Some(home.path())).is_err());
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
+    }
+
+    const SAME: &[u8] = br#"{"other":1,"mcpServers":{"same":{"command":"/usr/bin/true","args":["a"],"env":{"TOKEN":"fixture-secret"}},"keep":{"command":"/usr/bin/false"}}}"#;
+    const CODEX: &[u8] = b"# keep me\nmodel = 'x'\n[mcp_servers.same]\ncommand = '/usr/bin/true'\nargs = ['a']\n[mcp_servers.same.env]\nTOKEN = 'fixture-secret'\n[mcp_servers.keep]\ncommand = '/usr/bin/false'\n";
+    const SKILL: &[u8] = b"---\nname: Review\ndescription: Review changes\n---\nbody";
+
+    fn move_fixture() -> (tempfile::TempDir, tempfile::TempDir) {
+        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::write(data.path().join("secret.key"), [9_u8; 32]).unwrap();
+        write_fixture(home.path(), ".claude.json", SAME);
+        write_fixture(home.path(), ".codex/config.toml", CODEX);
+        write_fixture(home.path(), ".gemini/settings.json", SAME);
+        write_fixture(home.path(), ".claude/skills/review/SKILL.md", SKILL);
+        write_fixture(home.path(), ".claude/skills/review/refs/a.md", b"a");
+        write_fixture(
+            home.path(),
+            ".claude/skills/neighbor/SKILL.md",
+            b"---\nname: Neighbor\ndescription: n\n---\n",
+        );
+        (home, data)
+    }
+
+    fn pick(home: &Path, harness: &str, key: &str) -> (String, String) {
+        let item = discover(home)
+            .into_iter()
+            .find(|i| i.source.harness == harness && i.source.key == key)
+            .unwrap();
+        (source_id(&item.source), snapshot_token(&item).unwrap())
+    }
+
+    fn code(err: &HttpError) -> (StatusCode, &'static str) {
+        (err.0, err.1)
+    }
+
+    async fn server_count() -> usize {
+        let mut db = store::connection().await.unwrap();
+        store::list(&mut db, "mcp_server", None)
+            .await
+            .unwrap()
+            .len()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_server_removes_only_the_selected_entry_and_survives_reopen() {
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (id, token) = pick(home.path(), "codex", "same");
+            let before = snapshot_dir(home.path());
+            for bad in ["", "stale"] {
+                let err = move_source(&daemon, home.path(), &id, bad).await.unwrap_err();
+                assert_eq!(code(&err), (StatusCode::CONFLICT, "source_drift"));
+            }
+            assert_eq!(snapshot_dir(home.path()), before);
+            assert_eq!(server_count().await, 0);
+
+            let done = move_source(&daemon, home.path(), &id, &token).await.unwrap();
+            assert_eq!(done["status"], "moved");
+            let sid = done["destination"]["id"].as_str().unwrap();
+            let codex = fs::read_to_string(home.path().join(".codex/config.toml")).unwrap();
+            assert!(!codex.contains("same") && !codex.contains("fixture-secret"));
+            assert!(codex.contains("# keep me\nmodel = 'x'") && codex.contains("[mcp_servers.keep]"));
+            for other in [".claude.json", ".gemini/settings.json"] {
+                assert_eq!(fs::read(home.path().join(other)).unwrap(), SAME);
+            }
+            let stored = mcp::read_server(sid).await.unwrap();
+            assert_eq!(stored["provenance"]["action"], "move");
+            assert!(mcp::credentials_usable(&daemon.config.data, sid).await.unwrap());
+            let input = server_input(&DiscoveredItem {
+                entry: Some(json!({"command":"/usr/bin/true","args":["a"],"env":{"TOKEN":"fixture-secret"}})),
+                ..discover(home.path()).into_iter().find(|i| i.source.harness == "claude" && i.source.key == "same").unwrap()
+            })
+            .unwrap();
+            assert!(credentials_match(&daemon, sid, &input).await.unwrap());
+            let err = move_source(&daemon, home.path(), &id, &token).await.unwrap_err();
+            assert_eq!(err.0, StatusCode::NOT_FOUND);
+            assert_eq!(server_count().await, 1);
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_server_json_keeps_siblings_and_rejects_drift_foreign_and_conflicts() {
+        let (home, data) = move_fixture();
+        write_fixture(
+            home.path(),
+            ".pi/agent/mcp.json",
+            br#"{"mcpServers":{"studio-x":{"command":"c","env":{"STUDIO_MCP_OWNER":"studio"}}}}"#,
+        );
+        write_fixture(home.path(), ".agents/skills/shared/SKILL.md", SKILL);
+        write_fixture(home.path(), ".kimi-code/mcp.json", SAME);
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (id, token) = pick(home.path(), "claude", "same");
+            fs::write(
+                home.path().join(".claude.json"),
+                String::from_utf8_lossy(SAME).replace("fixture-secret", "changed"),
+            )
+            .unwrap();
+            let err = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(code(&err), (StatusCode::CONFLICT, "source_drift"));
+            fs::write(home.path().join(".claude.json"), SAME).unwrap();
+
+            for (harness, key) in [
+                ("antigravity", "studio-x"),
+                ("pi", "studio-x"),
+                ("codex", "shared"),
+            ] {
+                let found = discover(home.path())
+                    .into_iter()
+                    .find(|i| i.source.harness == harness && i.source.key == key);
+                if let Some(item) = found {
+                    let token = snapshot_token(&item).unwrap();
+                    let err = move_source(&daemon, home.path(), &source_id(&item.source), &token)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        code(&err),
+                        (StatusCode::CONFLICT, "source_ambiguous"),
+                        "{harness} {key}"
+                    );
+                }
+            }
+            let (kimi, token) = pick(home.path(), "kimi", "same");
+            let err = move_source(&daemon, home.path(), &kimi, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(err.0, StatusCode::FORBIDDEN);
+
+            let manual = json!({"name":"Same","transport":"stdio","endpoint":"/bin/other"});
+            mcp::save_server(&daemon, &manual, None, None)
+                .await
+                .unwrap();
+            let err = move_source(
+                &daemon,
+                home.path(),
+                &id,
+                &token_of(home.path(), "claude", "same"),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(code(&err), (StatusCode::CONFLICT, "destination_conflict"));
+            assert_eq!(fs::read(home.path().join(".claude.json")).unwrap(), SAME);
+            assert_eq!(server_count().await, 1);
+        })
+        .await;
+
+        let data = tempfile::tempdir().unwrap();
+        fs::write(data.path().join("secret.key"), [9_u8; 32]).unwrap();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (id, token) = pick(home.path(), "claude", "same");
+            move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap();
+            let config: Value =
+                serde_json::from_slice(&fs::read(home.path().join(".claude.json")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                config,
+                json!({"other":1,"mcpServers":{"keep":{"command":"/usr/bin/false"}}})
+            );
+            assert_eq!(
+                fs::read(home.path().join(".gemini/settings.json")).unwrap(),
+                SAME
+            );
+        })
+        .await;
+    }
+
+    fn token_of(home: &Path, harness: &str, key: &str) -> String {
+        pick(home, harness, key).1
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_retry_reuses_copy_and_stale_credentials_fail_verification() {
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (id, token) = pick(home.path(), "claude", "same");
+            import_verified(&daemon, home.path(), &id, "move")
+                .await
+                .unwrap();
+            assert_eq!(server_count().await, 1);
+            let done = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap();
+            assert_eq!(done["status"], "moved");
+            assert_eq!(server_count().await, 1);
+
+            let gem = String::from_utf8_lossy(SAME).replace("same", "gem");
+            fs::write(home.path().join(".gemini/settings.json"), &gem).unwrap();
+            let (id, _) = pick(home.path(), "gemini", "gem");
+            import_verified(&daemon, home.path(), &id, "copy")
+                .await
+                .unwrap();
+            fs::write(
+                home.path().join(".gemini/settings.json"),
+                gem.replace("fixture-secret", "rotated"),
+            )
+            .unwrap();
+            let token = token_of(home.path(), "gemini", "gem");
+            let err = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                code(&err),
+                (StatusCode::CONFLICT, "copy_verification_failed")
+            );
+            assert!(
+                fs::read_to_string(home.path().join(".gemini/settings.json"))
+                    .unwrap()
+                    .contains("rotated")
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_skill_removes_only_that_directory_and_retries_after_failed_removal() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let skills = home.path().join(".claude/skills");
+            let (id, token) = pick(home.path(), "claude", "review");
+            let neighbor = fs::read(skills.join("neighbor/SKILL.md")).unwrap();
+
+            fs::set_permissions(&skills, fs::Permissions::from_mode(0o555)).unwrap();
+            if fs::create_dir(skills.join("probe")).is_ok() {
+                fs::remove_dir(skills.join("probe")).unwrap();
+            } else {
+                let partial = move_source(&daemon, home.path(), &id, &token)
+                    .await
+                    .unwrap();
+                assert_eq!(partial["status"], "partial");
+                assert!(
+                    partial["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains("confirm again")
+                );
+                assert_eq!(fs::read(skills.join("review/refs/a.md")).unwrap(), b"a");
+            }
+            fs::set_permissions(&skills, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let (id, token) = pick(home.path(), "claude", "review");
+            let done = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap();
+            assert_eq!(done["status"], "moved");
+            assert!(!skills.join("review").exists());
+            assert_eq!(
+                fs::read(skills.join("neighbor/SKILL.md")).unwrap(),
+                neighbor
+            );
+            let slug = done["destination"]["id"].as_str().unwrap();
+            let mut db = store::connection().await.unwrap();
+            let hash: String =
+                laravel::db::sqlx::query_scalar("SELECT hash FROM skill_versions WHERE slug = ?")
+                    .bind(slug)
+                    .fetch_one(&mut *db)
+                    .await
+                    .unwrap();
+            let stored = skill_tree(&data.path().join("skills").join(slug).join(hash)).unwrap();
+            assert_eq!(
+                stored.get(Path::new("refs/a.md")),
+                Some(&Some(b"a".to_vec()))
+            );
+            assert_eq!(
+                stored.get(Path::new("SKILL.md")),
+                Some(&Some(SKILL.to_vec()))
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_skill_rejects_conflicting_studio_skill_and_drift() {
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let other = home.path().join("elsewhere");
+            write_fixture(
+                &other,
+                "SKILL.md",
+                b"---\nname: Review\ndescription: other\n---\nx",
+            );
+            skills::save_skill(
+                &daemon,
+                &other,
+                json!({"kind":"folder"}),
+                skills::SkillPolicy::default(),
+            )
+            .await
+            .unwrap();
+            let (id, token) = pick(home.path(), "claude", "review");
+            let err = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(code(&err), (StatusCode::CONFLICT, "destination_conflict"));
+            assert!(home.path().join(".claude/skills/review/SKILL.md").exists());
+
+            let (id, token) = pick(home.path(), "claude", "neighbor");
+            fs::write(home.path().join(".claude/skills/neighbor/extra.md"), "new").unwrap();
+            let err = move_source(&daemon, home.path(), &id, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(code(&err), (StatusCode::CONFLICT, "source_drift"));
+            assert!(
+                home.path()
+                    .join(".claude/skills/neighbor/extra.md")
+                    .exists()
+            );
+        })
+        .await;
     }
 }
