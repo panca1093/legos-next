@@ -446,9 +446,678 @@ pub fn sync_skill(home: &Path, harness: &str, slug: &str, source: Option<&Path>)
     }
     Ok(())
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DiscoveryKind {
+    Server,
+    Connector,
+    Skill,
+    Plugin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DiscoverySource {
+    pub harness: &'static str,
+    pub path: PathBuf,
+    pub key: String,
+    pub kind: DiscoveryKind,
+}
+
+pub struct DiscoveredItem {
+    pub source: DiscoverySource,
+    pub name: String,
+    pub inherited: bool,
+    pub entry: Option<Value>,
+    pub description: String,
+}
+
+pub const DISCOVERY_HARNESSES: [&str; 8] = [
+    "claude",
+    "codex",
+    "gemini",
+    "pi",
+    "antigravity",
+    "opencode",
+    "kimi",
+    "copilot",
+];
+
+fn user_config_dir(home: &Path, key: &str, fallback: &str) -> PathBuf {
+    config_dir_override(home, key).unwrap_or_else(|| home.join(fallback))
+}
+
+fn discovery_paths(home: &Path, harness: &str) -> Vec<PathBuf> {
+    match harness {
+        "opencode" => {
+            let root = user_config_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode");
+            let mut paths = vec![root.join("opencode.json"), root.join("opencode.jsonc")];
+            paths.extend(config_dir_override(home, "OPENCODE_CONFIG").filter(|p| p.is_absolute()));
+            paths
+        }
+        "kimi" => vec![user_config_dir(home, "KIMI_CODE_HOME", ".kimi-code").join("mcp.json")],
+        "copilot" => {
+            vec![user_config_dir(home, "COPILOT_HOME", ".copilot").join("mcp-config.json")]
+        }
+        _ => server_path(home, harness).into_iter().collect(),
+    }
+}
+
+fn server_entry(harness: &str, mut entry: Value) -> Option<Value> {
+    if entry["env"]["STUDIO_MCP_OWNER"] == "studio" {
+        return None;
+    }
+    if harness == "opencode" {
+        if let Some(command) = entry["command"].as_array() {
+            let (program, args) = command.split_first()?;
+            let program = program.clone();
+            entry["args"] = json!(args);
+            entry["command"] = program;
+        }
+        if let Some(env) = entry.as_object_mut()?.remove("environment") {
+            entry["env"] = env;
+        }
+    }
+    if let Some(url) = entry
+        .get("httpUrl")
+        .or_else(|| entry.get("serverUrl"))
+        .and_then(Value::as_str)
+    {
+        entry["url"] = json!(url);
+    }
+    if let Some(headers) = entry.as_object_mut()?.remove("http_headers") {
+        entry["headers"] = headers;
+    }
+    (entry["command"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty())
+        || entry["url"].as_str().is_some_and(|value| !value.is_empty()))
+    .then_some(entry)
+}
+
+fn discovered_item(
+    harness: &'static str,
+    path: &Path,
+    key: &str,
+    kind: DiscoveryKind,
+    inherited: bool,
+) -> DiscoveredItem {
+    DiscoveredItem {
+        source: DiscoverySource {
+            harness,
+            path: path.to_owned(),
+            key: key.to_owned(),
+            kind,
+        },
+        name: key.to_owned(),
+        inherited,
+        entry: None,
+        description: String::new(),
+    }
+}
+
+fn push_server(
+    found: &mut Vec<DiscoveredItem>,
+    harness: &'static str,
+    path: &Path,
+    key: &str,
+    value: Value,
+    source_read_only: bool,
+) {
+    if value["type"] == "claudeai-proxy" {
+        found.push(discovered_item(
+            harness,
+            path,
+            key,
+            DiscoveryKind::Connector,
+            true,
+        ));
+        return;
+    }
+    let Some(entry) = server_entry(harness, value) else {
+        return;
+    };
+    let inherited = source_read_only
+        || entry
+            .get("oauth")
+            .is_some_and(|value| !value.is_null() && value != false)
+        || entry.get("oauth_scopes").is_some()
+        || entry.get("oauth_resource").is_some()
+        || entry.get("oauthClientId").is_some();
+    let mut item = discovered_item(harness, path, key, DiscoveryKind::Server, inherited);
+    item.entry = Some(entry);
+    found.push(item);
+}
+
+fn parse_jsonc(bytes: &[u8]) -> Option<Value> {
+    let mut cleaned = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    let mut quoted = false;
+    while let Some(&byte) = bytes.get(index) {
+        index += 1;
+        if byte == b'"' {
+            quoted = !quoted;
+        } else if quoted && byte == b'\\' {
+            cleaned.extend([byte, *bytes.get(index)?]);
+            index += 1;
+            continue;
+        } else if !quoted && byte == b'/' {
+            match bytes.get(index) {
+                Some(b'/') => {
+                    index += bytes[index..]
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .unwrap_or(bytes.len() - index);
+                }
+                Some(b'*') => {
+                    index += 1
+                        + bytes[index + 1..]
+                            .windows(2)
+                            .position(|pair| pair == b"*/")?
+                        + 2;
+                }
+                _ => return None,
+            }
+            cleaned.push(b' ');
+            continue;
+        } else if !quoted && matches!(byte, b'}' | b']') {
+            if let Some(last) = cleaned.iter().rposition(|b| !b.is_ascii_whitespace())
+                && cleaned[last] == b','
+            {
+                cleaned.truncate(last);
+            }
+        }
+        cleaned.push(byte);
+    }
+    serde_json::from_slice(&cleaned).ok()
+}
+
+#[derive(serde::Deserialize)]
+struct OAuthSource {
+    server_name: String,
+    server_url: String,
+    #[serde(default)]
+    executor_owned: bool,
+}
+
+fn codex_file_oauth(config_path: &Path) -> BTreeSet<(String, String)> {
+    let credentials = config_path.with_file_name(".credentials.json");
+    read_config(&credentials)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, OAuthSource>>(&bytes).ok())
+        .into_iter()
+        .flat_map(BTreeMap::into_values)
+        .filter(|entry| !entry.executor_owned)
+        .map(|entry| (entry.server_name, entry.server_url))
+        .collect()
+}
+
+fn discover_claude_connector_cache(home: &Path, found: &mut Vec<DiscoveredItem>) {
+    let path =
+        user_config_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("mcp-needs-auth-cache.json");
+    if let Some(entries) = local_json(&path).as_object() {
+        for key in entries.keys() {
+            if let Some(name) = key
+                .strip_prefix("claude.ai ")
+                .filter(|name| !name.is_empty())
+            {
+                let mut item =
+                    discovered_item("claude", &path, key, DiscoveryKind::Connector, true);
+                item.name = name.to_owned();
+                found.push(item);
+            }
+        }
+    }
+}
+
+fn discover_servers(home: &Path, harness: &'static str, found: &mut Vec<DiscoveredItem>) {
+    for path in discovery_paths(home, harness) {
+        let Some(bytes) = read_config(&path).ok().flatten() else {
+            continue;
+        };
+        if harness == "codex" {
+            let Ok(config) = codex_config(Some(&bytes)) else {
+                continue;
+            };
+            if let Some(servers) = config.get("mcp_servers").and_then(Item::as_table_like) {
+                let oauth = codex_file_oauth(&path);
+                for (key, _) in servers.iter() {
+                    if let Ok(Some(entry)) = codex_entry(&config, key) {
+                        let signed_in = entry["url"]
+                            .as_str()
+                            .is_some_and(|url| oauth.contains(&(key.to_owned(), url.to_owned())));
+                        push_server(found, harness, &path, key, entry, signed_in);
+                    }
+                }
+            }
+        } else if let Some(config) = if harness == "opencode" {
+            parse_jsonc(&bytes)
+        } else {
+            serde_json::from_slice::<Value>(&bytes).ok()
+        } {
+            if harness == "claude" {
+                if let Some(connectors) = config["claudeAiMcpServers"].as_object() {
+                    for key in connectors.keys() {
+                        found.push(discovered_item(
+                            harness,
+                            &path,
+                            key,
+                            DiscoveryKind::Connector,
+                            true,
+                        ));
+                    }
+                }
+            }
+            let mcp = if harness == "opencode" {
+                config["mcp"].get("servers").unwrap_or(&config["mcp"])
+            } else {
+                &config["mcpServers"]
+            };
+            if let Some(servers) = mcp.as_object() {
+                for (key, entry) in servers {
+                    let custom_config = harness == "opencode"
+                        && config_dir_override(home, "OPENCODE_CONFIG").as_ref() == Some(&path);
+                    push_server(found, harness, &path, key, entry.clone(), custom_config);
+                }
+            }
+        }
+    }
+}
+
+fn directory_children(root: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry.file_type().ok()?.is_dir().then(|| entry.path())
+        })
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+fn local_json(path: &Path) -> Value {
+    read_config(path)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn frontmatter_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    lines
+        .take_while(|line| line.trim() != "---")
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(field, value)| (field == key).then(|| value.trim().trim_matches(['"', '\''])))
+}
+
+fn discover_skills(
+    root: &Path,
+    harness: &'static str,
+    inherited: bool,
+    found: &mut Vec<DiscoveredItem>,
+) {
+    for path in directory_children(root) {
+        if path.join(SKILL_MARKER).exists() {
+            continue;
+        }
+        let Some(key) = path.file_name().and_then(|key| key.to_str()) else {
+            continue;
+        };
+        let Some(bytes) = read_config(&path.join("SKILL.md")).ok().flatten() else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let mut item = discovered_item(harness, &path, key, DiscoveryKind::Skill, inherited);
+        if let Some(name) = frontmatter_field(text, "name").filter(|name| !name.is_empty()) {
+            item.name = name.to_owned();
+        }
+        item.description = frontmatter_field(text, "description")
+            .unwrap_or_default()
+            .to_owned();
+        found.push(item);
+    }
+}
+
+fn skills_roots(home: &Path, harness: &str) -> Vec<PathBuf> {
+    let root = match harness {
+        "opencode" => user_config_dir(home, "XDG_CONFIG_HOME", ".config").join("opencode"),
+        "kimi" => user_config_dir(home, "KIMI_CODE_HOME", ".kimi-code"),
+        "copilot" => user_config_dir(home, "COPILOT_HOME", ".copilot"),
+        _ => {
+            return skill_path(home, harness, "_")
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_owned))
+                .into_iter()
+                .chain((harness == "codex").then(|| home.join(".agents/skills")))
+                .collect();
+        }
+    };
+    let mut roots = vec![root.join("skills")];
+    if matches!(harness, "opencode" | "kimi") {
+        roots.push(home.join(".agents/skills"));
+    }
+    roots
+}
+
+fn plugin_paths(home: &Path, harness: &str) -> Vec<(String, PathBuf)> {
+    match harness {
+        "claude" => {
+            let root = user_config_dir(home, "CLAUDE_CONFIG_DIR", ".claude");
+            let config = local_json(&root.join("plugins/installed_plugins.json"));
+            config["plugins"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .flat_map(|(name, installs)| {
+                    installs
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(move |install| {
+                            if install["scope"] != "user" {
+                                return None;
+                            }
+                            let path = PathBuf::from(install["installPath"].as_str()?);
+                            path.is_absolute().then(|| (name.clone(), path))
+                        })
+                })
+                .collect()
+        }
+        "codex" => {
+            let root = user_config_dir(home, "CODEX_HOME", ".codex");
+            let config = read_config(&root.join("config.toml")).ok().flatten();
+            let Ok(config) = codex_config(config.as_deref()) else {
+                return Vec::new();
+            };
+            config
+                .get("plugins")
+                .and_then(Item::as_table_like)
+                .into_iter()
+                .flat_map(|plugins| plugins.iter())
+                .filter_map(|(key, _)| {
+                    let (name, market) = key.rsplit_once('@')?;
+                    if !safe_component(name) || !safe_component(market) {
+                        return None;
+                    }
+                    let root = root.join("plugins/cache").join(market).join(name);
+                    let versions = directory_children(&root);
+                    versions.last().cloned().map(|path| (key.to_owned(), path))
+                })
+                .collect()
+        }
+        "gemini" => named_paths(directory_children(&gemini_dir(home).join("extensions"))),
+        "copilot" => named_paths(
+            directory_children(
+                &user_config_dir(home, "COPILOT_HOME", ".copilot").join("installed-plugins"),
+            )
+            .iter()
+            .flat_map(|market| directory_children(market)),
+        ),
+        _ => Vec::new(),
+    }
+}
+
+fn named_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(String, PathBuf)> {
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            Some((name, path))
+        })
+        .collect()
+}
+
+fn plugin_asset(root: &Path, config: &Value, key: &str, fallback: &str) -> Option<PathBuf> {
+    let path = Path::new(config[key].as_str().unwrap_or(fallback));
+    path.components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        .then(|| root.join(path))
+}
+
+fn discover_plugins(home: &Path, harness: &'static str, found: &mut Vec<DiscoveredItem>) {
+    for (name, path) in plugin_paths(home, harness) {
+        let manifest = match harness {
+            "claude" => path.join(".claude-plugin/plugin.json"),
+            "codex" => path.join(".codex-plugin/plugin.json"),
+            "gemini" => path.join("gemini-extension.json"),
+            _ => path.join("plugin.json"),
+        };
+        let config = local_json(&manifest);
+        if harness == "gemini" && config.is_null() {
+            continue;
+        }
+        let mut item = discovered_item(harness, &path, &name, DiscoveryKind::Plugin, true);
+        if let Some(name) = config["name"].as_str() {
+            item.name = name.to_owned();
+        }
+        found.push(item);
+
+        if let Some(skills) = plugin_asset(&path, &config, "skills", "skills") {
+            discover_skills(&skills, harness, true, found);
+        }
+        let (server_path, server_config) = if config["mcpServers"].is_object() {
+            (manifest, config["mcpServers"].clone())
+        } else if let Some(file) = plugin_asset(&path, &config, "mcpServers", ".mcp.json") {
+            let mcp = local_json(&file);
+            let entries = mcp.get("mcpServers").cloned().unwrap_or(mcp);
+            (file, entries)
+        } else {
+            continue;
+        };
+        if let Some(servers) = server_config.as_object() {
+            for (key, entry) in servers {
+                push_server(found, harness, &server_path, key, entry.clone(), true);
+            }
+        }
+    }
+}
+
+pub fn discover(home: &Path) -> Vec<DiscoveredItem> {
+    let mut found = Vec::new();
+    discover_claude_connector_cache(home, &mut found);
+    for harness in DISCOVERY_HARNESSES {
+        discover_servers(home, harness, &mut found);
+        for root in skills_roots(home, harness) {
+            discover_skills(&root, harness, false, &mut found);
+        }
+        discover_plugins(home, harness, &mut found);
+    }
+    found.sort_by(|a, b| a.source.cmp(&b.source));
+    found.dedup_by(|a, b| a.source == b.source);
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_fixture(home: &Path, relative: &str, contents: &[u8]) -> PathBuf {
+        let path = home.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn discovers_all_eight_user_server_configs_read_only() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(discover(home.path()).is_empty());
+        let marker = home.path().join("command-was-run");
+        let command = json!({
+            "command": "/usr/bin/touch",
+            "args": [marker],
+        });
+        let common = serde_json::to_vec(&json!({"mcpServers": {"same": command}})).unwrap();
+        let fixtures: [(&str, &str, &[u8]); 8] = [
+            ("claude", ".claude.json", &common),
+            ("codex", ".codex/config.toml", b"[mcp_servers.same]\ncommand = '/usr/bin/touch'\n"),
+            ("gemini", ".gemini/settings.json", &common),
+            ("antigravity", ".gemini/config/mcp_config.json", &common),
+            ("pi", ".pi/agent/mcp.json", &common),
+            ("opencode", ".config/opencode/opencode.json", br#"{"mcp":{"servers":{"same":{"type":"local","command":["/usr/bin/touch","unused"]}}}}"#),
+            ("kimi", ".kimi-code/mcp.json", &common),
+            ("copilot", ".copilot/mcp-config.json", &common),
+        ];
+        for (_, path, bytes) in fixtures {
+            write_fixture(home.path(), path, bytes);
+        }
+
+        let found = discover(home.path());
+        assert_eq!(found.len(), 8);
+        let mut identities = BTreeSet::new();
+        for (harness, path, bytes) in fixtures {
+            let source = found
+                .iter()
+                .find(|item| item.source.harness == harness)
+                .unwrap();
+            assert_eq!(source.name, "same");
+            assert_eq!(source.source.key, "same");
+            assert_eq!(source.source.kind, DiscoveryKind::Server);
+            assert_eq!(source.source.path, home.path().join(path));
+            assert!(!source.inherited);
+            assert_eq!(source.entry.as_ref().unwrap()["command"], "/usr/bin/touch");
+            assert!(identities.insert(source.source.clone()));
+            assert_eq!(fs::read(home.path().join(path)).unwrap(), bytes);
+        }
+        assert!(!marker.exists());
+        assert!(!supported("opencode"));
+        assert!(!supported("kimi"));
+        assert!(!supported("copilot"));
+    }
+
+    #[test]
+    fn discovers_user_skills_and_inherited_items_without_rewriting_trees() {
+        let home = tempfile::tempdir().unwrap();
+        let plugin = home.path().join(".claude/plugins/cache/local/tool/1");
+        let claude_plugins = serde_json::to_vec(&json!({
+            "plugins": {"tool@local": [{"scope":"user","installPath":plugin}]}
+        }))
+        .unwrap();
+        let fixtures: [(&str, &[u8]); 11] = [
+            (".claude.json", br#"{"claudeAiMcpServers":{"WorkBench":{"url":"https://example.org/private","token":"fixture-secret"}}}"#),
+            (".claude/plugins/installed_plugins.json", &claude_plugins),
+            (".claude/plugins/cache/local/tool/1/.mcp.json", br#"{"mcpServers":{"helper":{"command":"unused"}}}"#),
+            (".claude/plugins/cache/local/tool/1/skills/review/SKILL.md", b"---\nname: Review\ndescription: Plugin review\n---\n"),
+            (".claude/skills/review/SKILL.md", b"---\nname: Review\ndescription: Review changes\n---\n"),
+            (".claude/skills/review/references/checklist.md", b"Read me"),
+            (".codex/config.toml", b"[mcp_servers.workbench]\nurl = 'https://example.org/mcp'\noauth_scopes = ['read']\n[plugins.'tool@local']\nenabled = true\n"),
+            (".codex/plugins/cache/local/tool/1/.codex-plugin/plugin.json", br#"{"name":"tool","skills":"./skills","mcpServers":"./mcp.json"}"#),
+            (".codex/plugins/cache/local/tool/1/mcp.json", br#"{"mcpServers":{"helper":{"command":"unused"}}}"#),
+            (".codex/plugins/cache/local/tool/1/skills/review/SKILL.md", b"---\nname: Review\ndescription: Plugin review\n---\n"),
+            (".gemini/skills/review/SKILL.md", b"---\nname: Review\ndescription: Shared skill root\n---\n"),
+        ];
+        for (path, bytes) in fixtures {
+            write_fixture(home.path(), path, bytes);
+        }
+
+        let found = discover(home.path());
+        let connector = found
+            .iter()
+            .find(|item| item.source.kind == DiscoveryKind::Connector)
+            .unwrap();
+        assert_eq!(connector.name, "WorkBench");
+        assert!(connector.inherited);
+        assert!(connector.entry.is_none());
+        let oauth = found
+            .iter()
+            .find(|item| item.source.harness == "codex" && item.name == "workbench")
+            .unwrap();
+        assert!(oauth.inherited);
+        assert_eq!(
+            found
+                .iter()
+                .filter(|item| item.source.kind == DiscoveryKind::Plugin && item.inherited)
+                .count(),
+            2
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|item| item.name == "helper" && item.inherited)
+                .count(),
+            2
+        );
+        let skills: Vec<_> = found
+            .iter()
+            .filter(|item| item.source.kind == DiscoveryKind::Skill)
+            .collect();
+        assert_eq!(skills.len(), 5);
+        assert_eq!(skills.iter().filter(|skill| skill.inherited).count(), 2);
+        assert!(skills.iter().all(|skill| skill.name == "Review"));
+        let original = skills
+            .iter()
+            .find(|skill| !skill.inherited && skill.source.harness == "claude")
+            .unwrap();
+        assert_eq!(original.description, "Review changes");
+        assert!(
+            source_tree(&original.source.path)
+                .unwrap()
+                .contains_key(Path::new("references/checklist.md"))
+        );
+        for (path, bytes) in fixtures {
+            assert_eq!(fs::read(home.path().join(path)).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn discovers_jsonc_and_matches_file_oauth_by_source_name_and_url() {
+        let home = tempfile::tempdir().unwrap();
+        let opencode = write_fixture(
+            home.path(),
+            ".config/opencode/opencode.jsonc",
+            br#"{
+            // Comments and a trailing comma are allowed here.
+            "mcp": {"servers": {
+                "remote": {"type":"remote", "url":"https://example.org/mcp", "oauth":false},
+            }},
+        }"#,
+        );
+        write_fixture(home.path(), ".codex/config.toml", b"[mcp_servers.local]\nurl = 'https://example.org/one'\n[mcp_servers.different]\nurl = 'https://example.org/two'\n");
+        write_fixture(home.path(), ".codex/.credentials.json", br#"{
+            "matching":{"server_name":"local","server_url":"https://example.org/one","access_token":"fixture-secret"},
+            "different":{"server_name":"different","server_url":"https://example.org/old","access_token":"fixture-secret"}
+        }"#);
+        write_fixture(
+            home.path(),
+            ".claude/mcp-needs-auth-cache.json",
+            br#"{
+            "claude.ai Slack":{"timestamp":1},"user-mcp":{"timestamp":1}
+        }"#,
+        );
+
+        write_fixture(home.path(), ".gemini/settings.json", br#"{
+            "mcpServers":{"remote":{"httpUrl":"https://example.org/gemini","headers":{"test":"fixture-value"}}}
+        }"#);
+
+        let found = discover(home.path());
+        assert!(found.iter().any(|item| item.source.path == opencode
+            && !item.inherited
+            && item.entry.as_ref().unwrap()["url"] == "https://example.org/mcp"));
+        assert!(found.iter().any(|item| item.name == "local"
+            && item.inherited
+            && item.entry.as_ref().unwrap().get("access_token").is_none()));
+        assert!(
+            found
+                .iter()
+                .any(|item| item.name == "different" && !item.inherited)
+        );
+        assert!(
+            found
+                .iter()
+                .any(|item| item.name == "Slack" && item.inherited && item.entry.is_none())
+        );
+        assert!(found.iter().any(|item| item.source.harness == "gemini"
+            && item.entry.as_ref().unwrap()["url"] == "https://example.org/gemini"
+            && item.entry.as_ref().unwrap()["headers"]["test"] == "fixture-value"));
+        assert!(found.iter().all(|item| item.name != "user-mcp"));
+    }
 
     #[test]
     fn claude_user_config_only_changes_owned_entries() {
