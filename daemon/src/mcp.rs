@@ -407,10 +407,14 @@ fn server_view(mut data: Value) -> Value {
         obj.remove("last_error");
         obj.remove("confirmed_at");
         obj.remove("harness_sync");
-        let has_authorization = obj
-            .remove("sealed_authorization")
-            .is_some_and(|value| value.is_string());
-        obj.insert("has_authorization".into(), json!(has_authorization));
+        for (sealed, flag) in [
+            ("sealed_authorization", "has_authorization"),
+            ("sealed_headers", "has_headers"),
+            ("sealed_env", "has_env"),
+        ] {
+            let present = obj.remove(sealed).is_some_and(|value| value.is_string());
+            obj.insert(flag.into(), json!(present));
+        }
     }
     data
 }
@@ -428,6 +432,8 @@ pub async fn enabled_acp_servers(
             || srv["confirmed"] != true
             || srv["harness_sync"][engine].is_string()
             || srv["sealed_authorization"].is_string()
+            || srv["sealed_headers"].is_string()
+            || srv["sealed_env"].is_string()
         {
             continue;
         }
@@ -495,10 +501,188 @@ async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response
 
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
-    let input = body(&req)?;
-    let name = required(&input, "name", 128)?;
-    let transport = required(&input, "transport", 16)?;
-    let endpoint = required(&input, "endpoint", 4096)?;
+    let view = save_server(&daemon, &body(&req)?, None, None).await?;
+    let mut res = json_response(StatusCode::CREATED, view);
+    if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
+        res.headers_mut().insert("etag", val);
+    }
+    Ok(res)
+}
+
+pub(crate) fn default_scope() -> Value {
+    json!({"harnesses": "all", "agents": {}})
+}
+
+pub(crate) fn import_scope(harness: &str) -> Value {
+    json!({"harnesses": [harness], "agents": {}})
+}
+
+pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
+    let agents = allow_agent
+        .map(|agent| json!({ agent: "include" }))
+        .unwrap_or_else(|| json!({}));
+    json!({"harnesses": [], "agents": agents})
+}
+
+const CAPABILITY_HARNESSES: [&str; 8] = [
+    "claude",
+    "codex",
+    "gemini",
+    "antigravity",
+    "pi",
+    "opencode",
+    "kimi",
+    "copilot",
+];
+
+pub(crate) fn validate_scope(scope: &Value) -> Result<Value> {
+    let invalid = || Error::invalid("scope needs harnesses (all or a list) and agents overrides");
+    let harnesses = match &scope["harnesses"] {
+        Value::String(all) if all == "all" => json!("all"),
+        Value::Array(list) => {
+            let mut seen = Vec::new();
+            for item in list {
+                let name = item.as_str().ok_or_else(invalid)?;
+                if !CAPABILITY_HARNESSES.contains(&name) || seen.contains(&name) {
+                    return Err(Error::invalid(format!(
+                        "Unknown or repeated harness: {name}"
+                    )));
+                }
+                seen.push(name);
+            }
+            json!(seen)
+        }
+        _ => return Err(invalid()),
+    };
+    let agents = scope["agents"].as_object().ok_or_else(invalid)?;
+    if agents
+        .iter()
+        .any(|(id, mode)| id.is_empty() || !matches!(mode.as_str(), Some("include" | "exclude")))
+    {
+        return Err(Error::invalid("agent overrides must be include or exclude"));
+    }
+    Ok(json!({"harnesses": harnesses, "agents": agents}))
+}
+
+pub(crate) fn validate_tools_allowed(policy: &Value) -> Result<Value> {
+    let invalid = || Error::invalid("tools_allowed maps agent IDs to all or a list of tool names");
+    let map = policy.as_object().ok_or_else(invalid)?;
+    for (agent, tools) in map {
+        let ok = !agent.is_empty()
+            && match tools {
+                Value::String(all) => all == "all",
+                Value::Array(list) => {
+                    let names: Vec<_> = list.iter().filter_map(Value::as_str).collect();
+                    names.len() == list.len()
+                        && names
+                            .iter()
+                            .all(|name| !name.is_empty() && name.len() <= 256)
+                        && names.iter().collect::<std::collections::HashSet<_>>().len()
+                            == names.len()
+                }
+                _ => false,
+            };
+        if !ok {
+            return Err(invalid());
+        }
+    }
+    Ok(policy.clone())
+}
+
+/// An explicit agent override wins; otherwise the harness selection decides. Legacy items without a scope allow everything.
+pub(crate) fn scope_allows(scope: &Value, harness: Option<&str>, agent: &str) -> bool {
+    match scope["agents"][agent].as_str() {
+        Some("include") => return true,
+        Some("exclude") => return false,
+        _ => {}
+    }
+    match &scope["harnesses"] {
+        Value::Null => true,
+        Value::String(all) => all == "all",
+        Value::Array(list) => harness.is_some_and(|h| list.iter().any(|item| item == h)),
+        _ => false,
+    }
+}
+
+pub(crate) fn server_access(server: &Value, harness: Option<&str>, agent: &str) -> bool {
+    server["enabled"] == true
+        && server["confirmed"] == true
+        && scope_allows(&server["scope"], harness, agent)
+}
+
+/// `None` allows every tool; an empty list allows none.
+pub(crate) fn tool_policy(server: &Value, agent: &str) -> Option<Vec<String>> {
+    server["tools_allowed"][agent].as_array().map(|list| {
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+pub(crate) fn tool_permitted(server: &Value, agent: &str, tool: &str) -> bool {
+    tool_policy(server, agent).is_none_or(|list| list.iter().any(|name| name == tool))
+}
+
+fn secret_map(input: &Value, kind: &str) -> Result<String> {
+    let map = input
+        .as_object()
+        .filter(|map| !map.is_empty() && map.len() <= 64)
+        .ok_or_else(|| Error::invalid(format!("{kind} must be a non-empty object")))?;
+    for (key, value) in map {
+        let text = value.as_str().filter(|text| text.len() <= 8192);
+        let ok = text.is_some_and(|text| {
+            if kind == "headers" {
+                !key.eq_ignore_ascii_case("authorization")
+                    && reqwest::header::HeaderName::from_bytes(key.as_bytes()).is_ok()
+                    && reqwest::header::HeaderValue::from_str(text).is_ok()
+            } else {
+                !key.is_empty() && !key.contains(['=', '\0']) && !text.contains('\0')
+            }
+        });
+        if !ok {
+            return Err(Error::invalid(format!("Invalid {kind} entry: {key}")));
+        }
+    }
+    Ok(input.to_string())
+}
+
+fn apply_secret_map(
+    data: &Path,
+    input: &Value,
+    server: &mut Value,
+    kind: &str,
+    reset: bool,
+) -> Result<()> {
+    let field_name = format!("sealed_{kind}");
+    let allowed = (server["transport"] == "stdio") == (kind == "env");
+    match input.get(kind) {
+        Some(Value::Null) => server[&field_name] = Value::Null,
+        Some(value) if allowed => {
+            let sealed = seal_secret(data, kind, field(server, "id"), &secret_map(value, kind)?)?;
+            server[&field_name] = json!(sealed);
+        }
+        Some(_) => {
+            return Err(Error::invalid(format!(
+                "{kind} does not apply to this transport"
+            )));
+        }
+        None if reset => server[&field_name] = Value::Null,
+        None => {}
+    }
+    Ok(())
+}
+
+/// Creates a Studio-wide server. `initial_scope` and `provenance` let imports and catalog adds start narrower than the manual default.
+pub(crate) async fn save_server(
+    daemon: &Daemon,
+    input: &Value,
+    initial_scope: Option<Value>,
+    provenance: Option<Value>,
+) -> Result<Value> {
+    let name = required(input, "name", 128)?;
+    let transport = required(input, "transport", 16)?;
+    let endpoint = required(input, "endpoint", 4096)?;
     validate_endpoint(transport, endpoint)?;
     let description = input["description"].as_str().unwrap_or("").trim();
     if description.chars().count() > 500 {
@@ -510,6 +694,14 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
             "The name 'legos' is reserved for the built-in Legos MCP server",
         ));
     }
+    let scope = match input.get("scope") {
+        Some(scope) => validate_scope(scope)?,
+        None => initial_scope.unwrap_or_else(default_scope),
+    };
+    let tools_allowed = match input.get("tools_allowed") {
+        Some(policy) => validate_tools_allowed(policy)?,
+        None => json!({}),
+    };
     let confirmed = matches!(transport, "http" | "sse");
     let id = store::id("mcs");
     let mut data = json!({
@@ -524,9 +716,16 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
         "latency_ms": Value::Null,
         "tools": [],
         "last_error": false,
+        "scope": scope,
+        "tools_allowed": tools_allowed,
         "created_at": store::now(),
     });
-    apply_authorization(&daemon.config.data, &input, &mut data, false)?;
+    if let Some(provenance) = provenance {
+        data["provenance"] = provenance;
+    }
+    apply_authorization(&daemon.config.data, input, &mut data, false)?;
+    apply_secret_map(&daemon.config.data, input, &mut data, "headers", false)?;
+    apply_secret_map(&daemon.config.data, input, &mut data, "env", false)?;
     let view = server_view(data.clone());
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -544,12 +743,44 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
     hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
     tx.commit().await?;
     daemon.invalidate_peers();
-    hub::notify(&daemon);
-    let mut res = json_response(StatusCode::CREATED, view);
-    if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
-        res.headers_mut().insert("etag", val);
+    hub::notify(daemon);
+    Ok(view)
+}
+
+/// Read-back for imports: the redacted view, so a caller can verify what was persisted.
+pub(crate) async fn read_server(id: &str) -> Result<Value> {
+    let mut db = store::connection().await?;
+    Ok(server_view(store::get(&mut db, "mcp_server", id).await?.0))
+}
+
+/// True when every sealed credential on the stored server opens with this node's key.
+pub(crate) async fn credentials_usable(data: &Path, id: &str) -> Result<bool> {
+    let mut db = store::connection().await?;
+    let (server, _) = store::get(&mut db, "mcp_server", id).await?;
+    Ok(["authorization", "headers", "env"].into_iter().all(|kind| {
+        match server[format!("sealed_{kind}")].as_str() {
+            None => true,
+            Some(sealed) if kind == "authorization" => open_authorization(data, id, sealed).is_ok(),
+            Some(sealed) => open_secret(data, kind, id, sealed).is_ok(),
+        }
+    }))
+}
+
+/// Gives servers stored before scopes existed the all-agents, all-tools default. Idempotent.
+pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
+    for mut server in store::list(db, "mcp_server", None).await? {
+        if server["scope"].is_object() && server["tools_allowed"].is_object() {
+            continue;
+        }
+        if !server["scope"].is_object() {
+            server["scope"] = default_scope();
+        }
+        if !server["tools_allowed"].is_object() {
+            server["tools_allowed"] = json!({});
+        }
+        store::save(db, &server).await?;
     }
-    Ok(res)
+    Ok(())
 }
 
 async fn update_server(
@@ -595,6 +826,12 @@ async fn update_server(
         }
         after["enabled"] = enabled.clone();
     }
+    if let Some(scope) = input.get("scope") {
+        after["scope"] = validate_scope(scope)?;
+    }
+    if let Some(policy) = input.get("tools_allowed") {
+        after["tools_allowed"] = validate_tools_allowed(policy)?;
+    }
     let transport = field(&after, "transport").to_owned();
     let endpoint = field(&after, "endpoint").to_owned();
     validate_endpoint(&transport, &endpoint)?;
@@ -606,6 +843,15 @@ async fn update_server(
         &mut after,
         endpoint_changed || transport_changed,
     )?;
+    for kind in ["headers", "env"] {
+        apply_secret_map(
+            &daemon.config.data,
+            &input,
+            &mut after,
+            kind,
+            endpoint_changed || transport_changed,
+        )?;
+    }
     if (endpoint_changed
         || transport_changed
         || after["sealed_authorization"] != before["sealed_authorization"]
@@ -812,7 +1058,7 @@ fn authorization_key(data: &Path) -> Result<ring::aead::LessSafeKey> {
     Ok(ring::aead::LessSafeKey::new(key))
 }
 
-fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
+fn seal_aad(data: &Path, aad: &str, plaintext: &str) -> Result<String> {
     use base64::Engine as _;
     use ring::aead::{Aad, Nonce};
     let mut nonce = [0_u8; 12];
@@ -821,14 +1067,14 @@ fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<Stri
     authorization_key(data)?
         .seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
-            Aad::from(server),
+            Aad::from(aad),
             &mut ciphertext,
         )
         .map_err(|_| Error::internal())?;
     Ok(base64::engine::general_purpose::STANDARD.encode([nonce.as_slice(), &ciphertext].concat()))
 }
 
-fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+fn open_aad(data: &Path, aad: &str, sealed: &str) -> Result<String> {
     use base64::Engine as _;
     use ring::aead::{Aad, Nonce};
     let mut ciphertext = base64::engine::general_purpose::STANDARD
@@ -839,9 +1085,26 @@ fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String>
         .ok_or_else(Error::internal)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::internal())?;
     let plaintext = authorization_key(data)?
-        .open_in_place(nonce, Aad::from(server), body)
+        .open_in_place(nonce, Aad::from(aad), body)
         .map_err(|_| Error::internal())?;
     String::from_utf8(plaintext.to_vec()).map_err(|_| Error::internal())
+}
+
+fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
+    seal_aad(data, server, plaintext)
+}
+
+fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+    open_aad(data, server, sealed)
+}
+
+/// Seals a per-server secret (headers, env, OAuth tokens, Composio key); the purpose binds it to its use.
+pub(crate) fn seal_secret(data: &Path, purpose: &str, id: &str, plaintext: &str) -> Result<String> {
+    seal_aad(data, &format!("{purpose}:{id}"), plaintext)
+}
+
+pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) -> Result<String> {
+    open_aad(data, &format!("{purpose}:{id}"), sealed)
 }
 
 fn apply_authorization(
