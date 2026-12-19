@@ -75,29 +75,57 @@ export const AGENT_NOTES: AgentNote[] = [
   { id: 'm2', title: 'Payments tests', body: 'Run `npm test -- payments` before review.', pinned: false },
 ];
 
-/** Where an item reached from: copied into Studio, or inherited from a harness's own config. */
-export type FoundOrigin = 'copyable' | 'inherited';
+export interface FoundSource {
+  id: string;
+  harness: EngineId;
+  location: string;
+  moveResult?: 'conflict' | 'partial';
+}
 
 export interface FoundItem {
   id: string;
   kind: 'mcp' | 'skill';
   name: string;
-  harness: EngineId;
   detail: string;
-  origin: FoundOrigin;
-  inStudio?: boolean;
+  sources: FoundSource[];
+  inherited?: boolean;
 }
 
-/** "Found in your harnesses" (G12): read-only scan results, mock names. */
 export const FOUND_IN_HARNESSES: FoundItem[] = [
-  { id: 'f1', kind: 'mcp', name: 'sentry', harness: 'claude', detail: 'stdio · env SENTRY_TOKEN', origin: 'copyable' },
-  { id: 'f2', kind: 'mcp', name: 'linear', harness: 'claude', detail: 'http · header Authorization', origin: 'copyable' },
-  { id: 'f3', kind: 'mcp', name: 'Notion (claude.ai connector)', harness: 'claude', detail: 'Signed in through Claude', origin: 'inherited' },
-  { id: 'f4', kind: 'mcp', name: 'GitHub MCP', harness: 'codex', detail: 'http · header Authorization', origin: 'copyable', inStudio: true },
-  { id: 'f5', kind: 'mcp', name: 'docs-search', harness: 'codex', detail: 'Signed in through Codex', origin: 'inherited' },
-  { id: 'f6', kind: 'mcp', name: 'sentry', harness: 'antigravity', detail: 'stdio · env SENTRY_TOKEN', origin: 'copyable' },
-  { id: 'f7', kind: 'skill', name: 'release-notes', harness: 'claude', detail: '~/.claude/skills', origin: 'copyable' },
-  { id: 'f8', kind: 'skill', name: 'frontend-design', harness: 'claude', detail: 'Plugin · managed by Claude Code', origin: 'inherited' },
+  {
+    id: 'mcp-f1', kind: 'mcp', name: 'sentry', detail: 'stdio · env SENTRY_TOKEN',
+    sources: [
+      { id: 'sentry-claude', harness: 'claude', location: '~/.claude.json · mcpServers.sentry' },
+      { id: 'sentry-antigravity', harness: 'antigravity', location: '~/.gemini/antigravity/mcp_config.json · mcpServers.sentry' },
+    ],
+  },
+  {
+    id: 'mcp-f2', kind: 'mcp', name: 'linear', detail: 'HTTP · header Authorization',
+    sources: [{ id: 'linear-claude', harness: 'claude', location: '~/.claude.json · mcpServers.linear', moveResult: 'conflict' }],
+  },
+  {
+    id: 'notion', kind: 'mcp', name: 'Notion', detail: 'Signed in through Claude', inherited: true,
+    sources: [{ id: 'notion-claude', harness: 'claude', location: 'claude.ai connector' }],
+  },
+  {
+    id: 'mcp-github', kind: 'mcp', name: 'GitHub MCP', detail: 'HTTP · header Authorization',
+    sources: [{ id: 'github-codex', harness: 'codex', location: '~/.codex/config.toml · mcp_servers.github' }],
+  },
+  {
+    id: 'docs-search', kind: 'mcp', name: 'docs-search', detail: 'Signed in through Codex', inherited: true,
+    sources: [{ id: 'docs-codex', harness: 'codex', location: 'Codex sign-in' }],
+  },
+  {
+    id: 'skill-f7', kind: 'skill', name: 'release-notes', detail: 'Draft release notes from merged changes',
+    sources: [
+      { id: 'release-claude', harness: 'claude', location: '~/.claude/skills/release-notes/', moveResult: 'partial' },
+      { id: 'release-codex', harness: 'codex', location: '~/.codex/skills/release-notes/' },
+    ],
+  },
+  {
+    id: 'frontend-design', kind: 'skill', name: 'frontend-design', detail: 'Plugin · managed by Claude Code', inherited: true,
+    sources: [{ id: 'frontend-claude', harness: 'claude', location: 'Claude Code plugin' }],
+  },
 ];
 
 /** What a harness can take at launch (checked 2026-12-17; Pi takes no session MCP, Gemini no session skills). */
