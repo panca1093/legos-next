@@ -94,7 +94,11 @@ Decided (owner, 2026-12-17): the default scope follows the harness (D50). Open f
 | D62 | Same flow from both places | **Agent drawer** › Connectors › Add: pick an app → if Studio is not signed in, sign in (OAuth) → allow this agent (and pick tools, D51) → done. **Settings** › Connectors › Add: pick an app → sign in → optionally choose agents. Both run the same steps component; the drawer only adds "allow this agent" as the last step and pre-selects it |
 | D63 | One owner per thing (replaces D56) | The connection (URL, sign-in, secrets) is edited only in Settings and in the shared sign-in step. Who may use it is edited in both places, as the same switch: Settings shows the list of agents, the drawer shows this agent's switch and tool picker. The drawer lists the agent's allowed connectors first, then "Available in Studio" (connected, not allowed), then inherited harness items read-only |
 
-**Open for the owner:** chat channels (people reaching an agent from Slack, Telegram, Lark) are proposed out of this row. Slack, Discord, Linear and GitHub mentions need a hosted relay (Orca runs its own cloud for them; Legos has none), while Telegram and Lark can run in the daemon with the owner's own bot token or app. Composio (a big catalog behind one key) is proposed as a later catalog layer; this row ships Orca's vendor list, Add by URL and Custom.
+**Decided (owner, 2026-12-19):** the catalog ships three layers in this row: the vendor MCP list (Orca's, D59), Add by URL / Custom, and **Composio** (D64). Chat channels (people reaching an agent from Slack, Telegram, Lark, Discord, GitHub, Linear) are **out of scope**: Slack, Discord, Linear and GitHub need a hosted relay like Orca Cloud, which Legos does not have.
+
+| # | Topic | Decision |
+|---|---|---|
+| D64 | Composio | The owner pastes a Composio project key once (sealed in the daemon, never given to an engine; calls to `backend.composio.dev` only from the daemon). Before a key the catalog shows the curated popular apps; after, Composio's full list. Connecting an app runs Composio's own sign-in in the browser. Each agent allowed to use Composio apps gets one Composio session MCP server through the gateway, which adds the key; per-app allow follows D60, per-tool D51. Apps Studio reaches directly (vendor list) are listed once, under the direct route |
 
 ## 4. Architecture
 
@@ -158,6 +162,7 @@ Settings › MCP servers and Settings › Skills: the list with scope chips, a p
 | CP-8 | Settings and the Tools tab as D56; light and dark | verify-legos entry, `e2e/g12-ui.mjs`, screenshots |
 | CP-10 | A catalog OAuth app: sign-in against a fake authorization server (PKCE, dynamic registration, refresh); the token is stored sealed, added by the gateway, absent from the engine's `mcpServers`; revoke removes it | `cargo test` |
 | CP-11 | The same catalog and sign-in steps from Settings and from the agent drawer; from the drawer the agent ends allowed; state chips match | `e2e/g12-ui.mjs`, screenshots light and dark |
+| CP-12 | Composio: key sealed and never in an engine's config; curated list before a key; connect returns Composio's sign-in URL; an allowed agent gets one Composio gateway entry (fake Composio API) | `cargo test` |
 | CP-9 | **Owner-run, small token cost:** a gateway server works in one real Codex and one real Claude Code session, and an unassigned one is absent | Owner |
 
 ## 6. Build order
@@ -170,7 +175,7 @@ One branch and one PR, with checkpoint commits; the gateway is the largest step.
 | U1 | Scope and per-agent delivery; capabilities; revision hash | `cargo test` (CP-1, CP-6, CP-7) |
 | U2 | Gateway: lease route per server, sealed secrets, shared command servers, allow-lists, audit | `cargo test` (CP-2, CP-3) |
 | U3 | Discovery and Copy | `cargo test` (CP-4) |
-| U3b | Catalog data, OAuth client and sign-in routes | `cargo test` (CP-10) |
+| U3b | Catalog data, OAuth client and sign-in routes; Composio key, app list and connect | `cargo test` (CP-10, CP-12) |
 | U4 | Install in harness with ledger and reconcile; migration of today's toggles | `cargo test` (CP-5) |
 | U5 | Prototype (shared catalog and sign-in steps in Settings and the drawer), design system, `web/` |  lint, type check, build, `ui-render-diff.mjs` |
 | U6 | verify-legos entry, `e2e/g12-ui.mjs`; owner-run CP-9 | CP-8, CP-9 |
