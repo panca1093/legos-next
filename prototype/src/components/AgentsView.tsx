@@ -203,6 +203,7 @@ export function AgentsView({
         <AgentPage
           key={`${pageAgent.id}:${page?.target ?? ''}`}
           agent={pageAgent}
+          agents={agents}
           initialTarget={page?.target}
           mcpServers={mcpServers}
           onBack={() => setPage(null)}
