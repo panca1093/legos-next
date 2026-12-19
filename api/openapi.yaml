@@ -25,6 +25,7 @@ tags:
   - name: terminals
   - name: packets
   - name: mcp-servers
+  - name: connectors
   - name: harness
 
 paths:
@@ -1978,6 +1979,7 @@ paths:
     post:
       tags: [mcp-servers]
       operationId: createMcpServer
+      description: "Settings adds a catalog entry as a Studio-wide server allowed to no agent. Set allow_agent from an agent drawer to allow that agent only. catalog_id and url_variable resolve the entry's URL on the daemon."
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/McpServerInput"}}}}
       responses:
         "201": {description: Configured, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
@@ -2040,6 +2042,98 @@ paths:
       responses:
         "200": {description: Probe result, content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, status: {type: string}, latency_ms: {type: number}, tools: {type: array, items: {type: string}}, error: {type: string}}}}}}
         "409": {$ref: "#/components/responses/Problem"}
+  /mcp-servers/{server_id}/sign-in:
+    parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [mcp-servers]
+      operationId: startMcpServerSignIn
+      description: Discovers OAuth metadata from the upstream 401 challenge, registers a client dynamically and returns an authorization URL with PKCE and resource. Tokens are sealed in the daemon and never returned.
+      responses:
+        "200": {description: Authorization URL, content: {application/json: {schema: {$ref: "#/components/schemas/McpSignInStart"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [mcp-servers]
+      operationId: signOutMcpServer
+      description: Revokes and deletes the stored tokens.
+      responses:
+        "200": {description: Signed out, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+  /mcp-servers/{server_id}/sign-in/finish:
+    parameters: [{name: server_id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [mcp-servers]
+      operationId: finishMcpServerSignIn
+      description: Completes sign-in from a pasted callback URL when the loopback callback was not reachable. The state in the URL must match the pending sign-in.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [callback_url], properties: {callback_url: {type: string, writeOnly: true}}}}}}
+      responses:
+        "200": {description: Signed in, headers: {ETag: {$ref: "#/components/headers/ETag"}}, content: {application/json: {schema: {$ref: "#/components/schemas/McpServer"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /oauth/callback:
+    get:
+      tags: [mcp-servers]
+      operationId: mcpOAuthCallback
+      security: []
+      description: Loopback redirect target for connector sign-in. Bound to a pending sign-in by state and rejected otherwise; it takes no device authentication. Returns a small HTML page.
+      parameters:
+        - {name: state, in: query, required: true, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: error, in: query, schema: {type: string}}
+      responses:
+        "200": {description: Sign-in complete, content: {text/html: {schema: {type: string}}}}
+        "400": {description: Unknown state or failed exchange, content: {text/html: {schema: {type: string}}}}
+  /connectors/catalog:
+    get:
+      tags: [connectors]
+      operationId: listConnectorCatalog
+      description: Vendor MCP entries, Add by URL (custom) and Composio's curated apps, each with Studio's state. An app with a direct route is listed once.
+      parameters:
+        - {name: category, in: query, schema: {$ref: "#/components/schemas/ConnectorCategory"}}
+        - {name: agent_id, in: query, schema: {type: string}, description: "When set, entries report whether this agent is allowed."}
+      responses:
+        "200": {description: Catalog, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: "#/components/schemas/ConnectorCatalogEntry"}}}}}}}
+  /composio/key:
+    put:
+      tags: [connectors]
+      operationId: setComposioKey
+      description: Owner only. Seals the Composio key. It is never returned.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [key], properties: {key: {type: string, writeOnly: true}}}}}}
+      responses:
+        "200": {description: Saved, content: {application/json: {schema: {$ref: "#/components/schemas/ComposioKeyState"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [connectors]
+      operationId: deleteComposioKey
+      description: Owner only. Removes the sealed key.
+      responses:
+        "200": {description: Removed, content: {application/json: {schema: {$ref: "#/components/schemas/ComposioKeyState"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+  /composio/apps:
+    get:
+      tags: [connectors]
+      operationId: listComposioApps
+      description: Curated apps before a key is saved, the full list after.
+      parameters:
+        - {name: query, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Apps, content: {application/json: {schema: {type: object, required: [has_key, items], properties: {has_key: {type: boolean}, items: {type: array, items: {$ref: "#/components/schemas/ConnectorCatalogEntry"}}, next_cursor: {type: [string, "null"]}}}}}}
+        "502": {$ref: "#/components/responses/Problem"}
+  /composio/apps/{slug}/connect:
+    parameters: [{name: slug, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [connectors]
+      operationId: connectComposioApp
+      description: Returns Composio's sign-in URL for the app. Requires a saved key.
+      responses:
+        "200": {description: Sign-in URL, content: {application/json: {schema: {type: object, required: [url], properties: {url: {type: string}}}}}}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "502": {$ref: "#/components/responses/Problem"}
   /packets:
     get:
       tags: [packets]
@@ -3221,6 +3315,51 @@ components:
             authorization: {type: [string, "null"], writeOnly: true, description: "HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear."}
             headers: {type: [object, "null"], additionalProperties: {type: string}, writeOnly: true, description: HTTP/SSE upstream headers. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear. Use authorization for the Authorization header.}
             env: {type: [object, "null"], additionalProperties: {type: string}, writeOnly: true, description: Stdio upstream environment. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear.}
+            catalog_id: {type: string, description: Catalog entry this server was added from. Resolves endpoint and sign-in kind on the daemon.}
+            url_variable: {type: string, description: "Value for the entry url_variable, substituted into its URL."}
+            allow_agent: {type: string, description: "Agent ID to allow on creation (agent drawer). Omit from Settings."}
+    McpSignInState:
+      type: string
+      enum: [signed_in, needs_sign_in, sign_in_again, waiting, unreachable, unsupported]
+    McpSignInStart:
+      type: object
+      required: [authorization_url]
+      properties:
+        authorization_url: {type: string}
+        expires_at: {type: string, format: date-time}
+    ConnectorCategory:
+      type: string
+      enum: [coding, chat, monitoring, docs, mail, sales, design]
+    ConnectorUrlVariable:
+      type: object
+      required: [key, label]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        default: {type: string}
+        placeholder: {type: string}
+        choices: {type: array, items: {type: string}}
+    ConnectorCatalogEntry:
+      type: object
+      required: [id, name, category, sign_in, route, state]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        line: {type: string}
+        category: {$ref: "#/components/schemas/ConnectorCategory"}
+        url: {type: string}
+        url_variable: {$ref: "#/components/schemas/ConnectorUrlVariable"}
+        sign_in: {type: string, enum: [oauth, key, none]}
+        route: {type: string, enum: [mcp, composio, custom]}
+        logo: {type: string}
+        server_id: {type: [string, "null"], description: Studio server added from this entry}
+        state: {type: string, enum: [add, connected, needs_sign_in, sign_in_again]}
+        allowed: {type: boolean, description: Present when agent_id was requested}
+    ComposioKeyState:
+      type: object
+      required: [has_key]
+      properties:
+        has_key: {type: boolean, readOnly: true}
     McpServer:
       allOf:
         - {$ref: "#/components/schemas/McpServerDefinition"}
@@ -3233,6 +3372,8 @@ components:
             has_env: {type: boolean, readOnly: true}
             provenance: {$ref: "#/components/schemas/CapabilityProvenance"}
             status: {type: string, enum: [connected, paused, error, unconfirmed]}
+            sign_in: {$ref: "#/components/schemas/McpSignInState"}
+            catalog_id: {type: string}
             latency_ms: {type: [number, "null"]}
             tools: {type: array, items: {type: string}}
             created_at: {type: string, format: date-time}
