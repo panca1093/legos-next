@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { UpdateRow } from './UpdateCard';
-import { FoundInHarnesses, ServerScope } from './CapabilitiesSettings';
+import type { FoundItem, FoundSource } from '../data/agentHome';
+import { FoundInHarnesses, ServerScope, type SourceOutcome } from './CapabilitiesSettings';
 import type { AppUpdate } from './UpdateCard';
 import {
   Check,
@@ -62,6 +63,8 @@ export function SettingsView({
   onToggleSkillAgent,
   onAddSkill,
 }: SettingsViewProps) {
+  const [sourceOutcomes, setSourceOutcomes] = useState<Record<string, SourceOutcome>>({});
+
   // MCP state
   const [testingId, setTestingId] = useState<string | null>(null);
   const [addingMcp, setAddingMcp] = useState(false);
@@ -127,6 +130,40 @@ export function SettingsView({
     setSkillDesc('');
     setAddingSkill(false);
   };
+
+  const handleImport = (item: FoundItem, source: FoundSource) => {
+    if (item.kind === 'mcp') {
+      onAddMcp({
+        id: item.id,
+        name: item.name,
+        transport: item.detail.startsWith('stdio') ? 'stdio' : 'sse',
+        endpoint: item.detail,
+        status: 'connected',
+        latencyMs: 0,
+        tools: ['search', 'read'],
+        enabled: true,
+        description: 'Imported from a harness with sealed credentials.',
+        harnesses: [source.harness],
+        source: source.location,
+      });
+      return;
+    }
+    onAddSkill({
+      id: item.id,
+      name: item.name,
+      category: 'Docs',
+      version: '1.0.0',
+      description: item.detail,
+      trigger: 'On agent invocation',
+      requiresApproval: true,
+      enabled: true,
+      assignedAgentIds: agents.filter((agent) => agent.engine === source.harness).map((agent) => agent.id),
+      source: source.location,
+    });
+  };
+
+  const handleSourceOutcome = (id: string, outcome: SourceOutcome) =>
+    setSourceOutcomes((current) => ({ ...current, [id]: outcome }));
 
   const tabs: { id: SettingsTab; label: string; icon: typeof Shield; count?: number }[] = [
     { id: 'general', label: 'General & Guardrails', icon: Shield },
@@ -453,21 +490,10 @@ export function SettingsView({
 
             <FoundInHarnesses
               kind="mcp"
-              onCopy={(item) =>
-                onAddMcp({
-                  id: `mcp-${item.id}`,
-                  name: item.name,
-                  transport: item.detail.startsWith('stdio') ? 'stdio' : 'sse',
-                  endpoint: item.detail,
-                  status: 'connected',
-                  latencyMs: 0,
-                  tools: ['search', 'read'],
-                  enabled: true,
-                  description: `Copied from ${item.harness}; tokens sealed in Studio.`,
-                  harnesses: [item.harness],
-                  source: `${item.harness} config`,
-                })
-              }
+              studioIds={mcpServers.map(({ id }) => id)}
+              outcomes={sourceOutcomes}
+              onOutcome={handleSourceOutcome}
+              onImport={handleImport}
             />
 
             <div className="space-y-3">
@@ -573,7 +599,13 @@ export function SettingsView({
         {/* TAB 3: PLUGIN SKILLS */}
         {activeTab === 'skills' ? (
           <div className="space-y-4">
-            <FoundInHarnesses kind="skill" onCopy={() => undefined} />
+            <FoundInHarnesses
+              kind="skill"
+              studioIds={skills.map(({ id }) => id)}
+              outcomes={sourceOutcomes}
+              onOutcome={handleSourceOutcome}
+              onImport={handleImport}
+            />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">
@@ -720,6 +752,7 @@ export function SettingsView({
                       {sk.description}
                     </p>
 
+                    {sk.source ? <p className="text-label text-[var(--ink-muted)]">Source: {sk.source}</p> : null}
                     <div className="text-label text-[var(--ink-muted)]">
                       Trigger:{' '}
                       <span className="font-mono text-[var(--ink-secondary)]">

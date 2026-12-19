@@ -9,4 +9,5 @@ The real Legos Studio prototype (the repo's `prototype/`, React 19 + Vite, mock 
 - **Terminal:** the Terminal button in the status bar (or ⌘J) opens a tab. Split right or below, maximize, drag dividers. Try `legos run --label tests --split=below -- go test ./...`, ↑ history, Tab completion, `cd handlers`, Ctrl+L, Ctrl+C.
 - **Status bar:** click usage for the per-engine list, the host name to switch Local or VPS, "need you" to jump to the first item.
 - **Home:** spend cap, tiles, throughput, agent performance, spaces, MCP & skills, activity. The account menu switches theme.
+- **MCP and skills:** Settings → MCP Connections or Plugin Skills → Found in your harnesses. Matching entries keep their individual sources. Move sentry to choose and confirm one server source, move linear to see a conflict, or move release-notes from Claude to see partial completion and retry. Escape returns focus to the action that opened the dialog. Copy and Install show how native access can continue independently.
 - Timers simulate agents; nothing talks to a daemon.

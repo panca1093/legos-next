@@ -244,6 +244,7 @@ export interface PluginSkill {
   requiresApproval: boolean;
   enabled: boolean;
   assignedAgentIds: string[];
+  source?: string;
 }
 
 export interface ActivityEntry {
