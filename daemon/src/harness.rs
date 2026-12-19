@@ -934,9 +934,646 @@ pub fn discover(home: &Path) -> Vec<DiscoveredItem> {
     found
 }
 
+use axum::http::StatusCode;
+use laravel::http::Response;
+use laravel::prelude::{Inject, Request, Router};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Daemon,
+    http::{self, Error as HttpError, Result as HttpResult, device, json_response},
+    mcp, skills, store,
+};
+
+pub fn routes(route: &mut Router) {
+    route.get("/harness/found", found);
+    route.post("/harness/found/copy", copy_found);
+}
+
+fn digest(parts: &[&str]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn kind_name(kind: DiscoveryKind) -> &'static str {
+    match kind {
+        DiscoveryKind::Server => "server",
+        DiscoveryKind::Connector => "connector",
+        DiscoveryKind::Skill => "skill",
+        DiscoveryKind::Plugin => "plugin",
+    }
+}
+
+pub(crate) fn source_id(source: &DiscoverySource) -> String {
+    digest(&[
+        source.harness,
+        &source.path.to_string_lossy(),
+        &source.key,
+        kind_name(source.kind),
+    ])
+}
+
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@+,".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+fn entry_transport(entry: &Value) -> &'static str {
+    match (entry["url"].as_str(), entry["type"].as_str()) {
+        (Some(_), Some("sse")) => "sse",
+        (Some(_), _) => "http",
+        _ => "stdio",
+    }
+}
+
+fn entry_endpoint(entry: &Value) -> String {
+    if let Some(url) = entry["url"].as_str() {
+        return url.to_owned();
+    }
+    let args = entry["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    std::iter::once(entry["command"].as_str().unwrap_or_default())
+        .chain(args)
+        .map(shell_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn string_map(value: &Value) -> serde_json::Map<String, Value> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Number(_) | Value::Bool(_) => value.to_string(),
+                _ => return None,
+            };
+            Some((key.clone(), json!(text)))
+        })
+        .collect()
+}
+
+fn server_input(item: &DiscoveredItem) -> Result<Value> {
+    let entry = item
+        .entry
+        .as_ref()
+        .context("source has no server definition")?;
+    let mut input = json!({
+        "name": item.name,
+        "transport": entry_transport(entry),
+        "endpoint": entry_endpoint(entry),
+        "description": item.description,
+    });
+    let mut headers = string_map(&entry["headers"]);
+    let authorization = headers
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case("authorization"))
+        .cloned()
+        .and_then(|key| headers.remove(&key));
+    if let Some(value) = authorization {
+        input["authorization"] = value;
+    }
+    if !headers.is_empty() {
+        input["headers"] = Value::Object(headers);
+    }
+    let env = string_map(&entry["env"]);
+    if !env.is_empty() && input["transport"] == "stdio" {
+        input["env"] = Value::Object(env);
+    }
+    Ok(input)
+}
+
+fn has_secrets(input: &Value) -> (bool, bool) {
+    (
+        input.get("env").is_some(),
+        input.get("headers").is_some() || input.get("authorization").is_some(),
+    )
+}
+
+/// Binds a confirmation to the exact source and its current contents.
+pub(crate) fn snapshot_token(item: &DiscoveredItem) -> Result<String> {
+    let content = match item.source.kind {
+        DiscoveryKind::Server => item.entry.clone().unwrap_or_default().to_string(),
+        DiscoveryKind::Skill => {
+            let mut hasher = Sha256::new();
+            for (path, bytes) in source_tree(&item.source.path)? {
+                hasher.update(path.to_string_lossy().as_bytes());
+                hasher.update([0]);
+                hasher.update(bytes.unwrap_or_default());
+                hasher.update([0]);
+            }
+            hasher
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }
+        _ => bail!("source cannot be moved"),
+    };
+    Ok(digest(&[&source_id(&item.source), &content]))
+}
+
+fn movable(item: &DiscoveredItem) -> bool {
+    !item.inherited
+        && matches!(
+            item.source.kind,
+            DiscoveryKind::Server | DiscoveryKind::Skill
+        )
+        && supported(item.source.harness)
+}
+
+fn group_key(item: &DiscoveredItem) -> String {
+    let endpoint = item.entry.as_ref().map(entry_endpoint).unwrap_or_default();
+    digest(&[
+        kind_name(item.source.kind),
+        &item.name.to_lowercase(),
+        &endpoint,
+    ])
+}
+
+async fn studio_matches(item: &DiscoveredItem) -> HttpResult<Vec<Value>> {
+    let mut db = store::connection().await?;
+    let mut out = Vec::new();
+    match item.source.kind {
+        DiscoveryKind::Server => {
+            let endpoint = item.entry.as_ref().map(entry_endpoint).unwrap_or_default();
+            for server in store::list(&mut db, "mcp_server", None).await? {
+                if server["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&item.name))
+                    || server["endpoint"].as_str() == Some(endpoint.as_str())
+                {
+                    out.push(json!({"kind": "server", "id": server["id"]}));
+                }
+            }
+        }
+        DiscoveryKind::Skill => {
+            let slug = skills::slug_of(&item.name);
+            let found: Option<String> = laravel::db::sqlx::query_scalar(
+                "SELECT slug FROM skill_versions WHERE slug = ? LIMIT 1",
+            )
+            .bind(&slug)
+            .fetch_optional(&mut *db)
+            .await?;
+            if let Some(slug) = found {
+                out.push(json!({"kind": "skill", "id": slug}));
+            }
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
+    let mut groups: BTreeMap<String, Value> = BTreeMap::new();
+    for item in discover(home) {
+        let key = group_key(&item);
+        let input = if item.source.kind == DiscoveryKind::Server {
+            server_input(&item).ok()
+        } else {
+            None
+        };
+        let (has_env, has_headers) = input.as_ref().map(has_secrets).unwrap_or_default();
+        let access = if !item.inherited
+            && matches!(
+                item.source.kind,
+                DiscoveryKind::Server | DiscoveryKind::Skill
+            ) {
+            "copyable"
+        } else {
+            "inherited"
+        };
+        let reason = match (access, item.source.kind) {
+            ("inherited", DiscoveryKind::Connector) => {
+                "Account connector signed in through the harness"
+            }
+            ("inherited", DiscoveryKind::Plugin) => "Provided by a plugin",
+            ("inherited", _) => "Managed outside the user config or signed in through the harness",
+            _ if !supported(item.source.harness) => "Move is not available for this harness",
+            _ => "",
+        };
+        let mut source = json!({
+            "source_id": source_id(&item.source),
+            "harness": item.source.harness,
+            "path": item.source.path.to_string_lossy(),
+            "key": item.source.key,
+            "access": access,
+            "has_env": has_env,
+            "has_headers": has_headers,
+        });
+        if !reason.is_empty() {
+            source["reason"] = json!(reason);
+        }
+        if movable(&item)
+            && let Ok(token) = snapshot_token(&item)
+        {
+            source["confirmation"] = json!(token);
+        }
+        match groups.get_mut(&key) {
+            Some(group) => group["sources"].as_array_mut().unwrap().push(source),
+            None => {
+                let mut group = json!({
+                    "kind": kind_name(item.source.kind),
+                    "name": item.name,
+                    "description": item.description,
+                    "sources": [source],
+                    "studio_matches": studio_matches(&item).await?,
+                });
+                if let Some(entry) = &item.entry {
+                    group["transport"] = json!(entry_transport(entry));
+                }
+                groups.insert(key, group);
+            }
+        }
+    }
+    Ok(json!({"items": groups.into_values().collect::<Vec<_>>()}))
+}
+
+pub(crate) struct Imported {
+    pub kind: &'static str,
+    pub id: String,
+    pub item: DiscoveredItem,
+}
+
+fn problem(status: StatusCode, code: &'static str, detail: &str) -> HttpError {
+    HttpError::new(status, code, detail)
+}
+
+/// The one verified import path for Copy and Move: persists, then re-reads the Studio side before reporting success.
+pub(crate) async fn import_verified(
+    daemon: &Daemon,
+    home: &Path,
+    source_id_in: &str,
+    action: &str,
+) -> HttpResult<Imported> {
+    let item = discover(home)
+        .into_iter()
+        .find(|item| source_id(&item.source) == source_id_in)
+        .ok_or_else(HttpError::not_found)?;
+    if item.inherited
+        || !matches!(
+            item.source.kind,
+            DiscoveryKind::Server | DiscoveryKind::Skill
+        )
+    {
+        return Err(problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Inherited sources are read-only",
+        ));
+    }
+    let provenance = json!({
+        "source_id": source_id_in,
+        "harness": item.source.harness,
+        "path": item.source.path.to_string_lossy(),
+        "key": item.source.key,
+        "action": action,
+    });
+    let conflict = |detail: &str| problem(StatusCode::CONFLICT, "conflict", detail);
+    if item.source.kind == DiscoveryKind::Skill {
+        let source =
+            source_tree(&item.source.path).map_err(|e| HttpError::invalid(e.to_string()))?;
+        let (view, _) = skills::save_skill(
+            daemon,
+            &item.source.path,
+            json!({"kind": "folder", "path": item.source.path.to_string_lossy()}),
+            skills::SkillPolicy {
+                scope: Some(mcp::import_scope(item.source.harness)),
+                private_agent_id: None,
+                provenance: Some(provenance),
+            },
+        )
+        .await?;
+        let stored = daemon
+            .config
+            .data
+            .join("skills")
+            .join(view["slug"].as_str().unwrap_or_default())
+            .join(view["hash"].as_str().unwrap_or_default());
+        if skill_tree(&stored).ok().as_ref() != Some(&source) {
+            return Err(conflict("The stored skill does not match the source"));
+        }
+        return Ok(Imported {
+            kind: "skill",
+            id: view["slug"].as_str().unwrap_or_default().to_owned(),
+            item,
+        });
+    }
+    let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
+    let want = has_secrets(&input);
+    let existing = {
+        let mut db = store::connection().await?;
+        store::list(&mut db, "mcp_server", None)
+            .await?
+            .into_iter()
+            .find(|s| {
+                s["provenance"]["source_id"] == source_id_in
+                    && s["endpoint"] == input["endpoint"]
+                    && s["name"] == input["name"]
+            })
+    };
+    let id = match existing {
+        Some(server) => server["id"].as_str().unwrap_or_default().to_owned(),
+        None => mcp::save_server(
+            daemon,
+            &input,
+            Some(mcp::import_scope(item.source.harness)),
+            Some(provenance),
+        )
+        .await?["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    };
+    let view = mcp::read_server(&id).await?;
+    let got = (
+        view["has_env"] == true,
+        view["has_headers"] == true || view["has_authorization"] == true,
+    );
+    if view["endpoint"] != input["endpoint"]
+        || got != want
+        || !mcp::credentials_usable(&daemon.config.data, &id).await?
+    {
+        return Err(conflict("The Studio copy could not be verified"));
+    }
+    Ok(Imported {
+        kind: "server",
+        id,
+        item,
+    })
+}
+
+async fn found(req: Request) -> HttpResult<Response> {
+    device::auth(req.headers()).await?;
+    let home = default_home().map_err(|_| HttpError::internal())?;
+    Ok(json_response(StatusCode::OK, discovery(&home).await?))
+}
+
+async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
+    device::auth(req.headers()).await?;
+    let input = http::body(&req)?;
+    let id = http::required(&input, "source_id", 128)?;
+    let home = default_home().map_err(|_| HttpError::internal())?;
+    let done = import_verified(&daemon, &home, id, "copy").await?;
+    Ok(json_response(
+        StatusCode::OK,
+        json!({"kind": done.kind, "id": done.id}),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_app(dir: &Path) -> (laravel::prelude::Application, std::sync::Arc<Daemon>) {
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        crate::vecmem::register();
+        let config = crate::node::Config {
+            data: dir.to_owned(),
+            port: 0,
+            bind: "loopback".into(),
+            addr: None,
+            allowed_hosts: vec![],
+            web_dir: None,
+            name: None,
+            kind: None,
+            terminal: crate::node::Terminal { enabled: false },
+            detected: vec![],
+        };
+        let (db_path, boot, svc) = (dir.to_owned(), config.clone(), config);
+        let app = laravel::prelude::Application::configure()
+            .with_config(move |cfg, _| cfg.database = store::configure(&db_path))
+            .with_services(move |app| {
+                let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
+                app.instance(Daemon {
+                    config: svc.clone(),
+                    engines: vec![],
+                    changed: tokio::sync::watch::channel(()).0,
+                    pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+                    local_pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
+                    turns: Default::default(),
+                    peers: Default::default(),
+                    mcp: Default::default(),
+                    drivers: Default::default(),
+                    embedder: crate::embed::Embedder::new(svc.data.join("models/e5")),
+                    settings: tokio::sync::Mutex::new(svc),
+                    usage: Default::default(),
+                    terminals: Default::default(),
+                    logins: Default::default(),
+                    apikeys,
+                    terminal_paths: Default::default(),
+                    shutting_down: AtomicBool::new(false),
+                    config_rev: AtomicU64::new(0),
+                });
+            })
+            .booted(move |_| async move {
+                store::migrate(&boot)
+                    .await
+                    .map_err(|e| laravel::abort_with(500, e.to_string()))
+            })
+            .try_create()
+            .unwrap();
+        let daemon = futures_lite_block(async {
+            app.boot().await.unwrap();
+            app.resolve::<Daemon>().await.into()
+        });
+        (app, daemon)
+    }
+
+    fn futures_lite_block<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
+    }
+
+    fn snapshot_dir(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = BTreeMap::new();
+        let mut stack = vec![root.to_owned()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.insert(path.clone(), fs::read(&path).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn discovery_groups_sources_and_copy_seals_without_touching_harness_files() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        fs::write(data.path().join("secret.key"), [9_u8; 32]).unwrap();
+        let shared = br#"{"mcpServers":{"same":{"command":"/usr/bin/true","args":["a b"],"env":{"TOKEN":"fixture-secret"}}}}"#;
+        let fixtures: [(&str, &[u8]); 8] = [
+            (".claude.json", shared),
+            (".codex/config.toml", b"[mcp_servers.same]\ncommand = '/usr/bin/true'\nargs = ['a b']\n[mcp_servers.same.env]\nTOKEN = 'fixture-secret'\n"),
+            (".gemini/settings.json", shared),
+            (".gemini/config/mcp_config.json", shared),
+            (".pi/agent/mcp.json", shared),
+            (".config/opencode/opencode.json", br#"{"mcp":{"servers":{"same":{"command":["/usr/bin/true","a b"],"environment":{"TOKEN":"fixture-secret"}}}}}"#),
+            (".kimi-code/mcp.json", shared),
+            (".copilot/mcp-config.json", shared),
+        ];
+        for (path, bytes) in fixtures {
+            write_fixture(home.path(), path, bytes);
+        }
+        write_fixture(
+            home.path(),
+            ".claude/skills/review/SKILL.md",
+            b"---\nname: Review\ndescription: Review changes\n---\nbody",
+        );
+        write_fixture(
+            home.path(),
+            ".claude/skills/review/references/checklist.md",
+            b"Read me",
+        );
+        write_fixture(
+            home.path(),
+            ".claude/skills/review/scripts/run.sh",
+            b"#!/bin/sh\n",
+        );
+        write_fixture(home.path(), ".claude.json.d/unused", b"x");
+        let plugin = home.path().join(".claude/plugins/cache/local/tool/1");
+        write_fixture(
+            home.path(),
+            ".claude/plugins/installed_plugins.json",
+            serde_json::to_vec(
+                &json!({"plugins":{"tool@local":[{"scope":"user","installPath":plugin}]}}),
+            )
+            .unwrap()
+            .as_slice(),
+        );
+        write_fixture(
+            home.path(),
+            ".claude/plugins/cache/local/tool/1/.mcp.json",
+            br#"{"mcpServers":{"helper":{"command":"unused"}}}"#,
+        );
+        let before = snapshot_dir(home.path());
+
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let view = discovery(home.path()).await.unwrap();
+            let items = view["items"].as_array().unwrap();
+            let server = items
+                .iter()
+                .find(|i| i["kind"] == "server" && i["name"] == "same")
+                .unwrap();
+            let sources = server["sources"].as_array().unwrap();
+            assert_eq!(sources.len(), 8);
+            let ids: BTreeSet<_> = sources
+                .iter()
+                .map(|s| s["source_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids.len(), 8);
+            assert!(
+                sources
+                    .iter()
+                    .all(|s| s["access"] == "copyable" && s["has_env"] == true)
+            );
+            assert!(!view.to_string().contains("fixture-secret"));
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i["kind"] == "plugin" || i["name"] == "helper")
+            );
+            for inherited in items
+                .iter()
+                .filter(|i| matches!(i["kind"].as_str(), Some("plugin" | "connector")))
+            {
+                assert!(
+                    inherited["sources"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|s| s["access"] == "inherited")
+                );
+                let id = inherited["sources"][0]["source_id"].as_str().unwrap();
+                let err = import_verified(&daemon, home.path(), id, "copy")
+                    .await
+                    .err()
+                    .unwrap();
+                assert_eq!(err.0, StatusCode::FORBIDDEN);
+            }
+            assert_eq!(
+                import_verified(&daemon, home.path(), "nope", "copy")
+                    .await
+                    .err()
+                    .unwrap()
+                    .0,
+                StatusCode::NOT_FOUND
+            );
+
+            let codex = sources.iter().find(|s| s["harness"] == "codex").unwrap();
+            let done = import_verified(
+                &daemon,
+                home.path(),
+                codex["source_id"].as_str().unwrap(),
+                "copy",
+            )
+            .await
+            .unwrap();
+            let again = import_verified(
+                &daemon,
+                home.path(),
+                codex["source_id"].as_str().unwrap(),
+                "copy",
+            )
+            .await
+            .unwrap();
+            assert_eq!(done.id, again.id);
+            let stored = mcp::read_server(&done.id).await.unwrap();
+            assert_eq!(stored["endpoint"], "/usr/bin/true 'a b'");
+            assert_eq!(stored["has_env"], true);
+            assert_eq!(stored["scope"], mcp::import_scope("codex"));
+            assert_eq!(stored["provenance"]["action"], "copy");
+            assert!(!stored.to_string().contains("fixture-secret"));
+            assert!(
+                mcp::credentials_usable(&daemon.config.data, &done.id)
+                    .await
+                    .unwrap()
+            );
+
+            let skill = items.iter().find(|i| i["kind"] == "skill").unwrap();
+            let skill_id = skill["sources"][0]["source_id"].as_str().unwrap();
+            let copied = import_verified(&daemon, home.path(), skill_id, "copy")
+                .await
+                .unwrap();
+            assert_eq!((copied.kind, copied.id.as_str()), ("skill", "review"));
+            let after = discovery(home.path()).await.unwrap();
+            let matched = after["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["kind"] == "server" && i["name"] == "same")
+                .unwrap();
+            assert_eq!(matched["studio_matches"][0]["id"], done.id.as_str());
+        })
+        .await;
+        assert_eq!(snapshot_dir(home.path()), before);
+    }
 
     fn write_fixture(home: &Path, relative: &str, contents: &[u8]) -> PathBuf {
         let path = home.join(relative);
