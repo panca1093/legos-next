@@ -196,6 +196,7 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
   );
   const allowed = items.filter((i) => (i.origin === 'managed' || i.origin === 'private') && i.delivery !== 'omitted');
   const offered = new Set(available.map((entry) => entry.server_id));
+  const availableRows = [...new Map(available.map((entry) => [entry.server_id, entry.route === 'composio' ? { ...entry, name: 'Composio' } : entry])).values()];
   const omitted = items.filter((i) => i.delivery === 'omitted' && !offered.has(i.managed?.id));
   const shared = items.filter((i) => i.origin !== 'managed' && i.origin !== 'private' && i.delivery !== 'omitted');
   const list = (rows: typeof items, allow = false) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row(allow))}</ul>;
@@ -205,11 +206,11 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
         <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">{agentName ? `Allowed for ${agentName}` : 'Allowed'}</h3>
         {allowed.length ? list(allowed, true) : <p className="text-label text-[var(--ink-muted)]">None</p>}
       </section>
-      {available.length ? (
+      {availableRows.length ? (
         <section className="space-y-2">
           <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Available in Studio</h3>
           <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">
-            {available.map((entry) => (
+            {availableRows.map((entry) => (
               <li key={entry.id} className="flex items-center justify-between gap-2 px-3 py-2 text-body-sm text-[var(--ink)]">
                 <span className="truncate">{entry.name}</span>{check(entry.server_id!, entry.name, false)}
               </li>
