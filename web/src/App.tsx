@@ -221,6 +221,8 @@ function applyConfirmedHistory(tree: Tree, flags: ReadonlyMap<string, boolean>):
   };
 }
 
+const FINISHED_LABELS: Record<string, string> = { 'goal.accepted': 'Accepted', 'goal.pr_opened': 'PR opened', 'goal.branch_ready': 'Branch ready' };
+
 function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [trees, setTrees] = useState<Tree[]>([]);
@@ -1204,7 +1206,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />;
   const recent = activity ? sessions.filter(item => !item.in_history && item.id)
     .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 10) : [];
-  const finishedWork = (feed?.items || []).filter((row) => ['goal.accepted', 'goal.pr_opened', 'goal.branch_ready'].includes(row.action || ''))
+  const finishedWork = (feed?.items || []).filter((row) => FINISHED_LABELS[row.action || ''])
     .reverse().slice(0, 10);
   const spaceGoals = goals.filter(goal => goal.space_id === activeSpaceId);
   const pendingWork = needsTotal ? <>
@@ -1380,9 +1382,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 {feed?.error && <p role="alert">Activity unavailable. <button type="button" className="account-action" onClick={() => setFeedTick((value) => value + 1)}>Retry</button></p>}
                 {finishedWork.map((row) => {
                   const goal = goals.find((item) => item.id === row.entity_id);
-                  return <button key={row.id} type="button" className="inspector-approval" disabled={!goal} onClick={() => goal && openGoal(goal)}>
+                  return <button key={row.id} type="button" className="inspector-approval" data-tone="done" disabled={!goal} onClick={() => goal && openGoal(goal)}>
                     <CircleCheck size={14} aria-hidden /><span><strong>{goal?.title || 'Goal'}</strong>
-                    <small>{(row.action || '').replace(/[._]/g, ' ')} · {spaces.find(space => space.id === row.space_id)?.name} · {new Date(row.at || '').toLocaleString()}</small></span>
+                    <small>{[FINISHED_LABELS[row.action || ''], spaces.find(space => space.id === row.space_id)?.name, new Date(row.at || '').toLocaleString()].filter(Boolean).join(' · ')}</small></span>
                   </button>;
                 })}
                 {feed && !feed.error && !finishedWork.length && <p>No completed work yet.</p>}

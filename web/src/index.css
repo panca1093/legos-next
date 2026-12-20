@@ -1637,5 +1637,7 @@ a.explorer-source:hover { background: var(--surface-3); }
 .activity-library .inspector-section-heading { margin-top: var(--space-2); }
 .activity-library small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .activity-library .inspector-approval { overflow-wrap: anywhere; }
+.inspector-approval[data-tone="done"] svg { color: var(--ok); }
+.inspector-approval[data-tone="done"] small { color: var(--muted); }
 .agent-tab-strip [role="tab"] { width: var(--control-md); height: var(--control-md); justify-content: center; position: relative; }
 .agent-tab-strip [role="tab"] > span { position: absolute; top: 0; right: 0; }

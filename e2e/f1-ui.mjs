@@ -149,7 +149,7 @@ try {
   await page.unroute(feed);
   await activity.getByRole('button', { name: 'Workspace' }).click();
   await railActivity.click();
-  const finished = activity.getByRole('button', { name: /Add a hello file.*goal accepted/ });
+  const finished = activity.getByRole('button', { name: /Add a hello file.*Accepted/ });
   await finished.waitFor();
   await finished.focus();
   await shot('activity-completed');
