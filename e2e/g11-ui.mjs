@@ -94,12 +94,12 @@ try {
   await shot('tools');
   const capabilities = '**' + base + '/capabilities';
   await page.route(capabilities, route => route.fulfill({ json: { items: [
-    { id: 'review', name: 'Review', delivery: 'gateway http' },
-    { id: 'deploy', name: 'Deploy', reason: 'Disabled by owner' },
+    { kind: 'server', name: 'Review', origin: 'managed', delivery: 'gateway_http' },
+    { kind: 'server', name: 'Deploy', origin: 'managed', delivery: 'omitted', reason: 'Disabled by owner' },
   ] } }));
   await tab('Home');
   await tab('Tools');
-  await panel.getByText('gateway http').waitFor();
+  await panel.getByText('Via Studio gateway').waitFor();
   await panel.getByText('Disabled by owner').waitFor();
   await shot('tools-contract-fixture');
   await page.unroute(capabilities);
@@ -184,7 +184,7 @@ try {
   await shot('skills-drawer');
   await button('Back to settings', panel).click();
   await button('Tools', panel).click();
-  await panel.getByText('Tool list unavailable').waitFor();
+  await panel.getByText('Not delivered').waitFor();
   await button('Back to settings', panel).click();
   const schedule = panel.getByRole('checkbox', { name: /Review open branches/ });
   await schedule.click();
