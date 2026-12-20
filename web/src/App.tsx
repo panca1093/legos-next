@@ -916,7 +916,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
   const openNeeds = () => {
-    setView('sessions');
+    if (phone || (view !== 'home' && view !== 'board')) setView('sessions');
     if (phone) {
       setRight(true);
       setInspectorTab('now');
@@ -1256,11 +1256,32 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     })}
   </>;
 
+  const leftPanel = activity && !phone ? <aside className="workspace-sidebar activity-library" style={{ width }} aria-label="Activity">
+    <button type="button" className="tree-row activity-back" onClick={() => setActivity(false)}><ChevronLeft size={15} aria-hidden />Workspace</button>
+    {pendingWork}
+    <div className="inspector-section-heading"><h3>Activity</h3></div>
+    {feed?.error && <p role="alert">Activity unavailable. <button type="button" className="account-action" onClick={() => setFeedTick((value) => value + 1)}>Retry</button></p>}
+    {finishedWork.map((row) => {
+      const goal = goals.find((item) => item.id === row.entity_id);
+      return <button key={row.id} type="button" className="inspector-approval" data-tone="done" disabled={!goal} onClick={() => goal && openGoal(goal)}>
+        <CircleCheck size={14} aria-hidden /><span><strong>{goal?.title || 'Goal'}</strong>
+        <small>{[FINISHED_LABELS[row.action || ''], spaces.find(space => space.id === row.space_id)?.name, new Date(row.at || '').toLocaleString()].filter(Boolean).join(' · ')}</small></span>
+      </button>;
+    })}
+    {feed && !feed.error && !finishedWork.length && <p>No completed work yet.</p>}
+    <div className="inspector-section-heading"><h3>Recent sessions</h3></div>
+    {recent.map(item => <button key={item.id} type="button" className="inspector-approval" onClick={() => openStudio({ sessionId: item.id })}>
+      <MessagesSquare size={14}/><span><strong>{item.title}</strong>
+      <small>{spaces.find(space => space.id === item.space_id)?.name} · {item.busy ? 'Working' : item.snippet || 'New session'}</small></span>
+    </button>)}
+    {!recent.length && <p>No recent sessions.</p>}
+  </aside> : library;
+
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
         {!phone && <NavRail view={view} onTheme={toggleTheme} dark={dark}
-          activityOpen={activity && left && view === 'sessions'} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => {
+          activityOpen={activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => {
             setProfile(undefined);
             setActivity(false);
             if (next === 'sessions') setLeft(true);
@@ -1291,11 +1312,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         {showPageLibrary && <>
           <div className="page-library">
             <header className="studio-page-bar">
-              <span className="text-body font-semibold tracking-tight">Legos Studio</span>
+              <span className="text-body font-semibold tracking-tight">{activity ? 'Activity' : 'Legos Studio'}</span>
               <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar" aria-expanded={left}
                 title="Toggle sidebar (⌘B)" onClick={() => setLeft(false)}><PanelLeft size={14} aria-hidden /></button>
             </header>
-            {library}
+            {leftPanel}
           </div>
           <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
             defaultValue={defaultWidth('--sidebar-width')} label="Resize page sidebar" onChange={resizeSidebar} />
@@ -1394,26 +1415,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && !showPageLibrary && <>
-              {activity && !phone ? <aside className="workspace-sidebar activity-library" style={{ width }} aria-label="Activity">
-                <button type="button" className="tree-row activity-back" onClick={() => setActivity(false)}><ChevronLeft size={15} aria-hidden />Workspace</button>
-                {pendingWork}
-                <div className="inspector-section-heading"><h3>Activity</h3></div>
-                {feed?.error && <p role="alert">Activity unavailable. <button type="button" className="account-action" onClick={() => setFeedTick((value) => value + 1)}>Retry</button></p>}
-                {finishedWork.map((row) => {
-                  const goal = goals.find((item) => item.id === row.entity_id);
-                  return <button key={row.id} type="button" className="inspector-approval" data-tone="done" disabled={!goal} onClick={() => goal && openGoal(goal)}>
-                    <CircleCheck size={14} aria-hidden /><span><strong>{goal?.title || 'Goal'}</strong>
-                    <small>{[FINISHED_LABELS[row.action || ''], spaces.find(space => space.id === row.space_id)?.name, new Date(row.at || '').toLocaleString()].filter(Boolean).join(' · ')}</small></span>
-                  </button>;
-                })}
-                {feed && !feed.error && !finishedWork.length && <p>No completed work yet.</p>}
-                <div className="inspector-section-heading"><h3>Recent sessions</h3></div>
-                {recent.map(item => <button key={item.id} type="button" className="inspector-approval" onClick={() => open(sessionTab(item))}>
-                  <MessagesSquare size={14}/><span><strong>{item.title}</strong>
-                  <small>{spaces.find(space => space.id === item.space_id)?.name} · {item.busy ? 'Working' : item.snippet || 'New session'}</small></span>
-                </button>)}
-                {!recent.length && <p>No recent sessions.</p>}
-              </aside> : library}
+              {leftPanel}
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
                 onChange={resizeSidebar} />

@@ -247,6 +247,9 @@ try {
   const title = page.getByText('Legos Studio', { exact: true }).filter({ visible: true });
   for (const name of ['Agent Dashboard', 'Work Items']) {
     await page.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('button', { name: 'Needs you & activity' }).click();
+    assert(await back.isVisible(), name + ' should stay open while checking activity');
+    await page.getByRole('complementary', { name: 'Activity' }).getByRole('button', { name: 'Workspace', exact: true }).click();
     const header = await back.boundingBox();
     const sidebarTitle = await title.boundingBox();
     assert(Math.abs((header.y + header.height / 2) - (sidebarTitle.y + sidebarTitle.height / 2)) <= 2);
@@ -263,6 +266,19 @@ try {
   await title.waitFor();
   await screenshots(page, 'ui', 'work-items');
   step('Dashboard and Work Items keep the studio title aligned with Back to chat');
+
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  const activity = page.getByRole('complementary', { name: 'Activity' });
+  await activity.getByRole('button', { name: /^Platform goal/ }).click();
+  await back.waitFor({ state: 'hidden' });
+  await activity.waitFor({ state: 'hidden' });
+  const workbench = page.getByLabel('Workbench bar');
+  const activeTab = workbench.getByRole('tab', { name: /^Platform goal/, selected: true });
+  const newTab = workbench.getByRole('button', { name: 'New tab' });
+  const tabBox = await activeTab.boundingBox();
+  const addBox = await newTab.boundingBox();
+  assert(Math.abs((tabBox.y + tabBox.height / 2) - (addBox.y + addBox.height / 2)) <= 2);
+  step('Opening an Activity session returns to chat and the New tab button aligns with the selected tab');
 
   if (prototype) {
     const reference = await context.newPage();

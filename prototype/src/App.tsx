@@ -35,6 +35,7 @@ import { NavRail } from './components/NavRail';
 import { NewSessionView } from './components/NewSessionView';
 import { ChatPrefs, DEFAULT_CHAT_PREFS, clampTextSize, loadChatPrefs, saveChatPrefs } from './components/ChatSettings';
 import { ResizeHandle } from './components/ResizeHandle';
+import { OverviewList } from './components/OverviewList';
 import { RightInspector } from './components/RightInspector';
 import { BoardView } from './components/BoardView';
 import { Onboarding } from './components/Onboarding';
@@ -141,6 +142,7 @@ export default function App() {
   const update = useAppUpdate();
   const openWorkerRef = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [activityOpen, setActivityOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM);
@@ -1424,7 +1426,18 @@ export default function App() {
   };
 
   const isStudioPage = view === 'home' || view === 'board';
-  const workspaceLibrary = (
+  const workspaceLibrary = activityOpen ? (
+    <aside aria-label="Activity" style={{ width: layout.sidebar }} className="flex h-full shrink-0 flex-col overflow-y-auto bg-[var(--surface-subtle)] p-3">
+      <button type="button" className="flex h-control-sm shrink-0 items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)]" onClick={() => setActivityOpen(false)}>
+        <ArrowLeft size={14} aria-hidden />Workspace
+      </button>
+      <OverviewList items={overview} agents={agents} onOpen={(item) => {
+        setActivityOpen(false);
+        setView('sessions');
+        openOverviewItem(item, true);
+      }} />
+    </aside>
+  ) : (
     <WorkspaceSidebar
       page={isStudioPage ? view : undefined}
       onDashboard={() => setView('home')}
@@ -1466,8 +1479,13 @@ export default function App() {
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail
         view={view}
-        onChangeView={(v) => { setView(v); if (v === 'sessions') setSidebarOpen(true); }}
-        onActivity={() => { setView('sessions'); setInspectorOpen(true); setInspectorTab('now'); }}
+        onChangeView={(v) => { setActivityOpen(false); setView(v); if (v === 'sessions') setSidebarOpen(true); }}
+        activityOpen={activityOpen && sidebarOpen && (isStudioPage || view === 'sessions')}
+        onActivity={() => {
+          if (!isStudioPage) setView('sessions');
+          setSidebarOpen(true);
+          setActivityOpen(true);
+        }}
         onTheme={() => setDark(d => !d)}
         dark={dark}
         needsCount={needsCount}
@@ -1565,7 +1583,7 @@ export default function App() {
       {isStudioPage && sidebarOpen && <>
         <div className="flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
           <header className="flex h-[calc(var(--control-md)+var(--space-4))] shrink-0 items-center gap-2 px-4">
-            <span className="text-body font-semibold tracking-tight">Legos Studio</span>
+            <span className="text-body font-semibold tracking-tight">{activityOpen ? 'Activity' : 'Legos Studio'}</span>
             <button type="button" aria-label="Toggle sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(false)}
               className="grid h-control-sm w-control-sm place-items-center rounded-ds-sm hover:bg-[var(--surface-hover)]"><PanelLeft size={14} aria-hidden /></button>
           </header>
@@ -1645,7 +1663,7 @@ export default function App() {
               >
                 <div className="flex items-center gap-2">
                   <span className="font-display text-body font-semibold tracking-tight text-[var(--ink)]">
-                    Legos
+                    {activityOpen ? 'Activity' : 'Legos Studio'}
                   </span>
                   <button
                     type="button"

@@ -147,6 +147,7 @@
 }
 
 .studio-new-tab {
+  align-self: center;
   position: relative;
   flex: none;
 }
