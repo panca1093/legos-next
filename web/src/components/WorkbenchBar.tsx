@@ -108,7 +108,7 @@ export function WorkbenchBar({
                 {needsSessions.has(tab.id) && <span className="tab-alert" aria-label="Needs you" />}
               </button>
               <button type="button" className="tab-close" aria-label={`Close ${label(tab)}`}
-                onClick={() => onClose(tab.key)}><X size={13} aria-hidden /></button>
+                onClick={() => onClose(tab.key)}><X size={12} aria-hidden /></button>
             </div>
           );
         })}
