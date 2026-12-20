@@ -110,7 +110,12 @@ try {
   assert.match(await other.innerText(), /7 other branches/);
   await shot('tree-collapsed');
   await other.click();
-  await page.getByText('chore/LOAN-2599-uat-scale-and-wiki'.slice(0, 12) + '…', { exact: false }).first().waitFor();
+  const longBranch = page.getByRole('button', { name: 'chore/LOAN-2599-uat-scale-and-wiki', exact: true }).first();
+  await longBranch.waitFor();
+  assert.equal(await longBranch.getAttribute('title'), 'chore/LOAN-2599-uat-scale-and-wiki');
+  const label = longBranch.locator('span.truncate');
+  assert.equal(await label.evaluate((el) => getComputedStyle(el).textOverflow), 'ellipsis');
+  assert(await label.evaluate((el) => el.scrollWidth > el.clientWidth), 'long branch name is truncated with an ellipsis');
   await shot('tree-expanded');
   step('the tree shows worktree and default branches, the rest behind "N other branches"');
 
