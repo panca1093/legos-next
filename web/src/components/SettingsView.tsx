@@ -521,7 +521,7 @@ export function SettingsView({
           <div
             role="tablist"
             aria-label="Settings sections"
-            className="mt-5 flex flex-wrap items-center gap-2"
+            className="lx-seg mt-5 inline-flex"
           >
             {tabs.map((t) => {
               const Icon = t.icon;
@@ -537,11 +537,7 @@ export function SettingsView({
                     setError('');
                     onChangeTab(t.id);
                   }}
-                  className={`flex items-center gap-2 rounded-ds-md border px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
-                      : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-                  }`}
+                  className="flex items-center gap-2 whitespace-nowrap"
                 >
                   <Icon className="h-3.5 w-3.5" aria-hidden />
                   <span>{t.label}</span>
@@ -609,7 +605,7 @@ export function SettingsView({
                 </div>)}
             </section>
 
-            <section className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 space-y-5">
+            <section className="home-card space-y-5">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                   Default access level
@@ -687,7 +683,7 @@ export function SettingsView({
               </div>
             </section>
 
-            <section className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 space-y-4">
+            <section className="home-card space-y-4">
               <h2 className="font-display text-body font-semibold text-[var(--ink)]">
                 Hard-Stop Budgets &amp; Daemon Runtime
               </h2>
@@ -784,7 +780,7 @@ export function SettingsView({
             {addingMcp ? (
               <form
                 onSubmit={(e) => void handleCreateMcp(e)}
-                className="rounded-ds-lg border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
+                className="home-card border-[var(--accent)] space-y-4"
               >
                 <div className="font-display text-body font-semibold text-[var(--ink)]">
                   Register new MCP connection
@@ -877,7 +873,7 @@ export function SettingsView({
 
             <div className="space-y-3">
               {mcpServers.length === 0 ? (
-                <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 text-label text-[var(--muted)]">
+                <div className="home-card text-label text-[var(--muted)]">
                   No external MCP servers configured yet. Add an SSE endpoint or a local stdio command above.
                 </div>
               ) : null}
@@ -888,7 +884,7 @@ export function SettingsView({
                 return (
                   <div
                     key={srv.id}
-                    className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-5"
+                    className="home-card"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1055,7 +1051,7 @@ export function SettingsView({
             {addingSkill ? (
               <form
                 onSubmit={(e) => void handleCreateSkill(e)}
-                className="rounded-ds-lg border border-[var(--accent)] bg-[var(--surface)] p-5 space-y-4"
+                className="home-card border-[var(--accent)] space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-display text-body font-semibold text-[var(--ink)]">
@@ -1163,7 +1159,7 @@ export function SettingsView({
             ) : null}
 
             {skills.length === 0 ? (
-              <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-6 text-label text-[var(--muted)]">
+              <div className="home-card text-label text-[var(--muted)]">
                 No plugin skills installed yet. Create a skill or import a SKILL.md folder above.
               </div>
             ) : null}
@@ -1176,7 +1172,7 @@ export function SettingsView({
                 return (
                   <section
                     key={slug}
-                    className="flex flex-col justify-between rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-5"
+                    className="flex flex-col justify-between home-card"
                   >
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">

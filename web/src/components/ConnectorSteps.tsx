@@ -1,3 +1,10 @@
+import vercel from '@lobehub/icons-static-svg/icons/vercel.svg';
+import cloudflare from '@lobehub/icons-static-svg/icons/cloudflare-color.svg';
+import figma from '@lobehub/icons-static-svg/icons/figma-color.svg';
+import notion from '@lobehub/icons-static-svg/icons/notion.svg';
+import github from '@lobehub/icons-static-svg/icons/github.svg';
+import zapier from '@lobehub/icons-static-svg/icons/zapier-color.svg';
+import google from '@lobehub/icons-static-svg/icons/google-color.svg';
 import { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
@@ -7,11 +14,16 @@ type Entry = Schema['ConnectorCatalogEntry'];
 type Step = 'sign-in' | 'agents' | 'tools';
 const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-/** Generic initial tile: no third-party brand images in the repo. */
+/** Provider icon when the icon set has one, else the initial. */
+const ICONS: Record<string, string> = {
+  vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
+};
+
 export function AppTile({ name }: { name: string }) {
+  const icon = ICONS[name.toLowerCase()];
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
-      {name[0]}
+      {icon ? <img src={icon} alt="" className={`h-5 w-5 ${[vercel, notion, github].includes(icon) ? 'dark:invert' : ''}`} /> : name[0]}
     </span>
   );
 }

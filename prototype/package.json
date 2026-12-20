@@ -13,6 +13,7 @@
     "ds-preview": "vite build && node scripts/build-ds-preview.mjs"
   },
   "dependencies": {
+    "@lobehub/icons-static-svg": "1.107.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^0.546.0",
