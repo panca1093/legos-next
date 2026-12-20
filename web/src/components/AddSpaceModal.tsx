@@ -7,27 +7,34 @@ import './library.css';
 
 type Listing = { path: string; parent: string | null; is_repo: boolean; entries: { name: string; is_repo: boolean }[] };
 
-function FolderPicker({ api, start, onPick, disabled }: { api: Client; start: string; onPick: (path: string) => void; disabled: boolean }) {
+function listFolders(api: Client, path: string) {
+  return api.request<Listing>(`/fs/dirs?path=${encodeURIComponent(path)}`);
+}
+
+function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPick: (path: string) => void }) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   async function open(path: string) {
+    setLoading(true);
     try {
-      const { data } = await api.request<Listing>(`/fs/dirs?path=${encodeURIComponent(path)}`);
+      const { data } = await listFolders(api, path);
       setListing(data);
       setError('');
     } catch (error) { setError(errorText(error)); }
+    finally { setLoading(false); }
   }
   useEffect(() => { void open(start); }, []);
   return <div className="folder-picker">
     <div className="folder-picker-head">
-      <IconButton icon="arrowLeft" label="Parent folder" size="sm" onClick={() => listing?.parent && void open(listing.parent)} />
+      <Button variant="ghost" icon="arrowLeft" size="sm" disabled={loading || !listing?.parent} onClick={() => listing?.parent && void open(listing.parent)}>Parent folder</Button>
       <span className="folder-picker-path" title={listing?.path}>{listing?.path}</span>
-      {listing?.is_repo && <Button size="sm" variant="accent" disabled={disabled} onClick={() => onPick(listing.path)}>Use this repository</Button>}
+      {listing?.is_repo && <Button size="sm" variant="accent" disabled={loading} onClick={() => onPick(listing.path)}>Use this repository</Button>}
     </div>
     {error && <p role="alert" className="form-error">{error}</p>}
     <ul className="folder-picker-list">
       {listing?.entries.map((entry) => <li key={entry.name}>
-        <button type="button" disabled={disabled} onClick={() => listing && void open(`${listing.path}/${entry.name}`)}>
+        <button data-ds-raw="folder list row" type="button" disabled={loading} onClick={() => listing && void open(`${listing.path}/${entry.name}`)}>
           <Icon name={entry.is_repo ? 'branch' : 'folder'} size={14} />
           <span>{entry.name}</span>
           {entry.is_repo && <span className="folder-picker-tag">repo</span>}
@@ -68,8 +75,42 @@ function repoNameFromUrl(raw: string): string {
   return segment || 'repository';
 }
 
-export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onSaved }: {
+function RepositoryFolderDialog({ api, start, onPick, onClose }: {
+  api: Client; start: string; onPick: (path: string) => void; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  function close() {
+    dialog.current?.close();
+    onClose();
+  }
+
+  return <dialog ref={dialog} className="workspace-dialog studio-workspace-dialog"
+    aria-labelledby="repository-folder-title" onCancel={(event) => {
+      event.preventDefault();
+      close();
+    }}>
+    <div className="flex max-h-[90dvh] flex-col">
+      <header className="workspace-dialog-header">
+        <h2 id="repository-folder-title" className="title">Choose repository folder</h2>
+      </header>
+      <div className="workspace-dialog-fields">
+        <FolderPicker api={api} start={start} onPick={(path) => {
+          dialog.current?.close();
+          onPick(path);
+        }} />
+      </div>
+      <footer className="workspace-dialog-footer">
+        <Button variant="ghost" icon="arrowLeft" onClick={close}>Back</Button>
+        <Button variant="ghost" onClick={close}>Cancel</Button>
+      </footer>
+    </div>
+  </dialog>;
+}
+
+export function AddSpaceModal({ api, trees, agents, defaultSpaceId, chooseFolder, onClose, onSaved }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; defaultSpaceId?: string;
+  chooseFolder?: () => Promise<string | null>;
   onClose: () => void; onSaved: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,6 +123,8 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [withRepo, setWithRepo] = useState(false);
   const [sourceMode, setSourceMode] = useState<RepoSourceMode>('local');
   const [repoPath, setRepoPath] = useState('');
+  const [browsing, setBrowsing] = useState(false);
+  const [choosingNative, setChoosingNative] = useState(false);
   const [cloneUrl, setCloneUrl] = useState('');
   const [cloneName, setCloneName] = useState('');
   const [clonePath, setClonePath] = useState('');
@@ -96,9 +139,26 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
+  async function openFolder() {
+    setError('');
+    if (!chooseFolder) {
+      setBrowsing(true);
+      return;
+    }
+    setChoosingNative(true);
+    try {
+      const folder = await chooseFolder();
+      if (!folder) return;
+      const { data } = await listFolders(api, folder);
+      if (!data.is_repo) throw new Error('Choose a Git repository folder.');
+      setRepoPath(data.path);
+    } catch (error) { setError(errorText(error)); }
+    finally { setChoosingNative(false); }
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || browsing || choosingNative) return;
     setSaving(true);
     setError('');
     try {
@@ -159,7 +219,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
       : Boolean(createName.trim());
   const locked = !!created || saving;
 
-  return <dialog ref={dialog} className="workspace-dialog studio-workspace-dialog" onCancel={(event) => {
+  return <><dialog ref={dialog} className="workspace-dialog studio-workspace-dialog" onCancel={(event) => {
     event.preventDefault();
     if (!saving) onClose();
   }} aria-labelledby="workspace-dialog-title">
@@ -223,13 +283,13 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
             <Icon name="chevronDown" size={14} />
           </span>
         </label>}
-        {showRepo && <fieldset className="repository-fields" disabled={saving}>
+        {showRepo && <fieldset className="repository-fields" disabled={saving || choosingNative}>
           <SourceCards value={sourceMode} onChange={(next) => { setSourceMode(next); setError(''); }} disabled={saving} />
           {sourceMode === 'local' ? (
             repoPath
               ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
-                <Button size="sm" variant="ghost" onClick={() => setRepoPath('')}>Change</Button></div>
-              : <FolderPicker api={api} start="" onPick={setRepoPath} disabled={saving} />
+                <Button size="sm" variant="ghost" onClick={() => void openFolder()}>Change</Button></div>
+              : <div><Button variant="quiet" icon="folder" onClick={() => void openFolder()}>Open folder</Button></div>
           ) : sourceMode === 'clone' ? (
             <div className="space-y-3">
               <Field label="Repository URL" value={cloneUrl} maxLength={4096} placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
@@ -265,7 +325,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         )}
         <div className="workspace-footer-actions">
           <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="accent" className="workspace-submit" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
+          <Button type="submit" variant="accent" className="workspace-submit" disabled={saving || choosingNative || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
             {saving
               ? (showRepo && sourceMode === 'clone' ? 'Cloning repository…' : showRepo && sourceMode === 'create' ? 'Creating repository…' : 'Saving…')
               : (mode === 'repo' || created ? 'Add repository' : 'Create space')}
@@ -273,5 +333,11 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
         </div>
       </footer>
     </form>
-  </dialog>;
+  </dialog>
+  {browsing && <RepositoryFolderDialog api={api} start={repoPath}
+    onClose={() => setBrowsing(false)} onPick={(path) => {
+      setRepoPath(path);
+      setBrowsing(false);
+    }} />}
+  </>;
 }

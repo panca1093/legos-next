@@ -2,7 +2,7 @@
 // Screenshots for the v0.2.0 UI audit fixes: markdown in a reply, the branch tree, the new-session form on an existing branch; light and dark.
 // Usage: node e2e/ui-audit-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import { spawn, execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -140,10 +140,16 @@ try {
   assert.equal(await source.getByRole('radio').count(), 3);
   assert.equal(await source.getByRole('radio', { name: /Local folder/ }).getAttribute('aria-checked'), 'true');
   for (const name of [/Clone URL/, /New repo/]) assert.equal(await source.getByRole('radio', { name }).isDisabled(), false);
-  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
+  assert.equal(await page.locator('.folder-picker').count(), 0, 'folder browser starts closed');
+  await repoModal.getByRole('button', { name: 'Open folder' }).click();
+  const folderDialog = page.getByRole('dialog', { name: 'Choose repository folder' });
+  await folderDialog.getByText('No sub-folders').or(folderDialog.locator('.folder-picker-list button').first()).first().waitFor();
+  assert.equal(await folderDialog.getByRole('button', { name: 'Use this repository' }).count(), 0);
+  await shot('add-space-folder-picker');
+  await folderDialog.getByRole('button', { name: 'Back' }).click();
+  await repoModal.getByRole('button', { name: 'Open folder' }).waitFor();
   assert.equal(await page.getByLabel('Repository name').count() + (await page.getByRole('textbox', { name: 'Default branch' }).count()), 0, 'the repository name and branch come from the repo itself');
   await shot('add-space-add-repo');
-  await shot('add-space-folder-picker');
   step('the add-space dialog browses the daemon machine for a repository');
   step('the add-space dialog follows the prototype for a new space and for a repo in an existing space');
 
@@ -152,12 +158,19 @@ try {
   await page.getByLabel('Description (optional)').fill('Billing repos and runbooks');
   await page.getByRole('radio', { name: 'blue' }).click();
   await page.getByLabel(/Add a repository/).check();
-  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
+  await modal.getByRole('button', { name: 'Open folder' }).click();
+  await folderDialog.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await modal.getByLabel('Space name').inputValue(), 'Dialog space');
+  await modal.getByRole('button', { name: 'Open folder' }).click();
   const choose = page.locator('.folder-picker-list');
   await choose.getByRole('button', { name: 'work', exact: false }).click();
   await choose.getByRole('button', { name: 'dialog-repo', exact: false }).click();
   await page.getByRole('button', { name: 'Use this repository' }).click();
   await page.getByText(picked, { exact: false }).first().waitFor();
+  await modal.getByRole('button', { name: 'Change' }).click();
+  await folderDialog.getByRole('button', { name: 'Cancel' }).click();
+  await modal.getByText(realpathSync(picked), { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Create space' }).click();
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   const made = (await api('/spaces')).items.find((item) => item.name === 'Dialog space');

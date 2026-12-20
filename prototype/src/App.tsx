@@ -2259,16 +2259,15 @@ export default function App() {
       ) : null}
 
       {/* Modals */}
-      <AddSpaceModal
-        open={addSpaceModal.open}
+      {addSpaceModal.open && <AddSpaceModal
         defaultSpaceId={addSpaceModal.defaultSpaceId}
+        dark={dark}
         spaces={spaces}
         agents={agents}
-        mcpServers={mcpServers}
         onClose={() => setAddSpaceModal({ open: false })}
         onAddSpace={handleAddSpace}
         onAddRepoToSpace={handleAddRepoToSpace}
-      />
+      />}
 
       <CommandPalette
         open={paletteOpen}

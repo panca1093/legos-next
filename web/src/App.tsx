@@ -1490,6 +1490,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}
     {spaceModal && <AddSpaceModal api={api} trees={trees} agents={customAgents} defaultSpaceId={spaceModal.defaultSpaceId}
+      chooseFolder={isTauri() && node.kind === 'local' ? chooseFolder : undefined}
       onClose={() => setSpaceModal(undefined)} onSaved={() => void loadWorkspace().catch((error) => setError(errorText(error)))} />}
   </main>;
 }
