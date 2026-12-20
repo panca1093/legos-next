@@ -49,6 +49,7 @@ pub struct SkillRef {
     pub trust: String,
     pub confirmed: bool,
     pub enabled: bool,
+    pub private: bool,
 }
 
 impl SkillRef {
@@ -64,6 +65,7 @@ impl SkillRef {
             "trust": self.trust,
             "confirmed": self.confirmed,
             "delivered": self.delivered(),
+            "private": self.private,
         })
     }
 }
@@ -1064,7 +1066,8 @@ pub(crate) async fn agent_skills_for(
         let Some((resolved_hash, name, trust)) = row else {
             continue;
         };
-        if !skill_visible(&skill_policy(db, slug).await?, harness, agent_id) {
+        let policy = skill_policy(db, slug).await?;
+        if !skill_visible(&policy, harness, agent_id) {
             continue;
         }
         let confirmed: bool = sqlx::query_scalar(
@@ -1083,6 +1086,7 @@ pub(crate) async fn agent_skills_for(
             trust,
             confirmed,
             enabled,
+            private: policy["private_agent_id"].is_string(),
         });
     }
     Ok(refs)
@@ -1223,6 +1227,7 @@ async fn skill_version_ref(
         trust,
         confirmed,
         enabled,
+        private: false,
     })
 }
 

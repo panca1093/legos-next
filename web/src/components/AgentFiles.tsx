@@ -118,35 +118,61 @@ export function AgentSkillFiles({ api, id, refresh }: { api: Client; id: string;
   if (!skills) return <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading skills…</p>;
   if (!skills.length) return <p className="text-body-sm text-[var(--ink-muted)]">No skills assigned.</p>;
   return <ul className="space-y-2">{skills.map(skill => <li key={skill.slug}>
-    <SkillFile key={skill.hash} api={api} skill={skill} />
+    <SkillFile key={skill.hash} api={api} skill={skill} onSaved={() => setAttempt(value => value + 1)} />
   </li>)}</ul>;
 }
 
-function SkillFile({ api, skill }: { api: Client; skill: Schema['AgentSkill'] }) {
-  const [text, setText] = useState<string>();
+function SkillFile({ api, skill, onSaved }: { api: Client; skill: Schema['AgentSkill']; onSaved: () => void }) {
+  const [files, setFiles] = useState<Record<string, string>>();
+  const [draft, setDraft] = useState('');
+  const [canEdit, setCanEdit] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const requested = useRef(false);
+  const text = files?.['SKILL.md'] ?? '';
   async function load() {
     if (!skill.slug || !skill.hash || requested.current) return;
     requested.current = true;
     setError('');
     try {
       const path = `/skills/${encodeURIComponent(skill.slug)}/versions/${encodeURIComponent(skill.hash)}/files`;
-      const { data } = await api.request<{ files: Record<string, string> }>(path);
-      setText(data.files['SKILL.md'] ?? '');
+      const { data } = await api.request<{ files: Record<string, string>; skipped: string[] }>(path);
+      setFiles(data.files);
+      setDraft(data.files['SKILL.md'] ?? '');
+      setCanEdit(Boolean(skill.private) && !data.skipped.length);
     } catch (err) {
       setError(errorText(err));
       requested.current = false;
     }
   }
+  async function save() {
+    if (!files || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await api.request(`/skills/${encodeURIComponent(skill.slug!)}`, 'PUT', { files: { ...files, 'SKILL.md': draft } });
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally { setSaving(false); }
+  }
   return <details className="rounded-ds-md border border-[var(--border-subtle)] p-2" onToggle={event => {
     if (event.currentTarget.open) void load();
   }}>
     <summary className="cursor-pointer text-body">{skill.name ?? skill.slug}</summary>
-    <div className="mt-2">
-      {error ? <><p role="alert">{error}</p><Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button></>
+    <div className="mt-2 space-y-2">
+      {files && <div className="flex items-center justify-end gap-1">
+        <Button variant={editing ? 'quiet' : 'primary'} size="sm" onClick={() => setEditing(false)}>Read</Button>
+        {canEdit && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
+        {editing && <Button variant="accent" size="sm" disabled={saving || draft === text} onClick={() => void save()}>Save</Button>}
+      </div>}
+      {error && <><p role="alert">{error}</p>{!files && <Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button>}</>}
+      {!files ? !error && <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading SKILL.md…</p>
+        : editing ? <div className="flex min-h-40 flex-col"><CodeEditor label="SKILL.md" content={draft} language="markdown" onChange={setDraft} /></div>
         : text ? <Markdown document text={text} />
-        : <p className="text-body-sm text-[var(--ink-muted)]">{text === undefined && skill.hash ? 'Loading SKILL.md…' : 'SKILL.md unavailable.'}</p>}
+        : <p className="text-body-sm text-[var(--ink-muted)]">SKILL.md unavailable.</p>}
     </div>
   </details>;
 }

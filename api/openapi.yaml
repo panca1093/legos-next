@@ -2835,6 +2835,7 @@ components:
         trust: {type: string, enum: [text, exec]}
         confirmed: {type: boolean}
         delivered: {type: boolean, description: "text, or exec and confirmed for this agent and hash"}
+        private: {type: boolean, description: "Owned by this agent; editable from its inspector with PUT /skills/{slug}"}
     Issue:
       type: object
       properties:

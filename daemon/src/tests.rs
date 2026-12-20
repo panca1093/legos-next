@@ -7481,6 +7481,25 @@ async fn g12_skill_scope_private_owner_and_content_round_trip() {
         )
         .await;
     assert_eq!(files["files"]["notes/n.md"], "n");
+
+    let edited = env
+        .call(
+            Method::PUT,
+            "/skills/private-skill",
+            Some(skill_files_payload(
+                "Private Skill",
+                "edited",
+                &[("notes/n.md", json!("n"))],
+            )),
+            201,
+        )
+        .await;
+    assert_ne!(edited["hash"], view["hash"]);
+    let latest = env
+        .call(Method::GET, "/skills/private-skill", None, 200)
+        .await;
+    assert_eq!(latest["latest"]["hash"], edited["hash"]);
+    assert_eq!(latest["latest"]["private_agent_id"], agent.as_str());
 }
 
 #[tokio::test]

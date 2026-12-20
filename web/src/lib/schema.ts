@@ -3466,6 +3466,8 @@ export interface components {
             confirmed?: boolean;
             /** @description text, or exec and confirmed for this agent and hash */
             delivered?: boolean;
+            /** @description Owned by this agent; editable from its inspector with PUT /skills/{slug} */
+            private?: boolean;
         };
         Issue: {
             id?: string;
