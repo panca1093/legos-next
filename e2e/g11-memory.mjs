@@ -145,7 +145,7 @@ try {
   await checkRetry(() => button(agentPanel, 'memory/').click(), agentPanel, 'agent', lead.id);
   await checkSource(agentPanel, privateTitle);
   await openSession(recall);
-  await button(page, 'Needs you & goals').click();
+  await button(page, 'Goals').click();
   await checkRetry(() => button(page, 'Space memory').click(), workspace, 'space', space.id);
   await checkSource(workspace, sharedTitle);
   console.log('PASS AF-12 delayed loading, failed read, retry, saved counts and source navigation in Workspace inspector and direct-chat Agent Files');
@@ -159,7 +159,7 @@ try {
     await release.promise;
     await route.fulfill({ response, headers: { ...response.headers(), 'x-verify-legos-stale': '1' } });
   }, { times: 1 });
-  await button(page, 'Needs you & goals').click();
+  await button(page, 'Goals').click();
   await button(page, 'Space memory').click();
   try {
     await captured.promise;
