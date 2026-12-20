@@ -13,13 +13,16 @@ use crate::{
     chat::{self, Chat, Kind},
     harness,
     http::{self, Error, Result, assert_etag, body, device, json_response, required, snapshot},
-    hub,
+    hub, mcp_gateway,
     mcp_transport::Upstream,
     store::{self, field},
 };
 
 pub fn routes(route: &mut Router) {
     route.get("/gateway", gateway_status);
+    route.get("/agents/{agent_id}/capabilities", agent_capabilities);
+    route.put("/mcp-servers/{id}/install/{harness}", sync_server);
+    route.put("/skills/{slug}/install/{harness}", sync_skill);
     route.put("/mcp-servers/{id}/sync/{harness}", sync_server);
     route.put("/skills/{slug}/sync/{harness}", sync_skill);
     route.get("/mcp-servers", list_servers);
@@ -40,6 +43,7 @@ pub struct Scope {
 pub struct Lease {
     daemon: Weak<Daemon>,
     digest: Option<String>,
+    gateway: Vec<String>,
     pub servers: Value,
 }
 impl Lease {
@@ -48,8 +52,10 @@ impl Lease {
         scope: Scope,
         include_legos_http: bool,
         extra: Vec<Value>,
+        engine: &str,
     ) -> Result<Self> {
         let mut servers = Vec::new();
+        let mut gateway = Vec::new();
         let digest = if include_legos_http {
             let token = device::token()?;
             let digest = device::hash(&token);
@@ -57,7 +63,7 @@ impl Lease {
                 .mcp
                 .lock()
                 .map_err(|_| Error::internal())?
-                .insert(digest.clone(), scope);
+                .insert(digest.clone(), scope.clone());
             let url = format!("http://127.0.0.1:{}/mcp", daemon.config.port);
             servers.push(json!({
                 "type": "http",
@@ -69,16 +75,52 @@ impl Lease {
         } else {
             None
         };
-        servers.extend(extra);
+        for entry in extra {
+            let Some(server) = entry["gateway"].as_str() else {
+                servers.push(entry);
+                continue;
+            };
+            let token = device::token()?;
+            let digest = device::hash(&token);
+            mcp_gateway::register(
+                digest.clone(),
+                mcp_gateway::Grant {
+                    scope: scope.clone(),
+                    server: server.into(),
+                    harness: harness_of(engine).map(str::to_owned),
+                },
+            );
+            gateway.push(digest);
+            let port = daemon.config.port;
+            servers.push(if entry["mode"] == "http" {
+                json!({
+                    "type": "http", "name": entry["name"],
+                    "url": format!("http://127.0.0.1:{port}/mcp/s/{server}"),
+                    "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}]
+                })
+            } else {
+                let exe = std::env::current_exe().map_err(|_| Error::internal())?;
+                json!({
+                    "type": "stdio", "name": entry["name"],
+                    "command": exe.to_string_lossy(), "args": ["mcp-proxy", server],
+                    "env": [
+                        {"name": "STUDIO_MCP_TOKEN", "value": token},
+                        {"name": "STUDIO_MCP_PORT", "value": port.to_string()}
+                    ]
+                })
+            });
+        }
         Ok(Self {
             daemon: std::sync::Arc::downgrade(daemon),
             digest,
+            gateway,
             servers: Value::Array(servers),
         })
     }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        mcp_gateway::revoke(&self.gateway);
         if let Some(digest) = &self.digest
             && let Some(daemon) = self.daemon.upgrade()
             && let Ok(mut scopes) = daemon.mcp.lock()
@@ -403,72 +445,313 @@ fn compute_status(data: &Value) -> &'static str {
 fn server_view(mut data: Value) -> Value {
     let status = compute_status(&data);
     data["status"] = json!(status);
+    let sign_in = data["oauth"]
+        .is_object()
+        .then(|| crate::mcp_oauth::sign_in_state(&data));
     if let Some(obj) = data.as_object_mut() {
+        obj.remove("oauth");
+        if let Some(sign_in) = sign_in {
+            obj.insert("sign_in".into(), json!(sign_in));
+        }
         obj.remove("last_error");
         obj.remove("confirmed_at");
         obj.remove("harness_sync");
-        let has_authorization = obj
-            .remove("sealed_authorization")
-            .is_some_and(|value| value.is_string());
-        obj.insert("has_authorization".into(), json!(has_authorization));
+        for (sealed, flag) in [
+            ("sealed_authorization", "has_authorization"),
+            ("sealed_headers", "has_headers"),
+            ("sealed_env", "has_env"),
+        ] {
+            let present = obj.remove(sealed).is_some_and(|value| value.is_string());
+            obj.insert(flag.into(), json!(present));
+        }
     }
     data
 }
 
-pub async fn enabled_acp_servers(
+#[derive(Clone, Copy)]
+pub(crate) struct Negotiated {
+    pub http: bool,
+    pub skill_dirs: bool,
+}
+
+static NEGOTIATED: std::sync::Mutex<Option<std::collections::HashMap<String, Negotiated>>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn remember_negotiated(engine: &str, negotiated: Negotiated) {
+    if let Ok(mut map) = NEGOTIATED.lock() {
+        map.get_or_insert_default()
+            .insert(engine.into(), negotiated);
+    }
+}
+
+pub(crate) fn negotiated(engine: &str) -> Option<Negotiated> {
+    NEGOTIATED.lock().ok()?.as_ref()?.get(engine).copied()
+}
+
+pub(crate) struct Selection {
+    pub servers: Vec<Value>,
+    pub skills: Vec<crate::skills::SkillRef>,
+    pub items: Vec<Value>,
+    pub revision: String,
+}
+
+pub(crate) fn harness_of(engine: &str) -> Option<&str> {
+    [
+        "claude",
+        "codex",
+        "gemini",
+        "antigravity",
+        "pi",
+        "opencode",
+        "kimi",
+        "copilot",
+    ]
+    .into_iter()
+    .find(|name| *name == engine)
+}
+
+/// Skill-directory support checked for each engine (g12-plan §2); `None` means unverified.
+fn known_skill_dirs(harness: Option<&str>) -> Option<bool> {
+    match harness? {
+        "claude" | "codex" | "antigravity" | "opencode" => Some(true),
+        "gemini" => Some(false),
+        _ => None,
+    }
+}
+
+/// One selection feeds both the session and GET /agents/{id}/capabilities.
+pub(crate) async fn select(
     db: &mut SqliteConnection,
+    data: &Path,
     engine: &str,
-    allow_http: bool,
-    allow_sse: bool,
-) -> Result<Vec<Value>> {
-    let rows = store::list(db, "mcp_server", None).await?;
-    let mut out = Vec::new();
-    for srv in rows {
-        if srv["enabled"] != true
-            || srv["confirmed"] != true
-            || srv["harness_sync"][engine].is_string()
-            || srv["sealed_authorization"].is_string()
-        {
-            continue;
-        }
+    agent: &str,
+    chat_kind: &str,
+    negotiated: Option<Negotiated>,
+) -> Result<Selection> {
+    let harness = harness_of(engine);
+    let mut servers = Vec::new();
+    let mut items = Vec::new();
+    let mut revision = Vec::new();
+    for srv in store::list(db, "mcp_server", None).await? {
         let name = field(&srv, "name");
         if name.eq_ignore_ascii_case("legos") {
             continue;
         }
-        let transport = field(&srv, "transport");
-        let endpoint = field(&srv, "endpoint");
-        match transport {
-            "http" if allow_http => {
-                out.push(json!({
-                    "type": "http",
-                    "name": name,
-                    "url": endpoint,
-                    "headers": [],
-                }));
-            }
-            "sse" if allow_sse => {
-                out.push(json!({
-                    "type": "sse",
-                    "name": name,
-                    "url": endpoint,
-                    "headers": [],
-                }));
-            }
-            "stdio" => {
-                if let Ok((command, args)) = split_command(endpoint) {
-                    out.push(json!({
-                        "type": "stdio",
-                        "name": name,
-                        "command": command,
-                        "args": args,
-                        "env": [],
-                    }));
-                }
-            }
-            _ => {}
+        let installed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='server' AND id=? AND harness=?)",
+        )
+        .bind(field(&srv, "id"))
+        .bind(engine)
+        .fetch_one(&mut *db)
+        .await?;
+        let (delivery, reason, entry) = classify(&srv, harness, agent, negotiated, installed);
+        let mut item = json!({
+            "kind": "server", "name": name, "origin": "managed", "delivery": delivery,
+            "managed": {"kind": "server", "id": field(&srv, "id")},
+        });
+        if let Some(reason) = reason {
+            item["reason"] = json!(reason);
         }
+        let policy = tool_policy(&srv, agent);
+        if let (Some(list), "gateway_http" | "gateway_stdio") = (&policy, delivery) {
+            item["tools"] = json!(list);
+        }
+        revision.push(json!([
+            field(&srv, "id"),
+            name,
+            field(&srv, "transport"),
+            field(&srv, "endpoint"),
+            delivery,
+            policy,
+            srv["sealed_authorization"],
+            srv["sealed_headers"],
+            srv["sealed_env"],
+        ]));
+        servers.extend(entry);
+        items.push(item);
     }
-    Ok(out)
+    let skills = crate::skills::agent_skills_for(db, agent, harness).await?;
+    let dirs = negotiated
+        .map(|n| n.skill_dirs)
+        .or_else(|| known_skill_dirs(harness));
+    for skill in &skills {
+        let private =
+            crate::skills::skill_policy(db, &skill.slug).await?["private_agent_id"] == agent;
+        let installed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='skill' AND id=? AND harness=?)",
+        )
+        .bind(&skill.slug)
+        .bind(engine)
+        .fetch_one(&mut *db)
+        .await?;
+        let (delivery, reason) = if !skill.enabled {
+            ("omitted", Some("Turned off"))
+        } else if !skill.delivered() {
+            ("omitted", Some("Waiting for confirmation"))
+        } else if installed {
+            (
+                "harness_install",
+                Some("Installed in the harness's own skills folder"),
+            )
+        } else {
+            match dirs {
+                Some(true) => ("session_skills", None),
+                Some(false) => (
+                    "omitted",
+                    Some("This harness needs an explicit skill install"),
+                ),
+                None => (
+                    "uncertain",
+                    Some("Skill directory support is not verified for this harness"),
+                ),
+            }
+        };
+        let mut item = json!({
+            "kind": "skill", "name": skill.name,
+            "origin": if private { "private" } else { "managed" }, "delivery": delivery,
+        });
+        if !private {
+            item["managed"] = json!({"kind": "skill", "id": skill.slug});
+        }
+        if let Some(reason) = reason {
+            item["reason"] = json!(reason);
+        }
+        if delivery == "session_skills" {
+            item["skill_directory"] =
+                json!(data.join("skills").join(&skill.slug).join(&skill.hash));
+        }
+        revision.push(json!([skill.slug, skill.hash, delivery]));
+        items.push(item);
+    }
+    let legos = match negotiated.map(|n| n.http) {
+        Some(false) => (
+            "omitted",
+            Some("This engine does not accept HTTP session servers"),
+        ),
+        Some(true) => ("builtin", None),
+        None => (
+            "uncertain",
+            Some("HTTP session support is not negotiated yet"),
+        ),
+    };
+    let mut legos_tools = if chat_kind == "home" {
+        crate::draft::tools()
+    } else {
+        tools(match chat_kind {
+            "session" => Kind::Session,
+            "issue" => Kind::Issue,
+            _ => Kind::Agent,
+        })
+    };
+    legos_tools.push(http::identity::tool());
+    if crate::memory::memory_on(db, agent).await {
+        legos_tools.extend(crate::memory::tools());
+    }
+    let mut legos_item = json!({
+        "kind": "legos", "name": "legos", "origin": "builtin", "delivery": legos.0,
+        "tools": legos_tools.iter().filter_map(|tool| tool["name"].as_str()).collect::<Vec<_>>(),
+    });
+    if let Some(reason) = legos.1 {
+        legos_item["reason"] = json!(reason);
+    }
+    items.insert(0, legos_item);
+    Ok(Selection {
+        servers,
+        skills,
+        items,
+        revision: device::hash(&Value::Array(revision).to_string()),
+    })
+}
+
+fn classify(
+    srv: &Value,
+    harness: Option<&str>,
+    agent: &str,
+    negotiated: Option<Negotiated>,
+    installed: bool,
+) -> (&'static str, Option<&'static str>, Option<Value>) {
+    let name = field(srv, "name");
+    let endpoint = field(srv, "endpoint");
+    if srv["enabled"] != true {
+        return ("omitted", Some("Turned off"), None);
+    }
+    if srv["confirmed"] != true {
+        return ("omitted", Some("Waiting for confirmation"), None);
+    }
+    if !scope_allows(&srv["scope"], harness, agent) {
+        return (
+            "omitted",
+            Some("Not allowed for this agent or harness"),
+            None,
+        );
+    }
+    if installed {
+        return (
+            "harness_install",
+            Some("Installed in the harness's own configuration"),
+            None,
+        );
+    }
+    if srv["oauth"].is_object() && crate::mcp_oauth::sign_in_state(srv) != "signed_in" {
+        return ("omitted", Some("needs sign-in"), None);
+    }
+    if harness == Some("pi") {
+        return ("omitted", Some("Pi ignores session MCP servers"), None);
+    }
+    let transport = field(srv, "transport");
+    if !matches!(transport, "http" | "sse" | "stdio") {
+        return ("omitted", Some("Unknown transport"), None);
+    }
+    if transport == "stdio" && split_command(endpoint).is_err() {
+        return ("omitted", Some("The command cannot be parsed"), None);
+    }
+    let entry = |mode: &str| Some(json!({"gateway": field(srv, "id"), "name": name, "mode": mode}));
+    match (transport, negotiated) {
+        ("http" | "sse", None) => (
+            "uncertain",
+            Some("HTTP session support is not negotiated yet"),
+            None,
+        ),
+        (_, Some(n)) if n.http => ("gateway_http", None, entry("http")),
+        _ => ("gateway_stdio", None, entry("stdio")),
+    }
+}
+
+async fn agent_capabilities(
+    daemon: Inject<Daemon>,
+    Params(agent_id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    device::auth(req.headers()).await?;
+    let chat_kind = http::query(&req, "chat_kind").unwrap_or_else(|| "agent_chat".into());
+    if !matches!(
+        chat_kind.as_str(),
+        "agent_chat" | "home" | "session" | "issue"
+    ) {
+        return Err(Error::invalid(
+            "chat_kind must be agent_chat, home, session or issue",
+        ));
+    }
+    let mut db = store::connection().await?;
+    let (agent, _) = store::get(&mut db, "agent", &agent_id).await?;
+    let engine = daemon.engine(field(&agent, "engine_id"))?;
+    let selection = select(
+        &mut db,
+        &daemon.config.data,
+        &engine.key,
+        &agent_id,
+        &chat_kind,
+        negotiated(&engine.key),
+    )
+    .await?;
+    let mut out = json!({
+        "agent_id": agent_id, "engine_id": engine.id(),
+        "chat_kind": chat_kind, "items": selection.items,
+    });
+    if let Some(harness) = harness_of(&engine.key) {
+        out["harness"] = json!(harness);
+    }
+    Ok(json_response(StatusCode::OK, out))
 }
 
 async fn list_servers(req: Request) -> Result<Response> {
@@ -496,9 +779,200 @@ async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let input = body(&req)?;
-    let name = required(&input, "name", 128)?;
-    let transport = required(&input, "transport", 16)?;
-    let endpoint = required(&input, "endpoint", 4096)?;
+    let view = match input["catalog_id"].as_str() {
+        Some(id) if id.starts_with("composio:") => {
+            crate::composio::add(&daemon, input["allow_agent"].as_str()).await?
+        }
+        Some(_) => crate::connectors::add_from_catalog(&daemon, &input).await?,
+        None => {
+            let scope = input["allow_agent"]
+                .as_str()
+                .filter(|agent| !agent.is_empty())
+                .map(|agent| catalog_scope(Some(agent)));
+            save_server(&daemon, &input, scope, None).await?
+        }
+    };
+    let mut res = json_response(StatusCode::CREATED, view);
+    if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
+        res.headers_mut().insert("etag", val);
+    }
+    Ok(res)
+}
+
+pub(crate) fn default_scope() -> Value {
+    json!({"harnesses": "all", "agents": {}})
+}
+
+pub(crate) fn import_scope(harness: &str) -> Value {
+    json!({"harnesses": [harness], "agents": {}})
+}
+
+pub(crate) fn catalog_scope(allow_agent: Option<&str>) -> Value {
+    let agents = allow_agent
+        .map(|agent| json!({ agent: "include" }))
+        .unwrap_or_else(|| json!({}));
+    json!({"harnesses": [], "agents": agents})
+}
+
+const CAPABILITY_HARNESSES: [&str; 8] = [
+    "claude",
+    "codex",
+    "gemini",
+    "antigravity",
+    "pi",
+    "opencode",
+    "kimi",
+    "copilot",
+];
+
+pub(crate) fn validate_scope(scope: &Value) -> Result<Value> {
+    let invalid = || Error::invalid("scope needs harnesses (all or a list) and agents overrides");
+    let harnesses = match &scope["harnesses"] {
+        Value::String(all) if all == "all" => json!("all"),
+        Value::Array(list) => {
+            let mut seen = Vec::new();
+            for item in list {
+                let name = item.as_str().ok_or_else(invalid)?;
+                if !CAPABILITY_HARNESSES.contains(&name) || seen.contains(&name) {
+                    return Err(Error::invalid(format!(
+                        "Unknown or repeated harness: {name}"
+                    )));
+                }
+                seen.push(name);
+            }
+            json!(seen)
+        }
+        _ => return Err(invalid()),
+    };
+    let agents = scope["agents"].as_object().ok_or_else(invalid)?;
+    if agents
+        .iter()
+        .any(|(id, mode)| id.is_empty() || !matches!(mode.as_str(), Some("include" | "exclude")))
+    {
+        return Err(Error::invalid("agent overrides must be include or exclude"));
+    }
+    Ok(json!({"harnesses": harnesses, "agents": agents}))
+}
+
+pub(crate) fn validate_tools_allowed(policy: &Value) -> Result<Value> {
+    let invalid = || Error::invalid("tools_allowed maps agent IDs to all or a list of tool names");
+    let map = policy.as_object().ok_or_else(invalid)?;
+    for (agent, tools) in map {
+        let ok = !agent.is_empty()
+            && match tools {
+                Value::String(all) => all == "all",
+                Value::Array(list) => {
+                    let names: Vec<_> = list.iter().filter_map(Value::as_str).collect();
+                    names.len() == list.len()
+                        && names
+                            .iter()
+                            .all(|name| !name.is_empty() && name.len() <= 256)
+                        && names.iter().collect::<std::collections::HashSet<_>>().len()
+                            == names.len()
+                }
+                _ => false,
+            };
+        if !ok {
+            return Err(invalid());
+        }
+    }
+    Ok(policy.clone())
+}
+
+/// An explicit agent override wins; otherwise the harness selection decides. Legacy items without a scope allow everything.
+pub(crate) fn scope_allows(scope: &Value, harness: Option<&str>, agent: &str) -> bool {
+    match scope["agents"][agent].as_str() {
+        Some("include") => return true,
+        Some("exclude") => return false,
+        _ => {}
+    }
+    match &scope["harnesses"] {
+        Value::Null => true,
+        Value::String(all) => all == "all",
+        Value::Array(list) => harness.is_some_and(|h| list.iter().any(|item| item == h)),
+        _ => false,
+    }
+}
+
+pub(crate) fn server_access(server: &Value, harness: Option<&str>, agent: &str) -> bool {
+    server["enabled"] == true
+        && server["confirmed"] == true
+        && scope_allows(&server["scope"], harness, agent)
+}
+
+/// `None` allows every tool; an empty list allows none.
+pub(crate) fn tool_policy(server: &Value, agent: &str) -> Option<Vec<String>> {
+    server["tools_allowed"][agent].as_array().map(|list| {
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+pub(crate) fn tool_permitted(server: &Value, agent: &str, tool: &str) -> bool {
+    tool_policy(server, agent).is_none_or(|list| list.iter().any(|name| name == tool))
+}
+
+fn secret_map(input: &Value, kind: &str) -> Result<String> {
+    let map = input
+        .as_object()
+        .filter(|map| !map.is_empty() && map.len() <= 64)
+        .ok_or_else(|| Error::invalid(format!("{kind} must be a non-empty object")))?;
+    for (key, value) in map {
+        let text = value.as_str().filter(|text| text.len() <= 8192);
+        let ok = text.is_some_and(|text| {
+            if kind == "headers" {
+                !key.eq_ignore_ascii_case("authorization")
+                    && reqwest::header::HeaderName::from_bytes(key.as_bytes()).is_ok()
+                    && reqwest::header::HeaderValue::from_str(text).is_ok()
+            } else {
+                !key.is_empty() && !key.contains(['=', '\0']) && !text.contains('\0')
+            }
+        });
+        if !ok {
+            return Err(Error::invalid(format!("Invalid {kind} entry: {key}")));
+        }
+    }
+    Ok(input.to_string())
+}
+
+fn apply_secret_map(
+    data: &Path,
+    input: &Value,
+    server: &mut Value,
+    kind: &str,
+    reset: bool,
+) -> Result<()> {
+    let field_name = format!("sealed_{kind}");
+    let allowed = (server["transport"] == "stdio") == (kind == "env");
+    match input.get(kind) {
+        Some(Value::Null) => server[&field_name] = Value::Null,
+        Some(value) if allowed => {
+            let sealed = seal_secret(data, kind, field(server, "id"), &secret_map(value, kind)?)?;
+            server[&field_name] = json!(sealed);
+        }
+        Some(_) => {
+            return Err(Error::invalid(format!(
+                "{kind} does not apply to this transport"
+            )));
+        }
+        None if reset => server[&field_name] = Value::Null,
+        None => {}
+    }
+    Ok(())
+}
+
+/// Creates a Studio-wide server. `initial_scope` and `provenance` let imports and catalog adds start narrower than the manual default.
+pub(crate) async fn save_server(
+    daemon: &Daemon,
+    input: &Value,
+    initial_scope: Option<Value>,
+    provenance: Option<Value>,
+) -> Result<Value> {
+    let name = required(input, "name", 128)?;
+    let transport = required(input, "transport", 16)?;
+    let endpoint = required(input, "endpoint", 4096)?;
     validate_endpoint(transport, endpoint)?;
     let description = input["description"].as_str().unwrap_or("").trim();
     if description.chars().count() > 500 {
@@ -510,6 +984,14 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
             "The name 'legos' is reserved for the built-in Legos MCP server",
         ));
     }
+    let scope = match input.get("scope") {
+        Some(scope) => validate_scope(scope)?,
+        None => initial_scope.unwrap_or_else(default_scope),
+    };
+    let tools_allowed = match input.get("tools_allowed") {
+        Some(policy) => validate_tools_allowed(policy)?,
+        None => json!({}),
+    };
     let confirmed = matches!(transport, "http" | "sse");
     let id = store::id("mcs");
     let mut data = json!({
@@ -524,9 +1006,19 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
         "latency_ms": Value::Null,
         "tools": [],
         "last_error": false,
+        "scope": scope,
+        "tools_allowed": tools_allowed,
         "created_at": store::now(),
     });
-    apply_authorization(&daemon.config.data, &input, &mut data, false)?;
+    if let Some(provenance) = provenance {
+        data["provenance"] = provenance;
+    }
+    if let Some(catalog_id) = input["catalog_id"].as_str() {
+        data["catalog_id"] = json!(catalog_id);
+    }
+    apply_authorization(&daemon.config.data, input, &mut data, false)?;
+    apply_secret_map(&daemon.config.data, input, &mut data, "headers", false)?;
+    apply_secret_map(&daemon.config.data, input, &mut data, "env", false)?;
     let view = server_view(data.clone());
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -544,12 +1036,44 @@ async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response>
     hub::emit(&mut tx, "node", "mcp_server.updated", &view).await?;
     tx.commit().await?;
     daemon.invalidate_peers();
-    hub::notify(&daemon);
-    let mut res = json_response(StatusCode::CREATED, view);
-    if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
-        res.headers_mut().insert("etag", val);
+    hub::notify(daemon);
+    Ok(view)
+}
+
+/// Read-back for imports: the redacted view, so a caller can verify what was persisted.
+pub(crate) async fn read_server(id: &str) -> Result<Value> {
+    let mut db = store::connection().await?;
+    Ok(server_view(store::get(&mut db, "mcp_server", id).await?.0))
+}
+
+/// True when every sealed credential on the stored server opens with this node's key.
+pub(crate) async fn credentials_usable(data: &Path, id: &str) -> Result<bool> {
+    let mut db = store::connection().await?;
+    let (server, _) = store::get(&mut db, "mcp_server", id).await?;
+    Ok(["authorization", "headers", "env"].into_iter().all(|kind| {
+        match server[format!("sealed_{kind}")].as_str() {
+            None => true,
+            Some(sealed) if kind == "authorization" => open_authorization(data, id, sealed).is_ok(),
+            Some(sealed) => open_secret(data, kind, id, sealed).is_ok(),
+        }
+    }))
+}
+
+/// Gives servers stored before scopes existed the all-agents, all-tools default. Idempotent.
+pub(crate) async fn migrate(db: &mut SqliteConnection) -> Result<()> {
+    for mut server in store::list(db, "mcp_server", None).await? {
+        if server["scope"].is_object() && server["tools_allowed"].is_object() {
+            continue;
+        }
+        if !server["scope"].is_object() {
+            server["scope"] = default_scope();
+        }
+        if !server["tools_allowed"].is_object() {
+            server["tools_allowed"] = json!({});
+        }
+        store::save(db, &server).await?;
     }
-    Ok(res)
+    Ok(())
 }
 
 async fn update_server(
@@ -595,6 +1119,12 @@ async fn update_server(
         }
         after["enabled"] = enabled.clone();
     }
+    if let Some(scope) = input.get("scope") {
+        after["scope"] = validate_scope(scope)?;
+    }
+    if let Some(policy) = input.get("tools_allowed") {
+        after["tools_allowed"] = validate_tools_allowed(policy)?;
+    }
     let transport = field(&after, "transport").to_owned();
     let endpoint = field(&after, "endpoint").to_owned();
     validate_endpoint(&transport, &endpoint)?;
@@ -606,6 +1136,15 @@ async fn update_server(
         &mut after,
         endpoint_changed || transport_changed,
     )?;
+    for kind in ["headers", "env"] {
+        apply_secret_map(
+            &daemon.config.data,
+            &input,
+            &mut after,
+            kind,
+            endpoint_changed || transport_changed,
+        )?;
+    }
     if (endpoint_changed
         || transport_changed
         || after["sealed_authorization"] != before["sealed_authorization"]
@@ -657,17 +1196,31 @@ async fn delete_server(
     req: Request,
 ) -> Result<Response> {
     device::auth(req.headers()).await?;
+    if read_server(&id)
+        .await
+        .is_ok_and(|view| view["sign_in"] == "signed_in")
+    {
+        let _ = crate::mcp_oauth::sign_out(&daemon.config.data, &id).await;
+    }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
     let mut cleanup_error = None;
     for name in harness::HARNESSES {
         if server["harness_sync"].get(name).is_some() && harness::supported(name) {
-            if let Err(error) = write_harness_server(&daemon, name, &id, false) {
+            let owned = harness::ledger_get(&mut tx, "server", &id, name)
+                .await
+                .map_err(sync_error)?;
+            if let Err(error) = write_harness_server(&daemon, name, &id, false, owned.as_ref()) {
                 cleanup_error = Some(error);
                 server["harness_sync"][name] = json!(false);
-            } else if let Some(sync) = server["harness_sync"].as_object_mut() {
-                sync.remove(name);
+            } else {
+                harness::ledger_drop(&mut tx, "server", &id, name)
+                    .await
+                    .map_err(sync_error)?;
+                if let Some(sync) = server["harness_sync"].as_object_mut() {
+                    sync.remove(name);
+                }
             }
         }
     }
@@ -812,7 +1365,7 @@ fn authorization_key(data: &Path) -> Result<ring::aead::LessSafeKey> {
     Ok(ring::aead::LessSafeKey::new(key))
 }
 
-fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
+fn seal_aad(data: &Path, aad: &str, plaintext: &str) -> Result<String> {
     use base64::Engine as _;
     use ring::aead::{Aad, Nonce};
     let mut nonce = [0_u8; 12];
@@ -821,14 +1374,14 @@ fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<Stri
     authorization_key(data)?
         .seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
-            Aad::from(server),
+            Aad::from(aad),
             &mut ciphertext,
         )
         .map_err(|_| Error::internal())?;
     Ok(base64::engine::general_purpose::STANDARD.encode([nonce.as_slice(), &ciphertext].concat()))
 }
 
-fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+fn open_aad(data: &Path, aad: &str, sealed: &str) -> Result<String> {
     use base64::Engine as _;
     use ring::aead::{Aad, Nonce};
     let mut ciphertext = base64::engine::general_purpose::STANDARD
@@ -839,9 +1392,26 @@ fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String>
         .ok_or_else(Error::internal)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Error::internal())?;
     let plaintext = authorization_key(data)?
-        .open_in_place(nonce, Aad::from(server), body)
+        .open_in_place(nonce, Aad::from(aad), body)
         .map_err(|_| Error::internal())?;
     String::from_utf8(plaintext.to_vec()).map_err(|_| Error::internal())
+}
+
+fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<String> {
+    seal_aad(data, server, plaintext)
+}
+
+pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+    open_aad(data, server, sealed)
+}
+
+/// Seals a per-server secret (headers, env, OAuth tokens, Composio key); the purpose binds it to its use.
+pub(crate) fn seal_secret(data: &Path, purpose: &str, id: &str, plaintext: &str) -> Result<String> {
+    seal_aad(data, &format!("{purpose}:{id}"), plaintext)
+}
+
+pub(crate) fn open_secret(data: &Path, purpose: &str, id: &str, sealed: &str) -> Result<String> {
+    open_aad(data, &format!("{purpose}:{id}"), sealed)
 }
 
 fn apply_authorization(
@@ -885,17 +1455,29 @@ fn sync_error(error: anyhow::Error) -> Error {
     Error::conflict(error.to_string())
 }
 
-fn write_harness_server(daemon: &Daemon, name: &str, id: &str, enabled: bool) -> Result<()> {
+fn write_harness_server(
+    daemon: &Daemon,
+    name: &str,
+    id: &str,
+    enabled: bool,
+    owned: Option<&harness::Owned>,
+) -> Result<Option<harness::Owned>> {
     let home = harness::default_home().map_err(sync_error)?;
+    let (port, data) = (daemon.config.port, &daemon.config.data);
     harness::sync_server(
         &home,
         name,
         id,
-        daemon.config.port,
-        &daemon.config.data,
+        port,
+        data,
         enabled,
+        owned.map(|owned| owned.hash.as_str()),
     )
-    .map_err(sync_error)
+    .map_err(sync_error)?;
+    enabled
+        .then(|| harness::owned_server(&home, name, id, port, data))
+        .transpose()
+        .map_err(sync_error)
 }
 
 fn harness_state(
@@ -958,8 +1540,10 @@ async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response
     for (slug, hash) in versions {
         let source = daemon.config.data.join("skills").join(&slug).join(hash);
         let on: Vec<String> =
-            sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=?")
-                .bind(&slug)
+            sqlx::query_scalar(
+                "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=? UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
+            )
+            .bind(&slug)
                 .fetch_all(&mut *tx)
                 .await?;
         let enabled = crate::skills::skill_enabled(&mut tx, &slug).await?;
@@ -1009,15 +1593,26 @@ async fn sync_server(
             "Confirm this stdio MCP server before syncing",
         ));
     }
+    let owned = harness::ledger_get(&mut tx, "server", &id, &name)
+        .await
+        .map_err(sync_error)?;
     let cleanup_error = if enabled {
-        write_harness_server(&daemon, &name, &id, true)?;
+        let next = write_harness_server(&daemon, &name, &id, true, owned.as_ref())?;
+        if let Some(next) = next {
+            harness::ledger_put(&mut tx, "server", &id, &name, &next)
+                .await
+                .map_err(sync_error)?;
+        }
         if !server["harness_sync"][&name].is_string() {
             server["harness_sync"][&name] = json!(uuid::Uuid::new_v4().to_string());
         }
         None
     } else if server["harness_sync"].get(&name).is_some() {
-        match write_harness_server(&daemon, &name, &id, false) {
-            Ok(()) => {
+        match write_harness_server(&daemon, &name, &id, false, owned.as_ref()) {
+            Ok(_) => {
+                harness::ledger_drop(&mut tx, "server", &id, &name)
+                    .await
+                    .map_err(sync_error)?;
                 if let Some(sync) = server["harness_sync"].as_object_mut() {
                     sync.remove(&name);
                 }
@@ -1067,48 +1662,115 @@ async fn sync_skill(
     }
     let source = daemon.config.data.join("skills").join(&slug).join(hash);
     let home = harness::default_home().map_err(sync_error)?;
-    let peers: Vec<String> =
-        sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=? AND harness!=?")
-            .bind(&slug)
-            .bind(&name)
-            .fetch_all(&mut *tx)
-            .await?;
+    let peers: Vec<String> = sqlx::query_scalar(
+        "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=?1 AND harness!=?2
+             UNION SELECT harness FROM skill_harness_sync WHERE slug=?1 AND harness!=?2",
+    )
+    .bind(&slug)
+    .bind(&name)
+    .fetch_all(&mut *tx)
+    .await?;
     let shared = peers
         .iter()
         .any(|peer| harness::shares_skill_dir(&name, peer));
+    let owned = harness::ledger_get(&mut tx, "skill", &slug, &name)
+        .await
+        .map_err(sync_error)?;
     if enabled || !shared {
-        harness::sync_skill(&home, &name, &slug, enabled.then_some(source.as_path()))
-            .map_err(sync_error)?;
+        harness::sync_skill(
+            &home,
+            &name,
+            &slug,
+            enabled.then_some(source.as_path()),
+            owned.as_ref().map(|owned| owned.hash.as_str()),
+        )
+        .map_err(sync_error)?;
     }
     if enabled {
-        sqlx::query("INSERT OR IGNORE INTO skill_harness_sync(slug,harness) VALUES(?,?)")
-            .bind(&slug)
-            .bind(&name)
-            .execute(&mut *tx)
-            .await?;
+        let next = harness::owned_skill(&home, &name, &slug, &source).map_err(sync_error)?;
+        harness::ledger_put(&mut tx, "skill", &slug, &name, &next)
+            .await
+            .map_err(sync_error)?;
     } else {
-        sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
-            .bind(&slug)
-            .bind(&name)
-            .execute(&mut *tx)
-            .await?;
+        harness::ledger_drop(&mut tx, "skill", &slug, &name)
+            .await
+            .map_err(sync_error)?;
     }
+    sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
+        .bind(&slug)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Default)]
+pub(crate) struct Credentials {
+    pub authorization: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub env: Vec<(String, String)>,
+}
+
+fn sealed_pairs(data: &Path, server: &Value, kind: &str) -> anyhow::Result<Vec<(String, String)>> {
+    let Some(sealed) = server[format!("sealed_{kind}")].as_str() else {
+        return Ok(vec![]);
+    };
+    let plain = open_secret(data, kind, field(server, "id"), sealed)
+        .map_err(|_| anyhow::anyhow!("Sealed {kind} cannot be opened"))?;
+    Ok(
+        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&plain)?
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// The one place upstream credentials are resolved: the OAuth bearer wins over a sealed authorization.
+pub(crate) async fn credentials(data: &Path, server: &Value) -> anyhow::Result<Credentials> {
+    let authorization = if server["oauth"].is_object() {
+        crate::mcp_oauth::bearer(data, field(server, "id"))
+            .await
+            .map(|token| format!("Bearer {token}"))
+    } else {
+        server["sealed_authorization"]
+            .as_str()
+            .map(|sealed| open_authorization(data, field(server, "id"), sealed))
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("Sealed authorization cannot be opened"))?
+    };
+    Ok(Credentials {
+        authorization,
+        headers: sealed_pairs(data, server, "headers")?,
+        env: sealed_pairs(data, server, "env")?,
+    })
+}
+
 pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
-    let authorization = server["sealed_authorization"]
-        .as_str()
-        .map(|sealed| open_authorization(data, field(server, "id"), sealed))
-        .transpose()?;
-    let endpoint = field(server, "endpoint");
+    let mut credentials = credentials(data, server).await?;
+    let composio_url;
+    let mut endpoint = field(server, "endpoint");
+    if server["catalog_id"] == "composio" {
+        let (url, headers) = crate::composio::session_upstream(data)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?;
+        composio_url = url;
+        credentials.headers.extend(headers);
+        endpoint = &composio_url;
+    }
     match field(server, "transport") {
         "stdio" => {
             let (program, args) = split_command(endpoint)?;
-            Upstream::stdio(&program, &args)
+            Upstream::stdio(&program, &args, &credentials.env)
         }
-        transport => Upstream::http(endpoint, transport == "sse", authorization.as_deref()).await,
+        transport => {
+            Upstream::http(
+                endpoint,
+                transport == "sse",
+                credentials.authorization.as_deref(),
+                &credentials.headers,
+            )
+            .await
+        }
     }
 }
 

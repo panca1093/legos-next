@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -139,6 +139,13 @@
         h("input", { id: id, value: p.value, defaultValue: p.defaultValue, placeholder: p.placeholder, onChange: p.onChange, autoFocus: p.autoFocus, maxLength: p.maxLength, inputMode: p.inputMode, "aria-invalid": p.error ? true : undefined }),
         p.trailing),
       (p.error || p.hint) && h("span", { className: "lx-field-hint" }, p.error || p.hint));
+  }
+
+  function AppRow(p) {
+    return h("div", { className: cx("lx-app", p.className) },
+      h("span", { className: "lx-app-tile", "aria-hidden": true }, String(p.name).charAt(0)),
+      h("span", { className: "lx-app-text" }, h("b", null, p.name), h("span", null, p.line)),
+      p.state ? h("span", { className: cx("lx-app-state", p.state === "Allowed" && "lx-app-ok") }, p.state === "Allowed" && h(Icon, { name: "check", size: 12, stroke: 3 }), p.state) : h(Button, { onClick: p.onAdd, "aria-label": "Add " + p.name }, "Add"));
   }
 
   function Segmented(p) {
@@ -385,5 +392,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
 })();

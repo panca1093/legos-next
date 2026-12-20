@@ -96,9 +96,8 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-14T20:00:00+07:00",
-    "via": "Claude Code",
-    "note": "Composer autoGrow (one line, grows to eight) for running conversations; QuickReplies sit 12px above the Composer"
+    "at": "2026-12-19T13:00:00+07:00",
+    "note": "Add apps catalog row (AppRow) for the shared connector catalog in Settings and the agent drawer"
   },
   "layout": "files",
   "libraries": [

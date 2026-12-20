@@ -58,6 +58,14 @@ pub async fn migrate(config: &Config) -> Result<()> {
             7,
             include_str!("../database/migrations/0007_harness_sync.sql"),
         ),
+        (
+            8,
+            include_str!("../database/migrations/0008_capability_scope.sql"),
+        ),
+        (
+            9,
+            include_str!("../database/migrations/0009_harness_ledger.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
@@ -78,6 +86,7 @@ pub async fn migrate(config: &Config) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     crate::identity::migrate(&mut tx, &config.data).await?;
+    crate::mcp::migrate(&mut tx).await?;
     sqlx::query("DELETE FROM events WHERE at < unixepoch() - 604800")
         .execute(&mut *tx)
         .await?;

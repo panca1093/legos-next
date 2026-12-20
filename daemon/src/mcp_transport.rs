@@ -21,7 +21,7 @@ pub enum Upstream {
 }
 
 impl Upstream {
-    pub fn stdio(command: &str, args: &[String]) -> Result<Self> {
+    pub fn stdio(command: &str, args: &[String], env: &[(String, String)]) -> Result<Self> {
         let mut cmd = Command::new(command);
         cmd.args(args)
             .stdin(Stdio::piped())
@@ -39,6 +39,7 @@ impl Upstream {
                 cmd.env_remove(key);
             }
         }
+        cmd.envs(env.iter().map(|(key, value)| (key, value)));
         let mut child = cmd.spawn()?;
         let input = child.stdin.take().context("missing MCP stdin")?;
         let output = BufReader::new(child.stdout.take().context("missing MCP stdout")?).lines();
@@ -53,8 +54,17 @@ impl Upstream {
         endpoint: &str,
         legacy_sse: bool,
         authorization: Option<&str>,
+        extra: &[(String, String)],
     ) -> Result<Self> {
         let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in extra {
+            let mut value = reqwest::header::HeaderValue::from_str(value)?;
+            value.set_sensitive(true);
+            headers.insert(
+                reqwest::header::HeaderName::from_bytes(name.as_bytes())?,
+                value,
+            );
+        }
         if let Some(value) = authorization {
             let mut value = reqwest::header::HeaderValue::from_str(value)?;
             value.set_sensitive(true);

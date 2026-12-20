@@ -8,6 +8,8 @@ mod apikey;
 mod attachments;
 mod budget;
 mod chat;
+mod composio;
+mod connectors;
 mod draft;
 mod embed;
 mod exec;
@@ -20,6 +22,8 @@ mod identity;
 mod install;
 mod login;
 mod mcp;
+mod mcp_gateway;
+mod mcp_oauth;
 mod mcp_proxy;
 mod mcp_transport;
 mod memory;
@@ -113,6 +117,10 @@ fn api(route: &mut Router) {
     memory::routes(route);
     permission::routes(route);
     mcp::routes(route);
+    connectors::routes(route);
+    mcp_oauth::routes(route);
+    composio::routes(route);
+    harness::routes(route);
     skills::routes(route);
     routines::routes(route);
     budget::routes(route);
@@ -254,6 +262,8 @@ async fn run() -> anyhow::Result<()> {
             routing.api(api).api_prefix("/api/v1");
             routing.routes(|route| {
                 route.post("/mcp", mcp::handle);
+                route.get("/oauth/callback", mcp_oauth::callback);
+                route.post("/mcp/s/{id}", mcp_gateway::handle);
                 route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
             });
         })
@@ -324,6 +334,15 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || usage::spawn_poller(daemon.clone().into()))
                 .await;
             let daemon: std::sync::Arc<Daemon> = daemon.into();
+            if let Ok(home) = harness::default_home() {
+                match app
+                    .scope(async || harness::reconcile(&daemon, &home).await)
+                    .await
+                {
+                    Ok(report) => report.iter().for_each(|line| eprintln!("harness: {line}")),
+                    Err(error) => eprintln!("harness reconcile failed: {error:#}"),
+                }
+            }
             app.scope(async || {
                 routines::spawn_ticker(daemon.clone());
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));

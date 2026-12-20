@@ -171,7 +171,14 @@ async fn test_engine(
             None => None,
         };
         let refs = match &agent {
-            Some(a) => crate::skills::agent_skills(&mut db, field(a, "id")).await?,
+            Some(a) => {
+                crate::skills::agent_skills_for(
+                    &mut db,
+                    field(a, "id"),
+                    crate::mcp::harness_of(&engine.key),
+                )
+                .await?
+            }
             None => vec![],
         };
         (agent, space, refs)

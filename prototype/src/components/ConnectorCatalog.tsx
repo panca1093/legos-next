@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Plus, Search } from 'lucide-react';
+import { CATALOG, CONNECTOR_CATEGORIES, COMPOSIO_APPS, allApps, useConnectors, type CatalogApp } from '../data/connectors';
+import type { AgentProfile } from '../types/studio';
+import { ConnectorSteps } from './ConnectorSteps';
+import { BTN, FOCUS } from './OnboardingV3';
+
+/** Generic initial tile: no third-party brand images in the repo. */
+export function AppTile({ name }: { name: string }) {
+  return (
+    <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
+      {name[0]}
+    </span>
+  );
+}
+
+type Filter = 'all' | 'composio' | 'custom' | (typeof CONNECTOR_CATEGORIES)[number]['id'];
+
+/**
+ * The one Add apps dialog (G12 D59, D62), opened from Settings › Connectors and from the agent drawer.
+ * `agent` is set from the drawer, which only adds the allow-this-agent step.
+ */
+export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProfile[]; agent?: AgentProfile; onClose: () => void }) {
+  const store = useConnectors();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [more, setMore] = useState(false);
+  const [byUrl, setByUrl] = useState(false);
+  const [url, setUrl] = useState('');
+  const [picked, setPicked] = useState<CatalogApp>();
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const pool = filter === 'composio' ? COMPOSIO_APPS : filter === 'custom' ? store.custom : filter === 'all' ? allApps(store.custom) : CATALOG.filter((a) => a.category === filter);
+  const rows = pool.filter((a) => `${a.name} ${a.line}`.toLowerCase().includes(query.toLowerCase()));
+  const stateOf = (a: CatalogApp) => {
+    if (agent && store.allowed[a.id]?.includes(agent.id)) return 'Allowed';
+    if (store.expired.includes(a.id)) return 'Sign in again';
+    if (store.connected.includes(a.id)) return 'Connected';
+    return null;
+  };
+  const chip = (id: Filter, label: string) => (
+    <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
+      className={`rounded-ds-pill border px-3 py-1 text-label ${FOCUS} ${filter === id ? 'border-[var(--accent)] bg-[var(--surface-hover)] text-[var(--ink)]' : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>
+      {label}
+    </button>
+  );
+  const primary = CONNECTOR_CATEGORIES.slice(0, 3);
+
+  const addByUrl = () => {
+    const host = url.replace(/^https?:\/\//, '').split('/')[0];
+    const app: CatalogApp = { id: `custom-${host}`, name: host, line: url, category: 'coding', signIn: 'oauth', tools: ['tool_1', 'tool_2'] };
+    store.addCustom(app);
+    setPicked(app);
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={agent ? `Add apps to ${agent.name}` : 'Add apps'}
+      onClose={onClose}
+      className="m-auto w-full max-w-3xl rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"
+    >
+      {picked ? (
+        <ConnectorSteps app={picked} agents={agents} agent={agent} onBack={() => setPicked(undefined)} onDone={() => dialog.current?.close()} />
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-heading font-semibold">{agent ? `Add apps to ${agent.name}` : 'Add apps'}</h2>
+            <button type="button" className={BTN.quiet} onClick={() => setByUrl((v) => !v)}><Plus className="h-4 w-4" aria-hidden /> Add by URL</button>
+          </div>
+          {byUrl ? (
+            <div className="flex items-center gap-2">
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" aria-label="Server URL"
+                className={`min-w-0 flex-1 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-mono ${FOCUS}`} />
+              <button type="button" className={BTN.accent} disabled={!/^https?:\/\/\S+$/.test(url)} onClick={addByUrl}>Continue</button>
+            </div>
+          ) : null}
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-muted)]" aria-hidden />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search apps" aria-label="Search apps"
+              className={`w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] py-2 pl-8 pr-3 text-body ${FOCUS}`} />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {chip('all', 'All')}
+            {primary.map((c) => chip(c.id, c.label))}
+            <span className="relative">
+              <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={`rounded-ds-pill border border-[var(--border-subtle)] px-3 py-1 text-label text-[var(--ink-muted)] ${FOCUS}`}>More ▾</button>
+              {more ? (
+                <div className="absolute left-0 top-full z-10 mt-1 flex flex-col rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1 shadow-[var(--shadow-pop)]">
+                  {CONNECTOR_CATEGORIES.slice(3).map((c) => (
+                    <button key={c.id} type="button" onClick={() => { setFilter(c.id); setMore(false); }} className="rounded-ds-sm px-3 py-1 text-left text-label text-[var(--ink)] hover:bg-[var(--surface-hover)]">{c.label}</button>
+                  ))}
+                </div>
+              ) : null}
+            </span>
+            {chip('composio', 'Composio')}
+            {chip('custom', 'Custom')}
+          </div>
+          <p className="text-label text-[var(--ink-muted)]">Apps {rows.length}</p>
+          <ul className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+            {rows.map((a) => {
+              const s = stateOf(a);
+              return (
+                <li key={a.id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                  <AppTile name={a.name} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-body font-medium text-[var(--ink)]">{a.name}{a.composio ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>
+                    <div className="truncate text-label text-[var(--ink-muted)]">{a.line}</div>
+                  </div>
+                  {s === 'Allowed' ? (
+                    <span className="flex items-center gap-1 text-label text-[var(--ok)]"><Check className="h-4 w-4" aria-hidden /> Allowed</span>
+                  ) : (
+                    <button type="button" className={BTN.quiet} aria-label={`${s === 'Connected' ? (agent ? 'Allow' : 'Manage') : s ?? 'Add'} ${a.name}`} onClick={() => setPicked(a)}>
+                      {s === 'Connected' ? (agent ? 'Allow' : 'Connected') : s ?? 'Add'}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex justify-end"><button type="button" className={BTN.ghost} onClick={() => dialog.current?.close()}>Close</button></div>
+        </div>
+      )}
+    </dialog>
+  );
+}

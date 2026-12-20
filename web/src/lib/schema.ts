@@ -669,6 +669,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /** @description Update shared skill enablement or scope. Omitted fields retain their values. Existing approval and assignment gates still apply. */
         patch: operations["toggleSkill"];
         trace?: never;
     };
@@ -798,6 +799,25 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSkillVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        /** @description Predicts the agent's next session from the launch selection. Returns Studio delivery and omissions, plus independently available native items discovered or installed in the selected harness. Pi receives no session MCP. Gemini needs explicit harness installation for shared skills. Unverified delivery is shown as uncertain. */
+        get: operations["getAgentCapabilities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2390,6 +2410,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/harness/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only scan of local harness definitions, connectors, skills and plugins. Matching servers are grouped by name and URL or command. Each exact source and its Studio matches remain selectable separately. This response contains redacted metadata only. */
+        get: operations["discoverHarnessCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/harness/found/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Import one exact user-managed source, keeping native access intact. Seal upstream credentials or persist the complete skill tree. The default scope is the source harness. */
+        post: operations["copyHarnessCapability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/harness/found/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Move exactly one user-managed source. Display its harness, path, entry and loss of native access before requesting individual confirmation. Revalidate the confirmed source and verify a durable Studio copy before removing the selected original. Other sources in a discovery group are unaffected.
+         *     Ambiguity, drift, destination conflict or failed copy verification returns 409 and preserves the original. Removal failure returns a partial result with the verified Studio copy. Refresh discovery and individually confirm again to retry. When the verified destination and confirmed source still match, retry reuses the existing copy.
+         */
+        post: operations["moveHarnessCapability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/gateway": {
         parameters: {
             query?: never;
@@ -2399,6 +2473,26 @@ export interface paths {
         };
         get: operations["getGateway"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/install/{harness}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Set the requested harness install state. Enable installs a absolute Studio gateway stub owned by Studio. Disable removes only a verified Studio-owned install. A foreign edit is preserved and reported as a conflict. */
+        put: operations["installMcpServer"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2417,8 +2511,28 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Enable, disable, or re-sync a Studio-managed entry in a verified harness. */
+        /** @description Existing sync interface with the same safe install and uninstall behavior as PUT /mcp-servers/{server_id}/install/{harness}. */
         put: operations["syncMcpServer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{slug}/install/{harness}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Set the requested harness install state. Enable installs a Studio skill copy owned by Studio. Disable removes only a verified Studio-owned install. A foreign edit is preserved and reported as a conflict. */
+        put: operations["installSkill"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2437,7 +2551,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Enable, disable, or re-sync a Studio-managed entry in a verified harness. */
+        /** @description Existing sync interface with the same safe install and uninstall behavior as PUT /skills/{slug}/install/{harness}. */
         put: operations["syncSkill"];
         post?: never;
         delete?: never;
@@ -2455,6 +2569,7 @@ export interface paths {
         };
         get: operations["listMcpServers"];
         put?: never;
+        /** @description Settings adds a catalog entry as a Studio-wide server allowed to no agent. Set allow_agent from an agent drawer to allow that agent only. catalog_id and url_variable resolve the entry's URL on the daemon. */
         post: operations["createMcpServer"];
         delete?: never;
         options?: never;
@@ -2477,6 +2592,7 @@ export interface paths {
         delete: operations["deleteMcpServer"];
         options?: never;
         head?: never;
+        /** @description Update the definition, credential inputs or access policy. Omitted fields retain their values unless their credential-bearing endpoint changes. Scope and tool edits preserve existing enablement and confirmation gates. */
         patch: operations["updateMcpServer"];
         trace?: never;
     };
@@ -2513,6 +2629,133 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["testMcpServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Discovers OAuth metadata from the upstream 401 challenge, registers a client dynamically and returns an authorization URL with PKCE and resource. Tokens are sealed in the daemon and never returned. */
+        post: operations["startMcpServerSignIn"];
+        /** @description Revokes and deletes the stored tokens. */
+        delete: operations["signOutMcpServer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{server_id}/sign-in/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes sign-in from a pasted callback URL when the loopback callback was not reachable. The state in the URL must match the pending sign-in. */
+        post: operations["finishMcpServerSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Loopback redirect target for connector sign-in. Bound to a pending sign-in by state and rejected otherwise; it takes no device authentication. Returns a small HTML page. */
+        get: operations["mcpOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connectors/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Vendor MCP entries, Add by URL (custom) and Composio's curated apps, each with Studio's state. An app with a direct route is listed once. */
+        get: operations["listConnectorCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Owner only. Seals the Composio key. It is never returned. */
+        put: operations["setComposioKey"];
+        post?: never;
+        /** @description Owner only. Removes the sealed key. */
+        delete: operations["deleteComposioKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Curated apps before a key is saved, the full list after. */
+        get: operations["listComposioApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/composio/apps/{slug}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns Composio's sign-in URL for the app. Requires a saved key. */
+        post: operations["connectComposioApp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2699,7 +2942,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down" | "repo_required" | "invalid_repo" | "repo_conflict" | "auth_required" | "api_key_rejected" | "network_error" | "keychain_unavailable";
+            code: "validation_failed" | "unauthenticated" | "invalid_ticket" | "budget_exhausted" | "forbidden" | "file_unavailable" | "unsupported_preview" | "confirmation_required" | "not_found" | "invalid_transition" | "already_answered" | "idempotency_conflict" | "precondition_failed" | "plan_invalid" | "outside_space" | "engine_unsupported" | "rate_limited" | "internal_error" | "engine_error" | "shutting_down" | "repo_required" | "invalid_repo" | "repo_conflict" | "auth_required" | "api_key_rejected" | "network_error" | "keychain_unavailable" | "source_ambiguous" | "source_drift" | "destination_conflict" | "copy_verification_failed";
             detail?: string;
             /** @enum {string} */
             scope?: "workspace" | "space" | "agent";
@@ -3199,6 +3442,8 @@ export interface components {
             /** @default true */
             enabled: boolean;
             assigned_agent_ids?: string[];
+            scope?: components["schemas"]["CapabilityScope"];
+            provenance?: components["schemas"]["CapabilityProvenance"];
             /**
              * @description text only if every file is markdown; exec if there is scripts/, an executable file or any non-markdown file
              * @enum {string}
@@ -3221,6 +3466,8 @@ export interface components {
             confirmed?: boolean;
             /** @description text, or exec and confirmed for this agent and hash */
             delivered?: boolean;
+            /** @description Owned by this agent; editable from its inspector with PUT /skills/{slug} */
+            private?: boolean;
         };
         Issue: {
             id?: string;
@@ -3700,22 +3947,194 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessState"][];
             };
         };
-        McpServerInput: {
+        HarnessDiscovery: {
+            items: components["schemas"]["HarnessFoundItem"][];
+        };
+        HarnessFoundItem: {
+            /** @enum {string} */
+            kind: "server" | "connector" | "skill" | "plugin";
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            transport?: "stdio" | "http" | "sse";
+            sources: components["schemas"]["HarnessFoundSource"][];
+            studio_matches: components["schemas"]["ManagedCapabilityRef"][];
+        };
+        HarnessFoundSource: {
+            /** @description Opaque identity of this exact source */
+            source_id: string;
+            harness: components["schemas"]["CapabilityHarness"];
+            /** @description Local source path when known */
+            path?: string;
+            /** @description Exact config entry key when applicable */
+            key?: string;
+            /** @enum {string} */
+            access: "copyable" | "inherited";
+            /** @description Explanation of inherited access or unavailable Move */
+            reason?: string;
+            has_env: boolean;
+            has_headers: boolean;
+            /** @description Opaque snapshot binding to this exact source and content. Present only for an individually movable source. */
+            confirmation?: string;
+        };
+        ManagedCapabilityRef: {
+            /** @enum {string} */
+            kind: "server" | "skill";
+            /** @description MCP server ID or shared skill slug */
+            id: string;
+        };
+        HarnessCopyInput: {
+            source_id: string;
+        };
+        HarnessMoveInput: {
+            source_id: string;
+            /** @description The selected source snapshot from fresh discovery. Submit only after the user confirms removal of that exact native source. */
+            confirmation: string;
+        };
+        HarnessMoveResult: {
+            /** @enum {string} */
+            status: "moved" | "partial";
+            destination: components["schemas"]["ManagedCapabilityRef"];
+            source_id: string;
+            /** @description Redacted removal failure and recovery guidance when partial */
+            detail?: string;
+        };
+        /** @enum {string} */
+        CapabilityChatKind: "agent_chat" | "home" | "session" | "issue";
+        AgentCapabilities: {
+            agent_id: string;
+            engine_id: string;
+            harness?: components["schemas"]["CapabilityHarness"];
+            chat_kind: components["schemas"]["CapabilityChatKind"];
+            items: components["schemas"]["AgentCapability"][];
+        };
+        /** @description A capability may have separate rows for Studio delivery and independent native access. */
+        AgentCapability: {
+            /** @enum {string} */
+            kind: "server" | "skill" | "connector" | "plugin" | "legos";
+            name: string;
+            /** @enum {string} */
+            origin: "managed" | "private" | "native" | "builtin";
+            /** @enum {string} */
+            delivery: "gateway_http" | "gateway_stdio" | "session_skills" | "harness_install" | "inherited" | "builtin" | "omitted" | "uncertain";
+            managed?: components["schemas"]["ManagedCapabilityRef"];
+            /** @description Source identity for independent native access when known */
+            source_id?: string;
+            /** @description Additional directory for a session-delivered skill */
+            skill_directory?: string;
+            /** @description Redacted delivery explanation including omitted or uncertain delivery and independent native access */
+            reason?: string;
+            /** @description Tool names when known for the next session */
+            tools?: string[];
+        };
+        /** @enum {string} */
+        CapabilityHarness: "claude" | "codex" | "gemini" | "antigravity" | "pi" | "opencode" | "kimi" | "copilot";
+        /** @description Harness selection with per-agent overrides. Manual and legacy definitions default to all harnesses. Imports default to their selected source harness. Overrides do not bypass enablement, confirmation or approval gates. */
+        CapabilityScope: {
+            /** @description Use all harnesses or an explicit selection. An empty selection grants access only through agent inclusions. */
+            harnesses: "all" | components["schemas"]["CapabilityHarness"][];
+            /** @description Override by agent ID. An absent entry inherits harness scope. */
+            agents: {
+                [key: string]: "include" | "exclude";
+            };
+        };
+        /** @description Original source of an imported item. Its presence does not imply the native source still exists. */
+        CapabilityProvenance: {
+            /** @description Opaque identity of the original entry */
+            source_id: string;
+            harness: components["schemas"]["CapabilityHarness"];
+            /** @description Source config file or skill directory */
+            path: string;
+            /** @description Exact entry key within a config file when applicable */
+            key?: string;
+            /** @enum {string} */
+            action: "copy" | "move";
+        };
+        SkillUpdate: {
+            enabled?: boolean;
+            scope?: components["schemas"]["CapabilityScope"];
+        };
+        McpServerDefinition: {
             name?: string;
             /** @enum {string} */
             transport?: "stdio" | "http" | "sse";
+            /** @description Credential-free URL or command. Supply upstream credentials in the dedicated inputs. */
             endpoint?: string;
             description?: string;
             enabled?: boolean;
+            scope?: components["schemas"]["CapabilityScope"];
+            /** @description Tool policy by agent ID. An absent entry allows all tools. An empty list allows none. Replaces the map when provided. */
+            tools_allowed?: {
+                [key: string]: "all" | string[];
+            };
+        };
+        McpServerInput: components["schemas"]["McpServerDefinition"] & {
             /** @description HTTP/SSE Authorization header. Omit to preserve for an unchanged endpoint, or send null to clear. */
             authorization?: string | null;
+            /** @description HTTP/SSE upstream headers. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear. Use authorization for the Authorization header. */
+            headers?: {
+                [key: string]: string;
+            } | null;
+            /** @description Stdio upstream environment. Omit to preserve for an unchanged endpoint. Send a complete map to replace or null to clear. */
+            env?: {
+                [key: string]: string;
+            } | null;
+            /** @description Catalog entry this server was added from. Resolves endpoint and sign-in kind on the daemon. */
+            catalog_id?: string;
+            /** @description Value for the entry url_variable, substituted into its URL. */
+            url_variable?: string;
+            /** @description Agent ID to allow on creation (agent drawer). Omit from Settings. */
+            allow_agent?: string;
         };
-        McpServer: components["schemas"]["McpServerInput"] & {
+        /** @enum {string} */
+        McpSignInState: "signed_in" | "needs_sign_in" | "sign_in_again" | "waiting" | "unreachable" | "unsupported";
+        McpSignInStart: {
+            authorization_url: string;
+            /** Format: date-time */
+            expires_at?: string;
+        };
+        /** @enum {string} */
+        ConnectorCategory: "coding" | "chat" | "monitoring" | "docs" | "mail" | "sales" | "design";
+        ConnectorUrlVariable: {
+            key: string;
+            label: string;
+            default?: string;
+            placeholder?: string;
+            choices?: string[];
+        };
+        ConnectorCatalogEntry: {
+            id: string;
+            name: string;
+            line?: string;
+            category: components["schemas"]["ConnectorCategory"];
+            url?: string;
+            url_variable?: components["schemas"]["ConnectorUrlVariable"];
+            /** @enum {string} */
+            sign_in: "oauth" | "key" | "none";
+            /** @enum {string} */
+            route: "mcp" | "composio" | "custom";
+            logo?: string;
+            /** @description Studio server added from this entry */
+            server_id?: string | null;
+            /** @enum {string} */
+            state: "add" | "connected" | "needs_sign_in" | "sign_in_again";
+            /** @description Present when agent_id was requested */
+            allowed?: boolean;
+        };
+        ComposioKeyState: {
+            readonly has_key: boolean;
+        };
+        McpServer: components["schemas"]["McpServerDefinition"] & {
             id?: string;
             confirmed?: boolean;
             readonly has_authorization?: boolean;
+            readonly has_headers?: boolean;
+            readonly has_env?: boolean;
+            provenance?: components["schemas"]["CapabilityProvenance"];
             /** @enum {string} */
             status?: "connected" | "paused" | "error" | "unconfirmed";
+            sign_in?: components["schemas"]["McpSignInState"];
+            catalog_id?: string;
             latency_ms?: number | null;
             tools?: string[];
             /** Format: date-time */
@@ -5202,9 +5621,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    enabled: boolean;
-                };
+                "application/json": components["schemas"]["SkillUpdate"];
             };
         };
         responses: {
@@ -5217,6 +5634,7 @@ export interface operations {
                     "application/json": components["schemas"]["SkillVersion"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
         };
     };
@@ -5480,6 +5898,33 @@ export interface operations {
                     "application/json": components["schemas"]["SkillVersion"];
                 };
             };
+            404: components["responses"]["Problem"];
+        };
+    };
+    getAgentCapabilities: {
+        parameters: {
+            query?: {
+                /** @description Defaults to agent_chat. Selects the built-in legos capabilities appropriate to the chat kind. */
+                chat_kind?: components["schemas"]["CapabilityChatKind"];
+            };
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redacted next-session capabilities */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCapabilities"];
+                };
+            };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
         };
     };
@@ -8527,6 +8972,82 @@ export interface operations {
             429: components["responses"]["Problem"];
         };
     };
+    discoverHarnessCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discovered capabilities */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessDiscovery"];
+                };
+            };
+        };
+    };
+    copyHarnessCapability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessCopyInput"];
+            };
+        };
+        responses: {
+            /** @description Verified Studio copy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedCapabilityRef"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    moveHarnessCapability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessMoveInput"];
+            };
+        };
+        responses: {
+            /** @description Original removed or verified copy retained after a removal failure */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessMoveResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
     getGateway: {
         parameters: {
             query?: never;
@@ -8547,6 +9068,34 @@ export interface operations {
             };
         };
     };
+    installMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessSync"];
+            };
+        };
+        responses: {
+            /** @description Requested install state applied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
     syncMcpServer: {
         parameters: {
             query?: never;
@@ -8564,6 +9113,34 @@ export interface operations {
         };
         responses: {
             /** @description Harness configuration updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    installSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                harness: components["schemas"]["Harness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarnessSync"];
+            };
+        };
+        responses: {
+            /** @description Requested install state applied */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -8793,6 +9370,250 @@ export interface operations {
                 };
             };
             409: components["responses"]["Problem"];
+        };
+    };
+    startMcpServerSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorization URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpSignInStart"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    signOutMcpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    finishMcpServerSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    callback_url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    mcpOAuthCallback: {
+        parameters: {
+            query: {
+                state: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in complete */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Unknown state or failed exchange */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    listConnectorCatalog: {
+        parameters: {
+            query?: {
+                category?: components["schemas"]["ConnectorCategory"];
+                /** @description When set, entries report whether this agent is allowed. */
+                agent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ConnectorCatalogEntry"][];
+                    };
+                };
+            };
+        };
+    };
+    setComposioKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposioKeyState"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+        };
+    };
+    deleteComposioKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposioKeyState"];
+                };
+            };
+            403: components["responses"]["Problem"];
+        };
+    };
+    listComposioApps: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_key: boolean;
+                        items: components["schemas"]["ConnectorCatalogEntry"][];
+                        next_cursor?: string | null;
+                    };
+                };
+            };
+            502: components["responses"]["Problem"];
+        };
+    };
+    connectComposioApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sign-in URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                    };
+                };
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     listPackets: {

@@ -47,6 +47,7 @@ Read the feature index at [`features/README.md`](features/README.md) first, then
 - [`features/onboarding.md`](features/onboarding.md) — wizard, `studio doctor`, local pairing, implicit engine agent (`e2e/f9-ui.mjs`).
 - [`features/sessions-and-chat.md`](features/sessions-and-chat.md) — sessions, warm delta turns, engine/model picker, MCP handoff (`e2e/f13-ui.mjs`, HTTP + Playwright).
 - [`features/goals-and-board.md`](features/goals-and-board.md) — goal proposal, execution, budget cutoffs, transient failure recovery, Board view.
+- [`features/mcp-connectors.md`](features/mcp-connectors.md) — Add apps catalog, harness discovery (Copy/Move), per-agent access (`e2e/g12-ui.mjs`).
 - [`features/app-updates.md`](features/app-updates.md) — floating `UpdateCard`, per-version dismiss, Settings `UpdateRow`, failure handling.
 
 For visual & design-system parity checks on any UI change, also run:
