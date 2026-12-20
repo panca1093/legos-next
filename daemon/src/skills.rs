@@ -281,15 +281,22 @@ async fn update_skill(
         return Err(Error::not_found());
     };
     if enabled == Some(false) {
-        let harnesses: Vec<String> =
+        let mut harnesses: Vec<(String, Option<String>)> = sqlx::query_as(
+            "DELETE FROM harness_ledger WHERE kind='skill' AND id=? RETURNING harness, hash",
+        )
+        .bind(&slug)
+        .fetch_all(&mut *tx)
+        .await?;
+        let legacy: Vec<String> =
             sqlx::query_scalar("DELETE FROM skill_harness_sync WHERE slug=? RETURNING harness")
                 .bind(&slug)
                 .fetch_all(&mut *tx)
                 .await?;
-        for harness in harnesses {
+        harnesses.extend(legacy.into_iter().map(|harness| (harness, None)));
+        for (harness, hash) in harnesses {
             let home = crate::harness::default_home()
                 .map_err(|error| Error::conflict(error.to_string()))?;
-            crate::harness::sync_skill(&home, &harness, &slug, None)
+            crate::harness::sync_skill(&home, &harness, &slug, None, hash.as_deref())
                 .map_err(|error| Error::conflict(error.to_string()))?;
         }
     }

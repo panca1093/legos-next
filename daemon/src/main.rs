@@ -330,6 +330,15 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || usage::spawn_poller(daemon.clone().into()))
                 .await;
             let daemon: std::sync::Arc<Daemon> = daemon.into();
+            if let Ok(home) = harness::default_home() {
+                match app
+                    .scope(async || harness::reconcile(&daemon, &home).await)
+                    .await
+                {
+                    Ok(report) => report.iter().for_each(|line| eprintln!("harness: {line}")),
+                    Err(error) => eprintln!("harness reconcile failed: {error:#}"),
+                }
+            }
             app.scope(async || {
                 routines::spawn_ticker(daemon.clone());
                 laravel::task::spawn(node::sync_terminal_config(daemon.clone()));

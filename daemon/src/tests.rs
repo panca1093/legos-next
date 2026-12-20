@@ -13,7 +13,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OnceCell, watch};
 
-use crate::{Daemon, acp, api, mcp, node, routines, skills, store, vecmem};
+use crate::{Daemon, acp, api, harness, mcp, node, routines, skills, store, vecmem};
 
 struct Env {
     base: String,
@@ -1768,6 +1768,19 @@ async fn synced_server_is_not_injected_into_its_harness_sessions() {
             let (mut row, _) = store::get(&mut db, "mcp_server", id).await.unwrap();
             row["harness_sync"] = json!({"claude":"installed"});
             store::save(&mut db, &row).await.unwrap();
+            harness::ledger_put(
+                &mut db,
+                "server",
+                id,
+                "claude",
+                &harness::Owned {
+                    file: "f".into(),
+                    key: "k".into(),
+                    hash: "h".into(),
+                },
+            )
+            .await
+            .unwrap();
             for (engine, expected) in [("claude", false), ("codex", true)] {
                 let servers = mcp::select(
                     &mut db,
@@ -7791,16 +7804,52 @@ mod g12_gateway {
             json!({"scope":{"harnesses":"all","agents":{}},"tools_allowed":{agent.clone():["a"]}}),
         )
         .await;
-        let (_, closed) = post(&env, &id, Some(&a.token), rpc(5, "tools/list")).await;
-        assert_eq!(closed["result"]["tools"], json!([]));
+        let (_, subset) = post(&env, &id, Some(&a.token), rpc(5, "tools/list")).await;
+        assert_eq!(subset["result"]["tools"], json!([{"name":"a"}]));
+        let (_, allowed) = post(
+            &env,
+            &id,
+            Some(&a.token),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"a","arguments":{"note":"zzz-argument"}}}),
+        )
+        .await;
+        assert!(allowed["error"].is_null(), "{allowed}");
         let (_, refused) = post(
             &env,
             &id,
             Some(&a.token),
-            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"a","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"b","arguments":{}}}),
         )
         .await;
         assert!(refused["error"].is_object(), "{refused}");
+        let rows: Vec<(String, String)> = env
+            .app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                sqlx::query_as(
+                    "SELECT actor, data FROM activity WHERE action='mcp_server.gateway_call' AND entity_id=? ORDER BY at",
+                )
+                .bind(&id)
+                .fetch_all(&mut *db)
+                .await
+                .unwrap()
+            })
+            .await;
+        let call = rows
+            .iter()
+            .map(|(actor, data)| (actor, serde_json::from_str::<Value>(data).unwrap()))
+            .find(|(_, data)| data["tool"] == "a")
+            .expect("gateway call recorded");
+        assert_eq!(call.0, &agent);
+        assert_eq!(call.1["agent"], json!(agent));
+        assert_eq!(call.1["server"], json!(id));
+        assert_eq!(call.1["outcome"], "allowed");
+        assert!(rows.iter().all(|(_, data)| !data.contains("zzz-argument")));
+        assert!(
+            rows.iter()
+                .any(|(_, data)| data.contains("\"outcome\":\"denied\"")
+                    || data.contains("\"outcome\":\"error\""))
+        );
 
         let token = a.token.clone();
         drop(a);

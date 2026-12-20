@@ -100,8 +100,10 @@ fn skill_path(home: &Path, harness: &str, slug: &str) -> Result<PathBuf> {
 
 fn proxy_entry(harness: &str, server: &str, port: u16, data: &Path) -> Result<Value> {
     let data = data.to_str().context("Studio data path must be UTF-8")?;
+    let exe = std::env::current_exe().context("Studio binary path unavailable")?;
+    let exe = exe.to_str().context("Studio binary path must be UTF-8")?;
     let mut entry = json!({
-        "command": "studio",
+        "command": exe,
         "args": ["mcp-proxy", server],
         "env": {
             "STUDIO_MCP_OWNER": "studio",
@@ -168,6 +170,17 @@ fn codex_entry(config: &DocumentMut, key: &str) -> Result<Option<Value>> {
         .transpose()
 }
 
+fn existing_entry(home: &Path, harness: &str, server: &str) -> Result<Option<Value>> {
+    let bytes = read_config(&server_path(home, harness)?)?;
+    let key = format!("studio-{server}");
+    if harness == "codex" {
+        return codex_entry(&codex_config(bytes.as_deref())?, &key);
+    }
+    Ok(json_config(bytes.as_deref())?["mcpServers"]
+        .get(&key)
+        .cloned())
+}
+
 pub fn server_status(
     home: &Path,
     harness: &str,
@@ -175,13 +188,59 @@ pub fn server_status(
     port: u16,
     data: &Path,
 ) -> Result<bool> {
-    let bytes = read_config(&server_path(home, harness)?)?;
-    let key = format!("studio-{server}");
     let desired = proxy_entry(harness, server, port, data)?;
-    if harness == "codex" {
-        return Ok(codex_entry(&codex_config(bytes.as_deref())?, &key)?.as_ref() == Some(&desired));
+    Ok(existing_entry(home, harness, server)?.as_ref() == Some(&desired))
+}
+
+fn canonical(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut pairs: Vec<_> = map.iter().collect();
+            pairs.sort_by_key(|(key, _)| *key);
+            let body: Vec<_> = pairs
+                .into_iter()
+                .map(|(key, value)| format!("{}:{}", Value::from(key.as_str()), canonical(value)))
+                .collect();
+            format!("{{{}}}", body.join(","))
+        }
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(canonical).collect::<Vec<_>>().join(",")
+        ),
+        other => other.to_string(),
     }
-    Ok(json_config(bytes.as_deref())?["mcpServers"][key] == desired)
+}
+
+fn entry_hash(entry: &Value) -> String {
+    digest(&[&canonical(entry)])
+}
+
+/// What Studio recorded for one harness file entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Owned {
+    pub file: String,
+    pub key: String,
+    pub hash: String,
+}
+
+pub fn owned_server(
+    home: &Path,
+    harness: &str,
+    server: &str,
+    port: u16,
+    data: &Path,
+) -> Result<Owned> {
+    Ok(Owned {
+        file: server_path(home, harness)?.to_string_lossy().into_owned(),
+        key: format!("studio-{server}"),
+        hash: entry_hash(&proxy_entry(harness, server, port, data)?),
+    })
+}
+
+fn legacy_verified(entry: &Value, server: &str, harness: &str) -> bool {
+    entry["env"]["STUDIO_MCP_OWNER"] == "studio"
+        && entry["env"]["STUDIO_MCP_HARNESS"] == harness
+        && entry["args"] == json!(["mcp-proxy", server])
 }
 
 fn should_edit(
@@ -189,15 +248,26 @@ fn should_edit(
     desired: &Value,
     key: &str,
     enabled: bool,
+    owned_hash: Option<&str>,
 ) -> Result<bool> {
-    let owned = existing.is_some_and(|entry| entry["env"]["STUDIO_MCP_OWNER"] == "studio");
+    let owned = existing.is_some_and(|entry| match owned_hash {
+        Some(hash) => entry_hash(entry) == hash,
+        None => entry["env"]["STUDIO_MCP_OWNER"] == "studio",
+    });
     if enabled {
+        if existing == Some(desired) {
+            return Ok(false);
+        }
         ensure!(
             existing.is_none() || owned,
             "harness entry {key} is not owned by Studio"
         );
-        return Ok(existing != Some(desired));
+        return Ok(true);
     }
+    ensure!(
+        owned_hash.is_none() || existing.is_none() || owned,
+        "harness entry {key} changed outside Studio and was kept"
+    );
     Ok(owned)
 }
 
@@ -206,9 +276,16 @@ fn edit_codex(
     key: &str,
     desired: &Value,
     enabled: bool,
+    owned_hash: Option<&str>,
 ) -> Result<Option<Vec<u8>>> {
     let mut config = codex_config(bytes)?;
-    if !should_edit(codex_entry(&config, key)?.as_ref(), desired, key, enabled)? {
+    if !should_edit(
+        codex_entry(&config, key)?.as_ref(),
+        desired,
+        key,
+        enabled,
+        owned_hash,
+    )? {
         return Ok(None);
     }
     if config.get("mcp_servers").is_none() {
@@ -231,9 +308,16 @@ fn edit_json(
     key: &str,
     desired: Value,
     enabled: bool,
+    owned_hash: Option<&str>,
 ) -> Result<Option<Vec<u8>>> {
     let mut config = json_config(bytes)?;
-    if !should_edit(config["mcpServers"].get(key), &desired, key, enabled)? {
+    if !should_edit(
+        config["mcpServers"].get(key),
+        &desired,
+        key,
+        enabled,
+        owned_hash,
+    )? {
         return Ok(None);
     }
     if enabled {
@@ -259,6 +343,7 @@ pub fn sync_server(
     port: u16,
     data: &Path,
     enabled: bool,
+    owned_hash: Option<&str>,
 ) -> Result<()> {
     let _lock = WRITE_LOCK
         .lock()
@@ -268,9 +353,9 @@ pub fn sync_server(
     let key = format!("studio-{server}");
     let desired = proxy_entry(harness, server, port, data)?;
     let after = if harness == "codex" {
-        edit_codex(before.as_deref(), &key, &desired, enabled)?
+        edit_codex(before.as_deref(), &key, &desired, enabled, owned_hash)?
     } else {
-        edit_json(before.as_deref(), &key, desired, enabled)?
+        edit_json(before.as_deref(), &key, desired, enabled, owned_hash)?
     };
     let Some(after) = after else {
         return Ok(());
@@ -356,20 +441,62 @@ fn installed_skill(destination: &Path) -> Result<(SkillTree, Option<BTreeSet<Pat
     Ok((tree, marker))
 }
 
+fn owned_tree_hash<'a>(
+    tree: impl IntoIterator<Item = (&'a PathBuf, &'a Option<Vec<u8>>)>,
+    owned: Option<&BTreeSet<PathBuf>>,
+) -> String {
+    let mut hasher = Sha256::new();
+    for (path, file) in tree
+        .into_iter()
+        .filter(|(p, _)| owned.is_none_or(|o| o.contains(*p)))
+    {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update([0, file.is_some() as u8]);
+        hasher.update(file.as_deref().unwrap_or_default());
+        hasher.update([0]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn owned_skill(home: &Path, harness: &str, slug: &str, source: &Path) -> Result<Owned> {
+    Ok(Owned {
+        file: skill_path(home, harness, slug)?
+            .to_string_lossy()
+            .into_owned(),
+        key: slug.to_owned(),
+        hash: owned_tree_hash(&source_tree(source)?, None),
+    })
+}
+
 pub fn skill_status(home: &Path, harness: &str, slug: &str, source: &Path) -> Result<bool> {
     let (installed, marker) = installed_skill(&skill_path(home, harness, slug)?)?;
     let desired = source_tree(source)?;
     Ok(marker.is_some_and(|paths| paths.iter().eq(desired.keys())) && installed == desired)
 }
 
-pub fn sync_skill(home: &Path, harness: &str, slug: &str, source: Option<&Path>) -> Result<()> {
+pub fn sync_skill(
+    home: &Path,
+    harness: &str,
+    slug: &str,
+    source: Option<&Path>,
+    owned_hash: Option<&str>,
+) -> Result<()> {
     let _lock = WRITE_LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("harness write lock unavailable"))?;
     let destination = skill_path(home, harness, slug)?;
     let (installed, marker) = installed_skill(&destination)?;
+    let installed_hash = owned_tree_hash(&installed, marker.as_ref());
     let Some(source) = source else {
         if let Some(owned) = marker {
+            ensure!(
+                owned_hash.is_none_or(|hash| hash == installed_hash),
+                "skill {slug} changed outside Studio and was kept"
+            );
             for (path, file) in installed
                 .iter()
                 .rev()
@@ -404,6 +531,12 @@ pub fn sync_skill(home: &Path, harness: &str, slug: &str, source: Option<&Path>)
     }
 
     let tree = source_tree(source)?;
+    if let (Some(_), Some(hash)) = (&marker, owned_hash) {
+        ensure!(
+            hash == installed_hash || installed == tree,
+            "skill {slug} changed outside Studio and was kept"
+        );
+    }
     let parent = destination
         .parent()
         .context("skill path has no parent directory")?;
@@ -1447,6 +1580,12 @@ async fn check_destination(item: &DiscoveredItem, id: &str) -> HttpResult<()> {
 async fn credentials_match(daemon: &Daemon, id: &str, input: &Value) -> HttpResult<bool> {
     let mut db = store::connection().await?;
     let (server, _) = store::get(&mut db, "mcp_server", id).await?;
+    let authorization = server["sealed_authorization"]
+        .as_str()
+        .and_then(|sealed| mcp::open_authorization(&daemon.config.data, id, sealed).ok());
+    if authorization.as_deref() != input["authorization"].as_str() {
+        return Ok(false);
+    }
     for kind in ["env", "headers"] {
         let got = server[format!("sealed_{kind}")]
             .as_str()
@@ -1559,9 +1698,241 @@ async fn move_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response
     ))
 }
 
+type Db = laravel::db::sqlx::SqliteConnection;
+
+pub(crate) async fn ledger_get(
+    db: &mut Db,
+    kind: &str,
+    id: &str,
+    harness: &str,
+) -> Result<Option<Owned>> {
+    let row: Option<(String, String, String)> = laravel::db::sqlx::query_as(
+        "SELECT file,key,hash FROM harness_ledger WHERE kind=? AND id=? AND harness=?",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(harness)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(file, key, hash)| Owned { file, key, hash }))
+}
+
+pub(crate) async fn ledger_put(
+    db: &mut Db,
+    kind: &str,
+    id: &str,
+    harness: &str,
+    owned: &Owned,
+) -> Result<()> {
+    laravel::db::sqlx::query(
+        "INSERT INTO harness_ledger(kind,id,harness,file,key,hash) VALUES(?,?,?,?,?,?)
+         ON CONFLICT(kind,id,harness) DO UPDATE SET file=excluded.file, key=excluded.key, hash=excluded.hash",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(harness)
+    .bind(&owned.file)
+    .bind(&owned.key)
+    .bind(&owned.hash)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn ledger_drop(db: &mut Db, kind: &str, id: &str, harness: &str) -> Result<()> {
+    laravel::db::sqlx::query("DELETE FROM harness_ledger WHERE kind=? AND id=? AND harness=?")
+        .bind(kind)
+        .bind(id)
+        .bind(harness)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub(crate) enum Outcome {
+    Unchanged,
+    Updated(Owned),
+    Dropped,
+    Drift,
+    Unverified,
+}
+
+fn reconcile_server(
+    home: &Path,
+    harness: &str,
+    server: &str,
+    port: u16,
+    data: &Path,
+    owned: Option<&Owned>,
+) -> Result<Outcome> {
+    let want = entry_hash(&proxy_entry(harness, server, port, data)?);
+    let Some(existing) = existing_entry(home, harness, server)? else {
+        return Ok(if owned.is_some() {
+            Outcome::Dropped
+        } else {
+            Outcome::Unverified
+        });
+    };
+    let have = entry_hash(&existing);
+    let ours = match owned {
+        Some(owned) => owned.hash == have || have == want,
+        None => legacy_verified(&existing, server, harness),
+    };
+    if !ours {
+        return Ok(if owned.is_some() {
+            Outcome::Drift
+        } else {
+            Outcome::Unverified
+        });
+    }
+    if have != want {
+        sync_server(home, harness, server, port, data, true, Some(&have))?;
+    }
+    let next = owned_server(home, harness, server, port, data)?;
+    Ok(if owned == Some(&next) {
+        Outcome::Unchanged
+    } else {
+        Outcome::Updated(next)
+    })
+}
+
+fn reconcile_skill(
+    home: &Path,
+    harness: &str,
+    slug: &str,
+    source: &Path,
+    rewrite: bool,
+    owned: Option<&Owned>,
+) -> Result<Outcome> {
+    let destination = skill_path(home, harness, slug)?;
+    if metadata(&destination)?.is_none() {
+        return Ok(if owned.is_some() {
+            Outcome::Dropped
+        } else {
+            Outcome::Unverified
+        });
+    }
+    let (tree, marker) = installed_skill(&destination)?;
+    let Some(marker) = marker else {
+        return Ok(if owned.is_some() {
+            Outcome::Drift
+        } else {
+            Outcome::Unverified
+        });
+    };
+    let have = owned_tree_hash(&tree, Some(&marker));
+    let want = owned_skill(home, harness, slug, source)?;
+    if owned.is_some_and(|owned| owned.hash != have) && have != want.hash {
+        return Ok(Outcome::Drift);
+    }
+    let next = if have == want.hash || !rewrite {
+        Owned { hash: have, ..want }
+    } else {
+        sync_skill(home, harness, slug, Some(source), Some(&have))?;
+        want
+    };
+    Ok(if owned == Some(&next) {
+        Outcome::Unchanged
+    } else {
+        Outcome::Updated(next)
+    })
+}
+
+async fn settle(
+    db: &mut Db,
+    kind: &str,
+    id: &str,
+    harness: &str,
+    outcome: Result<Outcome>,
+    report: &mut Vec<String>,
+) -> Result<()> {
+    match outcome {
+        Ok(Outcome::Unchanged) => {}
+        Ok(Outcome::Updated(owned)) => {
+            ledger_put(db, kind, id, harness, &owned).await?;
+            if kind == "skill" {
+                laravel::db::sqlx::query(
+                    "DELETE FROM skill_harness_sync WHERE slug=? AND harness=?",
+                )
+                .bind(id)
+                .bind(harness)
+                .execute(&mut *db)
+                .await?;
+            }
+        }
+        Ok(Outcome::Dropped) => {
+            ledger_drop(db, kind, id, harness).await?;
+            report.push(format!(
+                "{kind} {id} in {harness}: entry is gone, install forgotten"
+            ));
+        }
+        Ok(Outcome::Drift) => report.push(format!(
+            "{kind} {id} in {harness}: changed outside Studio, kept"
+        )),
+        Ok(Outcome::Unverified) => report.push(format!(
+            "{kind} {id} in {harness}: not a Studio install, left alone"
+        )),
+        Err(error) => report.push(format!("{kind} {id} in {harness}: {error}")),
+    }
+    Ok(())
+}
+
+/// Adopts verified legacy Studio installs and repairs stale owned ones; never overwrites foreign edits.
+pub(crate) async fn reconcile(daemon: &Daemon, home: &Path) -> Result<Vec<String>> {
+    let mut db = store::connection().await?;
+    let mut report = Vec::new();
+    for server in store::list(&mut db, "mcp_server", None).await? {
+        let id = store::field(&server, "id");
+        for harness in HARNESSES {
+            let owned = ledger_get(&mut db, "server", id, harness).await?;
+            if owned.is_none() && !server["harness_sync"][harness].is_string() {
+                continue;
+            }
+            let outcome = reconcile_server(
+                home,
+                harness,
+                id,
+                daemon.config.port,
+                &daemon.config.data,
+                owned.as_ref(),
+            );
+            settle(&mut db, "server", id, harness, outcome, &mut report).await?;
+        }
+    }
+    let pairs: Vec<(String, String)> = laravel::db::sqlx::query_as(
+        "SELECT slug, harness FROM skill_harness_sync UNION SELECT id, harness FROM harness_ledger WHERE kind='skill'",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    for (slug, harness) in pairs {
+        let latest: Option<(String, String)> = laravel::db::sqlx::query_as(
+            "SELECT hash,trust FROM skill_versions WHERE slug=? ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(&slug)
+        .fetch_optional(&mut *db)
+        .await?;
+        let Some((hash, trust)) = latest else {
+            continue;
+        };
+        let source = daemon.config.data.join("skills").join(&slug).join(hash);
+        let rewrite = trust == "text" && skills::skill_enabled(&mut db, &slug).await?;
+        let owned = ledger_get(&mut db, "skill", &slug, &harness).await?;
+        let outcome = reconcile_skill(home, &harness, &slug, &source, rewrite, owned.as_ref());
+        settle(&mut db, "skill", &slug, &harness, outcome, &mut report).await?;
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn exe() -> String {
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    }
 
     fn test_app(dir: &Path) -> (laravel::prelude::Application, std::sync::Arc<Daemon>) {
         use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -1983,7 +2354,7 @@ mod tests {
         }});
         fs::write(&config, original.to_string()).unwrap();
 
-        sync_server(home.path(), "claude", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
         let installed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(installed["theme"], original["theme"]);
         assert_eq!(
@@ -1993,7 +2364,7 @@ mod tests {
         assert_eq!(
             installed["mcpServers"]["studio-grafana"],
             json!({
-                "type": "stdio", "command": "studio", "args": ["mcp-proxy", "grafana"],
+                "type": "stdio", "command": exe(), "args": ["mcp-proxy", "grafana"],
                 "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "claude",
                         "STUDIO_MCP_PORT": "4400", "STUDIO_MCP_DATA": data}
             })
@@ -2003,9 +2374,9 @@ mod tests {
         edited["mcpServers"]["studio-grafana"]["command"] = json!("other");
         fs::write(&config, edited.to_string()).unwrap();
         assert!(!server_status(home.path(), "claude", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "claude", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
         assert!(server_status(home.path(), "claude", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "claude", "grafana", 4400, &data, false).unwrap();
+        sync_server(home.path(), "claude", "grafana", 4400, &data, false, None).unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap(),
             original
@@ -2014,8 +2385,8 @@ mod tests {
         let mut collision = original;
         collision["mcpServers"]["studio-grafana"] = collision["mcpServers"]["personal"].clone();
         fs::write(&config, collision.to_string()).unwrap();
-        assert!(sync_server(home.path(), "claude", "grafana", 4400, &data, true).is_err());
-        sync_server(home.path(), "claude", "grafana", 4400, &data, false).unwrap();
+        assert!(sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).is_err());
+        sync_server(home.path(), "claude", "grafana", 4400, &data, false, None).unwrap();
         assert_eq!(fs::read_to_string(config).unwrap(), collision.to_string());
     }
 
@@ -2028,7 +2399,7 @@ mod tests {
         fs::write(source.join("references/notes.md"), "notes").unwrap();
         let copy = home.path().join(".claude/skills/grafana");
 
-        sync_skill(home.path(), "claude", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "claude", "grafana", Some(&source), None).unwrap();
         assert_eq!(
             fs::read_to_string(copy.join("SKILL.md")).unwrap(),
             "original"
@@ -2036,17 +2407,17 @@ mod tests {
         assert!(skill_status(home.path(), "claude", "grafana", &source).unwrap());
         fs::write(copy.join("SKILL.md"), "edit").unwrap();
         assert!(!skill_status(home.path(), "claude", "grafana", &source).unwrap());
-        sync_skill(home.path(), "claude", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "claude", "grafana", Some(&source), None).unwrap();
         assert!(skill_status(home.path(), "claude", "grafana", &source).unwrap());
         fs::write(copy.join("personal.md"), "personal").unwrap();
-        sync_skill(home.path(), "claude", "grafana", None).unwrap();
+        sync_skill(home.path(), "claude", "grafana", None, None).unwrap();
         assert!(!copy.join("SKILL.md").exists());
         assert!(!copy.join("references").exists());
         assert_eq!(
             fs::read_to_string(copy.join("personal.md")).unwrap(),
             "personal"
         );
-        assert!(sync_skill(home.path(), "claude", "grafana", Some(&source)).is_err());
+        assert!(sync_skill(home.path(), "claude", "grafana", Some(&source), None).is_err());
     }
 
     #[test]
@@ -2059,12 +2430,12 @@ mod tests {
         let original = "# keep my comment\nmodel  = \"gpt-6.1\"\n[mcp_servers.personal] # foreign\ncommand = \"echo\" # inline\n";
         fs::write(&config, original).unwrap();
 
-        sync_server(home.path(), "codex", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "codex", "grafana", 4400, &data, true, None).unwrap();
         let installed = fs::read_to_string(&config).unwrap();
         assert!(installed.contains(original));
         let toml: toml::Table = toml::from_str(&installed).unwrap();
         let server = &toml["mcp_servers"]["studio-grafana"];
-        assert_eq!(server["command"].as_str(), Some("studio"));
+        assert_eq!(server["command"].as_str(), Some(exe().as_str()));
         assert_eq!(server["args"][0].as_str(), Some("mcp-proxy"));
         assert_eq!(server["args"][1].as_str(), Some("grafana"));
         assert_eq!(server["env"]["STUDIO_MCP_HARNESS"].as_str(), Some("codex"));
@@ -2073,13 +2444,13 @@ mod tests {
 
         fs::write(
             &config,
-            installed.replace("command = \"studio\"", "command = \"edited\""),
+            installed.replace(&format!("command = \"{}\"", exe()), "command = \"edited\""),
         )
         .unwrap();
         assert!(!server_status(home.path(), "codex", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "codex", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "codex", "grafana", 4400, &data, true, None).unwrap();
         assert!(server_status(home.path(), "codex", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "codex", "grafana", 4400, &data, false).unwrap();
+        sync_server(home.path(), "codex", "grafana", 4400, &data, false, None).unwrap();
         assert_eq!(
             fs::read_to_string(&config).unwrap().trim_end(),
             original.trim_end()
@@ -2087,8 +2458,8 @@ mod tests {
 
         let collision = format!("{original}\n[mcp_servers.studio-grafana]\ncommand = \"echo\"\n");
         fs::write(&config, &collision).unwrap();
-        assert!(sync_server(home.path(), "codex", "grafana", 4400, &data, true).is_err());
-        sync_server(home.path(), "codex", "grafana", 4400, &data, false).unwrap();
+        assert!(sync_server(home.path(), "codex", "grafana", 4400, &data, true, None).is_err());
+        sync_server(home.path(), "codex", "grafana", 4400, &data, false, None).unwrap();
         assert_eq!(fs::read_to_string(config).unwrap(), collision);
     }
 
@@ -2099,9 +2470,9 @@ mod tests {
         fs::create_dir(&source).unwrap();
         fs::write(source.join("SKILL.md"), "original").unwrap();
         let installed = home.path().join(".codex/skills/grafana/SKILL.md");
-        sync_skill(home.path(), "codex", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "codex", "grafana", Some(&source), None).unwrap();
         assert_eq!(fs::read_to_string(&installed).unwrap(), "original");
-        sync_skill(home.path(), "codex", "grafana", None).unwrap();
+        sync_skill(home.path(), "codex", "grafana", None, None).unwrap();
         assert!(!installed.exists());
     }
 
@@ -2116,18 +2487,18 @@ mod tests {
             "other": {"command": "/bin/echo", "args": ["hi"]}
         }});
         fs::write(&config, original.to_string()).unwrap();
-        sync_server(home.path(), "gemini", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "gemini", "grafana", 4400, &data, true, None).unwrap();
         let installed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(
             installed["mcpServers"]["studio-grafana"],
             json!({
-                "command": "studio", "args": ["mcp-proxy", "grafana"],
+                "command": exe(), "args": ["mcp-proxy", "grafana"],
                 "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "gemini",
                         "STUDIO_MCP_PORT": "4400", "STUDIO_MCP_DATA": data}
             })
         );
         assert!(server_status(home.path(), "gemini", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "gemini", "grafana", 4400, &data, false).unwrap();
+        sync_server(home.path(), "gemini", "grafana", 4400, &data, false, None).unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap(),
             original
@@ -2137,9 +2508,9 @@ mod tests {
         fs::create_dir(&source).unwrap();
         fs::write(source.join("SKILL.md"), "original").unwrap();
         let installed = config_dir.join("skills/grafana/SKILL.md");
-        sync_skill(home.path(), "gemini", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "gemini", "grafana", Some(&source), None).unwrap();
         assert_eq!(fs::read_to_string(&installed).unwrap(), "original");
-        sync_skill(home.path(), "gemini", "grafana", None).unwrap();
+        sync_skill(home.path(), "gemini", "grafana", None, None).unwrap();
         assert!(!installed.exists());
     }
 
@@ -2149,18 +2520,18 @@ mod tests {
         let data = home.path().join("node");
         let config_dir = home.path().join(".pi/agent");
         let config = config_dir.join("mcp.json");
-        sync_server(home.path(), "pi", "grafana", 4400, &data, true).unwrap();
+        sync_server(home.path(), "pi", "grafana", 4400, &data, true, None).unwrap();
         let installed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(
             installed["mcpServers"]["studio-grafana"],
             json!({
-                "command": "studio", "args": ["mcp-proxy", "grafana"],
+                "command": exe(), "args": ["mcp-proxy", "grafana"],
                 "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "pi",
                         "STUDIO_MCP_PORT": "4400", "STUDIO_MCP_DATA": data}
             })
         );
         assert!(server_status(home.path(), "pi", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "pi", "grafana", 4400, &data, false).unwrap();
+        sync_server(home.path(), "pi", "grafana", 4400, &data, false, None).unwrap();
         let removed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(removed["mcpServers"], json!({}));
 
@@ -2168,9 +2539,9 @@ mod tests {
         fs::create_dir(&source).unwrap();
         fs::write(source.join("SKILL.md"), "original").unwrap();
         let installed = config_dir.join("skills/grafana/SKILL.md");
-        sync_skill(home.path(), "pi", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "pi", "grafana", Some(&source), None).unwrap();
         assert_eq!(fs::read_to_string(&installed).unwrap(), "original");
-        sync_skill(home.path(), "pi", "grafana", None).unwrap();
+        sync_skill(home.path(), "pi", "grafana", None, None).unwrap();
         assert!(!installed.exists());
     }
 
@@ -2187,7 +2558,16 @@ mod tests {
         fs::write(&config, original.to_string()).unwrap();
 
         assert!(supported("antigravity"));
-        sync_server(home.path(), "antigravity", "grafana", 4400, &data, true).unwrap();
+        sync_server(
+            home.path(),
+            "antigravity",
+            "grafana",
+            4400,
+            &data,
+            true,
+            None,
+        )
+        .unwrap();
         let installed: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(
             installed["mcpServers"]["personal"],
@@ -2196,13 +2576,22 @@ mod tests {
         assert_eq!(
             installed["mcpServers"]["studio-grafana"],
             json!({
-                "command": "studio", "args": ["mcp-proxy", "grafana"], "disabled": false,
+                "command": exe(), "args": ["mcp-proxy", "grafana"], "disabled": false,
                 "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "antigravity",
                         "STUDIO_MCP_PORT": "4400", "STUDIO_MCP_DATA": data}
             })
         );
         assert!(server_status(home.path(), "antigravity", "grafana", 4400, &data).unwrap());
-        sync_server(home.path(), "antigravity", "grafana", 4400, &data, false).unwrap();
+        sync_server(
+            home.path(),
+            "antigravity",
+            "grafana",
+            4400,
+            &data,
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&config).unwrap()).unwrap(),
             original
@@ -2213,7 +2602,7 @@ mod tests {
         fs::create_dir(&source).unwrap();
         fs::write(source.join("SKILL.md"), "original").unwrap();
         let installed = home.path().join(".gemini/skills/grafana/SKILL.md");
-        sync_skill(home.path(), "antigravity", "grafana", Some(&source)).unwrap();
+        sync_skill(home.path(), "antigravity", "grafana", Some(&source), None).unwrap();
         assert_eq!(fs::read_to_string(&installed).unwrap(), "original");
         assert!(
             !root.join("skills").exists(),
@@ -2224,15 +2613,26 @@ mod tests {
         );
         assert!(skill_status(home.path(), "gemini", "grafana", &source).unwrap());
         assert!(skill_status(home.path(), "antigravity", "grafana", &source).unwrap());
-        sync_skill(home.path(), "antigravity", "grafana", None).unwrap();
+        sync_skill(home.path(), "antigravity", "grafana", None, None).unwrap();
         assert!(!installed.exists());
     }
 
     #[test]
     fn unknown_harness_refuses_writes() {
         let home = tempfile::tempdir().unwrap();
-        assert!(sync_server(home.path(), "unknown", "grafana", 4400, home.path(), true).is_err());
-        assert!(sync_skill(home.path(), "unknown", "grafana", Some(home.path())).is_err());
+        assert!(
+            sync_server(
+                home.path(),
+                "unknown",
+                "grafana",
+                4400,
+                home.path(),
+                true,
+                None
+            )
+            .is_err()
+        );
+        assert!(sync_skill(home.path(), "unknown", "grafana", Some(home.path()), None).is_err());
         assert!(fs::read_dir(home.path()).unwrap().next().is_none());
     }
 
@@ -2308,6 +2708,14 @@ mod tests {
             })
             .unwrap();
             assert!(credentials_match(&daemon, sid, &input).await.unwrap());
+            let mut other = input.clone();
+            other["authorization"] = json!("Bearer other");
+            assert!(!credentials_match(&daemon, sid, &other).await.unwrap());
+            let ledger: i64 = laravel::db::sqlx::query_scalar("SELECT count(*) FROM harness_ledger")
+                .fetch_one(&mut *store::connection().await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(ledger, 0);
             let err = move_source(&daemon, home.path(), &id, &token).await.unwrap_err();
             assert_eq!(err.0, StatusCode::NOT_FOUND);
             assert_eq!(server_count().await, 1);
@@ -2549,6 +2957,284 @@ mod tests {
                 home.path()
                     .join(".claude/skills/neighbor/extra.md")
                     .exists()
+            );
+        })
+        .await;
+    }
+
+    fn claude_entry(home: &Path) -> Value {
+        let config: Value =
+            serde_json::from_slice(&fs::read(home.join(".claude.json")).unwrap()).unwrap();
+        config["mcpServers"]["studio-grafana"].clone()
+    }
+
+    fn put_claude_entry(home: &Path, entry: Value) {
+        fs::write(
+            home.join(".claude.json"),
+            json!({"mcpServers": {"studio-grafana": entry, "keep": {"command": "x"}}}).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn server_stub_uses_absolute_binary_and_reconcile_repairs_only_owned_stale_entries() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("data");
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
+        let entry = claude_entry(home.path());
+        assert_eq!(entry["command"], exe());
+        assert!(Path::new(entry["command"].as_str().unwrap()).is_absolute());
+        let owned = owned_server(home.path(), "claude", "grafana", 4400, &data).unwrap();
+        assert!(matches!(
+            reconcile_server(home.path(), "claude", "grafana", 4400, &data, Some(&owned)).unwrap(),
+            Outcome::Unchanged
+        ));
+
+        let mut stale = entry.clone();
+        stale["command"] = json!("/old/studio");
+        put_claude_entry(home.path(), stale.clone());
+        let old = Owned {
+            hash: entry_hash(&stale),
+            ..owned.clone()
+        };
+        let Outcome::Updated(next) =
+            reconcile_server(home.path(), "claude", "grafana", 4400, &data, Some(&old)).unwrap()
+        else {
+            panic!("stale owned entry must be repaired");
+        };
+        assert_eq!(next, owned);
+        assert_eq!(claude_entry(home.path()), entry);
+        assert!(matches!(
+            reconcile_server(home.path(), "claude", "grafana", 4400, &data, Some(&next)).unwrap(),
+            Outcome::Unchanged
+        ));
+
+        let mut foreign = entry.clone();
+        foreign["env"]["EXTRA"] = json!("mine");
+        put_claude_entry(home.path(), foreign.clone());
+        let before = fs::read(home.path().join(".claude.json")).unwrap();
+        assert!(matches!(
+            reconcile_server(home.path(), "claude", "grafana", 4400, &data, Some(&owned)).unwrap(),
+            Outcome::Drift
+        ));
+        assert!(
+            sync_server(
+                home.path(),
+                "claude",
+                "grafana",
+                4400,
+                &data,
+                true,
+                Some(&owned.hash)
+            )
+            .is_err()
+        );
+        assert!(
+            sync_server(
+                home.path(),
+                "claude",
+                "grafana",
+                4400,
+                &data,
+                false,
+                Some(&owned.hash)
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(home.path().join(".claude.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn legacy_studio_entries_are_adopted_only_when_verified() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("data");
+        let legacy = json!({
+            "type": "stdio", "command": "studio", "args": ["mcp-proxy", "grafana"],
+            "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "claude",
+                "STUDIO_MCP_PORT": "1", "STUDIO_MCP_DATA": "/old"}
+        });
+        put_claude_entry(home.path(), legacy);
+        let Outcome::Updated(owned) =
+            reconcile_server(home.path(), "claude", "grafana", 4400, &data, None).unwrap()
+        else {
+            panic!("verified legacy entry must be adopted");
+        };
+        assert_eq!(claude_entry(home.path())["command"], exe());
+        assert_eq!(
+            owned,
+            owned_server(home.path(), "claude", "grafana", 4400, &data).unwrap()
+        );
+
+        for foreign in [
+            json!({"command": "studio", "args": ["mcp-proxy", "grafana"]}),
+            json!({"command": "studio", "args": ["mcp-proxy", "other"],
+                "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "claude"}}),
+        ] {
+            put_claude_entry(home.path(), foreign.clone());
+            assert!(matches!(
+                reconcile_server(home.path(), "claude", "grafana", 4400, &data, None).unwrap(),
+                Outcome::Unverified
+            ));
+            assert_eq!(claude_entry(home.path()), foreign);
+        }
+    }
+
+    #[test]
+    fn skill_reconcile_follows_updates_shares_directories_and_keeps_foreign_files() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("SKILL.md"), "v1").unwrap();
+        let owned = |harness| owned_skill(home.path(), harness, "grafana", source.path()).unwrap();
+        for harness in ["gemini", "antigravity"] {
+            sync_skill(home.path(), harness, "grafana", Some(source.path()), None).unwrap();
+        }
+        let (gemini, anti) = (owned("gemini"), owned("antigravity"));
+        fs::write(source.path().join("SKILL.md"), "v2").unwrap();
+        let Outcome::Updated(next) = reconcile_skill(
+            home.path(),
+            "gemini",
+            "grafana",
+            source.path(),
+            true,
+            Some(&gemini),
+        )
+        .unwrap() else {
+            panic!("skill update must be applied");
+        };
+        assert_eq!(next, owned("gemini"));
+        let dir = skill_path(home.path(), "gemini", "grafana").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "v2");
+        assert!(matches!(
+            reconcile_skill(
+                home.path(),
+                "antigravity",
+                "grafana",
+                source.path(),
+                true,
+                Some(&anti)
+            )
+            .unwrap(),
+            Outcome::Updated(_)
+        ));
+
+        fs::write(dir.join("notes.txt"), "foreign").unwrap();
+        sync_skill(home.path(), "gemini", "grafana", None, Some(&next.hash)).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("notes.txt")).unwrap(),
+            "foreign"
+        );
+        assert!(!dir.join("SKILL.md").exists());
+    }
+
+    #[test]
+    fn skill_foreign_edits_are_drift_and_legacy_installs_are_adopted() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("SKILL.md"), "v1").unwrap();
+        sync_skill(home.path(), "claude", "grafana", Some(source.path()), None).unwrap();
+        let Outcome::Updated(owned) =
+            reconcile_skill(home.path(), "claude", "grafana", source.path(), true, None).unwrap()
+        else {
+            panic!("legacy skill must be adopted");
+        };
+        let dir = skill_path(home.path(), "claude", "grafana").unwrap();
+        fs::write(dir.join("SKILL.md"), "hand edited").unwrap();
+        fs::write(source.path().join("SKILL.md"), "v2").unwrap();
+        assert!(matches!(
+            reconcile_skill(
+                home.path(),
+                "claude",
+                "grafana",
+                source.path(),
+                true,
+                Some(&owned)
+            )
+            .unwrap(),
+            Outcome::Drift
+        ));
+        assert!(
+            sync_skill(
+                home.path(),
+                "claude",
+                "grafana",
+                Some(source.path()),
+                Some(&owned.hash)
+            )
+            .is_err()
+        );
+        assert!(sync_skill(home.path(), "claude", "grafana", None, Some(&owned.hash)).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+            "hand edited"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn startup_reconcile_adopts_legacy_servers_repeats_cleanly_and_uninstall_uses_the_ledger()
+    {
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let id = "mcs_legacy";
+            store::add(
+                &mut db,
+                "mcp_server",
+                "",
+                &json!({"id": id, "name": "Legacy", "harness_sync": {"claude": "rev"}}),
+            )
+            .await
+            .unwrap();
+            let legacy = json!({
+                "type": "stdio", "command": "studio", "args": ["mcp-proxy", id],
+                "env": {"STUDIO_MCP_OWNER": "studio", "STUDIO_MCP_HARNESS": "claude",
+                    "STUDIO_MCP_PORT": "1", "STUDIO_MCP_DATA": "/old"}
+            });
+            fs::write(
+                home.path().join(".claude.json"),
+                json!({"mcpServers": {format!("studio-{id}"): legacy, "keep": {"command": "x"}}})
+                    .to_string(),
+            )
+            .unwrap();
+            drop(db);
+            assert!(reconcile(&daemon, home.path()).await.unwrap().is_empty());
+            let mut db = store::connection().await.unwrap();
+            let owned = ledger_get(&mut db, "server", id, "claude")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                owned,
+                owned_server(home.path(), "claude", id, 0, &daemon.config.data).unwrap()
+            );
+            drop(db);
+            let before = fs::read(home.path().join(".claude.json")).unwrap();
+            assert!(reconcile(&daemon, home.path()).await.unwrap().is_empty());
+            assert_eq!(fs::read(home.path().join(".claude.json")).unwrap(), before);
+
+            sync_server(
+                home.path(),
+                "claude",
+                id,
+                0,
+                &daemon.config.data,
+                false,
+                Some(&owned.hash),
+            )
+            .unwrap();
+            let config: Value =
+                serde_json::from_slice(&fs::read(home.path().join(".claude.json")).unwrap())
+                    .unwrap();
+            assert!(config["mcpServers"].get(format!("studio-{id}")).is_none());
+            assert!(config["mcpServers"].get("keep").is_some());
+            let report = reconcile(&daemon, home.path()).await.unwrap();
+            assert_eq!(report.len(), 1);
+            let mut db = store::connection().await.unwrap();
+            assert!(
+                ledger_get(&mut db, "server", id, "claude")
+                    .await
+                    .unwrap()
+                    .is_none()
             );
         })
         .await;

@@ -21,6 +21,8 @@ use crate::{
 pub fn routes(route: &mut Router) {
     route.get("/gateway", gateway_status);
     route.get("/agents/{agent_id}/capabilities", agent_capabilities);
+    route.put("/mcp-servers/{id}/install/{harness}", sync_server);
+    route.put("/skills/{slug}/install/{harness}", sync_skill);
     route.put("/mcp-servers/{id}/sync/{harness}", sync_server);
     route.put("/skills/{slug}/sync/{harness}", sync_skill);
     route.get("/mcp-servers", list_servers);
@@ -536,7 +538,14 @@ pub(crate) async fn select(
         if name.eq_ignore_ascii_case("legos") {
             continue;
         }
-        let (delivery, reason, entry) = classify(&srv, engine, harness, agent, negotiated);
+        let installed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='server' AND id=? AND harness=?)",
+        )
+        .bind(field(&srv, "id"))
+        .bind(engine)
+        .fetch_one(&mut *db)
+        .await?;
+        let (delivery, reason, entry) = classify(&srv, harness, agent, negotiated, installed);
         let mut item = json!({
             "kind": "server", "name": name, "origin": "managed", "delivery": delivery,
             "managed": {"kind": "server", "id": field(&srv, "id")},
@@ -570,7 +579,7 @@ pub(crate) async fn select(
         let private =
             crate::skills::skill_policy(db, &skill.slug).await?["private_agent_id"] == agent;
         let installed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM skill_harness_sync WHERE slug=? AND harness=?)",
+            "SELECT EXISTS(SELECT 1 FROM harness_ledger WHERE kind='skill' AND id=? AND harness=?)",
         )
         .bind(&skill.slug)
         .bind(engine)
@@ -657,10 +666,10 @@ pub(crate) async fn select(
 
 fn classify(
     srv: &Value,
-    engine: &str,
     harness: Option<&str>,
     agent: &str,
     negotiated: Option<Negotiated>,
+    installed: bool,
 ) -> (&'static str, Option<&'static str>, Option<Value>) {
     let name = field(srv, "name");
     let endpoint = field(srv, "endpoint");
@@ -677,7 +686,7 @@ fn classify(
             None,
         );
     }
-    if srv["harness_sync"][engine].is_string() {
+    if installed {
         return (
             "harness_install",
             Some("Installed in the harness's own configuration"),
@@ -1175,11 +1184,19 @@ async fn delete_server(
     let mut cleanup_error = None;
     for name in harness::HARNESSES {
         if server["harness_sync"].get(name).is_some() && harness::supported(name) {
-            if let Err(error) = write_harness_server(&daemon, name, &id, false) {
+            let owned = harness::ledger_get(&mut tx, "server", &id, name)
+                .await
+                .map_err(sync_error)?;
+            if let Err(error) = write_harness_server(&daemon, name, &id, false, owned.as_ref()) {
                 cleanup_error = Some(error);
                 server["harness_sync"][name] = json!(false);
-            } else if let Some(sync) = server["harness_sync"].as_object_mut() {
-                sync.remove(name);
+            } else {
+                harness::ledger_drop(&mut tx, "server", &id, name)
+                    .await
+                    .map_err(sync_error)?;
+                if let Some(sync) = server["harness_sync"].as_object_mut() {
+                    sync.remove(name);
+                }
             }
         }
     }
@@ -1360,7 +1377,7 @@ fn seal_authorization(data: &Path, server: &str, plaintext: &str) -> Result<Stri
     seal_aad(data, server, plaintext)
 }
 
-fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
+pub(crate) fn open_authorization(data: &Path, server: &str, sealed: &str) -> Result<String> {
     open_aad(data, server, sealed)
 }
 
@@ -1414,17 +1431,29 @@ fn sync_error(error: anyhow::Error) -> Error {
     Error::conflict(error.to_string())
 }
 
-fn write_harness_server(daemon: &Daemon, name: &str, id: &str, enabled: bool) -> Result<()> {
+fn write_harness_server(
+    daemon: &Daemon,
+    name: &str,
+    id: &str,
+    enabled: bool,
+    owned: Option<&harness::Owned>,
+) -> Result<Option<harness::Owned>> {
     let home = harness::default_home().map_err(sync_error)?;
+    let (port, data) = (daemon.config.port, &daemon.config.data);
     harness::sync_server(
         &home,
         name,
         id,
-        daemon.config.port,
-        &daemon.config.data,
+        port,
+        data,
         enabled,
+        owned.map(|owned| owned.hash.as_str()),
     )
-    .map_err(sync_error)
+    .map_err(sync_error)?;
+    enabled
+        .then(|| harness::owned_server(&home, name, id, port, data))
+        .transpose()
+        .map_err(sync_error)
 }
 
 fn harness_state(
@@ -1487,8 +1516,10 @@ async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response
     for (slug, hash) in versions {
         let source = daemon.config.data.join("skills").join(&slug).join(hash);
         let on: Vec<String> =
-            sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=?")
-                .bind(&slug)
+            sqlx::query_scalar(
+                "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=? UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
+            )
+            .bind(&slug)
                 .fetch_all(&mut *tx)
                 .await?;
         let enabled = crate::skills::skill_enabled(&mut tx, &slug).await?;
@@ -1538,15 +1569,26 @@ async fn sync_server(
             "Confirm this stdio MCP server before syncing",
         ));
     }
+    let owned = harness::ledger_get(&mut tx, "server", &id, &name)
+        .await
+        .map_err(sync_error)?;
     let cleanup_error = if enabled {
-        write_harness_server(&daemon, &name, &id, true)?;
+        let next = write_harness_server(&daemon, &name, &id, true, owned.as_ref())?;
+        if let Some(next) = next {
+            harness::ledger_put(&mut tx, "server", &id, &name, &next)
+                .await
+                .map_err(sync_error)?;
+        }
         if !server["harness_sync"][&name].is_string() {
             server["harness_sync"][&name] = json!(uuid::Uuid::new_v4().to_string());
         }
         None
     } else if server["harness_sync"].get(&name).is_some() {
-        match write_harness_server(&daemon, &name, &id, false) {
-            Ok(()) => {
+        match write_harness_server(&daemon, &name, &id, false, owned.as_ref()) {
+            Ok(_) => {
+                harness::ledger_drop(&mut tx, "server", &id, &name)
+                    .await
+                    .map_err(sync_error)?;
                 if let Some(sync) = server["harness_sync"].as_object_mut() {
                     sync.remove(&name);
                 }
@@ -1596,32 +1638,45 @@ async fn sync_skill(
     }
     let source = daemon.config.data.join("skills").join(&slug).join(hash);
     let home = harness::default_home().map_err(sync_error)?;
-    let peers: Vec<String> =
-        sqlx::query_scalar("SELECT harness FROM skill_harness_sync WHERE slug=? AND harness!=?")
-            .bind(&slug)
-            .bind(&name)
-            .fetch_all(&mut *tx)
-            .await?;
+    let peers: Vec<String> = sqlx::query_scalar(
+        "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=?1 AND harness!=?2
+             UNION SELECT harness FROM skill_harness_sync WHERE slug=?1 AND harness!=?2",
+    )
+    .bind(&slug)
+    .bind(&name)
+    .fetch_all(&mut *tx)
+    .await?;
     let shared = peers
         .iter()
         .any(|peer| harness::shares_skill_dir(&name, peer));
+    let owned = harness::ledger_get(&mut tx, "skill", &slug, &name)
+        .await
+        .map_err(sync_error)?;
     if enabled || !shared {
-        harness::sync_skill(&home, &name, &slug, enabled.then_some(source.as_path()))
-            .map_err(sync_error)?;
+        harness::sync_skill(
+            &home,
+            &name,
+            &slug,
+            enabled.then_some(source.as_path()),
+            owned.as_ref().map(|owned| owned.hash.as_str()),
+        )
+        .map_err(sync_error)?;
     }
     if enabled {
-        sqlx::query("INSERT OR IGNORE INTO skill_harness_sync(slug,harness) VALUES(?,?)")
-            .bind(&slug)
-            .bind(&name)
-            .execute(&mut *tx)
-            .await?;
+        let next = harness::owned_skill(&home, &name, &slug, &source).map_err(sync_error)?;
+        harness::ledger_put(&mut tx, "skill", &slug, &name, &next)
+            .await
+            .map_err(sync_error)?;
     } else {
-        sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
-            .bind(&slug)
-            .bind(&name)
-            .execute(&mut *tx)
-            .await?;
+        harness::ledger_drop(&mut tx, "skill", &slug, &name)
+            .await
+            .map_err(sync_error)?;
     }
+    sqlx::query("DELETE FROM skill_harness_sync WHERE slug=? AND harness=?")
+        .bind(&slug)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
