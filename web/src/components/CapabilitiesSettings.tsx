@@ -172,13 +172,23 @@ const DELIVERY: Record<Schema['AgentCapability']['delivery'], string> = {
   inherited: 'Inherited', builtin: 'Built in', omitted: 'Not delivered', uncertain: 'Uncertain',
 };
 
-/** Effective next-session capabilities: allowed, then a folded read-only shared and inherited section, with delivery reasons. */
-export function AgentCapabilityList({ items }: { items: Schema['AgentCapability'][] }) {
+/** Effective next-session capabilities in drawer order: allowed, available in Studio (one allow checkbox for both), not available, then folded inherited. */
+export function AgentCapabilityList({ items, agentName, available = [], onAccess }: {
+  items: Schema['AgentCapability'][];
+  agentName?: string;
+  available?: Schema['ConnectorCatalogEntry'][];
+  onAccess?: (serverId: string, allow: boolean) => void;
+}) {
+  const check = (serverId: string, name: string, on: boolean) => onAccess ? (
+    <input data-ds-raw="checkbox" type="checkbox" aria-label={`${name} for ${agentName}`} checked={on} onChange={() => onAccess(serverId, !on)} className="h-4 w-4 shrink-0 accent-[var(--accent-bright)]" />
+  ) : null;
   const row = (item: Schema['AgentCapability'], index: number) => (
     <li key={`${item.kind}:${item.name}:${item.delivery}:${index}`} className="px-3 py-2">
       <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink)]">
         <span className="truncate">{item.name}</span>
-        <span className="shrink-0 text-label text-[var(--ink-muted)]">{DELIVERY[item.delivery]}</span>
+        <span className="flex shrink-0 items-center gap-2 text-label text-[var(--ink-muted)]">{DELIVERY[item.delivery]}
+          {item.managed?.kind === 'server' ? check(item.managed.id, item.name, true) : null}
+        </span>
       </div>
       {item.reason ? <p className="text-label text-[var(--ink-muted)]">{item.reason}</p> : null}
       {item.tools?.length ? <p className="text-mono-sm text-[var(--ink-muted)]">{item.tools.join(', ')}</p> : null}
@@ -191,13 +201,25 @@ export function AgentCapabilityList({ items }: { items: Schema['AgentCapability'
   return (
     <div className="space-y-3">
       <section className="space-y-2">
-        <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Allowed</h3>
+        <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">{agentName ? `Allowed for ${agentName}` : 'Allowed'}</h3>
         {allowed.length ? list(allowed) : <p className="text-label text-[var(--ink-muted)]">None</p>}
       </section>
+      {available.length ? (
+        <section className="space-y-2">
+          <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Available in Studio</h3>
+          <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">
+            {available.map((entry) => (
+              <li key={entry.id} className="flex items-center justify-between gap-2 px-3 py-2 text-body-sm text-[var(--ink)]">
+                <span className="truncate">{entry.name}</span>{check(entry.server_id!, entry.name, false)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {omitted.length ? <section className="space-y-2"><h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Not available</h3>{list(omitted)}</section> : null}
       {shared.length ? (
         <details className="space-y-2">
-          <summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Shared and inherited · read-only ({shared.length})</summary>
+          <summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Inherited · read-only ({shared.length})</summary>
           {list(shared)}
         </details>
       ) : null}

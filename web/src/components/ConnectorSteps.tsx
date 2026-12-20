@@ -84,7 +84,7 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
 
   const startSignIn = () => run(async () => {
     if (entry.route === 'composio') {
-      const { data } = await api.request<{ url: string }>(`/composio/apps/${entry.id}/connect`, 'POST');
+      const { data } = await api.request<{ url: string }>(`/composio/apps/${entry.id.replace(/^composio:/, '')}/connect`, 'POST');
       openAuthorization(data.url);
       setWaiting(true);
       return;

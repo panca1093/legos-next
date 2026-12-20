@@ -102,6 +102,12 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
     return () => { active = false; };
   }, [api, id, refresh, runsRetry, onCloseSettings]);
 
+  const setAccess = (serverId: string, allow: boolean) => {
+    api.request<Schema['McpServer']>(`/mcp-servers/${serverId}`)
+      .then(({ data }) => setAgentAccess(api, data, id, allow))
+      .then(() => setToolsRetry((count) => count + 1), (err) => setToolsError(errorText(err)));
+  };
+
   useEffect(() => {
     if (tab !== 'tools' && tab !== 'agent-tools') return;
     let active = true;
@@ -227,23 +233,12 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
           <Button variant="quiet" size="sm" icon="plus" onClick={() => setAdding(true)}>Add apps</Button>
         </div>
         {adding && <ConnectorCatalog api={api} agents={agents} agent={agent} onChanged={() => setToolsRetry((count) => count + 1)} onClose={() => setAdding(false)} />}
-        {capabilities?.length ? <AgentCapabilityList items={capabilities} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
+        {capabilities?.length || available.length ? <AgentCapabilityList items={capabilities ?? []} agentName={agent.name} available={available} onAccess={setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
           <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
           <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
           {!loadingTools && tab === 'tools' && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
         </div>}
-        {capabilities?.length === 0 && <p className={muted}>No capabilities reported.</p>}
-        {available.length > 0 && <div className="space-y-1 pt-3">
-          <Heading>Available in Studio</Heading>
-          <ul>{available.map((entry) => <li key={entry.id} className={rowClass}>
-            <span className="truncate">{entry.name}</span>
-            <Button variant="quiet" size="sm" onClick={() => {
-              api.request<Schema['McpServer']>(`/mcp-servers/${entry.server_id}`)
-                .then(({ data }) => setAgentAccess(api, data, id, true))
-                .then(() => setToolsRetry((count) => count + 1), (err) => setToolsError(errorText(err)));
-            }}>Allow {agent.name}</Button>
-          </li>)}</ul>
-        </div>}
+        {capabilities?.length === 0 && !available.length && <p className={muted}>No capabilities reported.</p>}
         {toolsError && <Retry message={toolsError} onRetry={() => setToolsRetry((count) => count + 1)} />}
         {tab === 'tools' && <div className="flex flex-wrap justify-center gap-2 pt-3">
           <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings?.('mcp')}>MCP settings</Button>

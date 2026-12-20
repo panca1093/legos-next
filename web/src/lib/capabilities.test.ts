@@ -79,4 +79,11 @@ describe('agent access', () => {
     assert.equal(calls[1].ifMatch, '"v1"');
     assert.deepEqual(calls[1].body, { scope: { harnesses: 'all', agents: { other: 'exclude', ag_1: 'include' } } });
   });
+
+  it('drawer checkbox revokes one agent and leaves the rest; Composio uses the same scope PATCH on its single server', async () => {
+    const server = { id: 'mcp_composio', scope: { harnesses: 'all', agents: { ag_1: 'include', ag_2: 'include' } } } as Schema['McpServer'];
+    const { api, calls } = daemon({ 'GET /mcp-servers/mcp_composio': [{ json: server }], 'PATCH /mcp-servers/mcp_composio': [{ json: server }] });
+    await setAgentAccess(api, server, 'ag_1', false);
+    assert.deepEqual(calls[1].body, { scope: { harnesses: 'all', agents: { ag_2: 'include' } } });
+  });
 });
