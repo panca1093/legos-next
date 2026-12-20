@@ -3,7 +3,7 @@ import type { Schema } from './client';
 import type { operations } from './schema';
 
 export type BranchList = operations['listLocalBranches']['responses'][200]['content']['application/json'];
-export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string; agentId?: string };
+export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string; worktreeId?: string; agentId?: string };
 
 export const isStarterEngine = (engine: Schema['Engine']) => ['claude', 'codex', 'antigravity'].includes(engine.key || '');
 export const isCustomAgent = (agent: Schema['Agent']) => !agent.implicit_engine;

@@ -654,7 +654,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   function openNewSession(target: SessionTarget) {
     setView('sessions');
     const existing = tabs.find((item) => item.kind === 'new' && item.target.spaceId === target.spaceId
-      && item.target.sourceId === target.sourceId && item.target.branch === target.branch && item.target.agentId === target.agentId);
+      && item.target.sourceId === target.sourceId && item.target.branch === target.branch && item.target.worktreeId === target.worktreeId && item.target.agentId === target.agentId);
     open(existing ?? newSessionTab(target));
   }
 

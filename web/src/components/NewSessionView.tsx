@@ -14,6 +14,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
   const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
+  const [worktreeId, setWorktreeId] = useState(target.worktreeId || '');
   const [catalog, setCatalog] = useState<BranchList>();
   const [mode, setMode] = useState<Mode>('new');
   const [branch, setBranch] = useState('');
@@ -33,11 +34,13 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const lead = leads.find((agent) => agent.id === leadId)?.id || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
-  const apiMode = mode === 'new' ? 'branch'
+  const pinned = worktreeId ? repos.find(({ source }) => source?.id === sourceId)?.worktrees?.find((item) => item.id === worktreeId) : undefined;
+  const pinnedGone = !!worktreeId && !pinned;
+  const apiMode = pinned ? 'reuse' : mode === 'new' ? 'branch'
     : selectedBranch?.worktree_id ? 'reuse'
       : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
         : 'existing';
-  const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
+  const submitDisabled = saving || (!created && (!lead || pinnedGone || (!!sourceId && !pinned && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
   const repoWorktreeIds = (repos.find(({ source }) => source?.id === sourceId)?.worktrees || []).map((wt) => wt.id).join(',');
   const presets = trees.flatMap(({ space, repos }) => {
     if (!space?.id || (target.agentId && !space.agent_ids?.includes(target.agentId))) return [];
@@ -54,7 +57,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
     let running = true;
     api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
       if (!running) return;
-      const preset = sourceId === target.sourceId ? target.branch : undefined;
+      const preset = sourceId === target.sourceId && !target.worktreeId ? target.branch : undefined;
       const selected = (data.items || []).find((item) => item.name === preset);
       if (preset && !selected) {
         setError('This branch is no longer available. Reopen it from the workspace tree.');
@@ -74,6 +77,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   }, [api, sourceId, target.branch, target.sourceId, repoWorktreeIds]);
 
   function switchSource(id: string) {
+    setWorktreeId('');
     setSourceId(id);
     setCatalog(undefined);
     setBranch('');
@@ -108,7 +112,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
           mode: resolvedMode, source_id: sourceId || undefined,
           branch: resolvedMode === 'checkout' || resolvedMode === 'existing' ? branch : undefined,
           from_branch: resolvedMode === 'branch' ? branch : undefined,
-          worktree_id: resolvedMode === 'reuse' ? selectedBranch?.worktree_id || undefined : undefined,
+          worktree_id: resolvedMode === 'reuse' ? worktreeId || selectedBranch?.worktree_id || undefined : undefined,
         });
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
@@ -191,11 +195,12 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
           options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
           onChange={(key) => {
             const item = presets.find((preset) => preset.key === key);
-            if (!item || (item.spaceId === spaceId && item.sourceId === sourceId)) return;
+            if (!item) return;
+            if (item.spaceId === spaceId && item.sourceId === sourceId) { setWorktreeId(''); return; }
             if (item.spaceId !== spaceId) { setSpaceId(item.spaceId); setLeadId(''); }
             switchSource(item.sourceId);
           }} />
-        {sourceId && catalog && <>
+        {sourceId && catalog && !worktreeId && <>
           <ComposerMenu icon="branch" title="Worktree mode" label={modes.find((item) => item.id === mode)?.label || ''} disabled={locked} value={mode}
             options={modes} onChange={(id) => switchMode(id as Mode)} />
           <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
@@ -208,7 +213,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const leadName = leadAgent?.name || 'The lead agent';
   const repoSub = repo && catalog
     ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${
-      apiMode === 'checkout' ? `${leadName} will edit your local ${branch} checkout directly.`
+      pinned ? `${leadName} will continue in the selected ${pinned.branch || 'detached'} worktree.` : apiMode === 'checkout' ? `${leadName} will edit your local ${branch} checkout directly.`
         : apiMode === 'reuse' ? `${leadName} will continue in the existing ${branch} worktree.`
           : `${leadName} works in an isolated worktree and stops for your review.`
     }`
@@ -222,7 +227,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
           title={agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
           sub={agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repoSub}
           avatar={agentStart && leadAgent ? <AgentIcon agent={leadAgent} size="xl" showTooltip={false} animate /> : undefined}
-          composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
+          composer={<>{composer}{(error || pinnedGone) && <p role="alert" className="form-error">{error || 'This worktree is no longer available. Pick the repository again or reopen it from the workspace tree.'}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
           starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(sample); } }))}
           footer={<><Button variant="ghost" icon="plus" onClick={onAddSpace}>Add space / repo</Button>{!locked && !prompt.trim() && files.length === 0 &&

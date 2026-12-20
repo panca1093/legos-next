@@ -412,6 +412,61 @@ try {
   await webhooksRow.waitFor({ state: 'hidden' });
   assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, true);
   step('deferred close survives reload and enters History after approval settles');
+
+  // 4. Worktree rows launch into their own worktree id; same-name rows keep separate drafts.
+  const wtRepo = join(dir, 'wt-repo');
+  mkdirSync(wtRepo);
+  git(wtRepo, 'init', '-b', 'main');
+  writeFileSync(join(wtRepo, 'README.md'), '# wt\n');
+  git(wtRepo, 'add', 'README.md');
+  git(wtRepo, 'commit', '-m', 'init');
+  const wtSource = await api(`/spaces/${payments}/sources`, 'POST', { kind: 'repo', name: 'wt-repo', path: wtRepo, base_branch: 'main' });
+  const seeded = [];
+  for (const title of ['Seed A', 'Seed B']) {
+    const seed = await api(`/spaces/${payments}/sessions`, 'POST', { mode: 'branch', source_id: wtSource.id, from_branch: 'main', title, lead_agent_id: lead });
+    await api(`/sessions/${seed.id}`, 'PATCH', { in_history: true });
+    seeded.push({ id: seed.worktree_id });
+  }
+  const [wtA, wtB] = seeded;
+  const detachedPattern = new RegExp(`/spaces/${payments}/tree`);
+  await page.route(detachedPattern, async (route) => {
+    const response = await route.fetch();
+    const tree = await response.json();
+    for (const repo of tree.repos || []) for (const worktree of repo.worktrees || []) {
+      if (worktree.id === wtA.id || worktree.id === wtB.id) worktree.branch = null;
+    }
+    await route.fulfill({ response, json: tree });
+  });
+  await page.reload();
+  const detachedPlus = page.getByRole('button', { name: 'New session on Detached worktree in wt-repo' });
+  await detachedPlus.nth(1).waitFor();
+  await detachedPlus.nth(0).click();
+  await firstMessage.fill('draft A');
+  await detachedPlus.nth(1).click();
+  assert.equal(await firstMessage.inputValue(), '', 'a different worktree row opens its own draft');
+  await firstMessage.fill('draft B');
+  await detachedPlus.nth(0).click();
+  assert.equal(await firstMessage.inputValue(), 'draft A', 'first worktree draft survives switching');
+  await detachedPlus.nth(1).click();
+  assert.equal(await firstMessage.inputValue(), 'draft B', 'second worktree draft survives switching');
+  await detachedPlus.nth(0).click();
+  const launch = page.waitForRequest((request) => request.method() === 'POST' && request.url() === `${origin}/api/v1/spaces/${payments}/sessions`);
+  await firstMessage.press('Enter');
+  const body = (await launch).postDataJSON();
+  assert.equal(body.mode, 'reuse', 'detached worktree row reuses its worktree');
+  assert.equal(body.worktree_id, wtA.id, 'request carries the row worktree id');
+  await waitFor(async () => (await api(`/spaces/${payments}/sessions`)).items.some((item) => item.worktree_id === wtA.id), 'session lands in the selected worktree');
+  step('detached worktree rows launch into their own worktree with separate drafts');
+
+  await detachedPlus.nth(1).click();
+  assert.equal(await firstMessage.inputValue(), 'draft B');
+  let stalePosts = 0;
+  page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith(`/spaces/${payments}/sessions`)) stalePosts++; });
+  await api(`/worktrees/${wtB.id}`, 'DELETE');
+  await page.getByRole('alert').filter({ hasText: 'no longer available' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Start session' }).isDisabled(), true, 'missing worktree cannot launch');
+  assert.equal(stalePosts, 0, 'missing worktree sent no launch request');
+  step('a removed worktree shows why launch is unavailable instead of falling back');
 } catch (error) {
   failed = true;
   console.error(error);

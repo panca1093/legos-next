@@ -275,7 +275,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
         const waiting = sessions.some(({ id, needs: approvals }) => approvals || (id && needs.has(id)));
         const running = sessions.filter(({ busy }) => busy).length;
         const containsActive = sessions.some((session) => sessionTab(session)?.key === active);
-        const start = () => onNew({ spaceId, sourceId, branch: branch || undefined });
+        const start = () => onNew({ spaceId, sourceId, branch: branch || undefined, worktreeId: worktree && !worktree.external ? worktree.id : undefined });
         const removableID = worktree?.id && !worktree.external && allSessions.length === 0 ? worktree.id : undefined;
         return <div className="branch-group library-branch" data-has-sessions={canFold} data-active={containsActive} key={key}>
           <div className="space-row">
