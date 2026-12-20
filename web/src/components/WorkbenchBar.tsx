@@ -77,7 +77,7 @@ export function WorkbenchBar({
             <PanelLeft size={14} aria-hidden />
           </button>
         </div>
-        <div className="phone-hide flex items-center">
+        <div className="studio-tab-arrows phone-hide flex items-center">
           <button type="button" className="icon-button" aria-label="Previous tab" disabled={!canBack}
             onClick={() => onNavigate('back')}><ArrowLeft size={14} aria-hidden /></button>
           <button type="button" className="icon-button" aria-label="Next tab" disabled={!canForward}

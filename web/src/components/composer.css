@@ -81,7 +81,7 @@
 }
 
 .studio-composer .composer-meta :is(.lx-chip, .engine-picker-trigger, .access-trigger) {
-  min-height: var(--control-md);
+  min-height: calc(var(--space-6) + var(--space-1));
 }
 
 .studio-composer .composer-meta :is(.engine-picker-popover, .access-menu) {
@@ -175,7 +175,7 @@
   font-size: var(--type-display-size);
   line-height: var(--type-display-line);
   font-weight: var(--type-display-weight);
-  letter-spacing: var(--type-display-tracking);
+  letter-spacing: -.035em;
 }
 
 .new-session-scope {
@@ -196,10 +196,10 @@
   border: 1px solid var(--line);
   border-radius: var(--ds-radius-radius-sm);
   background: var(--surface-2);
-  color: var(--ink);
+  color: var(--ink-2);
   font-size: var(--type-body-sm-size);
   line-height: var(--type-body-sm-line);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .new-session-scope .lx-chip:hover:not(:disabled),

@@ -1,22 +1,36 @@
 .studio-library .sidebar-toolbar {
   align-items: stretch;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3) 0;
   border-bottom: 0;
 }
 .studio-library .tree-search { background: var(--surface); }
+.studio-library .tree-search input {
+  min-height: 0;
+  border-radius: 0;
+  color: var(--ink);
+  line-height: var(--type-body-sm-line);
+}
+.studio-library .tree-search:has(input:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent); }
 .studio-library .tree-search input:focus-visible { outline: none; }
-.studio-library .sidebar-toolbar > .lx-btn { height: var(--control-md); border-radius: var(--ds-radius-radius-sm); }
-.library-shortcuts { margin-block-end: var(--space-2); }
-.studio-library .sidebar-tree { padding-inline: var(--space-3); }
+.studio-library .sidebar-toolbar > .lx-btn {
+  height: var(--control-md);
+  padding-inline: 0;
+  border-radius: var(--ds-radius-radius-sm);
+  font-weight: 600;
+}
+.library-shortcuts { margin-block-start: var(--space-1); }
+.studio-library :is(.library-shortcuts .tree-row, .library-home-chat) { color: var(--ink); font-weight: 400; }
+.studio-library :is(.library-shortcuts .tree-row, .library-home-chat)[aria-current="page"] { color: var(--accent); }
+.studio-library .sidebar-tree { padding-inline: var(--space-2); }
 .studio-library .sidebar-group-heading { padding-inline-start: 0; }
 .studio-library .direct-agent { display: grid; }
-.studio-library .library-home-chat { padding-inline-start: var(--space-6); }
+.studio-library .library-home-chat { padding-inline: var(--space-6); }
 .studio-library .space-row:focus-within .space-action { opacity: 1; }
 .activity-library .activity-back {
   border-bottom: 1px solid var(--line);
-  color: var(--ink-2);
+  color: var(--ink);
 }
 .activity-library .inspector-section-heading:not(:first-of-type) {
   border-top: 1px solid var(--line);
@@ -78,6 +92,7 @@
   font-size: var(--type-label-size);
 }
 .library-tools { display: flex; align-items: center; }
+.library-tools .icon-button { height: var(--space-6); min-width: var(--space-6); }
 .library-view { position: relative; }
 .library-view summary { list-style: none; cursor: pointer; }
 .library-view summary::-webkit-details-marker { display: none; }

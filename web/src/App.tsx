@@ -1203,7 +1203,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const isStudioPage = view === 'home' || view === 'board';
   const showPageLibrary = isStudioPage && !phone && left;
   const resizeSidebar = (value: number) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); };
-  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={conversation?.key ?? active} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
+  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={view === 'sessions' ? conversation?.key ?? active : undefined} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
                 page={isStudioPage ? view : undefined} onDashboard={() => setView('home')} onBoard={() => setView('board')}
                 onOpen={(next) => { setView('sessions'); open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
