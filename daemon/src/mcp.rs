@@ -471,7 +471,6 @@ fn server_view(mut data: Value) -> Value {
 #[derive(Clone, Copy)]
 pub(crate) struct Negotiated {
     pub http: bool,
-    pub sse: bool,
     pub skill_dirs: bool,
 }
 
@@ -776,7 +775,12 @@ async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response
 
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
-    let view = save_server(&daemon, &body(&req)?, None, None).await?;
+    let input = body(&req)?;
+    let view = if input["catalog_id"].is_string() {
+        crate::connectors::add_from_catalog(&daemon, &input).await?
+    } else {
+        save_server(&daemon, &input, None, None).await?
+    };
     let mut res = json_response(StatusCode::CREATED, view);
     if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
         res.headers_mut().insert("etag", val);
@@ -1701,22 +1705,37 @@ fn sealed_pairs(data: &Path, server: &Value, kind: &str) -> anyhow::Result<Vec<(
     )
 }
 
-/// The one place upstream credentials are resolved; OAuth bearer and Composio session credentials (Task 18) plug in here.
-pub(crate) fn credentials(data: &Path, server: &Value) -> anyhow::Result<Credentials> {
-    Ok(Credentials {
-        authorization: server["sealed_authorization"]
+/// The one place upstream credentials are resolved: the OAuth bearer wins over a sealed authorization.
+pub(crate) async fn credentials(data: &Path, server: &Value) -> anyhow::Result<Credentials> {
+    let authorization = if server["oauth"].is_object() {
+        crate::mcp_oauth::bearer(data, field(server, "id"))
+            .await
+            .map(|token| format!("Bearer {token}"))
+    } else {
+        server["sealed_authorization"]
             .as_str()
             .map(|sealed| open_authorization(data, field(server, "id"), sealed))
             .transpose()
-            .map_err(|_| anyhow::anyhow!("Sealed authorization cannot be opened"))?,
+            .map_err(|_| anyhow::anyhow!("Sealed authorization cannot be opened"))?
+    };
+    Ok(Credentials {
+        authorization,
         headers: sealed_pairs(data, server, "headers")?,
         env: sealed_pairs(data, server, "env")?,
     })
 }
 
 pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
-    let credentials = credentials(data, server)?;
-    let endpoint = field(server, "endpoint");
+    let credentials = credentials(data, server).await?;
+    let composio_url;
+    let mut endpoint = field(server, "endpoint");
+    if server["catalog_id"] == "composio" {
+        composio_url = crate::composio::session_upstream(data)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?
+            .0;
+        endpoint = &composio_url;
+    }
     match field(server, "transport") {
         "stdio" => {
             let (program, args) = split_command(endpoint)?;

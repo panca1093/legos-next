@@ -117,6 +117,9 @@ fn api(route: &mut Router) {
     memory::routes(route);
     permission::routes(route);
     mcp::routes(route);
+    connectors::routes(route);
+    mcp_oauth::routes(route);
+    composio::routes(route);
     harness::routes(route);
     skills::routes(route);
     routines::routes(route);
@@ -259,6 +262,7 @@ async fn run() -> anyhow::Result<()> {
             routing.api(api).api_prefix("/api/v1");
             routing.routes(|route| {
                 route.post("/mcp", mcp::handle);
+                route.get("/oauth/callback", mcp_oauth::callback);
                 route.post("/mcp/s/{id}", mcp_gateway::handle);
                 route.get("/mcp-proxy/{harness}/{id}", mcp_proxy::proxy_upgrade);
             });

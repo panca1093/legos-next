@@ -382,6 +382,13 @@ fn vendor_url(vendor: &Vendor, value: Option<&str>) -> Result<String> {
 }
 
 fn sign_state(server: &Value, sign_in: &str) -> &'static str {
+    if server["oauth"].is_object() {
+        return match crate::mcp_oauth::sign_in_state(server) {
+            "signed_in" => "connected",
+            "sign_in_again" => "sign_in_again",
+            _ => "needs_sign_in",
+        };
+    }
     match server["sign_in"].as_str() {
         Some("needs_sign_in") => "needs_sign_in",
         Some("sign_in_again") => "sign_in_again",

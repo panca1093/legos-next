@@ -1351,7 +1351,6 @@ pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
 pub(crate) struct Imported {
     pub kind: &'static str,
     pub id: String,
-    pub item: DiscoveredItem,
 }
 
 fn problem(status: StatusCode, code: &'static str, detail: &str) -> HttpError {
@@ -1415,7 +1414,6 @@ pub(crate) async fn import_verified(
         return Ok(Imported {
             kind: "skill",
             id: view["slug"].as_str().unwrap_or_default().to_owned(),
-            item,
         });
     }
     let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
@@ -1455,11 +1453,7 @@ pub(crate) async fn import_verified(
     {
         return Err(conflict("The Studio copy could not be verified"));
     }
-    Ok(Imported {
-        kind: "server",
-        id,
-        item,
-    })
+    Ok(Imported { kind: "server", id })
 }
 
 async fn found(req: Request) -> HttpResult<Response> {

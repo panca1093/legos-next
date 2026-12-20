@@ -678,12 +678,10 @@ async fn acquire(
     peer.authenticate(engine_auth.as_ref()).await?;
     let capability = &caps["agentCapabilities"];
     let allow_http = capability["mcpCapabilities"]["http"] == true;
-    let allow_sse = capability["mcpCapabilities"]["sse"] == true;
     mcp::remember_negotiated(
         &engine.key,
         mcp::Negotiated {
             http: allow_http,
-            sse: allow_sse,
             skill_dirs: peer.supports_additional_directories(),
         },
     );

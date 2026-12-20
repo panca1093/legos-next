@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -11,7 +10,8 @@ use serde_json::{Value, json};
 use crate::{
     Daemon,
     http::{self, Error, Result, body, device, json_response},
-    mcp::{open_secret, seal_secret},
+    mcp::{self, open_secret, seal_secret},
+    store,
 };
 
 const DEFAULT_BASE: &str = "https://backend.composio.dev/api/v3.1";
@@ -86,8 +86,8 @@ fn base() -> &'static str {
     })
 }
 
-fn sessions() -> &'static Mutex<HashMap<String, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+fn session_url() -> &'static Mutex<Option<String>> {
+    static CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -111,13 +111,12 @@ fn write_key(data: &Path, key: &str) -> Result<()> {
         .mode(0o600)
         .open(key_file(data))?;
     file.write_all(sealed.as_bytes())?;
-    sessions().lock().unwrap().clear();
+    *session_url().lock().unwrap() = None;
     Ok(())
 }
 
-fn user_id(agent_id: &str) -> String {
-    format!("legos-agent-{agent_id}")
-}
+const STUDIO_USER: &str = "legos-studio";
+const CATALOG_ID: &str = "composio";
 
 fn unreadable() -> Error {
     Error::engine("Composio sent an answer Studio couldn’t read.")
@@ -200,7 +199,7 @@ fn clear_key(data: &Path) -> Result<Value> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(Error::internal()),
     }
-    sessions().lock().unwrap().clear();
+    *session_url().lock().unwrap() = None;
     Ok(json!({"has_key": false}))
 }
 
@@ -252,9 +251,9 @@ async fn list_apps(
     Ok(json!({"has_key": true, "items": items, "next_cursor": page["next_cursor"]}))
 }
 
-async fn create_session(base: &str, key: &str, agent_id: &str) -> Result<(String, String)> {
+async fn create_session(base: &str, key: &str) -> Result<(String, String)> {
     let payload = json!({
-        "user_id": user_id(agent_id),
+        "user_id": STUDIO_USER,
         "manage_connections": {"enable": false},
         "workbench": {"enable": false},
     });
@@ -275,11 +274,11 @@ async fn create_session(base: &str, key: &str, agent_id: &str) -> Result<(String
     }
 }
 
-async fn connect(data: &Path, base: &str, slug: &str, agent_id: &str) -> Result<Value> {
+async fn connect(data: &Path, base: &str, slug: &str) -> Result<Value> {
     let Some(key) = read_key(data) else {
         return Err(Error::conflict("Save a Composio key first."));
     };
-    let (session, _) = create_session(base, &key, agent_id).await?;
+    let (session, _) = create_session(base, &key).await?;
     let link = call(
         base,
         &key,
@@ -292,34 +291,50 @@ async fn connect(data: &Path, base: &str, slug: &str, agent_id: &str) -> Result<
     Ok(json!({"url": url}))
 }
 
-pub(crate) async fn session_upstream(
-    data: &Path,
-    agent_id: &str,
-) -> Option<(String, Vec<(String, String)>)> {
+pub(crate) async fn session_upstream(data: &Path) -> Option<(String, Vec<(String, String)>)> {
     let key = read_key(data)?;
-    let cached = sessions().lock().unwrap().get(agent_id).cloned();
+    let cached = session_url().lock().unwrap().clone();
     let url = match cached {
         Some(url) => url,
         None => {
-            let (_, url) = create_session(base(), &key, agent_id).await.ok()?;
-            sessions()
-                .lock()
-                .unwrap()
-                .insert(agent_id.into(), url.clone());
+            let (_, url) = create_session(base(), &key).await.ok()?;
+            *session_url().lock().unwrap() = Some(url.clone());
             url
         }
     };
     Some((url, vec![]))
 }
 
+/// The single Studio-wide Composio server record; agents are allowed per agent like any other server.
+pub(crate) async fn ensure_server(daemon: &Daemon) -> Result<()> {
+    let mut db = store::connection().await?;
+    let exists = store::list(&mut db, "mcp_server", None)
+        .await?
+        .iter()
+        .any(|row| row["catalog_id"] == CATALOG_ID);
+    drop(db);
+    if exists {
+        return Ok(());
+    }
+    let input = json!({
+        "name": "Composio", "transport": "http", "endpoint": DEFAULT_BASE,
+        "description": "Apps connected through Composio",
+    });
+    let view = mcp::save_server(daemon, &input, Some(mcp::catalog_scope(None)), None).await?;
+    let mut db = store::connection().await?;
+    let (mut row, _) = store::get(&mut db, "mcp_server", store::field(&view, "id")).await?;
+    row["catalog_id"] = json!(CATALOG_ID);
+    store::save(&mut db, &row).await?;
+    Ok(())
+}
+
 async fn set_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let payload = body(&req)?;
     let key = payload["key"].as_str().unwrap_or_default();
-    Ok(json_response(
-        StatusCode::OK,
-        set_key(&daemon.config.data, base(), key).await?,
-    ))
+    let saved = set_key(&daemon.config.data, base(), key).await?;
+    ensure_server(&daemon).await?;
+    Ok(json_response(StatusCode::OK, saved))
 }
 
 async fn delete_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
@@ -352,11 +367,9 @@ async fn connect_route(
     req: Request,
 ) -> Result<Response> {
     device::auth(req.headers()).await?;
-    let agent = http::query(&req, "agent_id").unwrap_or_else(|| "studio".into());
-    Ok(json_response(
-        StatusCode::OK,
-        connect(&daemon.config.data, base(), &slug, &agent).await?,
-    ))
+    let linked = connect(&daemon.config.data, base(), &slug).await?;
+    ensure_server(&daemon).await?;
+    Ok(json_response(StatusCode::OK, linked))
 }
 
 #[cfg(test)]
@@ -423,7 +436,7 @@ mod tests {
         let hit = list_apps(data, &base, "NOTI", "", 30).await.unwrap();
         assert_eq!(hit["items"][0]["id"], "composio:notion");
         assert_eq!(
-            connect(data, &base, "notion", "a1").await.unwrap_err().0,
+            connect(data, &base, "notion").await.unwrap_err().0,
             StatusCode::CONFLICT
         );
 
@@ -455,11 +468,11 @@ mod tests {
         assert_eq!(after["next_cursor"], "c2");
         assert!(!after.to_string().contains("good-key"));
 
-        let linked = connect(data, &base, "github", "a1").await.unwrap();
+        let linked = connect(data, &base, "github").await.unwrap();
         assert_eq!(linked, json!({"url": "https://connect.test/s1/github"}));
 
-        let (_, url) = create_session(&base, "good-key", "a1").await.unwrap();
-        assert_eq!(url, "http://mcp.test/legos-agent-a1");
+        let (_, url) = create_session(&base, "good-key").await.unwrap();
+        assert_eq!(url, "http://mcp.test/legos-studio");
 
         assert_eq!(clear_key(data).unwrap(), json!({"has_key": false}));
         assert!(read_key(data).is_none());
@@ -467,7 +480,7 @@ mod tests {
             list_apps(data, &base, "", "", 30).await.unwrap()["has_key"],
             false
         );
-        assert!(session_upstream(data, "a1").await.is_none());
+        assert!(session_upstream(data).await.is_none());
     }
 
     #[tokio::test]

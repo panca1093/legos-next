@@ -24,7 +24,6 @@ pub fn routes(route: &mut Router) {
     route.post("/mcp-servers/{id}/sign-in", start);
     route.delete("/mcp-servers/{id}/sign-in", sign_out_handler);
     route.post("/mcp-servers/{id}/sign-in/finish", finish);
-    route.get("/oauth/callback", callback);
 }
 
 pub(crate) fn sign_in_state(server: &Value) -> &'static str {
@@ -657,7 +656,7 @@ fn page(status: StatusCode, message: &str) -> Response {
     res
 }
 
-async fn callback(daemon: Inject<Daemon>, req: Request) -> Response {
+pub(crate) async fn callback(daemon: Inject<Daemon>, req: Request) -> Response {
     let invalid = || page(StatusCode::BAD_REQUEST, "This sign-in link is not valid.");
     let Some(state) = http::query(&req, "state") else {
         return invalid();
