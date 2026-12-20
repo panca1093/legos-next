@@ -173,33 +173,39 @@ fn rpc_error(request: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":code,"message":message}})
 }
 
-/// Fail closed until per-tool enforcement and audit land: an agent with any tool subset sees and calls nothing.
-fn tools_restricted(server: &Value, agent: &str) -> bool {
-    mcp::tool_policy(server, agent).is_some()
-}
-
-async fn dispatch(daemon: &Daemon, grant: &Grant, request: &Value) -> Value {
-    let server = {
-        let Ok(mut db) = store::connection().await else {
-            return unavailable_rpc(request);
-        };
-        match store::get(&mut db, "mcp_server", &grant.server).await {
-            Ok((server, _)) => server,
-            Err(_) => return rpc_error(request, -32000, "Studio MCP server unavailable"),
-        }
-    };
-    if !mcp::server_access(&server, grant.harness.as_deref(), &grant.scope.agent) {
-        return rpc_error(request, -32000, "Studio MCP server unavailable");
+/// Policy is read from the freshly loaded server on every request, so a revoked tool takes effect on a live lease.
+async fn guarded(
+    data: &std::path::Path,
+    server: &Value,
+    grant: &Grant,
+    request: &Value,
+) -> (Value, &'static str) {
+    let agent = &grant.scope.agent;
+    if !mcp::server_access(server, grant.harness.as_deref(), agent) {
+        return (
+            rpc_error(request, -32000, "Studio MCP server unavailable"),
+            "denied",
+        );
     }
     let method = field(request, "method");
-    let restricted = tools_restricted(&server, &grant.scope.agent);
     match method {
-        "ping" => return json!({"jsonrpc":"2.0","id":request["id"],"result":{}}),
-        "tools/list" if restricted => {
-            return json!({"jsonrpc":"2.0","id":request["id"],"result":{"tools":[]}});
+        "ping" => {
+            return (
+                json!({"jsonrpc":"2.0","id":request["id"],"result":{}}),
+                "allowed",
+            );
         }
-        "tools/call" if restricted => {
-            return rpc_error(request, -32602, "Tool is not allowed for this agent");
+        "tools/call"
+            if !mcp::tool_permitted(
+                server,
+                agent,
+                request["params"]["name"].as_str().unwrap_or(""),
+            ) =>
+        {
+            return (
+                rpc_error(request, -32602, "Tool is not allowed for this agent"),
+                "denied",
+            );
         }
         "initialize"
         | "tools/list"
@@ -210,16 +216,71 @@ async fn dispatch(daemon: &Daemon, grant: &Grant, request: &Value) -> Value {
         | "prompts/list"
         | "prompts/get"
         | "completion/complete" => {}
-        _ => return rpc_error(request, -32601, "Unknown method"),
+        _ => return (rpc_error(request, -32601, "Unknown method"), "denied"),
     }
-    tokio::time::timeout(
-        call_timeout(request),
-        relay(&daemon.config.data, &server, request),
-    )
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_else(|| unavailable_rpc(request))
+    let reply = tokio::time::timeout(call_timeout(request), relay(data, server, request))
+        .await
+        .ok()
+        .flatten();
+    let Some(mut reply) = reply else {
+        return (unavailable_rpc(request), "unavailable");
+    };
+    if method == "tools/list"
+        && let Some(allowed) = mcp::tool_policy(server, agent)
+        && let Some(tools) = reply
+            .pointer_mut("/result/tools")
+            .and_then(Value::as_array_mut)
+    {
+        tools.retain(|tool| allowed.iter().any(|name| name == field(tool, "name")));
+    }
+    let outcome = if reply.get("error").is_some() {
+        "error"
+    } else {
+        "allowed"
+    };
+    (reply, outcome)
+}
+
+/// Never carries arguments, results or credentials.
+fn audit_data(grant: &Grant, request: &Value, outcome: &str) -> Value {
+    let mut data = json!({
+        "agent": grant.scope.agent,
+        "server": grant.server,
+        "method": field(request, "method"),
+        "outcome": outcome,
+    });
+    if let Some(tool) = request["params"]["name"].as_str()
+        && field(request, "method") == "tools/call"
+    {
+        data["tool"] = json!(tool);
+    }
+    data
+}
+
+async fn dispatch(daemon: &Daemon, grant: &Grant, request: &Value) -> Value {
+    let Ok(mut db) = store::connection().await else {
+        return unavailable_rpc(request);
+    };
+    let Ok((server, _)) = store::get(&mut db, "mcp_server", &grant.server).await else {
+        return rpc_error(request, -32000, "Studio MCP server unavailable");
+    };
+    drop(db);
+    let (reply, outcome) = guarded(&daemon.config.data, &server, grant, request).await;
+    if matches!(field(request, "method"), "tools/list" | "tools/call")
+        && let Ok(mut db) = store::connection().await
+    {
+        let _ = store::record_activity(
+            &mut db,
+            grant.scope.chat.space(),
+            &grant.scope.agent,
+            "mcp_server.gateway_call",
+            "mcp_server",
+            &grant.server,
+            Some(&audit_data(grant, request, outcome)),
+        )
+        .await;
+    }
+    reply
 }
 
 pub async fn handle(
@@ -236,4 +297,114 @@ pub async fn handle(
         StatusCode::OK,
         dispatch(&daemon, &grant, &request).await,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::chat::{Chat, Kind};
+
+    const SCRIPT: &str = "#!/bin/sh\nwhile IFS= read -r line; do\n  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n  case \"$line\" in\n    *'\"method\":\"initialize\"'*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}}}}\\n' \"$id\" ;;\n    *'\"method\":\"tools/list\"'*) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"a\"},{\"name\":\"b\"},{\"name\":\"c\"}]}}\\n' \"$id\" ;;\n    *'\"method\":\"tools/call\"'*) echo hit >> \"$LOG\"; printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\\n' \"$id\" ;;\n  esac\ndone\n";
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        server: Value,
+        grant: Grant,
+    }
+
+    fn fixture(id: &str) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls");
+        let script = dir.path().join("mcp.sh");
+        std::fs::write(&script, SCRIPT.replace("$LOG", &log.to_string_lossy())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let server = json!({"id":id,"transport":"stdio","endpoint":script.to_string_lossy(),
+            "enabled":true,"confirmed":true,"scope":{"harnesses":"all","agents":{}},"tools_allowed":{}});
+        let grant = Grant {
+            scope: Scope {
+                chat: Chat {
+                    kind: Kind::Issue,
+                    data: json!({"id":"chat","space_id":"sp"}),
+                },
+                agent: "ag".into(),
+            },
+            server: id.into(),
+            harness: None,
+        };
+        Fixture { dir, server, grant }
+    }
+
+    impl Fixture {
+        async fn rpc(&self, method: &str, tool: &str) -> (Value, &'static str) {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"name":tool,"arguments":{"secret":"x"}}});
+            guarded(self.dir.path(), &self.server, &self.grant, &request).await
+        }
+        fn upstream_calls(&self) -> usize {
+            std::fs::read_to_string(self.dir.path().join("calls"))
+                .map_or(0, |log| log.lines().count())
+        }
+        fn policy(&mut self, tools: Value) {
+            self.server["tools_allowed"] = json!({"ag": tools});
+        }
+    }
+
+    fn names(reply: &Value) -> Vec<&str> {
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| field(t, "name"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn all_empty_and_subset_policies_filter_list_and_block_calls_upstream() {
+        let mut fx = fixture("mcs_policy_matrix");
+        assert_eq!(names(&fx.rpc("tools/list", "").await.0), ["a", "b", "c"]);
+        assert_eq!(fx.rpc("tools/call", "c").await.1, "allowed");
+        assert_eq!(fx.upstream_calls(), 1);
+
+        fx.policy(json!([]));
+        assert!(names(&fx.rpc("tools/list", "").await.0).is_empty());
+        assert_eq!(fx.rpc("tools/call", "a").await.1, "denied");
+
+        fx.policy(json!(["a"]));
+        assert_eq!(names(&fx.rpc("tools/list", "").await.0), ["a"]);
+        assert_eq!(fx.rpc("tools/call", "a").await.1, "allowed");
+        let (denied, outcome) = fx.rpc("tools/call", "b").await;
+        assert_eq!(
+            (outcome, denied["error"]["code"].as_i64()),
+            ("denied", Some(-32602))
+        );
+        assert_eq!(fx.rpc("tools/call", "").await.1, "denied");
+        assert_eq!(fx.upstream_calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn revoking_a_tool_or_access_applies_to_the_next_request() {
+        let mut fx = fixture("mcs_policy_revoke");
+        fx.policy(json!(["a", "b"]));
+        assert_eq!(fx.rpc("tools/call", "b").await.1, "allowed");
+        fx.policy(json!(["a"]));
+        assert_eq!(fx.rpc("tools/call", "b").await.1, "denied");
+        fx.server["scope"] = json!({"harnesses":"all","agents":{"ag":"exclude"}});
+        assert_eq!(fx.rpc("tools/call", "a").await.1, "denied");
+        assert_eq!(fx.rpc("tools/list", "").await.1, "denied");
+        assert_eq!(fx.upstream_calls(), 1);
+    }
+
+    #[test]
+    fn audit_names_agent_server_tool_and_outcome_but_never_arguments() {
+        let fx = fixture("mcs_audit");
+        let request =
+            json!({"method":"tools/call","params":{"name":"a","arguments":{"token":"hunter2"}}});
+        let data = audit_data(&fx.grant, &request, "denied");
+        assert_eq!(
+            data,
+            json!({"agent":"ag","server":"mcs_audit","method":"tools/call","outcome":"denied","tool":"a"})
+        );
+        assert!(!data.to_string().contains("hunter2"));
+    }
 }
