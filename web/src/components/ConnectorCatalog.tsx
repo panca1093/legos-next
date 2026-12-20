@@ -97,11 +97,11 @@ export function ConnectorCatalog({ api, agents, agent, onChanged, onClose }: {
               <Button variant="accent" disabled={busy || !/^https?:\/\/\S+$/.test(url)} onClick={() => void addByUrl()}>Continue</Button>
             </div>
           ) : null}
-          <label className="relative block">
-            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-muted)]" aria-hidden />
+          <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] focus-within:border-[var(--accent)] bg-[var(--surface)] px-3 py-2">
+            <Search className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" aria-hidden />
             <input data-ds-raw="search with leading icon" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps"
-              className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] py-2 pl-8 pr-3 text-body" />
-          </label>
+              className="min-w-0 flex-1 border-0 bg-transparent !p-0 text-body outline-none" />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             {chip('all', 'All')}
             {CONNECTOR_CATEGORIES.slice(0, 3).map((c) => chip(c.id, c.label))}
