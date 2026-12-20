@@ -364,15 +364,13 @@ try {
   step('captured f7-agents-light.png');
 
   // Toggle dark mode and capture dark screenshot
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Dark theme' }).click();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Dark theme' }).click();
   await sleep(200);
   await page.screenshot({ path: join(shots, 'f7-agents-dark.png') });
   step('captured f7-agents-dark.png');
 
   // Switch back to light mode and verify Agent roster tab
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Light theme' }).click();
   await page.getByRole('tab', { name: /Agent roster/ }).click();
   await page.getByText('Issues 7d').first().waitFor();
   await sleep(300);

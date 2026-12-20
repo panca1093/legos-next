@@ -136,8 +136,7 @@ try {
   await proto.getByRole('tab', { name: 'Space memory' }).click();
   await proto.getByText('Auto-memory enabled').waitFor();
   await proto.screenshot({ path: join(shots, 'f4-prototype-memory-light.png') });
-  await proto.getByRole('button', { name: 'Account menu' }).click();
-  await proto.getByRole('button', { name: 'Dark theme' }).click();
+  await proto.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Dark theme' }).click();
   await proto.mouse.click(280, 631);
   await sleep(600);
   await proto.screenshot({ path: join(shots, 'f4-prototype-memory-dark.png') });
