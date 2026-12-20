@@ -150,7 +150,7 @@ try {
   await shot('home');
 
   await statusButton.click();
-  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' });
+  const inspector = page.getByRole('complementary', { name: 'Activity' });
   await inspector.waitFor();
   await shot('needs-list');
 
