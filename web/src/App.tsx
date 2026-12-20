@@ -264,6 +264,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
   const lastNonTerminal = useRef('');
+  const [terminalEntryTarget, setTerminalEntryTarget] = useState<TerminalTarget>();
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
@@ -336,7 +337,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => { alive = false; };
   }, [loadWorkspace, refreshHome]);
 
-  const toggleTerminal = useCallback(() => {
+  const toggleTerminal = useCallback((target?: TerminalTarget) => {
     if (!terminalAvailable) return;
     if (view === 'sessions' && fullTerminal) {
       if (lastNonTerminal.current) {
@@ -347,11 +348,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       }
       return;
     }
+    if (!terminalOpen) setTerminalEntryTarget(target);
     setView('sessions');
     setSessionTarget(undefined);
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
-  }, [terminalAvailable, view, fullTerminal]);
+  }, [terminalAvailable, view, fullTerminal, terminalOpen]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.metaKey && (!event.ctrlKey || (event.target instanceof Element && event.target.closest('.xterm')))) return;
@@ -1003,9 +1005,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       id: source.id, label: source.name || source.path, kind: 'source_id', spaceId: space?.id,
     }] : [])),
   ];
-  const preferredTerminal = terminalTargets.find(({ id }) => id === worktree?.id)
-    || terminalTargets.find(({ spaceId }) => Boolean(memoryTarget?.scope === 'space' && spaceId === memoryTarget.id))
-    || terminalTargets[0];
+  const terminalScope = sessionTarget?.spaceId || activeSession?.space_id || activeTabScope || tabScope;
+  const scopedTerminalTargets = terminalScope === 'direct' ? terminalTargets : terminalTargets.filter(({ spaceId }) => spaceId === terminalScope);
+  const preferredTerminal = scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0];
 
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
   const explorerSpace = trees.find(({ space }) => space?.id === explorerEntry?.spaceId);
@@ -1302,7 +1304,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
               openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
             }}
-            onTerminal={terminalAvailable && terminalTargets.length ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
+            onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(preferredTerminal); } : undefined}
             branchLabel={activeCheckout && [activeCheckout.repo, activeCheckout.branch].filter(Boolean).join(' / ')}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
@@ -1347,7 +1349,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
-                  <TerminalWorkspace api={api} targets={terminalTargets} preferred={preferredTerminal}
+                  <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget || preferredTerminal}
                     visible={view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}
@@ -1414,7 +1416,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
         terminalOpen={fullTerminal && view === 'sessions'}
-        onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
+        onToggleTerminal={terminalAvailable ? () => toggleTerminal() : undefined}
       />
       {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => undefined} />}
     </div>

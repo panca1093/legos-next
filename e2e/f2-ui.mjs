@@ -88,6 +88,7 @@ precmd() {
   assert.deepEqual(pair.device.permissions, ['terminal']);
   assert.deepEqual(guest.device.permissions, []);
   const space = (await api('/spaces', 'POST', { name: 'Payments' }, 201)).id;
+  await api('/spaces', 'POST', { name: 'Empty Space' }, 201);
   const lead = (await api('/agents', 'POST', {
     name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space],
   }, 201)).id;
@@ -150,8 +151,15 @@ precmd() {
   await openGuest.waitFor();
   await guestPage.keyboard.press('Meta+j');
   assert.equal(await guestPage.getByRole('region', { name: /Terminal in/ }).count(), 0);
+  const newTab = ownerPage.getByRole('button', { name: 'New tab', exact: true });
+  const newTerminal = ownerPage.getByRole('button', { name: 'Terminal session', exact: true });
+  await ownerPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await newTab.click();
+  assert.equal(await newTerminal.isDisabled(), true, 'an empty space cannot use another space’s terminal target');
+  assert.deepEqual((await api('/terminals')).items, []);
   await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
-  await ownerPage.keyboard.press('Meta+j');
+  await newTab.click();
+  await newTerminal.click();
   const pane = (page, branch) => page.getByRole('region', { name: `Terminal in payments-api · ${branch}`, exact: true });
   const original = pane(ownerPage, 'main');
   const screen = (target) => target.locator('.xterm-rows');
@@ -165,11 +173,15 @@ precmd() {
   await original.waitFor();
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   await eventually(async () => (await api('/terminals')).items.length === 1, 'one terminal');
-  const originalId = (await api('/terminals')).items[0].id;
+  const launched = (await api('/terminals')).items[0];
+  assert.equal(launched.space_id, space);
+  assert.equal(launched.worktree_id, first.worktree_id);
+  const originalId = launched.id;
+  step('the + menu requires a terminal target in the current space and opens its session worktree');
   await command(ownerPage, original, 'git status --short --branch', '## main');
   await toggle(ownerPage).click();
   assert.equal(await tab.getAttribute('aria-selected'), 'false');
-  await toggle(ownerPage).click();
+  await ownerPage.keyboard.press('Meta+j');
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   assert.equal((await api('/terminals')).items[0].id, originalId);
   assert.equal(await screen(original).getByText('## main').count(), 1);
@@ -199,7 +211,7 @@ precmd() {
   assert.equal(await original.isVisible(), false);
   await candidate.getByRole('button', { name: 'Restore pane' }).click();
   await original.waitFor();
-  step('⌘J opens the full Terminal tab, toggling preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
+  step('⌘J restores the full Terminal tab, toggling preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
 
   const marker = `private-pty-${randomUUID()}`;
   await command(ownerPage, candidate, `printf '%s%s\\n' '${marker.slice(0, 15)}' '${marker.slice(15)}'`, marker);
@@ -246,7 +258,8 @@ precmd() {
   async function theme(page, mode) {
     if (await page.evaluate(() => document.documentElement.classList.contains('dark')) !== (mode === 'dark')) {
       await account(page).click();
-      await page.getByRole('button', { name: mode === 'dark' ? 'Dark theme' : 'Light theme', exact: true }).click();
+      const menu = page === ownerPage ? page.locator('.account-menu') : page;
+      await menu.getByRole('button', { name: mode === 'dark' ? 'Dark theme' : 'Light theme', exact: true }).click();
       await page.waitForFunction((mode) => document.documentElement.classList.contains('dark') === (mode === 'dark'), mode);
     }
     await page.evaluate(() => document.fonts.ready);
