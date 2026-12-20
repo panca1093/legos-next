@@ -156,8 +156,18 @@ try {
   await sidebar.getByRole('button', { name: 'Webhooks' }).click();
   await tablist.getByRole('tab', { name: 'Healthz' }).waitFor();
   await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
+  assert.equal(await sidebar.getByRole('button', { name: 'Rhea Home chat', exact: true }).count(), 1,
+    'the library shows a separate Home chat for Rhea');
+  const inspectorToggle = page.getByRole('button', { name: 'Toggle inspector', exact: true });
+  const inspectorWasClosed = await inspectorToggle.getAttribute('aria-expanded') === 'false';
+  if (inspectorWasClosed) await inspectorToggle.click();
+  assert.equal(await page.getByRole('button', { name: 'Goals', exact: true }).count(), 0,
+    'workspace inspector has no Goals tab');
+  assert.equal(await page.getByRole('button', { name: 'Explorer', exact: true }).getAttribute('aria-pressed'), 'true');
+  step('library separates Home chat and workspace inspector opens Explorer');
   assert.equal(await tablist.getByRole('tab', { name: 'Pricing' }).count(), 0);
   await shot('tabs-payments');
+  if (inspectorWasClosed) await inspectorToggle.click();
 
   const newSession = tablist.getByRole('tab', { name: 'New session' });
   const firstMessage = page.getByRole('textbox', { name: 'First message' });

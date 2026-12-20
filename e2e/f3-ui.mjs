@@ -196,7 +196,7 @@ try {
   await page.getByRole('button', { name: 'Remove note.txt' }).waitFor();
   await explorer.focus();
   await page.keyboard.press('Enter');
-  await workspace.getByRole('heading', { name: 'Workspace Explorer' }).waitFor();
+  await workspace.getByRole('heading', { name: 'Payments', exact: true }).waitFor();
   assert.equal(await workspace.getByRole('link', { name: /Payments service/ }).getAttribute('href'), 'https://example.test/payments');
   assert.equal(await workspace.locator('.lx-field').count(), 1, 'Explorer must use the design-system Field');
   const filter = workspace.getByRole('textbox', { name: 'Filter files' });

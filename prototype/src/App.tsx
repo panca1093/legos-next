@@ -9,9 +9,9 @@ import {
   FolderPlus,
   FolderTree,
   History,
-  Inbox,
   Loader2,
   PanelLeft,
+  MessagesSquare,
   Moon,
   PanelRight,
   RotateCcw,
@@ -21,7 +21,6 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Target,
   X,
 } from 'lucide-react';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -157,7 +156,7 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   }, [layout]);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
 
   // Core workspace collections
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
@@ -1650,7 +1649,6 @@ export default function App() {
                     !isFile && !isNew && !isTerm && !deliv
                       ? sessions.find((s) => s.id === tabId)
                       : null;
-                  const ag = ses ? agentById(ses.leadAgentId) : null;
                   const active = activeTab === tabId;
                   const label = tabLabel(tabId);
                   const inSplit = showSplit && splitTab === tabId;
@@ -1682,8 +1680,8 @@ export default function App() {
                           <span className="shrink-0 text-[var(--accent)]">
                             <GoalTypeIcon type={deliv.goal.type} />
                           </span>
-                        ) : ag ? (
-                          <AgentIcon agent={ag} size="xs" showTooltip={false} />
+                        ) : ses ? (
+                          <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden />
                         ) : (
                           <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                         )}
@@ -1759,14 +1757,7 @@ export default function App() {
                   >
                     {(
                       [
-                        { id: 'now' as const, label: 'Needs you & goals', icon: Inbox, alert: needs.length > 0 },
                         { id: 'explorer' as const, label: 'Explorer', icon: FolderTree },
-                        {
-                          id: 'goal' as const,
-                          label: 'Goal & signals',
-                          icon: Target,
-                          alert: healthzState.approval === 'pending',
-                        },
                         { id: 'memory' as const, label: 'Space memory', icon: Brain },
                         { id: 'history' as const, label: 'Session history', icon: History },
                       ] as const
@@ -1789,12 +1780,6 @@ export default function App() {
                           }`}
                         >
                           <Icon className="h-3.5 w-3.5" strokeWidth={1.9} />
-                          {'alert' in item && item.alert ? (
-                            <span
-                              aria-label="Approval pending"
-                              className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--warn)]"
-                            />
-                          ) : null}
                         </button>
                       );
                     })}

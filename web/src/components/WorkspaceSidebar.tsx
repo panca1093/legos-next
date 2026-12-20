@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessageSquareText, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { AgentMark, Button, Status } from 'virtual:legos-design-system';
 import { characterFor } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
@@ -35,6 +35,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [agentsCollapsed, setAgentsCollapsed] = useState(false);
+  const [spacesCollapsed, setSpacesCollapsed] = useState(false);
   const [alphabetical, setAlphabetical] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [hiddenSpaces, setHiddenSpaces] = useState<string[]>([]);
@@ -54,7 +55,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
     const tab = sessionTab(session);
     if (!tab) return null;
     return <button key={tab.key} type="button" className="tree-row library-session" aria-label={tab.label} aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-      <MessageSquareText size={13} aria-hidden />
+      <MessagesSquare size={13} aria-hidden />
       <span className="truncate">{tab.label}</span>
       <span className="library-session-meta">
         <SessionStatus waiting={needs.has(tab.id) || Boolean(session.needs)} busy={session.busy} />
@@ -65,10 +66,6 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
 
   const newSessionSpace = activeSpaceId || trees[0]?.space?.id;
   const visibleSession = (session: Session) => !session.in_history;
-  const count = trees.reduce((total, tree) => total + (tree.loose_sessions || []).filter(visibleSession).length
-    + (tree.repos || []).reduce((subtotal, repo) => subtotal
-      + (repo.worktrees || []).reduce((number, worktree) => number + (worktree.sessions || []).filter(visibleSession).length, 0), 0), 0);
-
   const orderedTrees = alphabetical ? [...trees].sort((a, b) => (a.space?.name || '').localeCompare(b.space?.name || '')) : trees;
 
   return <aside className="workspace-sidebar studio-library" data-tour="sidebar" style={{ width }} aria-label="Workspace tree">
@@ -91,26 +88,34 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
           onClick={() => setAgentsCollapsed(!agentsCollapsed)}>
           {agentsCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Agents
         </button>
-        {(!agentsCollapsed || filter) && agents.filter(isVisibleAgent).filter((agent) => matches(agent.name) || matches(agent.role)).map((agent) => {
+        {(!agentsCollapsed || filter) && agents.filter(isVisibleAgent).filter((agent) => matches(agent.name) || matches(agent.role) || matches('Home chat')).map((agent) => {
           const tab = agentTab(agent);
           if (!tab) return null;
           const home = trees.find(({ space }) => agent.id && space?.agent_ids?.includes(agent.id))?.space?.id;
           return <div key={agent.id} className="direct-agent">
-            <button type="button" className="direct-agent-row"
+            <div className="space-row">
+              <button type="button" className="direct-agent-row" onClick={() => onOpen(tab)}>
+                <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="md" iconOnly />
+                <span className="min-w-0">
+                  <strong className="block truncate">{agent.name}</strong>
+                  <small className="block truncate">{agent.role}</small>
+                </span>
+              </button>
+              {home && <button type="button" className="icon-button space-action" aria-label={'New chat with ' + agent.name} title={'New chat with ' + agent.name}
+                onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
+            </div>
+            <button type="button" className="tree-row library-home-chat" aria-label={agent.name + ' Home chat'}
               aria-current={tab.key === active ? 'page' : undefined} onClick={() => onOpen(tab)}>
-              <AgentMark name={agent.name || 'Agent'} character={characterFor(agent)} size="sm" iconOnly />
-              <span className="min-w-0">
-                <strong className="block truncate">{agent.name}</strong>
-                <small className="block truncate">{tab.key === active ? 'Home Chat' : agent.role}</small>
-              </span>
+              <Home size={13} aria-hidden />Home chat
             </button>
-            {home && <button type="button" className="icon-button" aria-label={`New chat with ${agent.name}`} title={`New chat with ${agent.name}`}
-              onClick={() => onNew({ spaceId: home, agentId: agent.id })}><Plus size={14} aria-hidden /></button>}
           </div>;
         })}
       </div>}
       <div className="sidebar-group-heading">
-        <h2>Workspace{count > 0 && ` · ${count}`}</h2>
+        <button className="tree-row library-section-toggle" type="button" aria-expanded={!spacesCollapsed || !!filter}
+          onClick={() => setSpacesCollapsed(!spacesCollapsed)}>
+          {spacesCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Workspace
+        </button>
         <div className="library-tools">
           <details className="library-view" onKeyDown={(event) => {
             if (event.key === 'Escape' && event.currentTarget.open) {
@@ -129,7 +134,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
           <button type="button" className="icon-button" aria-label="Add space or repository" onClick={() => onSpace()}><Plus size={14} aria-hidden /></button>
         </div>
       </div>
-      {orderedTrees.map(({ space, repos, loose_sessions }) => {
+      {(!spacesCollapsed || filter) && orderedTrees.map(({ space, repos, loose_sessions }) => {
         if (!space?.id) return null;
         const id = space.id;
         if (hiddenSpaces.includes(id) && !filter) return null;

@@ -50,7 +50,7 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
       || where.includes(q);
   }).sort((a, b) => (b.last_message_at || b.updated_at || '').localeCompare(a.last_message_at || a.updated_at || ''));
 
-  return <div className="space-y-3 session-history" aria-label="Session history">
+  return <div className="space-y-2 session-history" aria-label="Session history">
     <Segmented label="History scope" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[
       { value: 'worktree', label: 'Worktree' },
       { value: 'space', label: 'Space' },
@@ -69,13 +69,13 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
           const isActive = activeSession?.id === session.id;
           const missing = Boolean(session.worktree_id && !locations.has(session.worktree_id));
           return <button key={session.id} type="button" data-ds-raw="session history card" onClick={() => onOpen(session)} disabled={missing}
-            className={`w-full space-y-1 rounded-ds-md border p-3 text-left ${
+            className={`w-full space-y-1 rounded-ds-md border p-2 text-left ${
               isActive
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                 : 'border-[var(--line)] bg-[var(--surface)] enabled:hover:border-[var(--line-strong)]'
             }`}>
             <div className="flex items-center gap-2">
-              <strong className="truncate text-label font-semibold text-[var(--ink)]">{session.title || 'Session'}</strong>
+              <strong className="truncate text-body-sm font-semibold text-[var(--ink)]">{session.title || 'Session'}</strong>
               {!missing && <RotateCcw size={13} className="ml-auto shrink-0 text-[var(--accent)]" aria-label="Reopen session" />}
             </div>
             {where && <p className="truncate font-mono text-mono-sm text-[var(--muted)]" title={where}>{where}</p>}

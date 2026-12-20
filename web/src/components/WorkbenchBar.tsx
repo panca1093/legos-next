@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowRight, Brain, FolderTree, GitBranch, History, MessageSquare, PanelLeft, PanelRight, Plus, SquareTerminal, Target, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Brain, FolderTree, GitBranch, History, MessageSquare, MessagesSquare, PanelLeft, PanelRight, Plus, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import './shell.css';
-import { Icon, IconButton } from 'virtual:legos-design-system';
+import { Icon } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
-import { agentDisplayName, isConversationTab, isCustomAgent, type Tab } from '../lib/conversations';
+import { agentDisplayName, isCustomAgent, type Tab } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
 import { agentTab } from './WorkspaceSidebar';
 
@@ -14,7 +14,6 @@ type Props = {
   engines: Schema['Engine'][];
   tabs: Tab[];
   active: string;
-  needsCount: number;
   needsSessions: ReadonlySet<string>;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
@@ -37,8 +36,7 @@ type Props = {
   sidebarTitle?: string;
 };
 
-const sections: { label: string; icon: typeof Target; tab: InspectorTab }[] = [
-  { label: 'Goals', icon: Target, tab: 'now' },
+const sections: { label: string; icon: typeof FolderTree; tab: InspectorTab }[] = [
   { label: 'Explorer', icon: FolderTree, tab: 'explorer' },
   { label: 'Space memory', icon: Brain, tab: 'memory' },
   { label: 'Session history', icon: History, tab: 'history' },
@@ -89,7 +87,7 @@ export function WorkbenchBar({
       <div className="tabs" data-tauri-drag-region role="tablist" aria-label="Open conversations">
         {tabs.map((tab) => {
           const selected = tab.key === active;
-          const agent = isConversationTab(tab) && agents.find((item) => item.id === tab.agentId);
+          const agent = tab.kind === 'agent' && agents.find((item) => item.id === tab.agentId);
           return (
             <div className="tab" data-active={selected} key={tab.key}>
               <button type="button" className="tab-label" role="tab" aria-selected={selected} title={label(tab)}
@@ -102,7 +100,7 @@ export function WorkbenchBar({
                   onOpen(tabs[next]);
                   event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
                 }}>
-                {agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'identity' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
+                {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'identity' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
                     : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
                       : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}
@@ -146,15 +144,12 @@ export function WorkbenchBar({
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
         {inspectorOpen && agentInspector && <div className="agent-tab-strip min-w-0 flex-1" ref={agentInspector} />}
-        {inspectorOpen && !agentInspector && <div className="flex items-center gap-1" aria-label="Inspector sections">
-          {sections.map(({ label, icon: Icon, tab }) => tab === 'explorer'
-            ? <IconButton key={tab} icon="folder" label={label} pressed={inspectorTab === tab}
-                onClick={() => onInspectorTab(tab)} />
-            : (
-            <button key={label} type="button" className="icon-button inspector-section"
+        {inspectorOpen && !agentInspector && <div className="inspector-sections" role="group" aria-label="Inspector sections">
+          {sections.map(({ label, icon: SectionIcon, tab }) => (
+            <button key={tab} type="button" className="icon-button inspector-section"
               aria-label={label} title={label} aria-pressed={tab === inspectorTab}
               onClick={() => onInspectorTab(tab)}>
-              <Icon size={14} aria-hidden />
+              <SectionIcon size={16} aria-hidden />
             </button>
           ))}
         </div>}

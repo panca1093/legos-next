@@ -201,23 +201,18 @@ export function WorkspaceSidebar({
             className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
             {agentsCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Agents
           </button>
-          {(!agentsCollapsed || filter) && agents.filter((agent) => !filter || matches(agent.name, agent.role)
+          {(!agentsCollapsed || filter) && agents.filter((agent) => !filter || matches(agent.name, agent.role, 'Home chat')
             || sessions.some((session) => session.spaceId === 'direct' && session.leadAgentId === agent.id && matches(session.title))).map((ag) => {
             const directChats = sessions.filter(
               (s) => s.spaceId === 'direct' && s.leadAgentId === ag.id
             );
             const primaryChat = directChats[0];
-            const isActive = directChats.some((c) => c.id === activeTab);
 
             return (
               <div key={ag.id} className="space-y-1">
                 <div
                   data-tour={ag.id === 'rhea' ? 'home-chat' : undefined}
-                  className={`group flex items-center gap-2 rounded-ds-md px-2 py-2 transition-colors ${
-                    isActive
-                      ? 'bg-[var(--accent-soft)]'
-                      : 'hover:bg-[var(--surface-hover)]'
-                  }`}
+                  className="group flex items-center gap-2 rounded-ds-md p-2 hover:bg-[var(--surface-hover)]"
                 >
                   <button
                     type="button"
@@ -226,23 +221,8 @@ export function WorkspaceSidebar({
                   >
                     <AgentIcon agent={ag} size="sm" showTooltip={false} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`truncate text-body-sm font-medium ${
-                            isActive ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
-                          }`}
-                        >
-                          {ag.name}
-                        </span>
-                        {primaryChat ? (
-                          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-                            {primaryChat.createdAt}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="truncate text-label text-[var(--ink-muted)]">
-                        {primaryChat ? primaryChat.title : ag.role}
-                      </div>
+                      <div className="truncate text-body-sm font-medium text-[var(--ink)]">{ag.name}</div>
+                      <div className="truncate text-label text-[var(--ink-muted)]">{ag.role}</div>
                     </div>
                   </button>
                   <button
@@ -256,6 +236,11 @@ export function WorkspaceSidebar({
                   </button>
                 </div>
 
+                <button type="button" onClick={() => onOpenDirectAgent(ag.id)}
+                  aria-label={ag.name + ' Home chat'} aria-current={primaryChat?.id === activeTab ? 'page' : undefined}
+                  className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-6 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]">
+                  <Home size={13} aria-hidden />Home chat
+                </button>
                 {directChats.length > 1 ? (
                   <div className="space-y-1 pl-6">
                     {directChats.slice(1).map((c) => (
@@ -285,7 +270,7 @@ export function WorkspaceSidebar({
 
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-label font-medium text-[var(--ink-muted)]">
-            Workspace · {sessions.filter((s) => s.spaceId !== 'direct' && !s.inHistory).length}
+            Workspace
           </span>
           <button
             type="button"

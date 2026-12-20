@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -316,7 +316,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [terminalEntryTarget, setTerminalEntryTarget] = useState<TerminalTarget>();
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('now');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
   const [profile, setProfile] = useState<{ agent: Schema['Agent']; target?: AgentSettingsTarget }>();
   const [memoryLink, setMemoryLink] = useState<{scope: string; id: string}>();
@@ -1133,6 +1133,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
   const inspectedAgent = conversation?.kind === 'agent'
     ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
+  const workspaceInspectorTab = !phone && inspectorTab === 'now' ? 'explorer' : inspectorTab;
   const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget)) && !(phone && inspectorTab === 'now');
   function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
     if (chat?.kind !== 'agent') return;
@@ -1209,9 +1210,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 10) : [];
   const finishedWork = (feed?.items || []).filter((row) => FINISHED_LABELS[row.action || ''])
     .reverse().slice(0, 10);
-  const spaceGoals = goals.filter(goal => goal.space_id === activeSpaceId);
-  const pendingWork = needsTotal ? <>
+  const pendingWork = <>
     <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
+    {!needsTotal && <p>Nothing needs you right now.</p>}
     {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
       <CircleAlert size={14} aria-hidden />
       <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
@@ -1251,7 +1252,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         <PermissionCard value={item} agents={agents} onAnswer={answer} />
       </details>;
     })}
-  </> : <p>Nothing needs you right now.</p>;
+  </>;
 
   return <main className="studio-frame">
     <div className="workbench">
@@ -1368,18 +1369,18 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(preferredTerminal); } : undefined}
             branchLabel={activeCheckout && [activeCheckout.repo, activeCheckout.branch].filter(Boolean).join(' / ')}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
-            needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
+            needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
-            inspectorTab={inspectorTab} agentInspector={inspectedAgent ? setAgentHeader : undefined} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
+            inspectorTab={workspaceInspectorTab} agentInspector={showAgentInspector ? setAgentHeader : undefined} onInspectorTab={(section) => { setInspectorTab(section); if (section === 'history') setHistoryTarget(undefined); }}
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
             {left && !showPageLibrary && <>
               {activity && !phone ? <aside className="workspace-sidebar activity-library" style={{ width }} aria-label="Activity">
-                <button type="button" className="account-action" onClick={() => setActivity(false)}><ArrowLeft size={14} />Workspace</button>
+                <button type="button" className="tree-row activity-back" onClick={() => setActivity(false)}><ChevronLeft size={15} aria-hidden />Workspace</button>
                 {pendingWork}
-                <div className="inspector-section-heading"><h3>Completed &amp; decided</h3></div>
+                <div className="inspector-section-heading"><h3>Activity</h3></div>
                 {feed?.error && <p role="alert">Activity unavailable. <button type="button" className="account-action" onClick={() => setFeedTick((value) => value + 1)}>Retry</button></p>}
                 {finishedWork.map((row) => {
                   const goal = goals.find((item) => item.id === row.entity_id);
@@ -1430,33 +1431,26 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               <ResizeHandle orientation="vertical" value={inspectorWidth || defaultWidth('--inspector-width')} min={220} max={Math.max(220, Math.floor(window.innerWidth * 0.54))}
                 defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
-              <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
+              <aside className="inspector" data-section={showAgentInspector ? undefined : workspaceInspectorTab} style={{ width: inspectorWidth }} aria-label="Workspace inspector">
                 <header className="inspector-header" hidden={showAgentInspector}>
-                  <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : inspectorTab === 'explorer' ? 'Workspace Explorer' : phone ? 'Needs you & goals' : 'Workspace'}</h2>
-                  {phone && inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
+                  <h2>{workspaceInspectorTab === 'history' ? historyTarget?.label || 'Session history' : workspaceInspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : workspaceInspectorTab === 'explorer' ? spaces.find(space => space.id === activeSpaceId)?.name || 'Explorer' : 'Needs you'}</h2>
+                  {phone && workspaceInspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content" hidden={showAgentInspector}>
-                  {inspectorTab === 'history' ? (historyTarget
+                  {workspaceInspectorTab === 'history' ? (historyTarget
                     ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
                     : <SessionHistoryPanel sessions={sessions} trees={trees} agents={agents} engines={engines}
                       activeSession={activeSession}
                       activeSpaceId={activeSession?.space_id || (tabScope !== 'direct' ? tabScope : undefined)}
                       onOpen={(session) => open(sessionTab(session))} />)
-                  : inspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
+                  : workspaceInspectorTab === 'explorer' ? worktree ? <Explorer key={worktree.id} api={api} worktree={worktree} diff={diff?.data}
                     refresh={codeTick} selected={reviewPath} choices={choices} otherSources={otherSources} onOpen={openFile}
                     onChoose={(id) => conversation && setExplorerChoice((old) => ({ ...old, [conversation.id]: id }))} />
                     : <p>{activeSession?.worktree_id ? 'This session’s worktree was removed outside Studio. Start a new session on its branch from the sidebar to browse files.' : 'Open a repository session to browse its files.'}</p>
-                  : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
+                  : workspaceInspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} spaces={spaces} onSource={showSource}
                     selectedNoteId={memoryLink?.scope === memoryTarget.scope + ':' + memoryTarget.id ? memoryLink.id : undefined} /> : <p>Open a conversation to see its memory.</p>
-                  : phone ? pendingWork : <>
-                    <div className="inspector-section-heading"><h3>Goals</h3><span>{spaceGoals.length}</span></div>
-                    {spaceGoals.map(goal => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
-                      <span><strong>{goal.title}</strong><small>{needsText(goal) || goal.status}</small></span>
-                    </button>)}
-                    {!spaceGoals.length && <p>No goals in this workspace yet.</p>}
-                    {needsTotal > 0 && <button type="button" className="account-action" onClick={openNeeds}>View activity ({needsTotal})</button>}
-                  </>}
+                  : pendingWork}
                 </div>
                 {showAgentInspector && inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
                   spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
