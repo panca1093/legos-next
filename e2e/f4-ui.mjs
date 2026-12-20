@@ -98,7 +98,7 @@ try {
   step('add a note');
 
   await page.getByRole('button', { name: /Error handling/ }).click();
-  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Note details').fill('Wrap errors with context; never log card data.');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Wrap errors with context; never log card data.').waitFor();
