@@ -182,12 +182,12 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
   const check = (serverId: string, name: string, on: boolean) => onAccess ? (
     <input data-ds-raw="checkbox" type="checkbox" aria-label={`${name} for ${agentName}`} checked={on} onChange={() => onAccess(serverId, !on)} className="h-4 w-4 shrink-0 accent-[var(--accent-bright)]" />
   ) : null;
-  const row = (item: Schema['AgentCapability'], index: number) => (
+  const row = (allow: boolean) => (item: Schema['AgentCapability'], index: number) => (
     <li key={`${item.kind}:${item.name}:${item.delivery}:${index}`} className="px-3 py-2">
       <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink)]">
         <span className="truncate">{item.name}</span>
         <span className="flex shrink-0 items-center gap-2 text-label text-[var(--ink-muted)]">{DELIVERY[item.delivery]}
-          {item.managed?.kind === 'server' ? check(item.managed.id, item.name, true) : null}
+          {allow && item.managed?.kind === 'server' ? check(item.managed.id, item.name, true) : null}
         </span>
       </div>
       {item.reason ? <p className="text-label text-[var(--ink-muted)]">{item.reason}</p> : null}
@@ -195,14 +195,15 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
     </li>
   );
   const allowed = items.filter((i) => (i.origin === 'managed' || i.origin === 'private') && i.delivery !== 'omitted');
-  const omitted = items.filter((i) => i.delivery === 'omitted');
+  const offered = new Set(available.map((entry) => entry.server_id));
+  const omitted = items.filter((i) => i.delivery === 'omitted' && !offered.has(i.managed?.id));
   const shared = items.filter((i) => i.origin !== 'managed' && i.origin !== 'private' && i.delivery !== 'omitted');
-  const list = (rows: typeof items) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row)}</ul>;
+  const list = (rows: typeof items, allow = false) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row(allow))}</ul>;
   return (
     <div className="space-y-3">
       <section className="space-y-2">
         <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">{agentName ? `Allowed for ${agentName}` : 'Allowed'}</h3>
-        {allowed.length ? list(allowed) : <p className="text-label text-[var(--ink-muted)]">None</p>}
+        {allowed.length ? list(allowed, true) : <p className="text-label text-[var(--ink-muted)]">None</p>}
       </section>
       {available.length ? (
         <section className="space-y-2">
