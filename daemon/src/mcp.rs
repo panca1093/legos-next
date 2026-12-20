@@ -692,6 +692,9 @@ fn classify(
             None,
         );
     }
+    if srv["oauth"].is_object() && crate::mcp_oauth::sign_in_state(srv) != "signed_in" {
+        return ("omitted", Some("needs sign-in"), None);
+    }
     if harness == Some("pi") {
         return ("omitted", Some("Pi ignores session MCP servers"), None);
     }
@@ -776,10 +779,18 @@ async fn get_server(Params(id): Params<String>, req: Request) -> Result<Response
 async fn create_server(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let input = body(&req)?;
-    let view = if input["catalog_id"].is_string() {
-        crate::connectors::add_from_catalog(&daemon, &input).await?
-    } else {
-        save_server(&daemon, &input, None, None).await?
+    let view = match input["catalog_id"].as_str() {
+        Some(id) if id.starts_with("composio:") => {
+            crate::composio::add(&daemon, input["allow_agent"].as_str()).await?
+        }
+        Some(_) => crate::connectors::add_from_catalog(&daemon, &input).await?,
+        None => {
+            let scope = input["allow_agent"]
+                .as_str()
+                .filter(|agent| !agent.is_empty())
+                .map(|agent| catalog_scope(Some(agent)));
+            save_server(&daemon, &input, scope, None).await?
+        }
     };
     let mut res = json_response(StatusCode::CREATED, view);
     if let Ok(val) = axum::http::HeaderValue::from_str(&http::etag(1)) {
@@ -1002,6 +1013,9 @@ pub(crate) async fn save_server(
     if let Some(provenance) = provenance {
         data["provenance"] = provenance;
     }
+    if let Some(catalog_id) = input["catalog_id"].as_str() {
+        data["catalog_id"] = json!(catalog_id);
+    }
     apply_authorization(&daemon.config.data, input, &mut data, false)?;
     apply_secret_map(&daemon.config.data, input, &mut data, "headers", false)?;
     apply_secret_map(&daemon.config.data, input, &mut data, "env", false)?;
@@ -1182,6 +1196,12 @@ async fn delete_server(
     req: Request,
 ) -> Result<Response> {
     device::auth(req.headers()).await?;
+    if read_server(&id)
+        .await
+        .is_ok_and(|view| view["sign_in"] == "signed_in")
+    {
+        let _ = crate::mcp_oauth::sign_out(&daemon.config.data, &id).await;
+    }
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut server, _) = store::get(&mut tx, "mcp_server", &id).await?;
@@ -1726,14 +1746,15 @@ pub(crate) async fn credentials(data: &Path, server: &Value) -> anyhow::Result<C
 }
 
 pub async fn upstream(data: &Path, server: &Value) -> anyhow::Result<Upstream> {
-    let credentials = credentials(data, server).await?;
+    let mut credentials = credentials(data, server).await?;
     let composio_url;
     let mut endpoint = field(server, "endpoint");
     if server["catalog_id"] == "composio" {
-        composio_url = crate::composio::session_upstream(data)
+        let (url, headers) = crate::composio::session_upstream(data)
             .await
-            .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?
-            .0;
+            .ok_or_else(|| anyhow::anyhow!("Composio is not connected"))?;
+        composio_url = url;
+        credentials.headers.extend(headers);
         endpoint = &composio_url;
     }
     match field(server, "transport") {

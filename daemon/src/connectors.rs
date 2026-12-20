@@ -323,7 +323,7 @@ static VENDORS: [Vendor; 20] = [
 ];
 
 /// Orca's curated Composio apps without a vendor route above (slug, name, line, category).
-const COMPOSIO: [(&str, &str, &str, &str); 15] = [
+pub(crate) const COMPOSIO: [(&str, &str, &str, &str); 15] = [
     ("outlook", "Outlook", "Mail, calendar and contacts", "mail"),
     (
         "microsoft_teams",
@@ -370,6 +370,11 @@ const COMPOSIO: [(&str, &str, &str, &str); 15] = [
     ("miro", "Miro", "Boards, sticky notes and frames", "design"),
     ("reddit", "Reddit", "Posts, comments and subreddits", "docs"),
 ];
+
+/// Apps with a vendor route are never offered through Composio.
+pub(crate) fn has_direct_route(slug: &str) -> bool {
+    VENDORS.iter().any(|v| v.id == slug) || matches!(slug, "jira" | "confluence")
+}
 
 fn vendor_url(vendor: &Vendor, value: Option<&str>) -> Result<String> {
     match &vendor.variable {
@@ -463,7 +468,7 @@ fn entries(rows: &[Value], category: Option<&str>, agent: Option<&str>) -> Vec<V
     out
 }
 
-async fn list_catalog(req: Request) -> Result<Response> {
+async fn list_catalog(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let category = query(&req, "category");
     if category
@@ -477,7 +482,8 @@ async fn list_catalog(req: Request) -> Result<Response> {
     let mut tx = db.begin().await?;
     let seq = store::head(&mut tx).await?;
     let rows = store::list(&mut tx, "mcp_server", None).await?;
-    let items = entries(&rows, category.as_deref(), agent.as_deref());
+    let mut items = entries(&rows, category.as_deref(), agent.as_deref());
+    crate::composio::decorate(&mut items, &rows, &daemon.config.data, agent.as_deref());
     Ok(snapshot(store::items(items), seq, None))
 }
 
@@ -501,7 +507,7 @@ fn catalog_input(input: &Value) -> Result<(Value, Value)> {
 
 /// POST /mcp-servers with `catalog_id` routes here. Catalog servers start unscoped to agents.
 pub(crate) async fn add_from_catalog(daemon: &Daemon, input: &Value) -> Result<Value> {
-    let (server, scope) = catalog_input(input)?;
+    let (mut server, scope) = catalog_input(input)?;
     let catalog_id = field(input, "catalog_id");
     let mut db = store::connection().await?;
     let exists = store::list(&mut db, "mcp_server", None)
@@ -512,13 +518,8 @@ pub(crate) async fn add_from_catalog(daemon: &Daemon, input: &Value) -> Result<V
         return Err(Error::conflict("This app is already added"));
     }
     drop(db);
-    let view = mcp::save_server(daemon, &server, Some(scope), None).await?;
-    let id = field(&view, "id").to_string();
-    let mut db = store::connection().await?;
-    let (mut row, _) = store::get(&mut db, "mcp_server", &id).await?;
-    row["catalog_id"] = json!(catalog_id);
-    store::save(&mut db, &row).await?;
-    mcp::read_server(&id).await
+    server["catalog_id"] = json!(catalog_id);
+    mcp::save_server(daemon, &server, Some(scope), None).await
 }
 
 #[cfg(test)]

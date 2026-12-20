@@ -7972,6 +7972,188 @@ mod g12_gateway {
         assert!(b.lease.servers.as_array().unwrap().is_empty());
     }
 
+    async fn fake_upstream(seen: Arc<std::sync::Mutex<Vec<(String, String)>>>) -> String {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        let get = |name: &str| {
+                            headers
+                                .get(name)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("")
+                                .to_owned()
+                        };
+                        seen.lock()
+                            .unwrap()
+                            .push((get("x-api-key"), get("authorization")));
+                        let result = match body["method"].as_str().unwrap_or("") {
+                            "initialize" => {
+                                json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}}})
+                            }
+                            "tools/list" => json!({"tools":[{"name":"a"}]}),
+                            _ => json!({}),
+                        };
+                        axum::Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result}))
+                    }
+                },
+            ),
+        );
+        laravel::task::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://{addr}/mcp")
+    }
+
+    #[tokio::test]
+    async fn composio_key_reaches_upstream_not_the_engine_and_clearing_fails_closed() {
+        let env = server().await;
+        let data = env.daemon.config.data.clone();
+        fs::write(data.join("secret.key"), [9_u8; 32]).unwrap();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let url = env
+            .app
+            .scope(async || fake_upstream(seen.clone()).await)
+            .await;
+        crate::composio::write_key(&data, "ck-1").unwrap();
+        crate::composio::session_url()
+            .lock()
+            .unwrap()
+            .insert(data.clone(), url);
+        let id = env
+            .app
+            .scope(async || crate::composio::ensure_server(&env.daemon).await.unwrap())
+            .await;
+        let agent = env.new_skill_agent(&[]).await;
+        env.patch_server(
+            &id,
+            json!({"scope":{"harnesses":[],"agents":{agent.clone():"include"}}}),
+        )
+        .await;
+        let a = session(&env, &agent, "claude", true).await;
+        assert!(!a.lease.servers.to_string().contains("ck-1"));
+        let (_, listed) = post(&env, &id, Some(&a.token), rpc(1, "tools/list")).await;
+        assert_eq!(listed["result"]["tools"], json!([{"name":"a"}]));
+        assert!(seen.lock().unwrap().iter().all(|(key, _)| key == "ck-1"));
+
+        crate::composio::clear_key(&data).unwrap();
+        let before = seen.lock().unwrap().len();
+        let (_, closed) = post(&env, &id, Some(&a.token), rpc(2, "tools/list")).await;
+        assert!(closed.get("error").is_some(), "{closed}");
+        assert_eq!(seen.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
+    async fn signing_out_stops_the_gateway_sending_the_old_bearer_and_omits_the_server() {
+        let env = server().await;
+        let data = env.daemon.config.data.clone();
+        fs::write(data.join("secret.key"), [9_u8; 32]).unwrap();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let url = env
+            .app
+            .scope(async || fake_upstream(seen.clone()).await)
+            .await;
+        let id = create(
+            &env,
+            json!({"name":"Oauthed","transport":"http","endpoint":url}),
+        )
+        .await;
+        env.app
+            .scope(async || {
+                let mut db = store::connection().await.unwrap();
+                let (mut row, _) = store::get(&mut db, "mcp_server", &id).await.unwrap();
+                let tokens = json!({"access_token":"tok-old","expires_at": 4_102_444_800_i64}).to_string();
+                row["oauth"] = json!({"tokens": mcp::seal_secret(&data, "oauth_tokens", &id, &tokens).unwrap()});
+                store::save(&mut db, &row).await.unwrap();
+            })
+            .await;
+        let agent = env.new_skill_agent(&[]).await;
+        let a = session(&env, &agent, "claude", true).await;
+        assert_eq!(a.lease.servers.as_array().unwrap().len(), 1);
+        post(&env, &id, Some(&a.token), rpc(1, "tools/list")).await;
+        assert_eq!(seen.lock().unwrap().last().unwrap().1, "Bearer tok-old");
+
+        let before = seen.lock().unwrap().len();
+        env.call(
+            Method::DELETE,
+            &format!("/mcp-servers/{id}/sign-in"),
+            None,
+            200,
+        )
+        .await;
+        post(&env, &id, Some(&a.token), rpc(2, "tools/list")).await;
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .skip(before)
+                .all(|(_, auth)| auth != "Bearer tok-old")
+        );
+        let b = session(&env, &agent, "claude", true).await;
+        assert!(b.lease.servers.as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_by_url_from_a_drawer_allows_only_that_agent() {
+        let env = server().await;
+        let agent = env.new_skill_agent(&[]).await;
+        let id = create(
+            &env,
+            json!({"name":"Mine","transport":"http","endpoint":"https://example.com/mcp","allow_agent":agent}),
+        )
+        .await;
+        let view = env
+            .call(Method::GET, &format!("/mcp-servers/{id}"), None, 200)
+            .await;
+        assert_eq!(
+            view["scope"],
+            json!({"harnesses": [], "agents": {agent: "include"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn composio_catalog_rows_carry_the_studio_server_and_can_be_added_for_an_agent() {
+        let env = server().await;
+        fs::write(env.daemon.config.data.join("secret.key"), [9_u8; 32]).unwrap();
+        let agent = env.new_skill_agent(&[]).await;
+        let (status, view, _) = env
+            .call_raw(
+                Method::POST,
+                "/mcp-servers",
+                Some(json!({"catalog_id":"composio:outlook","allow_agent":agent})),
+                &[],
+            )
+            .await;
+        assert_eq!(status, 201, "{view}");
+        assert_eq!(view["catalog_id"], "composio");
+        assert_eq!(view["scope"]["agents"][&agent], "include");
+        let id = view["id"].as_str().unwrap();
+        let catalog = env
+            .call(
+                Method::GET,
+                &format!("/connectors/catalog?agent_id={agent}"),
+                None,
+                200,
+            )
+            .await;
+        let row = catalog["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "composio:hubspot")
+            .unwrap();
+        assert_eq!(
+            (row["server_id"].as_str(), row["allowed"].as_bool()),
+            (Some(id), Some(true))
+        );
+    }
+
     #[tokio::test]
     async fn stdio_env_reaches_one_shared_process_across_sessions() {
         let env = server().await;

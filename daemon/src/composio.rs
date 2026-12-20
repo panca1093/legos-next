@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -9,68 +10,14 @@ use serde_json::{Value, json};
 
 use crate::{
     Daemon,
+    connectors::{COMPOSIO as CURATED, has_direct_route},
     http::{self, Error, Result, body, device, json_response},
     mcp::{self, open_secret, seal_secret},
-    store,
+    store::{self, field},
 };
 
 const DEFAULT_BASE: &str = "https://backend.composio.dev/api/v3.1";
 const TIMEOUT: Duration = Duration::from_secs(15);
-
-// slug, name, line, category
-const CURATED: [(&str, &str, &str, &str); 16] = [
-    ("outlook", "Outlook", "Mail, calendar and contacts", "mail"),
-    ("notion", "Notion", "Pages, databases and comments", "docs"),
-    ("jira", "Jira", "Issues, projects and sprints", "coding"),
-    (
-        "hubspot",
-        "HubSpot",
-        "Contacts, companies, deals and tickets",
-        "sales",
-    ),
-    (
-        "salesforce",
-        "Salesforce",
-        "Accounts, leads and opportunities",
-        "sales",
-    ),
-    ("asana", "Asana", "Tasks, projects and comments", "docs"),
-    ("airtable", "Airtable", "Bases, tables and records", "docs"),
-    (
-        "zendesk",
-        "Zendesk",
-        "Tickets, users and help center articles",
-        "sales",
-    ),
-    ("figma", "Figma", "Files, comments and components", "design"),
-    (
-        "stripe",
-        "Stripe",
-        "Payments, customers and invoices",
-        "sales",
-    ),
-    (
-        "confluence",
-        "Confluence",
-        "Pages, spaces and comments",
-        "docs",
-    ),
-    ("clickup", "ClickUp", "Tasks, lists and docs", "docs"),
-    ("monday", "Monday", "Boards, items and updates", "docs"),
-    (
-        "sentry",
-        "Sentry",
-        "Issues, events and releases",
-        "monitoring",
-    ),
-    ("miro", "Miro", "Boards, sticky notes and frames", "design"),
-    (
-        "microsoft_teams",
-        "Teams",
-        "Chats, channels and meetings",
-        "chat",
-    ),
-];
 
 pub fn routes(route: &mut Router) {
     route.put("/composio/key", set_key_route);
@@ -86,8 +33,8 @@ fn base() -> &'static str {
     })
 }
 
-fn session_url() -> &'static Mutex<Option<String>> {
-    static CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+pub(crate) fn session_url() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -95,12 +42,12 @@ fn key_file(data: &Path) -> std::path::PathBuf {
     data.join("composio.key")
 }
 
-fn read_key(data: &Path) -> Option<String> {
+pub(crate) fn read_key(data: &Path) -> Option<String> {
     let sealed = std::fs::read_to_string(key_file(data)).ok()?;
     open_secret(data, "composio", "key", sealed.trim()).ok()
 }
 
-fn write_key(data: &Path, key: &str) -> Result<()> {
+pub(crate) fn write_key(data: &Path, key: &str) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let sealed = seal_secret(data, "composio", "key", key)?;
@@ -111,7 +58,7 @@ fn write_key(data: &Path, key: &str) -> Result<()> {
         .mode(0o600)
         .open(key_file(data))?;
     file.write_all(sealed.as_bytes())?;
-    *session_url().lock().unwrap() = None;
+    session_url().lock().unwrap().remove(data);
     Ok(())
 }
 
@@ -193,13 +140,13 @@ async fn set_key(data: &Path, base: &str, key: &str) -> Result<Value> {
     Ok(json!({"has_key": true}))
 }
 
-fn clear_key(data: &Path) -> Result<Value> {
+pub(crate) fn clear_key(data: &Path) -> Result<Value> {
     match std::fs::remove_file(key_file(data)) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(Error::internal()),
     }
-    *session_url().lock().unwrap() = None;
+    session_url().lock().unwrap().remove(data);
     Ok(json!({"has_key": false}))
 }
 
@@ -233,7 +180,11 @@ async fn list_apps(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|app| app["slug"].as_str().is_some_and(|slug| slug != "composio"))
+        .filter(|app| {
+            app["slug"]
+                .as_str()
+                .is_some_and(|slug| slug != "composio" && !has_direct_route(slug))
+        })
         .map(|app| {
             let slug = app["slug"].as_str().unwrap_or_default();
             entry(
@@ -293,39 +244,67 @@ async fn connect(data: &Path, base: &str, slug: &str) -> Result<Value> {
 
 pub(crate) async fn session_upstream(data: &Path) -> Option<(String, Vec<(String, String)>)> {
     let key = read_key(data)?;
-    let cached = session_url().lock().unwrap().clone();
+    let cached = session_url().lock().unwrap().get(data).cloned();
     let url = match cached {
         Some(url) => url,
         None => {
             let (_, url) = create_session(base(), &key).await.ok()?;
-            *session_url().lock().unwrap() = Some(url.clone());
+            session_url()
+                .lock()
+                .unwrap()
+                .insert(data.to_path_buf(), url.clone());
             url
         }
     };
-    Some((url, vec![]))
+    Some((url, vec![("x-api-key".into(), key)]))
 }
 
 /// The single Studio-wide Composio server record; agents are allowed per agent like any other server.
-pub(crate) async fn ensure_server(daemon: &Daemon) -> Result<()> {
+pub(crate) async fn ensure_server(daemon: &Daemon) -> Result<String> {
     let mut db = store::connection().await?;
-    let exists = store::list(&mut db, "mcp_server", None)
+    let existing = store::list(&mut db, "mcp_server", None)
         .await?
         .iter()
-        .any(|row| row["catalog_id"] == CATALOG_ID);
+        .find(|row| row["catalog_id"] == CATALOG_ID)
+        .map(|row| field(row, "id").to_string());
     drop(db);
-    if exists {
-        return Ok(());
+    if let Some(id) = existing {
+        return Ok(id);
     }
     let input = json!({
         "name": "Composio", "transport": "http", "endpoint": DEFAULT_BASE,
-        "description": "Apps connected through Composio",
+        "description": "Apps connected through Composio", "catalog_id": CATALOG_ID,
     });
     let view = mcp::save_server(daemon, &input, Some(mcp::catalog_scope(None)), None).await?;
-    let mut db = store::connection().await?;
-    let (mut row, _) = store::get(&mut db, "mcp_server", store::field(&view, "id")).await?;
-    row["catalog_id"] = json!(CATALOG_ID);
-    store::save(&mut db, &row).await?;
-    Ok(())
+    Ok(field(&view, "id").to_string())
+}
+
+/// POST /mcp-servers with `catalog_id: composio:<slug>`: ensure the Studio Composio server and allow the agent.
+pub(crate) async fn add(daemon: &Daemon, allow_agent: Option<&str>) -> Result<Value> {
+    let id = ensure_server(daemon).await?;
+    if let Some(agent) = allow_agent.filter(|agent| !agent.is_empty()) {
+        let mut db = store::connection().await?;
+        let (mut row, _) = store::get(&mut db, "mcp_server", &id).await?;
+        row["scope"]["agents"][agent] = json!("include");
+        store::save(&mut db, &row).await?;
+        daemon.invalidate_peers();
+    }
+    mcp::read_server(&id).await
+}
+
+/// Composio rows carry the single Studio Composio server; `connected` means a key is saved and the server exists (per-app state needs a network call).
+pub(crate) fn decorate(items: &mut [Value], rows: &[Value], data: &Path, agent: Option<&str>) {
+    let Some(server) = rows.iter().find(|row| row["catalog_id"] == CATALOG_ID) else {
+        return;
+    };
+    let connected = read_key(data).is_some();
+    for item in items.iter_mut().filter(|item| item["route"] == "composio") {
+        item["server_id"] = server["id"].clone();
+        item["state"] = json!(if connected { "connected" } else { "add" });
+        if let Some(agent) = agent {
+            item["allowed"] = json!(server["scope"]["agents"][agent] == "include");
+        }
+    }
 }
 
 async fn set_key_route(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
@@ -367,7 +346,8 @@ async fn connect_route(
     req: Request,
 ) -> Result<Response> {
     device::auth(req.headers()).await?;
-    let linked = connect(&daemon.config.data, base(), &slug).await?;
+    let slug = slug.strip_prefix("composio:").unwrap_or(&slug);
+    let linked = connect(&daemon.config.data, base(), slug).await?;
     ensure_server(&daemon).await?;
     Ok(json_response(StatusCode::OK, linked))
 }
@@ -433,8 +413,8 @@ mod tests {
         let before = list_apps(data, &base, "", "", 30).await.unwrap();
         assert_eq!(before["has_key"], false);
         assert_eq!(before["items"].as_array().unwrap().len(), CURATED.len());
-        let hit = list_apps(data, &base, "NOTI", "", 30).await.unwrap();
-        assert_eq!(hit["items"][0]["id"], "composio:notion");
+        let hit = list_apps(data, &base, "HUB", "", 30).await.unwrap();
+        assert_eq!(hit["items"][0]["id"], "composio:hubspot");
         assert_eq!(
             connect(data, &base, "notion").await.unwrap_err().0,
             StatusCode::CONFLICT
@@ -463,7 +443,7 @@ mod tests {
             .iter()
             .map(|i| i["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["composio:github", "composio:notion"]);
+        assert_eq!(ids, ["composio:github"]);
         assert_eq!(after["items"][0]["logo"], "https://l/g.png");
         assert_eq!(after["next_cursor"], "c2");
         assert!(!after.to_string().contains("good-key"));
@@ -481,6 +461,15 @@ mod tests {
             false
         );
         assert!(session_upstream(data).await.is_none());
+
+        write_key(data, "good-key").unwrap();
+        session_url()
+            .lock()
+            .unwrap()
+            .insert(data.into(), "http://mcp.test/x".into());
+        let (url, headers) = session_upstream(data).await.unwrap();
+        assert_eq!(url, "http://mcp.test/x");
+        assert_eq!(headers, [("x-api-key".to_string(), "good-key".to_string())]);
     }
 
     #[tokio::test]

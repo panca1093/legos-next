@@ -10,6 +10,7 @@ use crate::{
     Daemon,
     http::{self, Error, Result, device},
     mcp::{self, Scope},
+    mcp_oauth,
     mcp_proxy::{call_timeout, unavailable_rpc},
     mcp_transport::Upstream,
     store::{self, field},
@@ -78,14 +79,28 @@ fn lease(req: &Request, server: &str) -> Result<Grant> {
     Ok(grant)
 }
 
-fn config_key(server: &Value) -> String {
+/// Live credentials that can change without the stored server changing: the OAuth bearer and the Composio key.
+async fn credential_rev(data: &std::path::Path, server: &Value) -> String {
+    if server["oauth"].is_object() {
+        mcp_oauth::bearer(data, field(server, "id"))
+            .await
+            .unwrap_or_default()
+    } else if server["catalog_id"] == "composio" {
+        crate::composio::read_key(data).unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
+async fn config_key(data: &std::path::Path, server: &Value) -> String {
     device::hash(
         &json!([
             server["transport"],
             server["endpoint"],
             server["sealed_authorization"],
             server["sealed_headers"],
-            server["sealed_env"]
+            server["sealed_env"],
+            credential_rev(data, server).await
         ])
         .to_string(),
     )
@@ -137,7 +152,7 @@ async fn connect(data: &std::path::Path, server: &Value) -> anyhow::Result<Share
         }
     }
     Ok(Shared {
-        key: config_key(server),
+        key: config_key(data, server).await,
         peer,
         init,
     })
@@ -146,10 +161,8 @@ async fn connect(data: &std::path::Path, server: &Value) -> anyhow::Result<Share
 /// One upstream per server shared by every session; a command server runs once. Calls serialise on the slot.
 async fn relay(data: &std::path::Path, server: &Value, request: &Value) -> Option<Value> {
     let mut slot = slot(field(server, "id")).lock_owned().await;
-    if slot
-        .as_ref()
-        .is_none_or(|shared| shared.key != config_key(server))
-    {
+    let key = config_key(data, server).await;
+    if slot.as_ref().is_none_or(|shared| shared.key != key) {
         if let Some(old) = slot.take() {
             old.peer.close().await;
         }
