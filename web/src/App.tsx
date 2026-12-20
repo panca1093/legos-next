@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CircleAlert, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
+import { ArrowLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -271,6 +271,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [error, setError] = useState('');
   const phone = usePhone();
   const [activity, setActivity] = useState(false);
+  const [feed, setFeed] = useState<{ items: Schema['ActivityRow'][]; error: boolean }>();
+  const [feedTick, setFeedTick] = useState(0);
+  useEffect(() => {
+    if (!activity) return;
+    let alive = true;
+    api.request<Page<Schema['ActivityRow']>>('/activity?latest=true&limit=50')
+      .then(({ data }) => { if (alive) setFeed({ items: data.items || [], error: false }); })
+      .catch(() => { if (alive) setFeed({ items: [], error: true }); });
+    return () => { alive = false; };
+  }, [activity, api, feedTick, goals]);
   const [left, setLeft] = useState(true);
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
@@ -1194,6 +1204,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />;
   const recent = activity ? sessions.filter(item => !item.in_history && item.id)
     .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 10) : [];
+  const finishedWork = (feed?.items || []).filter((row) => ['goal.accepted', 'goal.pr_opened', 'goal.branch_ready'].includes(row.action || ''))
+    .reverse().slice(0, 10);
   const spaceGoals = goals.filter(goal => goal.space_id === activeSpaceId);
   const pendingWork = needsTotal ? <>
     <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
@@ -1364,6 +1376,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               {activity && !phone ? <aside className="workspace-sidebar activity-library" style={{ width }} aria-label="Activity">
                 <button type="button" className="account-action" onClick={() => setActivity(false)}><ArrowLeft size={14} />Workspace</button>
                 {pendingWork}
+                <div className="inspector-section-heading"><h3>Completed &amp; decided</h3></div>
+                {feed?.error && <p role="alert">Activity unavailable. <button type="button" className="account-action" onClick={() => setFeedTick((value) => value + 1)}>Retry</button></p>}
+                {finishedWork.map((row) => {
+                  const goal = goals.find((item) => item.id === row.entity_id);
+                  return <button key={row.id} type="button" className="inspector-approval" disabled={!goal} onClick={() => goal && openGoal(goal)}>
+                    <CircleCheck size={14} aria-hidden /><span><strong>{goal?.title || 'Goal'}</strong>
+                    <small>{(row.action || '').replace(/[._]/g, ' ')} · {spaces.find(space => space.id === row.space_id)?.name} · {new Date(row.at || '').toLocaleString()}</small></span>
+                  </button>;
+                })}
+                {feed && !feed.error && !finishedWork.length && <p>No completed work yet.</p>}
                 <div className="inspector-section-heading"><h3>Recent sessions</h3></div>
                 {recent.map(item => <button key={item.id} type="button" className="inspector-approval" onClick={() => open(sessionTab(item))}>
                   <MessagesSquare size={14}/><span><strong>{item.title}</strong>

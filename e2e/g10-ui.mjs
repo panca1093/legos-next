@@ -394,7 +394,12 @@ try {
   await webhooksRow.click();
   await page.reload();
   await webhooksRow.waitFor();
-  await answerApproval(cancelledClose);
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  const activityPanel = page.getByRole('complementary', { name: 'Activity' });
+  await activityPanel.locator('summary').filter({ hasText: 'Webhooks' }).click();
+  await activityPanel.getByRole('button', { name: /^Allow once/ }).click();
+  await waitFor(async () => !(await api('/permissions')).items.some((item) => item.id === cancelledClose.id), 'Activity approval answers the request');
+  await activityPanel.getByRole('button', { name: 'Workspace' }).click();
   await waitFor(async () => !(await api(`/sessions/${webhooks.id}`)).busy, 'Webhooks settles after approval');
   await webhooksRow.getByText(/^\d+ msgs$/).waitFor();
   await webhooksRow.click();

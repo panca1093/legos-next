@@ -129,6 +129,34 @@ try {
   await shot('board');
   step('the Board moves the goal from Needs you to Done');
 
+  const tablist = page.getByRole('tablist', { name: 'Open conversations' });
+  const railActivity = page.getByRole('button', { name: 'Needs you & activity' });
+  const activity = page.getByRole('complementary', { name: 'Activity' });
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
+  await tablist.getByRole('button', { name: 'Close Hello goal' }).click();
+  await tablist.getByRole('tab', { name: 'Hello goal' }).waitFor({ state: 'hidden' });
+  const feed = '**/api/v1/activity?*';
+  await page.route(feed, (route) => route.fulfill({ status: 500, json: { detail: 'feed down' },
+    headers: { 'access-control-allow-origin': new URL(page.url()).origin } }));
+  await railActivity.click();
+  await activity.getByRole('alert').filter({ hasText: 'Activity unavailable' }).waitFor();
+  await page.unroute(feed);
+  await page.route(feed, (route) => route.fulfill({ json: { items: [] },
+    headers: { 'access-control-allow-origin': new URL(page.url()).origin } }));
+  await activity.getByRole('button', { name: 'Workspace' }).click();
+  await railActivity.click();
+  await activity.getByText('No completed work yet.').waitFor();
+  await page.unroute(feed);
+  await activity.getByRole('button', { name: 'Workspace' }).click();
+  await railActivity.click();
+  const finished = activity.getByRole('button', { name: /Add a hello file.*goal accepted/ });
+  await finished.waitFor();
+  await finished.focus();
+  await shot('activity-completed');
+  await page.keyboard.press('Enter');
+  assert.equal(await tablist.getByRole('tab', { name: 'Hello goal' }).getAttribute('aria-selected'), 'true');
+  step('Activity lists completed work from the feed with its chat closed and opens its session');
+
   if (prototype) {
     const reference = await context.newPage();
     await reference.setViewportSize({ width: 1440, height: 860 });
