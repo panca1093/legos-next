@@ -1133,7 +1133,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
   const inspectedAgent = conversation?.kind === 'agent'
     ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
-  const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget));
+  const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget)) && !(phone && inspectorTab === 'now');
   function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
     if (chat?.kind !== 'agent') return;
     open({ kind: 'identity', id: chat.id, key: `identity:${chat.id}:${file}`, label: file, file, origin: chat.key });
