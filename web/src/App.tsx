@@ -54,7 +54,9 @@ import { StreamClient, type StreamEvent } from './lib/stream';
 
 const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace').then((module) => ({ default: module.TerminalWorkspace })));
 const terminalTab = { kind: 'terminal', id: 'terminal', key: 'terminal', label: 'Terminal' } as const;
-const newSessionTab = { kind: 'new', id: 'new', key: 'new', label: 'New session' } as const;
+function newSessionTab(target: SessionTarget): Extract<Tab, { kind: 'new' }> {
+  return { kind: 'new', id: 'new', key: `new:${crypto.randomUUID()}`, label: 'New session', target };
+}
 const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
@@ -277,10 +279,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [width, setWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.sidebar')) || undefined);
   const [inspectorWidth, setInspectorWidth] = useState<number | undefined>(() => Number(localStorage.getItem('legos.inspector')) || undefined);
   const [spaceModal, setSpaceModal] = useState<SpaceModal>();
-  const [sessionTarget, setSessionTarget] = useState<SessionTarget>();
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
+  const sessionTarget = tab?.kind === 'new' ? tab.target : undefined;
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
   if (active && active !== terminalTab.key) lastNonTerminal.current = active;
@@ -350,7 +352,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
     if (!terminalOpen) setTerminalEntryTarget(target);
     setView('sessions');
-    setSessionTarget(undefined);
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
   }, [terminalAvailable, view, fullTerminal, terminalOpen]);
@@ -561,7 +562,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       spaceId: space?.id, sourceId: source?.id, sessions: tree.sessions,
     }] : []))), [trees]);
   const scopeOf = useCallback((item: Tab): string | null => {
-    if (item.kind === 'new' || item.kind === 'terminal') return null;
+    if (item.kind === 'terminal') return null;
+    if (item.kind === 'new') return item.target.spaceId;
     if (item.kind === 'agent' || item.kind === 'identity') return 'direct';
     if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
     return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
@@ -572,8 +574,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }, [activeTabScope]);
   const visibleTabs = useMemo(() => tabs.filter((item) => {
     const scope = scopeOf(item);
-    return scope === null || scope === tabScope;
-  }), [tabs, scopeOf, tabScope]);
+    return scope === null || scope === (activeTabScope || tabScope);
+  }), [tabs, scopeOf, tabScope, activeTabScope]);
 
   const setSessionInHistory = useCallback((sessionId: string, inHistory: boolean) => {
     const patchTree = (flag: boolean) => setTrees((prev) => prev.map((tree) => ({
@@ -597,26 +599,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
 
   function openNewSession(target: SessionTarget) {
     setView('sessions');
-    setActivity(false);
-    setSessionTarget(target);
-    if (target.spaceId) setTabScope(target.spaceId);
-    setTabs((items) => items.some((item) => item.key === newSessionTab.key) ? items : [...items, newSessionTab]);
-    if (active && active !== newSessionTab.key) setBack((items) => [...items, active]);
-    setForward([]);
-    setActive(newSessionTab.key);
+    const existing = tabs.find((item) => item.kind === 'new' && item.target.spaceId === target.spaceId
+      && item.target.sourceId === target.sourceId && item.target.branch === target.branch && item.target.agentId === target.agentId);
+    open(existing ?? newSessionTab(target));
   }
 
   function open(next: Tab | null) {
     if (!next) return;
     setActivity(false);
-    if (next.kind === 'new') {
-      if (!sessionTarget) {
-        const spaceId = (tabScope !== 'direct' ? tabScope : trees[0]?.space?.id) || '';
-        if (spaceId) setSessionTarget({ spaceId });
-      }
-    } else {
-      setSessionTarget(undefined);
-    }
     if (next.kind === 'session') {
       closedWhileLive.current.delete(next.id);
       const targetSession = sessions.find((s) => s.id === next.id);
@@ -635,17 +625,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setActive(next.key);
   }
 
-  function handleSessionCreated(next: Tab) {
-    setSessionTarget(undefined);
-    const scope = scopeOf(next);
-    if (scope) setTabScope(scope);
+  function handleSessionCreated(draftKey: string, next: Tab) {
     setTabs((items) => {
-      const withoutNew = items.filter((item) => item.key !== newSessionTab.key);
-      return withoutNew.some((item) => item.key === next.key) ? withoutNew : [...withoutNew, next];
+      const withoutDraft = items.filter((item) => item.key !== draftKey);
+      return withoutDraft.some((item) => item.key === next.key) ? withoutDraft : [...withoutDraft, next];
     });
-    if (active && active !== newSessionTab.key) setBack((items) => [...items, active]);
-    setForward([]);
-    setActive(next.key);
+    setActive((key) => key === draftKey ? next.key : key);
   }
 
   function navigate(direction: 'back' | 'forward') {
@@ -655,12 +640,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setStack(available);
     if (!target) return;
     if (active) setOther((items) => [...items, active]);
+    setActivity(false);
     setActive(target);
   }
 
   function close(key: string) {
     const closing = tabs.find((item) => item.key === key);
-    if (closing?.kind === 'new') setSessionTarget(undefined);
     if (closing?.kind === 'session') {
       const sess = sessions.find((s) => s.id === closing.id);
       const live = Boolean(sess?.busy || needsSessions.has(closing.id) || (conversation?.key === closing.key && busy));
@@ -673,25 +658,23 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const scope = closing ? scopeOf(closing) : null;
     const next = tabs.filter((item) => item.key !== key);
     if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
-    if (key === active) {
-      const pick = [...next].reverse().find((item) => scope !== null && scopeOf(item) === scope)
-        ?? [...next].reverse().find((item) => scopeOf(item) === null);
-      if (pick) {
-        setTabs(next);
-        setActive(pick.key);
-        if (pick.kind === 'new' && !sessionTarget) {
-          const targetSpace = (scope && scope !== 'direct' ? scope : trees[0]?.space?.id) || '';
-          if (targetSpace) setSessionTarget({ spaceId: targetSpace });
-        }
-      } else {
-        const targetSpace = (scope && scope !== 'direct' ? scope : trees[0]?.space?.id) || '';
-        if (targetSpace) setSessionTarget({ spaceId: targetSpace });
-        setTabs([...next, newSessionTab]);
-        setActive(newSessionTab.key);
-      }
-    } else {
+    if (key !== active) {
       setTabs(next);
+      return;
     }
+    const sameScope = next.filter((item) => scopeOf(item) === scope).at(-1);
+    if (sameScope) {
+      setTabs(next);
+      setActive(sameScope.key);
+      return;
+    }
+    const spaceScope = scope && scope !== 'direct' ? scope : undefined;
+    const spaceId = spaceScope || trees[0]?.space?.id;
+    const fallback = (!spaceScope && next.filter((item) => scopeOf(item) === null).at(-1))
+      || (spaceId && (next.find((item) => item.kind === 'new' && item.target.spaceId === spaceId)
+        ?? newSessionTab({ spaceId })));
+    setTabs(fallback && !next.includes(fallback) ? [...next, fallback] : next);
+    setActive(fallback ? fallback.key : '');
   }
 
   async function send(
@@ -822,7 +805,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setTour({ view, active, left, right });
     setAccount(false);
     setView('sessions');
-    setSessionTarget(undefined);
     if (homeTab) {
       setTabs((items) => items.some((item) => item.key === homeTab.key) ? items : [...items, homeTab]);
       setActive(homeTab.key);
@@ -914,7 +896,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       openNewSession({ spaceId });
     }
   }
-  const tabLabel = (item: Tab) => item.kind === 'session' ? sessions.find((session) => session.id === item.id)?.title || item.label : item.label;
+  const tabLabel = (item: Tab) => {
+    if (item.kind === 'session') return sessions.find((session) => session.id === item.id)?.title || item.label;
+    if (item.kind !== 'new') return item.label;
+    const { spaceId, sourceId, branch, agentId } = item.target;
+    const repo = trees.find(({ space }) => space?.id === spaceId)?.repos.find(({ source }) => source?.id === sourceId)?.source;
+    const agent = agents.find((item) => item.id === agentId);
+    return [item.label, repo?.name, branch, agent?.name].filter(Boolean).join(' · ');
+  };
   const memoryTarget: MemoryScope | undefined = conversation?.kind === 'agent' ? { scope: 'agent', id: conversation.id, label: 'Agent memory' }
     : conversation?.kind === 'session' ? trees.flatMap((tree) => tree.space?.id ? [tree] : [])
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
@@ -1088,7 +1077,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     if (action !== 'restore') {
       const key = agentTab(agent)?.key;
       setTabs(items => items.filter(item => item.key !== key && !(isIdentityTab(item) && item.id === agent.id)));
-      if (active === key || (isIdentityTab(tab) && tab.id === agent.id)) setActive(newSessionTab.key);
+      if (active === key || (isIdentityTab(tab) && tab.id === agent.id)) setActive('');
     }
     await loadWorkspace();
   }
@@ -1300,6 +1289,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           <WorkbenchBar
             sidebarTitle={activity && !phone ? 'Activity' : 'Legos Studio'}
             onNewSession={() => {
+              if (sessionTarget) return;
               if (!activeSpaceId) { setSpaceModal({}); return; }
               const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
               openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
@@ -1331,22 +1321,23 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
-              {sessionTarget && <NewSessionView key={JSON.stringify(sessionTarget)} api={api} trees={trees} agents={agents} engines={engines} onAddSpace={() => setSpaceModal({})}
-                target={sessionTarget} onClose={() => close(newSessionTab.key)} onCreated={handleSessionCreated} />}
-              {!sessionTarget && isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
+              {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
+                visible={view === 'sessions' && tab?.key === item.key} target={item.target} onAddSpace={() => setSpaceModal({})}
+                onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
+              {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
                   refresh={codeTick} diff={diff?.data} notes={reviewNotes} onBack={origin && (() => open(origin))} />
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {tabs.filter(isIdentityTab).map(item => <div key={item.key} className="workbench-main" hidden={Boolean(sessionTarget) || tab?.key !== item.key}>
+              {tabs.filter(isIdentityTab).map(item => <div key={item.key} className="workbench-main" hidden={tab?.key !== item.key}>
                 <AgentFileEditor api={api} id={item.id} archived={!agents.some(a => a.id === item.id && !a.archived)}
                   file={item.file} refresh={tab?.key === item.key ? `${codeTick}:${homeTick}` : ''} onSaved={async () => { await loadWorkspace(); }} />
               </div>)}
-              {conversation && <div className="conversation" hidden={Boolean(sessionTarget) || isCodeTab(tab) || isIdentityTab(tab)}>
+              {conversation && <div className="conversation" hidden={isCodeTab(tab) || isIdentityTab(tab)}>
                 {chatThread}
               </div>}
-              {!sessionTarget && !tab && <div className="startup">Open a conversation from the workspace tree.</div>}
+              {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget || preferredTerminal}

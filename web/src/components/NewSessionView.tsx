@@ -8,8 +8,8 @@ import { sessionTab, type Tree } from './WorkspaceSidebar';
 
 type Mode = 'new' | 'direct';
 
-export function NewSessionView({ api, trees, agents, engines, target, onAddSpace, onClose, onCreated }: {
-  api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; onAddSpace: () => void;
+export function NewSessionView({ api, trees, agents, engines, target, visible, onAddSpace, onClose, onCreated }: {
+  api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
   onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
@@ -93,7 +93,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   }
 
   async function submit(first = prompt) {
-    if (inFlight.current || submitDisabled) return;
+    if (!visible || inFlight.current || submitDisabled) return;
     inFlight.current = true;
     setSaving(true);
     setError('');
@@ -169,7 +169,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
         <AttachmentList files={files} disabled={saving} onChange={setFiles} />
         <textarea ref={field} data-ds-raw="multiline composer" value={prompt} onChange={(event) => setPrompt(event.target.value)}
           placeholder="Describe the task or ask a question…" aria-label="First message" rows={1} maxLength={20_000}
-          autoFocus disabled={saving} onKeyDown={(event) => {
+          autoFocus={visible} disabled={saving} onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
             if (prompt.trim() || files.length) void submit();
@@ -215,7 +215,7 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
     : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadName} will use the space memory.`;
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-y-auto px-5 py-8">
+    <div className="workbench-main flex min-h-0 flex-1 overflow-y-auto px-5 py-8" hidden={!visible} inert={!visible}>
       <div className="mx-auto my-auto w-full min-w-0">
         <NewThreadLanding subject={agentStart ? 'agent' : repo ? 'repo' : 'space'}
           eyebrow={agentStart && leadAgent ? `${leadAgent.name}${engineName ? ` · ${engineName}` : ''}` : repo ? `${spaceName} · repo` : 'Space'}

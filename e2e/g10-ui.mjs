@@ -144,24 +144,73 @@ try {
   assert.equal(await tablist.getByRole('tab', { name: 'Pricing' }).count(), 0);
   await shot('tabs-payments');
 
+  const newSession = tablist.getByRole('tab', { name: 'New session' });
+  const firstMessage = page.getByRole('textbox', { name: 'First message' });
+  const openNewSession = async () => {
+    await page.getByRole('button', { name: 'New tab', exact: true }).click();
+    await page.getByLabel('Open a tab').getByRole('button', { name: 'New session', exact: true }).click();
+  };
+  await openNewSession();
+  await firstMessage.fill('Payments draft');
+  await firstMessage.locator('..').locator('input[type=file]').first().setInputFiles({
+    name: 'payments.txt', mimeType: 'text/plain', buffer: Buffer.from('Only for the Payments draft'),
+  });
+  const paymentsFile = page.getByRole('button', { name: 'Remove payments.txt' });
+  await paymentsFile.waitFor();
+  await page.getByRole('button', { name: 'Previous tab' }).click();
+  assert.equal(await tablist.getByRole('tab', { name: 'Webhooks' }).getAttribute('aria-selected'), 'true');
+  assert.equal(await firstMessage.count(), 0, 'Previous tab must hide the launch form');
+  assert.equal(await paymentsFile.count(), 0, 'Previous tab must hide the draft attachment');
+  await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Next tab' }).click();
+  assert.equal(await newSession.getAttribute('aria-selected'), 'true');
+  assert.equal(await firstMessage.inputValue(), 'Payments draft');
+  await paymentsFile.waitFor();
+  step('Previous and Next switch between the conversation and its space draft');
+
   // Switch to Research space: tab strip shows only Pricing.
   await sidebar.getByRole('button', { name: 'Pricing' }).click();
   await tablist.getByRole('tab', { name: 'Pricing' }).waitFor();
   assert.equal(await tablist.getByRole('tab', { name: 'Healthz' }).count(), 0, 'Payments tabs hidden in Research');
   assert.equal(await tablist.getByRole('tab', { name: 'Webhooks' }).count(), 0, 'Payments tabs hidden in Research');
+  assert.equal(await newSession.count(), 0, 'Payments draft tab hidden in Research');
+  assert.equal(await firstMessage.count(), 0, 'Payments draft form hidden in Research');
   step('switching spaces swaps tab strip to only that space');
 
   // Closing the last tab of Research lands on New session.
   await tablist.getByRole('button', { name: 'Close Pricing' }).click();
   await tablist.getByRole('tab', { name: 'New session' }).waitFor();
   assert.equal(await sidebar.getByRole('button', { name: 'Pricing' }).count(), 0, 'closed Pricing removed from sidebar');
+  await page.getByRole('heading', { name: 'What should we look into in Research?', exact: true }).waitFor();
+  assert.equal(await firstMessage.inputValue(), '');
+  assert.equal(await paymentsFile.count(), 0, 'Research starts without Payments attachments');
+  await firstMessage.fill('Research draft');
+  await page.getByRole('button', { name: 'Repository or space' }).click();
+  await page.getByRole('menuitemradio', { name: /Payments.*No repository/ }).click();
   step('closing a space last tab lands on New session');
 
   // Switch back to Payments: Healthz and Webhooks tabs are restored.
   await sidebar.getByRole('button', { name: 'Webhooks' }).click();
   await tablist.getByRole('tab', { name: 'Healthz' }).waitFor();
   await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
-  step('switching back to Payments restores its tabs');
+  await newSession.click();
+  await page.getByRole('heading', { name: 'What should we look into in Payments?', exact: true }).waitFor();
+  assert.equal(await firstMessage.inputValue(), 'Payments draft');
+  await page.getByRole('button', { name: 'Previous tab' }).click();
+  await page.getByRole('button', { name: 'Previous tab' }).click();
+  await page.getByRole('heading', { name: 'What should we look into in Payments?', exact: true }).waitFor();
+  assert.equal(await tablist.getByRole('tab', { name: 'Webhooks' }).count(), 0, 'changing launch scope keeps the draft in its owning tab dock');
+  assert.equal(await firstMessage.inputValue(), 'Research draft');
+  assert.equal(await paymentsFile.count(), 0, 'changing launch scope does not import the other draft attachments');
+  await page.getByRole('button', { name: 'Next tab' }).click();
+  await newSession.click();
+  await tablist.getByRole('button', { name: 'Close New session' }).click();
+  await openNewSession();
+  assert.equal(await firstMessage.inputValue(), '', 'closing a draft clears it');
+  assert.equal(await paymentsFile.count(), 0, 'closing a draft clears its files');
+  await tablist.getByRole('button', { name: 'Close New session' }).click();
+  await tablist.getByRole('tab', { name: 'Webhooks' }).click();
+  step('switching spaces restores independent drafts and closing clears only that space draft');
 
   // 3. Send a message in Webhooks, close its tab -> moves to Session history & off sidebar -> reopen restores it with chat intact.
   await page.getByRole('textbox', { name: 'Message' }).fill('Hello from Webhooks');
@@ -216,6 +265,16 @@ try {
   await dialog.waitFor({ state: 'hidden' });
   await sidebar.getByRole('button', { name: /cloned-demo/ }).first().waitFor();
   step('Workspace dialog Clone from URL clones and attaches a repository');
+
+  const researchChat = await api(`/spaces/${research}/sessions`, 'POST', { mode: 'none', title: 'Research follow-up', lead_agent_id: lead });
+  await sidebar.getByRole('button', { name: researchChat.title, exact: true }).click();
+  await newSession.click();
+  assert.equal(await firstMessage.inputValue(), 'Research draft');
+  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await tablist.getByRole('tab', { name: 'Research draft', exact: true }).waitFor();
+  assert.equal(await newSession.count(), 0, 'creating a session clears its draft tab');
+  assert((await api(`/spaces/${payments}/sessions`)).items.some(({ title }) => title === 'Research draft'));
+  step('successful creation uses the retained launch target and clears the draft');
 } catch (error) {
   failed = true;
   console.error(error);

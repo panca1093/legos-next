@@ -37,7 +37,7 @@ export type Tab =
   | CodeTab
   | { kind: 'identity'; id: string; key: string; label: string; file: 'SOUL.md' | 'AGENTS.md'; origin?: string }
   | { kind: 'terminal'; id: string; key: string; label: string }
-  | { kind: 'new'; id: 'new'; key: 'new'; label: string };
+  | { kind: 'new'; id: 'new'; key: string; label: string; target: SessionTarget };
 export function isConversationTab(tab?: Tab): tab is ConversationTab {
   return tab?.kind === 'agent' || tab?.kind === 'session';
 }
