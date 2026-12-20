@@ -64,6 +64,16 @@
 @keyframes msgRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-msg-rise { animation: msgRise 180ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 
+.setup-field::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(var(--line-strong) 1px, transparent 1px) center / var(--space-5) var(--space-5);
+  mask-image: radial-gradient(ellipse 58% 50% at center, black, transparent);
+  opacity: 0.35;
+}
+
 :root {
   color-scheme: light;
   font-family: var(--font-sans);

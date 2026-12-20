@@ -135,7 +135,7 @@ try {
   await phone.locator('.nav-rail, nav').first().waitFor();
   const ptoken = await storedToken(phone);
   assert.ok(ptoken);
-  assert.equal(await phone.getByText('Meet your teammate').count(), 0);
+  assert.equal(await phone.getByText('Meet your first agent').count(), 0);
   await shotBoth(phone, 'phone-home');
   pass('approved phone opened the configured workspace without repeating onboarding');
 

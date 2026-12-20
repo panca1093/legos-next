@@ -5,26 +5,23 @@ import {
   ArrowLeft,
   ArrowRight,
   Asterisk,
+  Blocks,
   Check,
   CheckCircle2,
-  ChevronDown,
+  Circle,
   CodeXml,
   ExternalLink,
   FlaskConical,
-  Github,
   Loader2,
-  MoonStar,
-  MousePointer2,
+  Moon,
   Orbit,
   Pi,
-  Sparkles,
+  Sun,
   XCircle,
-  Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
 import type { FigureOutfit } from './AgentFigure';
-import { OnboardingFrame } from './Onboarding';
 import { OrchestratorChat } from './OrchestratorChat';
 import type { ChatState, Client, OpeningResult } from './OrchestratorChat';
 
@@ -39,35 +36,25 @@ export const BTN = {
 };
 
 type Login = 'paste' | 'device' | 'google' | 'none';
-type EngineKey = 'claude' | 'codex' | 'antigravity' | 'pi' | 'gemini' | 'kimi' | 'copilot' | 'cursor' | 'grok';
+type EngineKey = 'claude' | 'codex' | 'antigravity' | 'pi';
 interface Engine {
   key: EngineKey;
   name: string;
   icon: LucideIcon;
   login: Login;
-  /** What the user signs in with, shown under the name. */
-  account?: string;
-  coming?: boolean;
   /** Mock: how long preparing takes, and whether a login already exists. */
   prepMs: number;
   signedIn?: boolean;
-  models: { id: string; note: string }[];
+  models: string[];
 }
 
 const ENGINES: Engine[] = [
-  { key: 'claude', name: 'Claude Code', icon: Asterisk, login: 'paste', account: 'Claude subscription', prepMs: 2000, models: [{ id: 'Opus', note: 'Most capable, slower' }, { id: 'Sonnet', note: 'Fast and capable' }, { id: 'Haiku', note: 'Fastest, for small tasks' }] },
-  { key: 'codex', name: 'Codex', icon: CodeXml, login: 'device', account: 'ChatGPT subscription', prepMs: 1500, models: [{ id: 'gpt-5-codex', note: 'Tuned for code' }, { id: 'gpt-5', note: 'General reasoning' }, { id: 'gpt-5-codex-mini', note: 'Cheaper, faster' }] },
-  { key: 'antigravity', name: 'Antigravity', icon: Orbit, login: 'google', account: 'Google account', prepMs: 6500, models: [{ id: 'Gemini 3 Pro', note: 'Most capable' }, { id: 'Gemini 3 Flash', note: 'Faster' }] },
-  { key: 'pi', name: 'Pi', icon: Pi, login: 'none', account: 'Your API keys', prepMs: 1200, signedIn: true, models: [{ id: 'claude-sonnet', note: 'Through your Anthropic key' }, { id: 'gpt-5', note: 'Through your OpenAI key' }] },
-  { key: 'gemini', name: 'Gemini CLI', icon: Sparkles, login: 'none', coming: true, prepMs: 0, models: [] },
-  { key: 'kimi', name: 'Kimi Code', icon: MoonStar, login: 'none', coming: true, prepMs: 0, models: [] },
-  { key: 'copilot', name: 'GitHub Copilot', icon: Github, login: 'none', coming: true, prepMs: 0, models: [] },
-  { key: 'cursor', name: 'Cursor', icon: MousePointer2, login: 'none', coming: true, prepMs: 0, models: [] },
-  { key: 'grok', name: 'Grok', icon: Zap, login: 'device', coming: true, prepMs: 0, models: [] },
+  { key: 'claude', name: 'Claude Code', icon: Asterisk, login: 'paste', prepMs: 2000, models: ['Opus', 'Sonnet', 'Haiku'] },
+  { key: 'codex', name: 'Codex', icon: CodeXml, login: 'device', prepMs: 1500, signedIn: true, models: ['GPT-5', 'GPT-5 Codex', 'GPT-5 Codex Mini'] },
+  { key: 'antigravity', name: 'Antigravity', icon: Orbit, login: 'google', prepMs: 6500, models: ['Gemini 3 Pro', 'Gemini 3 Flash'] },
+  { key: 'pi', name: 'Pi', icon: Pi, login: 'none', prepMs: 1200, signedIn: true, models: ['claude-sonnet', 'gpt-5'] },
 ];
 const engineOf = (k: EngineKey) => ENGINES.find((e) => e.key === k)!;
-// The subscriptions most people already have; every other harness sits behind "See all harnesses".
-const FEATURED: EngineKey[] = ['claude', 'codex'];
 
 type Cause = 'offline' | 'disk' | 'cancelled' | 'expired' | 'rejected' | 'node';
 const CAUSE: Record<Cause, (engine: string) => string> = {
@@ -86,45 +73,44 @@ type Panel =
   | { s: 'switch' }
   | { s: 'failed'; cause: Cause };
 
-type Screen = 'name' | 'agent' | 'ready' | 'chat' | 'figures';
+type Screen = 'setup' | 'preparing' | 'chat' | 'figures';
+const STEPS = (name: string, engine: string) => [`Create ${name}'s profile`, `Start ${engine}`, 'Check workspace access', 'Prepare first message'];
+const STATUS = (model: string) => ['Setting up your orchestrator…', `Opening a session with ${model}…`, 'Checking which apps are connected…', 'Ready. Opening Home chat…'];
 
 /** Every state the prototype can show, reachable from the States menu and from ?onboarding=v0.3&state=<id>. */
-const STATES: { id: string; group: string; label: string; engine?: EngineKey; panel?: Panel; screen: Screen; chat?: ChatState }[] = [
-  { id: 'name', group: 'Create your first agent', label: 'Name your agent', screen: 'name' },
-  { id: 'pick', group: 'Connect a model', label: 'Nothing chosen', screen: 'agent' },
-  { id: 'pick-all', group: 'Connect a model', label: 'All harnesses open', engine: 'pi', panel: { s: 'signed-in' }, screen: 'agent' },
-  { id: 'prep', group: 'Connect a model', label: 'Preparing', engine: 'claude', panel: { s: 'preparing', slow: false }, screen: 'agent' },
-  { id: 'prep-slow', group: 'Connect a model', label: 'Preparing, after 5 s', engine: 'antigravity', panel: { s: 'preparing', slow: true }, screen: 'agent' },
-  { id: 'claude-signin', group: 'Connect a model', label: 'Claude: open sign-in page', engine: 'claude', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'claude-paste', group: 'Connect a model', label: 'Claude: paste the code', engine: 'claude', panel: { s: 'signin', step: 'paste' }, screen: 'agent' },
-  { id: 'claude-finishing', group: 'Connect a model', label: 'Claude: finishing', engine: 'claude', panel: { s: 'signin', step: 'finishing' }, screen: 'agent' },
-  { id: 'codex-code', group: 'Connect a model', label: 'Codex: device code', engine: 'codex', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'agy-google', group: 'Connect a model', label: 'Antigravity: Google', engine: 'antigravity', panel: { s: 'signin', step: 'start' }, screen: 'agent' },
-  { id: 'signed-in', group: 'Connect a model', label: 'Signed in', engine: 'claude', panel: { s: 'signed-in' }, screen: 'agent' },
-  { id: 'switch', group: 'Connect a model', label: 'Use a different account', engine: 'claude', panel: { s: 'switch' }, screen: 'agent' },
+const STATES: { id: string; group: string; label: string; engine?: EngineKey; panel?: Panel; screen: Screen; step?: number; chat?: ChatState }[] = [
+  { id: 'pick', group: 'Meet your first agent', label: 'Ready to start', engine: 'codex', panel: { s: 'signed-in' }, screen: 'setup' },
+  { id: 'prep', group: 'Meet your first agent', label: 'Preparing the harness', engine: 'claude', panel: { s: 'preparing', slow: false }, screen: 'setup' },
+  { id: 'prep-slow', group: 'Meet your first agent', label: 'Preparing, after 5 s', engine: 'antigravity', panel: { s: 'preparing', slow: true }, screen: 'setup' },
+  { id: 'claude-signin', group: 'Meet your first agent', label: 'Claude: open sign-in page', engine: 'claude', panel: { s: 'signin', step: 'start' }, screen: 'setup' },
+  { id: 'claude-paste', group: 'Meet your first agent', label: 'Claude: paste the code', engine: 'claude', panel: { s: 'signin', step: 'paste' }, screen: 'setup' },
+  { id: 'claude-finishing', group: 'Meet your first agent', label: 'Claude: finishing', engine: 'claude', panel: { s: 'signin', step: 'finishing' }, screen: 'setup' },
+  { id: 'codex-code', group: 'Meet your first agent', label: 'Codex: device code', engine: 'codex', panel: { s: 'signin', step: 'start' }, screen: 'setup' },
+  { id: 'agy-google', group: 'Meet your first agent', label: 'Antigravity: Google', engine: 'antigravity', panel: { s: 'signin', step: 'start' }, screen: 'setup' },
+  { id: 'switch', group: 'Meet your first agent', label: 'Switch account', engine: 'claude', panel: { s: 'switch' }, screen: 'setup' },
   ...(['offline', 'cancelled', 'expired', 'node'] as Cause[]).map((cause) => ({
     id: `fail-${cause}`,
-    group: 'Connect a model',
+    group: 'Meet your first agent',
     label: `Failed: ${{ offline: 'offline', cancelled: 'cancelled', expired: 'code expired', node: 'Node.js missing', disk: 'disk full', rejected: 'code rejected' }[cause]}`,
     engine: (cause === 'node' ? 'codex' : 'claude') as EngineKey,
     panel: { s: 'failed', cause } as Panel,
-    screen: 'agent' as Screen,
+    screen: 'setup' as Screen,
   })),
-  { id: 'ready', group: 'Ready', label: 'Named agent is ready', engine: 'claude', panel: { s: 'signed-in' }, screen: 'ready' },
+  { id: 'starting', group: 'Preparing', label: 'Checking workspace access', engine: 'codex', panel: { s: 'signed-in' }, screen: 'preparing', step: 2 },
   { id: 'figures', group: 'Agent figure', label: 'Compare outfits', engine: 'claude', panel: { s: 'signed-in' }, screen: 'figures' },
-  { id: 'chat', group: 'Opening chat', label: 'Introduction, asks your name', engine: 'claude', screen: 'chat', chat: 'greeting' },
-  { id: 'chat-about', group: 'Opening chat', label: 'Three ways to begin', engine: 'claude', screen: 'chat', chat: 'about' },
-  { id: 'chat-plan', group: 'Opening chat', label: 'Plan with me: a plan of goals', engine: 'claude', screen: 'chat', chat: 'plan' },
-  { id: 'chat-task', group: 'Opening chat', label: 'Got a task in mind?', engine: 'claude', screen: 'chat', chat: 'task' },
-  { id: 'chat-brainstorm', group: 'Opening chat', label: 'Brainstorm first', engine: 'claude', screen: 'chat', chat: 'brainstorm' },
-  { id: 'chat-proposal', group: 'Opening chat', label: 'Proposal, no repo needed', engine: 'claude', screen: 'chat', chat: 'proposal' },
-  { id: 'chat-revise', group: 'Opening chat', label: 'Proposal: revise', engine: 'claude', screen: 'chat', chat: 'revise' },
-  { id: 'chat-repo', group: 'Opening chat', label: 'Proposal asks for its repo', engine: 'claude', screen: 'chat', chat: 'repo' },
-  { id: 'chat-repo-picked', group: 'Opening chat', label: 'Repo folder chosen', engine: 'claude', screen: 'chat', chat: 'repo-picked' },
-  { id: 'chat-agent', group: 'Opening chat', label: 'Accepted, suggests an agent', engine: 'claude', screen: 'chat', chat: 'agent' },
-  { id: 'chat-approval', group: 'Opening chat', label: 'Working, asks to run a command', engine: 'claude', screen: 'chat', chat: 'approval' },
-  { id: 'chat-done', group: 'Opening chat', label: 'Done, pull request ready', engine: 'claude', screen: 'chat', chat: 'done' },
-  { id: 'chat-returning', group: 'Opening chat', label: 'Returning: your work', engine: 'claude', screen: 'chat', chat: 'returning' },
+  { id: 'chat', group: 'Opening chat', label: 'Setup complete, asks your name', engine: 'codex', screen: 'chat', chat: 'greeting' },
+  { id: 'chat-about', group: 'Opening chat', label: 'Three ways to begin', engine: 'codex', screen: 'chat', chat: 'about' },
+  { id: 'chat-plan', group: 'Opening chat', label: 'Plan with me: a plan of goals', engine: 'codex', screen: 'chat', chat: 'plan' },
+  { id: 'chat-task', group: 'Opening chat', label: 'Got a task in mind?', engine: 'codex', screen: 'chat', chat: 'task' },
+  { id: 'chat-brainstorm', group: 'Opening chat', label: 'Brainstorm first', engine: 'codex', screen: 'chat', chat: 'brainstorm' },
+  { id: 'chat-proposal', group: 'Opening chat', label: 'Proposal, no repo needed', engine: 'codex', screen: 'chat', chat: 'proposal' },
+  { id: 'chat-revise', group: 'Opening chat', label: 'Proposal: revise', engine: 'codex', screen: 'chat', chat: 'revise' },
+  { id: 'chat-repo', group: 'Opening chat', label: 'Proposal asks for its repo', engine: 'codex', screen: 'chat', chat: 'repo' },
+  { id: 'chat-repo-picked', group: 'Opening chat', label: 'Repo folder chosen', engine: 'codex', screen: 'chat', chat: 'repo-picked' },
+  { id: 'chat-agent', group: 'Opening chat', label: 'Accepted, suggests an agent', engine: 'codex', screen: 'chat', chat: 'agent' },
+  { id: 'chat-approval', group: 'Opening chat', label: 'Working, asks to run a command', engine: 'codex', screen: 'chat', chat: 'approval' },
+  { id: 'chat-done', group: 'Opening chat', label: 'Done, pull request ready', engine: 'codex', screen: 'chat', chat: 'done' },
+  { id: 'chat-returning', group: 'Opening chat', label: 'Returning: your work', engine: 'codex', screen: 'chat', chat: 'returning' },
 ];
 
 interface OnboardingV3Props {
@@ -133,32 +119,32 @@ interface OnboardingV3Props {
   onFinish: (result?: OpeningResult) => void;
 }
 
+const SELECT = `h-control-md w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body-sm text-[var(--ink)] disabled:opacity-40 focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
+
 export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props) {
   const params = new URLSearchParams(window.location.search);
   const initial = STATES.find((s) => s.id === params.get('state'));
-  const [screen, setScreen] = useState<Screen>(initial?.screen ?? 'name');
-  const [engineKey, setEngineKey] = useState<EngineKey | null>(initial?.engine ?? null);
+  const [screen, setScreen] = useState<Screen>(initial?.screen ?? 'setup');
+  const [engineKey, setEngineKey] = useState<EngineKey>(initial?.engine ?? 'codex');
   const [panel, setPanel] = useState<Panel>(initial?.panel ?? { s: 'signed-in' });
-  const [model, setModel] = useState('Default');
+  const [model, setModel] = useState(engineOf(initial?.engine ?? 'codex').models[0]);
   const [name, setName] = useState('Rhea');
   const agentName = name.trim() || 'Rhea';
   const [client, setClient] = useState<Client>(params.get('client') === 'web' ? 'web' : 'app');
   const [palette, setPalette] = useState<FigureOutfit>(FIGURE_OUTFITS.find((f) => f.id === params.get('fig'))?.id ?? 'planner');
   const [chatStart, setChatStart] = useState<ChatState>(initial?.chat ?? 'greeting');
   const [chatKey, setChatKey] = useState(0);
+  const [step, setStep] = useState(initial?.step ?? 0);
   // Deep-linked states hold still for screenshots; anything the user does starts the mock timers.
   const [live, setLive] = useState(!initial);
   const prepStart = useRef(Date.now());
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const engine = engineKey ? engineOf(engineKey) : null;
-  const [allHarnesses, setAllHarnesses] = useState(!!engineKey && !FEATURED.includes(engineKey));
+  const engine = engineOf(engineKey);
+  const position = FIGURE_OUTFITS.findIndex((f) => f.id === palette);
+  const turn = (by: number) => setPalette(FIGURE_OUTFITS[(position + by + FIGURE_OUTFITS.length) % FIGURE_OUTFITS.length].id);
+  const ready = panel.s === 'signed-in';
 
   useEffect(() => {
-    headingRef.current?.focus();
-  }, [screen]);
-
-  useEffect(() => {
-    if (!live || !engine) return;
+    if (!live || screen !== 'setup') return;
     const timers: number[] = [];
     const after = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
     if (panel.s === 'preparing') {
@@ -171,12 +157,18 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
       after(2500, () => setPanel({ s: 'signed-in' }));
     }
     return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [live, engine, panel]);
+  }, [live, screen, engine, panel]);
 
-  const prepare = (key: EngineKey) => {
+  useEffect(() => {
+    if (!live || screen !== 'preparing') return;
+    const timer = window.setTimeout(() => (step === 3 ? (setChatStart('greeting'), setScreen('chat')) : setStep(step + 1)), [800, 1050, 1250, 650][step]);
+    return () => window.clearTimeout(timer);
+  }, [live, screen, step]);
+
+  const choose = (key: EngineKey) => {
     setLive(true);
     setEngineKey(key);
-    setModel('Default');
+    setModel(engineOf(key).models[0]);
     prepStart.current = Date.now();
     setPanel({ s: 'preparing', slow: false });
   };
@@ -184,14 +176,21 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
     setLive(true);
     setPanel(next);
   };
+  const start = () => {
+    setLive(true);
+    setStep(0);
+    setScreen('preparing');
+  };
   const jump = (id: string) => {
     const st = STATES.find((s) => s.id === id)!;
     setLive(false);
     setScreen(st.screen);
-    setEngineKey(st.engine ?? null);
-    setAllHarnesses(!!st.engine && !FEATURED.includes(st.engine));
+    setStep(st.step ?? 0);
+    if (st.engine) {
+      setEngineKey(st.engine);
+      setModel(engineOf(st.engine).models[0]);
+    }
     if (st.panel) setPanel(st.panel);
-    setModel('Default');
     if (st.chat) {
       setChatStart(st.chat);
       setChatKey((k) => k + 1);
@@ -202,7 +201,7 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
     <StatesMenu current={initial?.id} dark={dark} client={client} palette={palette} onJump={jump} onToggleDark={onToggleDark} onClient={setClient} onPalette={setPalette} />
   );
 
-  if (screen === 'chat' && engine) {
+  if (screen === 'chat') {
     return (
       <FigureOutfitContext.Provider value={palette}>
         <OrchestratorChat key={chatKey} start={chatStart} client={client} name={agentName} meta={`${engine.name} · ${model}`} onExit={onFinish} />
@@ -211,151 +210,115 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
     );
   }
 
-  const at = { name: 2, agent: 3, ready: 4 }[screen as 'name' | 'agent' | 'ready'] ?? 4;
-  const steps = ['Welcome', 'Connect', 'First agent', 'Model', 'Ready'].map((label, i) => ({
-    label,
-    state: (i < at ? 'done' : i === at ? 'current' : 'todo') as 'done' | 'current' | 'todo',
-    onClick: i >= 2 && i < at ? () => setScreen(i === 2 ? 'name' : 'agent') : undefined,
-  }));
-  const shown = allHarnesses ? ENGINES : ENGINES.filter((e) => FEATURED.includes(e.key));
-
-  return (
+  const frame = (children: ReactNode) => (
     <FigureOutfitContext.Provider value={palette}>
-      <OnboardingFrame steps={steps} note="Everything stays on your daemon. Sign-ins stay with each engine, so your terminal uses the same ones." onSkip={() => onFinish()}>
-        <div key={screen} className="animate-msg-rise flex w-full max-w-2xl flex-col gap-5 px-8 pb-10 pt-16">
-          {screen === 'name' ? (
-            <>
-              <AgentFigure size="lg" className="self-start" />
-              <p className="text-overline uppercase text-[var(--accent)]">Step 2 of 3</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Create your first agent</h1>
-              <p className="text-body text-[var(--ink-2)]">Your orchestrator: it plans the work with you and runs it. You can build more agents later.</p>
-              <label className="block max-w-sm">
-                <span className="mb-2 block text-label text-[var(--ink-2)]">Agent name</span>
-                <input
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) setScreen('agent'); }}
-                  maxLength={24}
-                  placeholder="e.g. Chief of staff"
-                  className="h-control-lg w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]"
-                />
-              </label>
-              <div className="flex items-center pt-2">
-                <span className="flex-1" />
-                <button type="button" className={BTN.primary} disabled={!name.trim()} onClick={() => setScreen('agent')}>
-                  Next <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-            </>
-          ) : screen === 'agent' ? (
-            <>
-              <div className="flex items-center gap-3">
-                <AgentFigure size="md" />
-                <span className="text-heading text-[var(--ink)]">{agentName}</span>
-              </div>
-              <p className="text-overline uppercase text-[var(--accent)]">Step 3 of 3</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Connect a model</h1>
-              <p className="text-body text-[var(--ink-2)]">{agentName} thinks through a harness you already use. Studio sets it up and signs you in.</p>
-              <div role="group" aria-label="Harnesses" className={`grid gap-2 ${allHarnesses ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'}`}>
-                {shown.map((e) => (
-                  <EngineTile key={e.key} engine={e} on={engineKey === e.key} onClick={() => prepare(e.key)} />
-                ))}
-              </div>
-              {allHarnesses ? null : (
-                <button type="button" className={`${BTN.link} self-start`} aria-expanded={false} onClick={() => setAllHarnesses(true)}>
-                  See all harnesses ({ENGINES.length - FEATURED.length} more)
-                </button>
-              )}
-              {engine ? (
-                <EnginePanel
-                  engine={engine}
-                  panel={panel}
-                  model={model}
-                  onModel={setModel}
-                  onAct={act}
-                  onRetry={() => prepare(engine.key)}
-                />
-              ) : null}
-              <div className="flex items-center gap-2 pt-2">
-                <button type="button" className={BTN.ghost} onClick={() => setScreen('name')}>
-                  <ArrowLeft className="h-4 w-4" /> Back
-                </button>
-                <span className="flex-1" />
-                <button type="button" className={BTN.primary} disabled={panel.s !== 'signed-in' || !engine} onClick={() => setScreen('ready')}>
-                  Connect <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-            </>
-          ) : screen === 'figures' ? (
-            <>
-              <p className="text-overline uppercase text-[var(--accent)]">Prototype</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">Agent characters</h1>
-              <p className="text-body text-[var(--ink-2)]">Each agent gets one; you change it in the agent's settings.</p>
-              <div className="grid grid-cols-2 gap-3">
-                {FIGURE_OUTFITS.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    aria-pressed={palette === f.id}
-                    onClick={() => setPalette(f.id)}
-                    className={`flex flex-col items-center gap-3 rounded-ds-md border p-4 transition-colors ${FOCUS} ${
-                      palette === f.id ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--line)] hover:bg-[var(--surface-3)]'
-                    }`}
-                  >
-                    <span className="flex items-end gap-4">
-                      <AgentFigure outfit={f.id} size="md" />
-                      <AgentFigure outfit={f.id} size="sm" />
-                    </span>
-                    <span className="text-heading text-[var(--ink)]">{f.label}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <AgentFigure size="lg" className="self-start" />
-              <p className="text-overline uppercase text-[var(--accent)]">Ready</p>
-              <h1 ref={headingRef} tabIndex={-1} className="text-display outline-none">{agentName} is ready.</h1>
-              <p className="text-body text-[var(--ink-2)]">Your orchestrator. It plans the work with you and runs it.</p>
-              <p className="font-mono text-mono-sm text-[var(--muted)]">{engine?.name} · {model}</p>
-              <div className="flex items-center gap-2 pt-2">
-                <button type="button" className={BTN.ghost} onClick={() => setScreen('agent')}>
-                  <ArrowLeft className="h-4 w-4" /> Back
-                </button>
-                <button type="button" className={BTN.primary} onClick={() => { setChatStart('greeting'); setScreen('chat'); }}>
-                  Start chatting <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </OnboardingFrame>
+      <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 flex flex-col bg-[var(--canvas)] text-body text-[var(--ink)]">
+        <header className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-6 py-3">
+          <Blocks className="h-5 w-5 text-[var(--accent)]" />
+          <span className="mr-auto text-heading">Legos Studio</span>
+          <button type="button" aria-label="Switch theme" onClick={onToggleDark} className={`flex h-control-md w-control-md items-center justify-center rounded-ds-sm text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--ink)] ${FOCUS}`}>
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </header>
+        <main className="setup-field relative isolate flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-8">
+          <div key={screen} className="animate-msg-rise m-auto flex w-full max-w-sm flex-col items-center gap-4 text-center">{children}</div>
+        </main>
+      </div>
       {menu}
     </FigureOutfitContext.Provider>
   );
-}
 
-function EngineTile({ engine, on, onClick }: { engine: Engine; on: boolean; onClick: () => void }) {
-  const Icon = engine.icon;
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      disabled={engine.coming}
-      onClick={onClick}
-      className={`flex items-center gap-3 rounded-ds-md border p-3 text-left transition-colors disabled:cursor-default ${FOCUS} ${
-        on ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--line)] enabled:hover:bg-[var(--surface-3)]'
-      }`}
-    >
-      <span className={`flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-sm bg-[var(--surface-2)] ${engine.coming ? 'text-[var(--muted)]' : 'text-[var(--ink)]'}`}>
-        <Icon className="h-4 w-4" />
-      </span>
-      <span className="min-w-0">
-        <span className={`block truncate text-heading ${engine.coming ? 'text-[var(--muted)]' : 'text-[var(--ink)]'}`}>{engine.name}</span>
-        <span className="block text-label text-[var(--muted)]">{engine.coming ? 'Coming' : engine.account}</span>
-      </span>
+  if (screen === 'figures') {
+    return frame(
+      <>
+        <h1 tabIndex={-1} className="text-display outline-none">Agent characters</h1>
+        <p className="text-body text-[var(--ink-2)]">Each agent gets one; you change it in the agent's settings.</p>
+        <div className="grid w-full grid-cols-2 gap-3">
+          {FIGURE_OUTFITS.map((f) => (
+            <button key={f.id} type="button" aria-pressed={palette === f.id} onClick={() => setPalette(f.id)}
+              className={`flex flex-col items-center gap-3 rounded-ds-md border p-4 transition-colors ${FOCUS} ${palette === f.id ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--line)] hover:bg-[var(--surface-3)]'}`}>
+              <span className="flex items-end gap-4"><AgentFigure outfit={f.id} size="md" /><AgentFigure outfit={f.id} size="sm" /></span>
+              <span className="text-heading text-[var(--ink)]">{f.label}</span>
+            </button>
+          ))}
+        </div>
+      </>,
+    );
+  }
+
+  if (screen === 'preparing') {
+    const Icon = engine.icon;
+    return frame(
+      <>
+        <span className="flex h-40 w-40 items-end justify-center overflow-hidden rounded-full border border-[var(--line)] bg-[var(--accent-tint)]"><AgentFigure className="h-36 w-36" /></span>
+        <h1 tabIndex={-1} className="text-display outline-none">{agentName}</h1>
+        <p className="flex items-center gap-2 text-body-sm text-[var(--muted)]"><Icon className="h-4 w-4 text-[var(--accent)]" />{engine.name} · {model}</p>
+        <ul aria-live="polite" className="w-full space-y-3 rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-4 text-left shadow-[var(--shadow-frame)]">
+          {STEPS(agentName, engine.name).map((label, i) => (
+            <li key={label} className={`flex items-center gap-3 text-body-sm ${i < step ? 'text-[var(--ink)]' : i === step ? 'font-medium text-[var(--accent)]' : 'text-[var(--muted)]'}`}>
+              {i < step ? <CheckCircle2 className="h-4 w-4 text-[var(--ok)]" /> : i === step ? <Loader2 className="h-4 w-4 animate-spin" /> : <Circle className="h-4 w-4" />}
+              {label}
+            </li>
+          ))}
+        </ul>
+        <p role="status" className="text-label text-[var(--muted)]">{STATUS(model)[step]}</p>
+        <button type="button" className={BTN.ghost} onClick={() => { setLive(true); setScreen('setup'); }}>Back to setup</button>
+      </>,
+    );
+  }
+
+  const hero = FIGURE_OUTFITS[position];
+  const side = (by: number) => (
+    <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => turn(by)}
+      className={`flex items-center gap-2 rounded-ds-md text-[var(--muted)] ${by > 0 ? 'flex-row-reverse' : ''} ${FOCUS}`}>
+      {by < 0 ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+      <AgentFigure outfit={FIGURE_OUTFITS[(position + by + FIGURE_OUTFITS.length) % FIGURE_OUTFITS.length].id} still className="h-20 w-20 opacity-50 transition-opacity hover:opacity-100" />
     </button>
+  );
+
+  return frame(
+    <>
+      <h1 tabIndex={-1} className="text-display outline-none">Meet your first agent</h1>
+      <p className="text-body text-[var(--ink-2)]">I'll organize your tasks, coordinate your apps and keep track of what's next.</p>
+      <div className="mt-4 flex items-center justify-center gap-2" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowLeft' ? -1 : 1); } }}>
+        {side(-1)}
+        <AgentFigure key={palette} className="h-44 w-44" />
+        {side(1)}
+      </div>
+      <p aria-live="polite" className="text-label text-[var(--muted)]">{hero.label} · {position + 1} of {FIGURE_OUTFITS.length}</p>
+      <div className="mt-2 grid w-full gap-4 text-left">
+        <label className="block">
+          <span className="mb-1 block text-label text-[var(--ink-2)]">Agent name</span>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && name.trim() && ready) start(); }}
+            maxLength={24}
+            placeholder="Give your agent a name"
+            className="h-control-lg w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]"
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block">
+            <span className="mb-1 block text-label text-[var(--ink-2)]">Harness</span>
+            <select aria-label="Harness" className={SELECT} value={engineKey} onChange={(e) => choose(e.target.value as EngineKey)}>
+              {ENGINES.map((e) => <option key={e.key} value={e.key}>{e.name}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-label text-[var(--ink-2)]">Model</span>
+            <select aria-label="Model" className={SELECT} disabled={!ready} value={model} onChange={(e) => setModel(e.target.value)}>
+              {ready ? engine.models.map((m) => <option key={m}>{m}</option>) : <option>{panel.s === 'preparing' ? 'Loading…' : 'Set up first'}</option>}
+            </select>
+          </label>
+        </div>
+        <EnginePanel engine={engine} panel={panel} onAct={act} onRetry={() => choose(engine.key)} />
+        <button type="button" className={`${BTN.accent} h-control-lg w-full`} disabled={!ready || !name.trim()} onClick={start}>
+          Start with {agentName} <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+      <p className="text-label text-[var(--muted)]">Preview only · Installation and sign-in are simulated.</p>
+    </>,
   );
 }
 
@@ -368,7 +331,7 @@ function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-function EnginePanel({ engine, panel, model, onModel, onAct, onRetry }: { engine: Engine; panel: Panel; model: string; onModel: (m: string) => void; onAct: (p: Panel) => void; onRetry: () => void }) {
+function EnginePanel({ engine, panel, onAct, onRetry }: { engine: Engine; panel: Panel; onAct: (p: Panel) => void; onRetry: () => void }) {
   const spin = <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />;
   let body: ReactNode;
   if (panel.s === 'preparing') {
@@ -380,24 +343,11 @@ function EnginePanel({ engine, panel, model, onModel, onAct, onRetry }: { engine
       </Row>
     );
   } else if (panel.s === 'signed-in') {
-    body = (
-      <>
-        <Row icon={<CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />}>
-          <div>
-            <p className="text-heading text-[var(--ink)]">{engine.name} is signed in.</p>
-            <p className="text-body-sm text-[var(--muted)]">{engine.login === 'none' ? 'Using your existing setup.' : 'As you@example.com.'} Click Connect.</p>
-          </div>
-          {engine.login !== 'none' ? (
-            <button type="button" className={BTN.link} onClick={() => onAct({ s: 'switch' })}>Use a different account</button>
-          ) : null}
-        </Row>
-        <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-[var(--line)] pt-4">
-          <div>
-            <div className="mb-2 text-label text-[var(--ink-2)]">Model</div>
-            <ModelMenu engine={engine} value={model} onChange={onModel} />
-          </div>
-        </div>
-      </>
+    return (
+      <div aria-label={`${engine.name} setup`} role="region" className="flex items-center justify-between gap-2 text-body-sm">
+        <span className="flex items-center gap-2 font-medium text-[var(--ok)]"><Check className="h-4 w-4" /> Signed in · Ready</span>
+        {engine.login !== 'none' ? <button type="button" className={BTN.link} onClick={() => onAct({ s: 'switch' })}>Switch account</button> : null}
+      </div>
     );
   } else if (panel.s === 'switch') {
     body = (
@@ -423,7 +373,7 @@ function EnginePanel({ engine, panel, model, onModel, onAct, onRetry }: { engine
     body = <SignIn engine={engine} step={panel.step} onAct={onAct} />;
   }
   return (
-    <section aria-label={`${engine.name} setup`} aria-live="polite" className="rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] p-4">
+    <section aria-label={`${engine.name} setup`} aria-live="polite" className="rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-4">
       {body}
     </section>
   );
@@ -513,38 +463,6 @@ export function useMenu() {
 export const MENU = 'absolute z-40 rounded-ds-md border border-[var(--line-strong)] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)]';
 export const MENU_ITEM = `flex w-full items-center gap-3 rounded-ds-sm px-3 py-2 text-left text-body-sm text-[var(--ink)] transition-colors hover:bg-[var(--surface-3)] focus:bg-[var(--surface-3)] focus:outline-none`;
 
-function ModelMenu({ engine, value, onChange }: { engine: Engine; value: string; onChange: (m: string) => void }) {
-  const { open, setOpen, rootRef } = useMenu();
-  const options = [{ id: 'Default', note: `What ${engine.name} picks for you` }, ...engine.models];
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Model: ${value}`}
-        onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-control-md items-center gap-2 rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body-sm text-[var(--ink)] hover:bg-[var(--surface-3)] ${FOCUS}`}
-      >
-        {value}
-        <ChevronDown className="h-3.5 w-3.5 text-[var(--muted)]" />
-      </button>
-      {open ? (
-        <div role="menu" aria-label="Model" className={`${MENU} left-0 top-full mt-1 w-72`}>
-          {options.map((o) => (
-            <button key={o.id} type="button" role="menuitemradio" aria-checked={value === o.id} onClick={() => { onChange(o.id); setOpen(false); }} className={MENU_ITEM}>
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{o.id}</span>
-                <span className="block text-label font-normal text-[var(--muted)]">{o.note}</span>
-              </span>
-              {value === o.id ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" /> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function StatesMenu({ current, dark, client, palette, onJump, onToggleDark, onClient, onPalette }: { current?: string; dark: boolean; client: Client; palette: FigureOutfit; onJump: (id: string) => void; onToggleDark: () => void; onClient: (c: Client) => void; onPalette: (p: FigureOutfit) => void }) {
   const { open, setOpen, rootRef } = useMenu();

@@ -38,8 +38,6 @@ import { ResizeHandle } from './components/ResizeHandle';
 import { OverviewList } from './components/OverviewList';
 import { RightInspector } from './components/RightInspector';
 import { BoardView } from './components/BoardView';
-import { Onboarding } from './components/Onboarding';
-import type { OnboardingResult } from './components/Onboarding';
 import { OnboardingV3 } from './components/OnboardingV3';
 import { UpdateCard, useAppUpdate } from './components/UpdateCard';
 import { Tour, type TourStep } from './components/TourHint';
@@ -145,9 +143,8 @@ export default function App() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [onboarding, setOnboarding] = useState(() => localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM);
   const [tour, setTour] = useState(TOUR_PARAM);
-  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3');
+  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3' || (localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM));
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
   useEffect(() => {
@@ -1126,61 +1123,6 @@ export default function App() {
     setSplitTab(id);
   };
 
-  const finishOnboarding = (r: OnboardingResult) => {
-    const slug = r.space.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'space';
-    const spaceId = `${slug}-${Date.now().toString(36)}`;
-    const hasRepo = r.space.sources.includes('repo');
-    const repo = {
-      id: `repo-${spaceId}`,
-      name: r.space.repoName,
-      remoteUrl: `git@github.com:you/${r.space.repoName}.git`,
-      defaultBranch: 'main',
-      activeWorktrees: [] as string[],
-      mergedBranches: [] as string[],
-    };
-    const newSpace: WorkspaceSpace = {
-      id: spaceId,
-      name: r.space.name,
-      icon: r.space.name.charAt(0).toUpperCase(),
-      color: '#0f766e',
-      description: 'Your first space.',
-      repos: hasRepo ? [repo] : [],
-      docCount: (r.space.sources.includes('docs') ? 3 : 0) + (r.space.sources.includes('files') ? 2 : 0),
-      linkCount: r.space.sources.includes('links') ? 2 : 0,
-      budgetLimitUsd: 100,
-      spentUsd: 0,
-      active: true,
-    };
-    handleAddSpace(newSpace, hasRepo ? { name: repo.name, remoteUrl: repo.remoteUrl, defaultBranch: 'main' } : undefined);
-    handleSaveAgent(
-      {
-        id: `agent-${Date.now()}`,
-        name: r.agent.name,
-        role: r.agent.role,
-        title: r.agent.role,
-        reportsTo: 'rhea',
-        engine: r.agent.engine,
-        character: r.agent.role === 'Builder' ? 'mechanic' : r.agent.role === 'Writer' ? 'maker' : 'flyer',
-        color: r.agent.role === 'Builder' ? '#0369a1' : r.agent.role === 'Writer' ? '#7c3aed' : '#0f766e',
-        fg: '#ffffff',
-        soul: r.agent.role === 'Researcher' ? 'Every claim cites a source; unknowns are flagged, never guessed.' : 'Every change is small, reviewed and explained.',
-        skills: [],
-        spaces: [newSpace.name],
-        budgetMonthlyUsd: r.agent.budgetUsd * 40,
-        spentMonthlyUsd: 0,
-        heartbeat: 'On task assignment',
-        stats: { jobs7d: 0, successRate: '—', firstToken: '—' },
-      },
-      true
-    );
-    setSettings((prev) => ({ ...prev, daemonHost: r.daemonHost, defaultPolicy: r.agent.policy }));
-    setPolicy(r.agent.policy);
-    localStorage.setItem(ONBOARDED_KEY, 'true');
-    setOnboarding(false);
-    setInspectorOpen(true);
-    handleOpenDirectAgent('rhea');
-  };
-
   // The goal accepted in the opening chat keeps running in the studio: its space and its worker session.
   const carryOpeningChat = (r: NonNullable<OpeningResult['goal']>) => {
     const spaceId = `${r.space}-${Date.now().toString(36)}`;
@@ -1549,21 +1491,11 @@ export default function App() {
             type="button"
             onClick={() => {
               setAccountOpen(false);
-              setOnboarding(true);
-            }}
-            className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAccountOpen(false);
               setOnboardingV3(true);
             }}
             className="flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-label font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding (v0.3.0)
+            <RotateCcw className="h-3.5 w-3.5" /> Replay onboarding
           </button>
           <button
             type="button"
@@ -2280,17 +2212,8 @@ export default function App() {
           onFinish={(result) => {
             localStorage.setItem(ONBOARDED_KEY, 'true');
             setOnboardingV3(false);
-            setOnboarding(false);
             if (result?.goal) carryOpeningChat(result.goal);
             if (result?.tour) startTour();
-          }}
-        />
-      ) : onboarding ? (
-        <Onboarding
-          onFinish={finishOnboarding}
-          onSkip={() => {
-            localStorage.setItem(ONBOARDED_KEY, 'true');
-            setOnboarding(false);
           }}
         />
       ) : null}

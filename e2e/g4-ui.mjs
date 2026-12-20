@@ -212,20 +212,19 @@ try {
     });
     await desktop.routeWebSocket(/127\.0\.0\.1:7420/, () => {});
     await desktop.goto(`http://127.0.0.1:${webPort}/`);
-    await desktop.getByRole('button', { name: /^Get started/ }).waitFor();
-    if (missingReads === 0) await shotBoth(desktop, 'desktop-welcome');
-    await desktop.getByRole('button', { name: /^Get started/ }).click();
     if (missingReads === 2) {
       await desktop.getByText(/Still waiting for local credentials/).waitFor();
       assert.equal(await desktop.getByLabel('Code character 1').count(), 0);
       await shotBoth(desktop, 'desktop-retry');
       await desktop.getByRole('button', { name: 'Try again' }).click();
     }
-    await desktop.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+    await desktop.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
     assert.equal(await desktop.getByLabel('Code character 1').count(), 0);
+    assert.equal(await desktop.getByRole('button', { name: /^Get started/ }).count(), 0);
+    if (missingReads === 0) await shotBoth(desktop, 'desktop-setup');
     await desktop.close();
   }
-  pass('desktop pairs without a code, retries slow startup and recovers on Welcome');
+  pass('desktop pairs on its own without a Welcome step or code, retries slow startup and recovers with Try again');
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -239,29 +238,46 @@ try {
   await page.getByLabel('Server address').fill(`http://127.0.0.1:${daemonPort}`);
   await shotBoth(page, 'web-01-connect');
   await page.getByLabel('Code character 1').fill(pairCode);
+  // The first harness (Claude Code) is selected on arrival, so its first engine test is the one that fails.
+  await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }), { times: 1 });
   await page.getByRole('button', { name: /^Pair/ }).click();
-  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
   const choices = page.getByRole('group', { name: 'Engine choices' });
-  await choices.getByRole('button', { name: /^Antigravity/ }).waitFor();
+  const harness = page.getByLabel('Harness');
+  await harness.locator('option', { hasText: 'Antigravity' }).waitFor({ state: 'attached' });
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const cards = await choices.getByRole('button').evaluateAll((buttons) => buttons.map((b) => ({
-      name: b.innerText.split('\n')[0], square: Math.abs(b.offsetWidth - b.offsetHeight) <= 1,
-    })));
-    assert.deepEqual(cards, ['Claude Code', 'Codex', 'Antigravity'].map(name => ({ name, square: true })));
+    assert.deepEqual(await harness.locator('option').allInnerTexts(), ['Claude Code', 'Codex', 'Antigravity']);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `horizontal overflow at ${width}`);
   }
   await shotBoth(page, 'web-02-pick');
-  pass('onboarding shows exactly three square engine cards on mobile and desktop');
-  pass('Welcome -> Connect -> First teammate');
+  pass('onboarding is one setup screen with a Harness list of exactly Claude Code, Codex and Antigravity on mobile and desktop');
+  pass('Welcome -> Connect -> Meet your first agent');
 
   const token = JSON.parse(await page.evaluate(() => sessionStorage.getItem('legos.pairing')));
   const active = token.nodes ? token.nodes[0] : token;
   const base = `http://127.0.0.1:${daemonPort}/api/v1`;
   const get = async (path) => (await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${active.token}` } })).json();
   const setup = (engine) => page.getByRole('region', { name: `${engine} setup` });
+  const pick = (name) => harness.selectOption({ label: name });
+  const startButton = page.getByRole('button', { name: /^Start with / });
+
+  // A failed engine test blocks Start until a successful retry
+  await setup('Claude Code').getByText(/Engine test failed/).waitFor();
+  assert.ok(await startButton.isDisabled());
+  await shotBoth(page, 'web-probe-failed');
+  await setup('Claude Code').getByRole('button', { name: 'Try again' }).click();
+  pass('a failed engine test blocks Start until a successful retry');
+  await setup('Claude Code').getByText('Signed in as t@x.dev · Ready').waitFor();
+  const model = page.getByLabel('Model');
+  await model.locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Sonnet', 'Opus']);
+  pass('signed-in engine lists models from POST /engines/{id}/test');
+  assert.equal((await get('/agents')).items.length, 0, 'no agent exists before Start');
+  pass('no agent created while preparing, signing in or listing models');
 
   // failure and Try again (Antigravity fails initialize until agy.ok exists)
-  await page.getByRole('button', { name: /^Antigravity/ }).click();
+  await pick('Antigravity');
   await setup('Antigravity').getByText('Could not set up Antigravity. Try again.').waitFor();
   await shotBoth(page, 'web-03-failed');
   writeFileSync(join(bin, 'agy.ok'), '');
@@ -283,11 +299,10 @@ try {
   }
   await browserLogin('Antigravity', 1);
   writeFileSync(join(bin, 'agy.approve'), '');
-  await setup('Antigravity').getByText('Antigravity is signed in.').waitFor();
+  await setup('Antigravity').getByText(/· Ready/).waitFor();
   pass('Antigravity completes browser sign-in after CLI approval');
 
-  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
-  await page.getByRole('button', { name: /^Codex/ }).click();
+  await pick('Codex');
   await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
   await (await browserLogin('Codex', 2)).click();
   await setup('Codex').getByText('ABCD-12345').waitFor();
@@ -296,68 +311,49 @@ try {
   pass('device-code sign-in state shows the code and link');
   assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 2);
 
-  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
-  await page.route('**/engines/eng_claude/test', (route) => route.fulfill({ status: 502, json: { detail: 'Session failed' } }), { times: 1 });
-  await page.getByRole('button', { name: /^Claude Code/ }).click();
-  await setup('Claude Code').getByText(/Engine test failed/).waitFor();
-  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
-  await shotBoth(page, 'web-probe-failed');
-  await setup('Claude Code').getByRole('button', { name: 'Try again' }).click();
-  pass('a failed engine test blocks Start until a successful retry');
-  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
-  await setup('Claude Code').getByText('As t@x.dev.').waitFor();
-  const model = page.getByLabel('Model');
-  await model.waitFor();
-  await model.locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
-  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Sonnet', 'Opus']);
-  pass('signed-in engine lists models from POST /engines/{id}/test');
-  assert.equal((await get('/agents')).items.length, 0, 'no agent exists before Start');
-  pass('no agent created while preparing, signing in or listing models');
-
-  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
+  await pick('Claude Code');
   for (let i = 0; (await get('/engines/eng_codex/login')).state === 'in_progress'; i++) {
     assert(i < 50, 'leaving the panel did not cancel the Codex sign-in');
     await sleep(100);
   }
   pass('changing engine cancels the abandoned in-progress sign-in');
-  await page.getByRole('button', { name: /^Codex/ }).click();
+  await pick('Codex');
   await setup('Codex').getByText('Sign in to Codex to continue.').waitFor();
   await (await browserLogin('Codex', 3)).click();
   await setup('Codex').getByText('ABCD-12345').waitFor();
 
   // missed events: reload mid-login; url and code are never replayed, so the daemon's GET /login must restore them
   await page.reload();
-  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+  await pick('Codex');
   await setup('Codex').getByText('ABCD-12345').waitFor({ timeout: 15000 });
   pass('after reload the in-progress Codex sign-in is restored from GET /engines/{id}/login');
 
   writeFileSync(join(bin, 'codex.approve'), '');
-  await setup('Codex').getByText('Codex is signed in.').waitFor();
+  await setup('Codex').getByText(/· Ready/).waitFor();
   await page.getByLabel('Model').locator('option', { hasText: 'GPT Deep' }).waitFor({ state: 'attached' });
   assert.deepEqual(await page.getByLabel('Model').locator('option').allInnerTexts(), ['GPT Fast', 'GPT Deep']);
   pass('device-code sign-in completes and lists that engine\'s models');
 
-  const changeTo = async (name) => {
-    await page.getByRole('button', { name: 'Change engine' }).click();
-    await page.getByRole('button', { name }).click();
-  };
-  await changeTo(/^Claude Code/);
-  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  const changeTo = (name) => pick(name);
+  await changeTo('Claude Code');
+  await setup('Claude Code').getByText('Signed in as t@x.dev · Ready').waitFor();
   await model.locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
-  await changeTo(/^Codex/);
-  await setup('Codex').getByText('Codex is signed in.').waitFor();
+  await changeTo('Codex');
+  await setup('Codex').getByText(/· Ready/).waitFor();
   writeFileSync(join(bin, 'claude.state'), 'out');
-  await changeTo(/^Claude Code/);
+  await changeTo('Claude Code');
   await setup('Claude Code').getByText('Sign in to Claude Code to continue.').waitFor();
-  assert.ok(await page.getByRole('button', { name: /Start together/ }).isDisabled());
-  assert.equal(await model.count(), 0);
+  assert.ok(await startButton.isDisabled());
+  assert.ok(await model.isDisabled());
+  assert.deepEqual(await model.locator('option').allInnerTexts(), ['Set up first']);
   await (await browserLogin('Claude Code', 4)).click();
   await setup('Claude Code').getByPlaceholder('Paste here').fill('good');
   await setup('Claude Code').getByRole('button', { name: 'Continue', exact: true }).click();
-  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
+  await setup('Claude Code').getByText(/· Ready/).waitFor();
   assert.equal(readFileSync(join(dir, 'opened.log'), 'utf8').trim().split('\n').length, 4);
   pass('Claude manual fallback completes without reopening the browser');
-  await changeTo(/^Codex/);
+  await changeTo('Codex');
   pass('current login overrides stale prepare after sign-in and external sign-out');
 
   const post = async (path, data) => {
@@ -367,11 +363,13 @@ try {
   };
   const reused = process.argv.includes('--reuse') ? await post('/engines/eng_claude/agent', {}) : null;
   if (reused) await post(`/agents/${reused.id}/chat/model`, { model_id: 'opus' });
-  await page.getByRole('button', { name: 'Change engine' }).click().catch(() => {});
-  await page.getByRole('button', { name: /^Claude Code/ }).click();
-  await setup('Claude Code').getByText('Claude Code is signed in.').waitFor();
-  await page.getByRole('textbox', { name: /^Name/ }).fill('Mira');
-  await page.getByRole('group', { name: 'Character' }).getByRole('button', { name: /^Maker/i }).click();
+  await pick('Claude Code');
+  await setup('Claude Code').getByText(/· Ready/).waitFor();
+  await page.getByRole('textbox', { name: /^Agent name/ }).fill('Mira');
+  const characters = page.getByRole('group', { name: 'Character' });
+  await characters.getByRole('button', { name: 'Next character' }).click();
+  await characters.getByRole('button', { name: 'Next character' }).click();
+  await page.getByText('Maker · 4 of 4').waitFor();
   const chosen = reused ? 'sonnet' : 'opus';
   await model.selectOption(chosen);
   await shotBoth(page, 'web-05-ready');
@@ -380,13 +378,23 @@ try {
   await page.route('**/engines/eng_claude/agent', route => route.continue({
     postData: JSON.stringify({ ...route.request().postDataJSON(), model_id: 'removed-model' }),
   }), { times: 1 });
-  await page.getByRole('button', { name: /Start together/ }).click();
+  await startButton.click();
   await page.getByRole('alert').filter({ hasText: 'Choose a model advertised by the engine' }).waitFor();
+  await page.getByRole('list', { name: 'Setup progress' }).getByText("Create Mira's profile").waitFor();
+  assert.equal(await page.getByRole('list', { name: 'Setup progress' }).getByRole('listitem').count(), 4);
+  await shotBoth(page, 'web-preparing-failed');
   assert.deepEqual(await identities(), beforeStart);
   if (reused) assert.equal((await get(`/agents/${reused.id}/chat/model`)).current_model_id, 'opus');
   pass('a rejected model leaves the agent and model unchanged before retry');
-  await page.getByRole('button', { name: /Start together/ }).click();
+  await page.route('**/home', async (route) => { await sleep(1500); await route.continue(); }, { times: 1 });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Opening Home chat…').waitFor();
+  assert.equal(await page.locator('[aria-current="step"]').innerText(), 'Prepare first message');
+  await shotBoth(page, 'web-preparing');
+  pass('Start shows the real steps: profile saved, engine session answered, capabilities read, then Home opens');
   await page.getByLabel('Direct agents').getByText('Mira').waitFor();
+  await page.getByRole('group', { name: 'Your setup' }).getByText('Setup complete').waitFor();
+  await page.getByRole('group', { name: 'Your setup' }).getByText(/Claude Code.* is ready with/).waitFor();
   await sleep(800);
   assert.equal(await page.locator('.inspector-content').count(), 0);
   await shotBoth(page, 'web-06-standing-chat');
@@ -592,7 +600,7 @@ try {
     try {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const proto = await ctx.newPage();
-      for (const [state, name] of [['welcome', 'proto-welcome'], ['connect', 'proto-connect'], ['name', 'proto-name'], ['pick', 'proto-pick'], ['codex-code', 'proto-device'], ['claude-paste', 'proto-paste'], ['signed-in', 'proto-signed-in']]) {
+      for (const [state, name] of [['pick', 'proto-pick'], ['prep', 'proto-prepare'], ['codex-code', 'proto-device'], ['claude-paste', 'proto-paste'], ['starting', 'proto-starting'], ['chat', 'proto-greeting']]) {
         await proto.goto(`${protoUrl}/?onboarding=v0.3&state=${state}`);
         await sleep(1200);
         await shotBoth(proto, name);

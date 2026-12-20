@@ -10,7 +10,7 @@ import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 import { HandoffCard } from './HandoffCard';
-import { DraftCard, HomeEntriesCard, HomeNameCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
+import { DraftCard, HomeEntriesCard, HomeNameCard, HomeSetupCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
 import { Markdown } from './Markdown';
 
 function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory']>; onOpen?: (scopeKey: string, noteId: string) => void }) {
@@ -478,6 +478,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 }
                 if (home && part.type === 'card' && part.card) {
                   const id = `${message.id}:${index}`;
+                  if (part.card === 'home_intro') return <HomeSetupCard key={id} api={home.api} agentId={home.home.agent_id} onApps={home.onApps} />;
                   if (part.card === 'home_name') return latestHomeCard.get('home_name') === id
                     ? <HomeNameCard key={id} home={home.home} onName={home.onName} /> : null;
                   if (part.card === 'home_entries') return latestHomeCard.get('home_entries') === id && home.home.state === 'entries' && home.home.mode === 'none'

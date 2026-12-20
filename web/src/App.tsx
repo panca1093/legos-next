@@ -977,7 +977,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
-    ? { home, drafts, showWork, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
+    ? { api, home, drafts, showWork, onApps: () => { setSettingsTab('mcp'); setView('settings'); }, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
         chooseFolder: isTauri() && node.kind === 'local' ? chooseFolder : undefined, onRemote: remoteCheck }
     : undefined;
   const customAgents = agents.filter(isCustomAgent);

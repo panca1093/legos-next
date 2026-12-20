@@ -165,11 +165,11 @@ try {
     await page.getByLabel('Server address').fill(n1.origin);
     await page.getByLabel('Code character 1').fill(n1.code);
     await page.getByRole('button', { name: /^Pair/ }).click();
-    await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
-    await page.getByRole('textbox', { name: /^Name/ }).fill('Codex');
-    await page.getByRole('button', { name: /^Codex/ }).click();
+    await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+    await page.getByRole('textbox', { name: /^Agent name/ }).fill('Codex');
+    await page.getByLabel('Harness').selectOption({ label: 'Codex' });
     const started = performance.now();
-    await page.getByRole('button', { name: /Start together/ }).click();
+    await page.getByRole('button', { name: /^Start with / }).click();
     const intro = page.getByText(/I'm your first teammate/);
     await intro.waitFor({ timeout: 10000 });
     const introMs = Math.round(performance.now() - started);
@@ -180,7 +180,7 @@ try {
     n1.agentId = (await n1.items('/agents'))[0].id;
 
     await check('N1 intro, name question appear after Start with zero prompts and zero usage', async () => {
-      console.log(`  intro visible ${introMs} ms after Start together (includes agent creation + app render)`);
+      console.log(`  intro visible ${introMs} ms after Start (includes agent creation + app render)`);
       assert.equal(n1.prompted(), 0, 'prompt log must be empty');
       assert.equal(await n1.runs(), 0, 'no run/usage rows');
       assert.deepEqual(await cardsOf(n1), ['home_intro', 'home_name']);

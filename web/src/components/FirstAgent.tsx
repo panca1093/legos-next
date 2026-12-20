@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, Asterisk, CheckCircle2, CodeXml, ExternalLink, KeyRound, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Asterisk, Check, CheckCircle2, Circle, CodeXml, ExternalLink, KeyRound, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { AgentCharacter, Button, Field, IconButton } from 'virtual:legos-design-system';
+import { AgentCharacter, Button, Field } from 'virtual:legos-design-system';
 import { ApiError, Client, errorText, isMacDesktop, type Page, type Pairing, type Schema } from '../lib/client';
 import { isStarterEngine } from '../lib/conversations';
 import { SetupFrame } from './SetupFrame';
 import { StreamClient } from '../lib/stream';
-import { CharacterPicker, characters, type CharacterId } from './AgentIcon';
+import { characters, type CharacterId } from './AgentIcon';
 
 type Props = {
   pairing: Pairing;
@@ -28,7 +28,6 @@ type Panel =
   | { s: 'switch'; account?: string; authMethod?: AuthMethod; apiKeySupported?: boolean }
   | { s: 'failed'; message: string };
 
-const NAMES = ['Rhea', 'Alfred', 'Mira', 'Theo', 'Noa'];
 const ENGINE_META: Record<string, { icon: LucideIcon; account: string }> = {
   claude: { icon: Asterisk, account: 'Claude subscription' },
   codex: { icon: CodeXml, account: 'ChatGPT subscription' },
@@ -189,6 +188,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       const list = (data.items || []).filter((e) => e.status !== 'unsupported' && (!onboarding || isStarterEngine(e)));
       enginesRef.current = list;
       setEngines(list);
+      if (onboarding && list.length) void select((list.find((e) => e.prepare?.state === 'ready') ?? list[0]).id!);
       const onState = (state: string) => {
         if (state !== 'connected' || !alive) return;
         const first = firstConnect.current;
@@ -415,6 +415,21 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
             </>}
       <button type="button" className={linkClass} onClick={() => void cancelSignIn()}>Cancel</button>
     </Row>;
+  } else if (panel.s === 'signed_in' && onboarding) {
+    const who = panel.authMethod === 'api_key' ? 'Using your API key' : panel.verified === false ? '' : panel.account ? `Signed in as ${panel.account}` : 'Signed in';
+    body = <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="flex items-center gap-2 text-body-sm font-medium text-[var(--ok)]"><Check className="h-4 w-4" aria-hidden />{who ? `${who} · Ready` : 'Ready'}</span>
+      {panel.verified !== false && <span className="flex flex-wrap gap-3">
+        {panel.authMethod === 'api_key' ? <>
+          {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => openApiKey(panel)}>Replace API key</button>}
+          {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => void removeApiKey()}>Remove API key</button>}
+          <button type="button" className={linkClass} onClick={() => void signIn(true)}>Sign in with account (removes the API key)</button>
+        </> : <>
+          <button type="button" className={linkClass} onClick={() => patch(engineId, { panel: { s: 'switch', account: panel.account, authMethod: panel.authMethod, apiKeySupported: panel.apiKeySupported } })}>Switch account</button>
+          {panel.apiKeySupported && <button type="button" className={linkClass} onClick={() => openApiKey(panel)}>Use API key</button>}
+        </>}
+      </span>}
+    </div>;
   } else if (panel.s === 'signed_in') {
     body = <>
       <Row icon={<CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />}>
@@ -439,15 +454,6 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
           </div>
         )}
       </Row>
-      {onboarding && <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
-        <label className="block">
-          <span className="mb-2 block text-label text-[var(--ink-secondary)]">Model</span>
-          {models && !models.items?.length ? <p className="text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]">Default</p>
-            : <select aria-label="Model" className="engine-picker-select" disabled={!models} value={modelId} onChange={(e) => patch(engineId, { modelId: e.target.value })}>
-              {!models ? <option>Loading…</option> : models.items?.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>}
-        </label>
-      </div>}
     </>;
   } else if (panel.s === 'switch') {
     body = <Row icon={<AlertTriangle className="h-4 w-4 text-[var(--warn)]" />}>
@@ -465,6 +471,31 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
       <p className="text-body text-[var(--ink)]">{panel.message}</p>
       <Button variant="quiet" onClick={() => void select(engineId)}>Try again</Button>
     </Row>;
+  }
+
+  if (onboarding) {
+    const choose = (id: string) => { leaveLogins(engineId); void select(id); };
+    return (
+      <div className="grid gap-4 text-left">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="engine-picker-field">Harness
+            <select aria-label="Harness" className="engine-picker-select" value={engineId} disabled={!engines.length} onChange={(e) => choose(e.target.value)}>
+              {!engines.length && <option value="">Loading…</option>}
+              {engines.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            </select>
+          </label>
+          <label className="engine-picker-field">Model
+            <select aria-label="Model" className="engine-picker-select" disabled={panel.s !== 'signed_in' || !models?.items?.length} value={modelId} onChange={(e) => patch(engineId, { modelId: e.target.value })}>
+              {panel.s !== 'signed_in' || !models ? <option value="">{panel.s === 'signed_in' || panel.s === 'preparing' || panel.s === 'checking' ? 'Loading…' : 'Set up first'}</option>
+                : !models.items?.length ? <option value="">Default</option>
+                  : models.items.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
+        </div>
+        {engine && <section aria-label={`${engine.name} setup`} aria-live="polite" className={panel.s === 'signed_in' ? '' : 'rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4'}>{body}</section>}
+        {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
+      </div>
+    );
   }
 
   return (
@@ -497,47 +528,87 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
 
 export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   const api = useMemo(() => new Client(pairing.origin, pairing.token), [pairing.origin, pairing.token]);
-  const [name, setName] = useState(NAMES[0]);
+  const [name, setName] = useState('Rhea');
   const [character, setCharacter] = useState<CharacterId>('planner');
-  const [error, setError] = useState('');
-  const [starting, setStarting] = useState(false);
   const [selection, setSelection] = useState<EngineSelection | null>(null);
-  const picked = characters.find((c) => c.id === character) ?? characters[1];
-  const displayName = name.trim() || 'Your teammate';
+  const [run, setRun] = useState<{ step: number; error?: string } | null>(null);
+  const aborted = useRef(false);
+  const position = Math.max(0, characters.findIndex((c) => c.id === character));
+  const picked = characters[position];
+  const displayName = name.trim() || 'Rhea';
   const ready = selection && name.trim();
+  const engineName = selection?.label.split(' · ')[0] || 'your engine';
+  const steps = [`Create ${displayName}'s profile`, `Start ${engineName}`, 'Check workspace access', 'Prepare first message'];
+  const status = ['Setting up your orchestrator…', `Opening a session with ${selection?.label.split(' · ')[1] || 'the model'}…`, 'Checking which apps are connected…', 'Opening Home chat…'];
+  const turn = (by: number) => setCharacter(characters[(position + by + characters.length) % characters.length].id);
 
   async function start() {
-    if (!selection || !ready || starting) return;
-    setStarting(true);
-    setError('');
+    if (!selection || !ready || run && !run.error) return;
+    aborted.current = false;
+    const at = (step: number) => { if (!aborted.current) setRun({ step }); };
+    at(0);
     try {
       const { data: agent } = await api.request<Schema['Agent']>(`/engines/${selection.id}/agent`, 'POST', { name: name.trim(), character, model_id: selection.modelId || undefined });
+      at(1);
+      await api.request(`/agents/${agent.id}/chat/model`);
+      at(2);
+      await api.request(`/agents/${agent.id}/capabilities`).catch(() => undefined);
+      at(3);
+      await api.request('/home');
+      if (aborted.current) return;
       await onFinish(pairing, agent.id);
     } catch (err) {
-      setError(errorText(err));
-      setStarting(false);
+      if (!aborted.current) setRun((cur) => ({ step: cur?.step ?? 0, error: errorText(err) }));
     }
   }
 
-  return <SetupFrame dark={dark} onToggleDark={onToggleDark} pairing={pairing} portrait={<>
-    <AgentCharacter key={character} src={picked.src} anim={picked.anim} size="lg" alt={picked.label} />
-    <div className="max-w-full text-center">
+  const side = (by: number) => {
+    const next = characters[(position + by + characters.length) % characters.length];
+    return <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => turn(by)}
+      className={`flex items-center gap-2 rounded-ds-md text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${by > 0 ? 'flex-row-reverse' : ''}`}>
+      {by < 0 ? <ArrowLeft className="h-4 w-4" aria-hidden /> : <ArrowRight className="h-4 w-4" aria-hidden />}
+      <AgentCharacter src={next.src} still className="h-20 w-20 opacity-50 transition-opacity hover:opacity-100" />
+    </button>;
+  };
+
+  return <SetupFrame dark={dark} onToggleDark={onToggleDark} pairing={pairing}>
+    {run && <>
+      <span className="flex h-40 w-40 items-end justify-center overflow-hidden rounded-full border border-[var(--line)] bg-[var(--accent-tint)]">
+        <AgentCharacter key={character} src={picked.src} anim={picked.anim} className="h-36 w-36" alt={picked.label} />
+      </span>
       <h1 className="break-words text-display">{displayName}</h1>
-      <p className="mt-1 text-[length:var(--type-body-sm-size)] text-[var(--deep-muted)]">{ready ? selection.label : 'Your first teammate'}</p>
-    </div>
-    <CharacterPicker value={character} onChange={setCharacter} darkSurface />
-  </>}>
-    <div>
-      <p className="mb-2 text-overline uppercase text-[var(--accent)]">First agent</p>
-      <h2 className="text-display">Meet your teammate</h2>
-      <p className="mt-2 text-body text-[var(--ink-muted)]">Choose a name and an engine. Your teammate will use that engine’s account and models.</p>
-    </div>
-    <Field label="Name" value={name} maxLength={40} placeholder="Name your teammate" onChange={(e) => setName(e.target.value)}
-      trailing={<IconButton icon="refresh" label="Suggest another name" onClick={() => setName(NAMES[(NAMES.indexOf(name) + 1) % NAMES.length])} />} />
-    <EngineSetup api={api} onboarding onReady={setSelection} />
-    {error && <p role="alert" className="text-body text-[var(--danger)]">{error}</p>}
-    <div className="flex flex-wrap items-center justify-end gap-3">
-      <Button size="lg" variant="accent" trailing={starting ? 'spinner' : 'arrowRight'} disabled={!ready || starting} onClick={() => void start()}>Start together</Button>
+      <p className="text-body-sm text-[var(--ink-muted)]">{selection?.label}</p>
+      <ul aria-label="Setup progress" className="w-full space-y-3 rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-4 text-left shadow-[var(--shadow-frame)]">
+        {steps.map((label, i) => {
+          const failed = run.error && i === run.step;
+          return <li key={label} aria-current={i === run.step ? 'step' : undefined}
+            className={`flex items-center gap-3 text-body-sm ${i < run.step ? 'text-[var(--ink)]' : i === run.step ? 'font-medium text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}>
+            {i < run.step ? <CheckCircle2 className="h-4 w-4 text-[var(--ok)]" aria-hidden /> : failed ? <XCircle className="h-4 w-4 text-[var(--danger)]" aria-hidden /> : i === run.step ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Circle className="h-4 w-4" aria-hidden />}
+            {label}
+          </li>;
+        })}
+      </ul>
+      {run.error ? <p role="alert" className="text-body text-[var(--danger)]">{run.error}</p> : <p role="status" className="text-label text-[var(--ink-muted)]">{status[run.step]}</p>}
+      <div className="flex items-center gap-2">
+        {run.error && <Button variant="accent" onClick={() => void start()}>Try again</Button>}
+        <Button variant="ghost" onClick={() => { aborted.current = true; setRun(null); }}>Back to setup</Button>
+      </div>
+    </>}
+    <div hidden={!!run} className="flex w-full flex-col items-center gap-4">
+      <h1 className="text-display">Meet your first agent</h1>
+      <p className="max-w-xs text-body text-[var(--ink-secondary)]">I'll organize your tasks, coordinate your apps and keep track of what's next.</p>
+      <div role="group" aria-label="Character" className="mt-4 flex items-center justify-center gap-2" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowLeft' ? -1 : 1); } }}>
+        {side(-1)}
+        <AgentCharacter key={character} src={picked.src} anim={picked.anim} className="h-44 w-44" alt={picked.label} />
+        {side(1)}
+      </div>
+      <p aria-live="polite" className="text-label text-[var(--ink-muted)]">{picked.label} · {position + 1} of {characters.length}</p>
+      <div className="mt-2 grid w-full gap-4 text-left">
+        <Field label="Agent name" value={name} maxLength={40} placeholder="Give your agent a name" onChange={(e) => setName(e.target.value)} />
+        <EngineSetup api={api} onboarding onReady={setSelection} />
+        <Button size="lg" variant="accent" trailing="arrowRight" disabled={!ready} onClick={() => void start()}>Start with {displayName}</Button>
+      </div>
+      <p className="text-label text-[var(--ink-muted)]">Nothing runs until you send your first message.</p>
     </div>
   </SetupFrame>;
 }

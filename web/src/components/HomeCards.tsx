@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Compass, FolderGit2, ListChecks, Wrench } from 'lucide-react';
+import { ArrowUpRight, Check, Compass, FolderGit2, ListChecks, ShieldCheck, Sparkles, Unplug, Wrench } from 'lucide-react';
 import { Button, Checklist, Field, Status } from 'virtual:legos-design-system';
-import { ApiError, errorText, type Schema } from '../lib/client';
+import { ApiError, errorText, type Client, type Schema } from '../lib/client';
 import { column, needsText, type Goal } from '../lib/goals';
 import type { Message } from '../lib/conversations';
 import { GoalCard, type GoalAction } from './GoalCard';
@@ -9,12 +9,14 @@ import { GoalCard, type GoalAction } from './GoalCard';
 export type Draft = Schema['Draft'];
 export type DraftAction = 'accept' | 'decline' | 'revise' | 'continue';
 export type HomeContext = {
+  api: Client;
   home: Schema['Home'];
   drafts: Draft[];
   showWork: boolean;
   onName: (name: string) => Promise<void>;
   onEntry: (entry: 'plan' | 'task' | 'brainstorm') => Promise<void>;
   onTour: () => void;
+  onApps?: () => void;
   onWork: () => void;
   onDraft: (draft: Draft, action: DraftAction, value?: string) => Promise<void>;
   chooseFolder?: () => Promise<string | null>;
@@ -57,6 +59,39 @@ export function HomeNameCard({ home, onName }: { home: Schema['Home']; onName: H
 }
 
 const choice = 'group flex flex-col items-start gap-3 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50';
+
+export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: string; onApps?: () => void }) {
+  const [setup, setSetup] = useState<{ engine: string; model: string; apps: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const get = <T,>(path: string) => api.request<T>(path).then((res) => res.data).catch(() => undefined);
+    void (async () => {
+      const agent = await get<Schema['Agent']>(`/agents/${agentId}`);
+      const [engine, models, caps] = await Promise.all([
+        agent?.engine_id ? get<Schema['Engine']>(`/engines/${agent.engine_id}`) : undefined,
+        get<Schema['ChatModels']>(`/agents/${agentId}/chat/model`),
+        get<Schema['AgentCapabilities']>(`/agents/${agentId}/capabilities`),
+      ]);
+      if (alive && engine) setSetup({
+        engine: engine.name || 'Your engine',
+        model: models?.items?.find((item) => item.id === models.current_model_id)?.name || '',
+        apps: caps?.items.filter((item) => item.kind === 'connector' || item.kind === 'server').length ?? 0,
+      });
+    })();
+    return () => { alive = false; };
+  }, [api, agentId]);
+  if (!setup) return null;
+  const line = 'flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]';
+  return <div className="grid gap-3" aria-label="Your setup" role="group">
+    <span className="inline-flex w-fit items-center gap-2 rounded-ds-pill border border-[var(--line)] px-3 py-1 text-label text-[var(--ok)]"><Check className="h-4 w-4" aria-hidden /> Setup complete</span>
+    <h3 className="text-heading">Your setup</h3>
+    <ul className="grid gap-2">
+      <li className={line}><Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span><b className="font-semibold text-[var(--ink)]">{setup.engine}</b> is ready{setup.model ? ` with ${setup.model}` : ''}.</span></li>
+      <li className={line}><Unplug className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span>{setup.apps ? `${setup.apps} ${setup.apps === 1 ? 'app' : 'apps'} connected.` : <>No apps connected yet.{onApps && <> <button type="button" className="font-medium text-[var(--accent)] underline-offset-2 hover:underline" onClick={onApps}>Connect an app</button></>}</>}</span></li>
+      <li className={line}><ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span>I'll ask before using an app. Drafts stay here for your review.</span></li>
+    </ul>
+  </div>;
+}
 
 export function HomeEntriesCard({ onEntry, onTour }: Pick<HomeContext, 'onEntry' | 'onTour'>) {
   const { pending, error, run } = useAction();
