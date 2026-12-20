@@ -233,7 +233,7 @@ try {
     const tourTitles = ['The rail', 'The sidebar', 'Needs you', 'The composer'];
     await check('tour: Next walks rail, sidebar, Needs you, composer, then Done restores the prior view', async () => {
       await page.getByRole('button', { name: 'Work Items' }).click();
-      const viewBefore = await page.locator('nav[aria-label="Primary navigation"] [aria-current="page"]').getAttribute('aria-label');
+      await page.getByRole('main', { name: 'Board' }).waitFor();
       await page.getByRole('button', { name: 'Sessions & code' }).click();
       await page.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Show me around/ }).click();
       const prompts = n1.prompted();
@@ -248,7 +248,6 @@ try {
       assert.equal(n1.prompted(), prompts, 'tour makes no prompt call');
       assert.equal(await n1.runs(), 0);
       assert.equal(await page.locator('nav[aria-label="Primary navigation"] [aria-current="page"]').getAttribute('aria-label'), 'Sessions & code');
-      assert.ok(viewBefore); // visited Board first, tour started from Sessions
     });
     await check('tour: Skip, Escape and keyboard (Tab stays inside, Enter advances) all close it and restore navigation', async () => {
       const start = async () => { await page.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Show me around/ }).click(); await tourDialog().waitFor(); };
