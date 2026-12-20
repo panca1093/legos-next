@@ -73,7 +73,7 @@ export function QuickReplies({ options }: { options: { label: string; onClick: (
   );
 }
 
-export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow }: {
+export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow, studio, sendLabel, onStartEmpty }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -85,6 +85,9 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   access?: ReactNode;
   textareaRef?: Ref<HTMLTextAreaElement>;
   autoGrow?: boolean;
+  studio?: boolean;
+  sendLabel?: string;
+  onStartEmpty?: () => void;
 }) {
   const area = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
@@ -94,11 +97,33 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
       el.style.height = `${el.scrollHeight}px`;
     }
   }, [value, autoGrow]);
+  const metadata = studio && (context || model || access) ? (
+    <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">{context}</div>
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{model}{access}</div>
+    </div>
+  ) : null;
+  const send = (
+    <button
+      type="button"
+      onClick={onSend}
+      disabled={!value.trim()}
+      aria-label={sendLabel || 'Send'}
+      className={studio
+        ? `flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-md bg-[var(--accent)] text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`
+        : `ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] transition-opacity disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
+    >
+      <ArrowUp className="h-4 w-4" />
+    </button>
+  );
   return (
-    <div data-tour="composer" className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
-      {context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
-      <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
-        <label>
+    <div data-tour="composer" className={studio ? undefined : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"}>
+      {!studio && context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
+      <div className={studio
+        ? "flex items-end gap-1 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-2 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"
+        : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"}>
+        {studio && attach}
+        <label className={studio ? "flex min-w-0 flex-1 self-center" : undefined}>
           <span className="sr-only">{label}</span>
           <textarea
             ref={(node) => {
@@ -111,7 +136,7 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 if (value.trim()) onSend();
               }
@@ -120,21 +145,16 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
             className="w-full resize-none bg-transparent px-1 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
           />
         </label>
-        <div className="flex items-center gap-1">
+        {studio ? send : <div className="flex items-center gap-1">
           {attach ? <div className="flex shrink-0">{attach}</div> : null}
           <div className="flex min-w-0 flex-1 items-center">{model}</div>
           {access ? <div className="flex min-w-0 shrink items-center">{access}</div> : null}
-          <button
-            type="button"
-            onClick={onSend}
-            disabled={!value.trim()}
-            aria-label="Send"
-            className={`ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] transition-opacity disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
-          >
-            <ArrowUp className="h-4 w-4" />
-          </button>
-        </div>
+          {send}
+        </div>}
       </div>
+      {metadata}
+      {onStartEmpty && !value.trim() && <button type="button" onClick={onStartEmpty}
+        className={`rounded-ds-sm px-2 py-1 text-body-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)] ${FOCUS}`}>Start empty session</button>}
     </div>
   );
 }

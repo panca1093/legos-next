@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AgentIcon } from './AgentIcon';
-import { Button, Composer, ComposerChip, ComposerMenu, NewThreadLanding } from 'virtual:legos-design-system';
-import { FolderGit2, MessageSquare } from 'lucide-react';
+import { Button, ComposerMenu, Icon, NewThreadLanding } from 'virtual:legos-design-system';
+import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type FileSelection } from './ComposerAttachments';
 import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
 import { sessionTab, type Tree } from './WorkspaceSidebar';
@@ -22,27 +22,32 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
   const [created, setCreated] = useState<Tab>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const sentPrompt = useRef<{ text: string; key: string } | null>(null);
+  const [files, setFiles] = useState<FileSelection[]>([]);
+  const field = useGrowingComposer(prompt);
+  const inFlight = useRef(false);
+  const sentPrompt = useRef<{ text: string; files: FileSelection[]; key: string } | null>(null);
 
   const tree = trees.find((tree) => tree.space?.id === spaceId);
   const repos = tree?.repos || [];
   const leads = agents.filter((agent) => agent.id && tree?.space?.agent_ids?.includes(agent.id));
-  const lead = leadId || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
+  const lead = leads.find((agent) => agent.id === leadId)?.id || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
   const apiMode = mode === 'new' ? 'branch'
     : selectedBranch?.worktree_id ? 'reuse'
       : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
         : 'existing';
-  const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !branch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
+  const submitDisabled = saving || (!created && (!lead || (!!sourceId && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
   const repoWorktreeIds = (repos.find(({ source }) => source?.id === sourceId)?.worktrees || []).map((wt) => wt.id).join(',');
   const presets = trees.flatMap(({ space, repos }) => {
-    const chat = { key: `${space?.id}:`, spaceId: space?.id || '', sourceId: '', label: space?.name || '', detail: 'No repository', icon: MessageSquare };
-    const items = repos.length
-      ? repos.map(({ source }) => ({ key: `${space?.id}:${source?.id}`, spaceId: space?.id || '', sourceId: source?.id || '', label: source?.name || '', detail: space?.name || '', icon: FolderGit2 }))
-      : [chat];
-    return target.agentId && repos.length ? [chat, ...items] : items;
-  }).filter((item) => !target.agentId || trees.find(({ space }) => space?.id === item.spaceId)?.space?.agent_ids?.includes(target.agentId!));
+    if (!space?.id || (target.agentId && !space.agent_ids?.includes(target.agentId))) return [];
+    return [
+      { key: `${space.id}:`, spaceId: space.id, sourceId: '', label: space.name || '', detail: 'No repository' },
+      ...repos.flatMap(({ source }) => source?.id ? [{
+        key: `${space.id}:${source.id}`, spaceId: space.id, sourceId: source.id, label: source.name || '', detail: space.name || '',
+      }] : []),
+    ];
+  });
 
   useEffect(() => {
     if (!sourceId) return;
@@ -87,17 +92,19 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
     }
   }
 
-  async function submit(event?: React.FormEvent, first = prompt) {
-    event?.preventDefault();
-    if (saving) return;
+  async function submit(first = prompt) {
+    if (inFlight.current || submitDisabled) return;
+    inFlight.current = true;
     setSaving(true);
     setError('');
     try {
+      const text = first.trim();
+      const attachments = await encodeAttachments(files);
       let tab = created;
       if (!tab) {
         const resolvedMode = sourceId ? apiMode : 'none';
         const { data } = await api.request<Schema['Session']>(`/spaces/${spaceId}/sessions`, 'POST', {
-          title: first.trim().length > 42 ? `${first.trim().slice(0, 42).trim()}…` : first.trim(), lead_agent_id: lead,
+          title: text.length > 42 ? `${text.slice(0, 42).trim()}…` : text, lead_agent_id: lead,
           mode: resolvedMode, source_id: sourceId || undefined,
           branch: resolvedMode === 'checkout' || resolvedMode === 'existing' ? branch : undefined,
           from_branch: resolvedMode === 'branch' ? branch : undefined,
@@ -107,14 +114,15 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
         if (!tab) throw new Error('The daemon did not return a session ID');
         setCreated(tab);
       }
-      const text = first.trim();
-      if (text) {
-        if (sentPrompt.current?.text !== text) sentPrompt.current = { text, key: crypto.randomUUID() };
-        await api.request(`/sessions/${tab.id}/messages`, 'POST', { text }, { 'Idempotency-Key': sentPrompt.current.key });
+      if (text || attachments.length) {
+        if (sentPrompt.current?.text !== text || sentPrompt.current.files !== files) {
+          sentPrompt.current = { text, files, key: crypto.randomUUID() };
+        }
+        await api.request(`/sessions/${tab.id}/messages`, 'POST', { ...(text ? { text } : {}), ...(attachments.length ? { attachments } : {}) }, { 'Idempotency-Key': sentPrompt.current.key });
       }
       onCreated(tab);
     } catch (error) { setError(errorText(error)); }
-    finally { setSaving(false); }
+    finally { inFlight.current = false; setSaving(false); }
   }
 
   function close() {
@@ -156,10 +164,30 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
 
   const spaceInfo = [tree?.space?.description, tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
   const composer = (
-    <Composer value={prompt} onChange={setPrompt} onSend={() => void submit()} placeholder="What’s on your mind?" ariaLabel="First message" sendLabel={created ? 'Retry message' : 'Start session'}
-      maxLength={20_000} autoFocus onAttach={null} disabled={submitDisabled}
-      context={<>
-        <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository or space" label={repo?.name || spaceName} detail={repo ? undefined : 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
+    <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <div className="lx-composer-card">
+        <AttachmentList files={files} disabled={saving} onChange={setFiles} />
+        <textarea ref={field} data-ds-raw="multiline composer" value={prompt} onChange={(event) => setPrompt(event.target.value)}
+          placeholder="Describe the task or ask a question…" aria-label="First message" rows={1} maxLength={20_000}
+          autoFocus disabled={saving} onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (prompt.trim() || files.length) void submit();
+          }} />
+        <div className="lx-composer-bar composer-toolbar">
+          <AttachmentPicker files={files} disabled={saving} onChange={setFiles} onError={setError} />
+          <div className="composer-actions">
+            <button type="submit" className="lx-send" disabled={submitDisabled || (!prompt.trim() && !files.length)}
+              aria-label={created ? 'Retry message' : 'Start session'}>
+              <Icon name="arrowUp" size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="composer-meta"><div className="composer-scope">
+        <ComposerMenu title="Lead agent" label={leadAgent?.name || 'No lead agent'} disabled={locked || !leads.length} value={lead}
+          options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))} onChange={setLeadId} />
+        <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository or space" label={spaceName} detail={repo?.name || 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
           options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
           onChange={(key) => {
             const item = presets.find((preset) => preset.key === key);
@@ -173,10 +201,8 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
           <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
             options={branchOptions} onChange={setBranch} />
         </>}
-      </>}
-      model={<ComposerMenu title="Lead agent" label={leadAgent?.name || 'No lead agent'} detail={engines.find((engine) => engine.id === leadAgent?.engine_id)?.name} disabled={locked || !leads.length} value={lead}
-        options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))} onChange={setLeadId} />}
-      access={<ComposerChip label="Ask before starting" disabled />} />
+      </div>{engineName && <span className="composer-agent">{engineName}</span>}</div>
+    </form>
   );
 
   const leadName = leadAgent?.name || 'The lead agent';
@@ -198,8 +224,9 @@ export function NewSessionView({ api, trees, agents, engines, target, onAddSpace
           avatar={agentStart && leadAgent ? <AgentIcon agent={leadAgent} size="xl" showTooltip={false} animate /> : undefined}
           composer={<>{composer}{error && <p role="alert" className="form-error">{error}</p>}
             {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
-          starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(undefined, sample); } }))}
-          footer={<><Button variant="ghost" icon="plus" onClick={onAddSpace}>Add space / repo</Button><span>Space memory, MCP servers and approval guardrails attach automatically.</span></>} />
+          starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(sample); } }))}
+          footer={<><Button variant="ghost" icon="plus" onClick={onAddSpace}>Add space / repo</Button>{!locked && !prompt.trim() && files.length === 0 &&
+            <Button variant="ghost" disabled={submitDisabled} onClick={() => void submit('')}>Start empty session</Button>}</>} />
       </div>
     </div>
   );

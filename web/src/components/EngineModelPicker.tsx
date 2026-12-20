@@ -42,6 +42,7 @@ export function EngineModelPicker({
   const [brief, setBrief] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const readyEngines = engines.filter((engine) => engine.status === 'ready' && isStarterEngine(engine));
   const customAgents = agents.filter(isCustomAgent);
@@ -63,6 +64,7 @@ export function EngineModelPicker({
       if (event.key === 'Escape') {
         setOpen(false);
         setHandoffOpen(false);
+        triggerRef.current?.focus();
       }
     }
     document.addEventListener('mousedown', onPointer);
@@ -190,14 +192,17 @@ export function EngineModelPicker({
 
   return <div className="engine-picker" ref={rootRef}>
     <button
+      ref={triggerRef}
       type="button"
       className="engine-picker-trigger"
+      title="Change harness and model"
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={toggle}
     >
       <span>{triggerLabel}</span>
       {asksBeforeChange && <span className="engine-picker-badge">asks before every change</span>}
+      <Icon name="chevronDown" size={13} />
     </button>
     {open && <div className="engine-picker-popover" role="dialog" aria-label="Engine and model">
       {!handoffOpen ? <>

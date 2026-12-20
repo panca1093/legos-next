@@ -325,7 +325,7 @@ export function StatusBar({
   }
 
   return (
-    <footer role="contentinfo" aria-label="Status bar" className="status-bar" data-tour="needs">
+    <footer role="contentinfo" aria-label="Status bar" className="status-bar">
       <div className="status-segment">
         <button
           type="button"

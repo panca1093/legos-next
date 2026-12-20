@@ -232,7 +232,7 @@ try {
     const tourDialog = () => page.locator('[role=dialog][aria-modal=true]');
     const tourTitles = ['The rail', 'The sidebar', 'Needs you', 'The composer'];
     await check('tour: Next walks rail, sidebar, Needs you, composer, then Done restores the prior view', async () => {
-      await page.getByRole('button', { name: 'Board · all goals' }).click();
+      await page.getByRole('button', { name: 'Work Items' }).click();
       const viewBefore = await page.locator('nav[aria-label="Primary navigation"] [aria-current="page"]').getAttribute('aria-label');
       await page.getByRole('button', { name: 'Sessions & code' }).click();
       await page.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Show me around/ }).click();
@@ -817,18 +817,23 @@ try {
   await check('new-thread landing for an agent, a repo and a space renders on desktop and fits a phone in light and dark', async () => {
     const landings = async (page, tag, phone) => {
       const seen = new Set();
+      const tree = page.getByRole('complementary', { name: 'Workspace tree' });
+      const newChat = tree.getByRole('button', { name: /^New chat with / }).first();
+      const scopedSessions = tree.getByRole('button', { name: /^New session in / });
+      if (phone) await page.getByRole('tab', { name: /Home Chat/ }).waitFor();
       const sidebar = async () => {
         const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
-        if (phone && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await tree.waitFor();
       };
       await sidebar();
-      await page.getByRole('button', { name: /^New chat with / }).first().waitFor();
-      await page.getByRole('button', { name: /^New session in / }).first().waitFor();
-      const count = (await page.getByRole('button', { name: /^New session in / }).count()) + 1;
+      await newChat.waitFor();
+      await scopedSessions.first().waitFor();
+      const count = (await scopedSessions.count()) + 1;
       for (let index = 0; index < count; index++) {
         await sidebar();
-        if (index === 0) await page.getByRole('button', { name: /^New chat with / }).first().click();
-        else await page.getByRole('button', { name: /^New session in / }).nth(index - 1).click();
+        if (index === 0) await newChat.click();
+        else await scopedSessions.nth(index - 1).click();
         const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for|What should we look into in/ });
         await heading.waitFor();
         const kind = /working on/.test(await heading.innerText()) ? 'agent' : /next for/.test(await heading.innerText()) ? 'repo' : 'space';

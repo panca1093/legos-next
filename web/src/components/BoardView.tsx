@@ -15,7 +15,7 @@ export function BoardView({ goals, spaces, agents, onOpen }: {
   return <main className="board" aria-label="Board">
     <header>
       <div>
-        <h1>Board</h1>
+        <h1>Work Items</h1>
         <p>{needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} Every goal across your spaces.</p>
       </div>
       <div role="group" aria-label="Space" className="board-filter">

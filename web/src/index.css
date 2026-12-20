@@ -1617,3 +1617,25 @@ a.explorer-source:hover { background: var(--surface-3); }
 *:hover::-webkit-scrollbar-thumb { background: var(--line-strong); }
 .lx-composer textarea { scrollbar-width: none; }
 .lx-composer textarea::-webkit-scrollbar { display: none; }
+
+.page-library {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+.page-library > .account-action { height: var(--header-height); padding-inline: var(--space-4); }
+.page-library .workspace-sidebar { flex: 1; }
+.mac-app .page-library { padding-top: var(--header-height); }
+.activity-library {
+  padding: var(--space-3);
+  gap: var(--space-3);
+  overflow-y: auto;
+  font-size: var(--type-body-sm-size);
+}
+.activity-library .inspector-section-heading { margin-top: var(--space-2); }
+.activity-library small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.activity-library .inspector-approval { overflow-wrap: anywhere; }
+.agent-tab-strip [role="tab"] { width: var(--control-md); height: var(--control-md); justify-content: center; position: relative; }
+.agent-tab-strip [role="tab"] > span { position: absolute; top: 0; right: 0; }

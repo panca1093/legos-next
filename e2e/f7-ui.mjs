@@ -347,6 +347,7 @@ try {
   }));
   const page = await context.newPage();
   await page.goto(web, { waitUntil: 'networkidle' });
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Org chart & A2A' }).click();
   await page.getByRole('heading', { name: 'Org chart & structured A2A' }).waitFor();
 
@@ -404,6 +405,7 @@ try {
     const pPage = await browser.newPage({ viewport });
     await pPage.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
     await pPage.goto(prototype, { waitUntil: 'networkidle' });
+    await pPage.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
     await pPage.getByRole('button', { name: 'Org chart & A2A' }).click();
     await pPage.getByRole('heading', { name: 'Org chart & structured A2A' }).waitFor();
     await sleep(300);

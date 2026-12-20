@@ -60,6 +60,7 @@ const roster = label => page.getByRole('tab', { name: label, exact: typeof label
 const file = page.locator('section[aria-label="SOUL.md"]');
 const settings = () => button(name + ' settings', panel).click();
 const open = async (archived = false) => {
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button('Org chart & A2A').click();
   await roster(archived ? 'Archived' : /^Agent roster/);
   await button('Open ' + name).click();
@@ -192,7 +193,7 @@ try {
   await schedule.click();
   await eventually(async () => !(await schedule.isChecked()));
   await eventually(async () => !(await api('/routines/' + routine.id)).enabled);
-  await button('Chat access level', panel).click();
+  await panel.getByRole('button', { name: /^Chat access level/ }).click();
   await panel.locator('[role="menuitemradio"][data-level="plan"]').click();
   await eventually(async () => (await api(base + '/chat/access')).level === 'plan');
   assert.equal(await panel.getByRole('textbox', { name: 'Role' }).count(), 0);
@@ -269,6 +270,7 @@ try {
   await search.waitFor({ state: 'hidden' });
   await shot('model');
   await button('Back to settings', panel).click();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button('Org chart & A2A').click();
   await roster(/^Agent roster/);
   const card = page.locator('section').filter({ has: button('Open ' + name) });

@@ -3,10 +3,11 @@ import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design
 import { readUsdLimit } from './BudgetEditor';
 import { attachRepository, errorText, type Client, type Schema } from '../lib/client';
 import type { Tree } from './WorkspaceSidebar';
+import './library.css';
 
 type Listing = { path: string; parent: string | null; is_repo: boolean; entries: { name: string; is_repo: boolean }[] };
 
-function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPick: (path: string) => void }) {
+function FolderPicker({ api, start, onPick, disabled }: { api: Client; start: string; onPick: (path: string) => void; disabled: boolean }) {
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState('');
   async function open(path: string) {
@@ -21,12 +22,12 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
     <div className="folder-picker-head">
       <IconButton icon="arrowLeft" label="Parent folder" size="sm" onClick={() => listing?.parent && void open(listing.parent)} />
       <span className="folder-picker-path" title={listing?.path}>{listing?.path}</span>
-      {listing?.is_repo && <Button size="sm" variant="accent" onClick={() => onPick(listing.path)}>Use this repository</Button>}
+      {listing?.is_repo && <Button size="sm" variant="accent" disabled={disabled} onClick={() => onPick(listing.path)}>Use this repository</Button>}
     </div>
     {error && <p role="alert" className="form-error">{error}</p>}
     <ul className="folder-picker-list">
       {listing?.entries.map((entry) => <li key={entry.name}>
-        <button type="button" onClick={() => listing && void open(`${listing.path}/${entry.name}`)}>
+        <button type="button" disabled={disabled} onClick={() => listing && void open(`${listing.path}/${entry.name}`)}>
           <Icon name={entry.is_repo ? 'branch' : 'folder'} size={14} />
           <span>{entry.name}</span>
           {entry.is_repo && <span className="folder-picker-tag">repo</span>}
@@ -155,7 +156,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
       : Boolean(createName.trim());
   const locked = !!created || saving;
 
-  return <dialog ref={dialog} className="workspace-dialog" onCancel={(event) => {
+  return <dialog ref={dialog} className="workspace-dialog studio-workspace-dialog" onCancel={(event) => {
     event.preventDefault();
     if (!saving) onClose();
   }} aria-labelledby="workspace-dialog-title">
@@ -201,14 +202,14 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
             <Icon name="chevronDown" size={14} />
           </span>
         </label>}
-        {showRepo && <fieldset className="repository-fields">
+        {showRepo && <fieldset className="repository-fields" disabled={saving}>
           <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
           <SourceCards value={sourceMode} onChange={(next) => { setSourceMode(next); setError(''); }} disabled={saving} />
           {sourceMode === 'local' ? (
             repoPath
               ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
                 <Button size="sm" variant="ghost" onClick={() => setRepoPath('')}>Change</Button></div>
-              : <FolderPicker api={api} start="" onPick={setRepoPath} />
+              : <FolderPicker api={api} start="" onPick={setRepoPath} disabled={saving} />
           ) : sourceMode === 'clone' ? (
             <div className="space-y-3">
               <Field label="Repository URL" value={cloneUrl} maxLength={4096} placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
@@ -232,7 +233,6 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
                 onChange={(event: React.ChangeEvent<HTMLInputElement>) => setCreatePath(event.target.value)} />
             </div>
           )}
-          <p className="dialog-note">Worktree isolation is on: agents check out branches in their own worktrees automatically.</p>
         </fieldset>}
         {mode === 'space' && !created && agents.length > 0 && <div className="dialog-agents">
           <span className="dialog-label">Assigned agents</span>

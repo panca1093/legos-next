@@ -74,6 +74,7 @@ async function openSession(session) {
   if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
 }
 async function openFiles() {
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button(page, 'Org chart & A2A').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button(page, 'Open ' + name).click();

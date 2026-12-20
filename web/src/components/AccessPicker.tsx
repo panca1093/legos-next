@@ -98,6 +98,7 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
   }
 
   const level = access?.level;
+  const label = level ? `Chat access level · ${accessLabel(level)}` : 'Chat access level';
   return <div
     className="access-picker"
     ref={rootRef}
@@ -110,8 +111,8 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
       type="button"
       className="access-trigger"
       data-level={level}
-      title={!access && error ? error : undefined}
-      aria-label="Chat access level"
+      title={!access && error ? error : label}
+      aria-label={label}
       aria-haspopup="menu"
       aria-expanded={open}
       onClick={toggle}

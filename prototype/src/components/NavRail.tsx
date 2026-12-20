@@ -1,5 +1,7 @@
-import { Columns3, House, MessageSquareCode, Network } from 'lucide-react';
+import { Bell, Blocks, CalendarClock, ChevronLeft, ChevronRight, Columns3, House, Layers, ListTodo, Moon, Network, Settings, Sun } from 'lucide-react';
+import { useState } from 'react';
 import type { NavView } from '../types/studio';
+import './shell.css';
 
 interface NavRailProps {
   view: NavView;
@@ -7,84 +9,66 @@ interface NavRailProps {
   needsCount: number;
   accountOpen: boolean;
   onToggleAccount: () => void;
+  onActivity?: () => void;
+  activityOpen?: boolean;
+  onTheme?: () => void;
+  dark?: boolean;
 }
 
-/**
- * The icon column of the left panel. It shares the sidebar's surface and sits flush against it,
- * so rail and sidebar read as one panel (like Codex).
- */
 export function NavRail({
-  view,
-  onChangeView,
-  needsCount,
-  accountOpen,
-  onToggleAccount,
+  view, onChangeView, needsCount, accountOpen, onToggleAccount, onActivity, activityOpen, onTheme, dark,
 }: NavRailProps) {
-  const navItems: {
-    id: NavView;
-    label: string;
-    icon: typeof House;
-    badge?: number;
-  }[] = [
-    { id: 'home', label: 'Home dashboard', icon: House },
-    { id: 'sessions', label: 'Sessions & code', icon: MessageSquareCode, badge: needsCount },
-    { id: 'board', label: 'Board · all goals', icon: Columns3 },
-    { id: 'agents', label: 'Org chart & A2A', icon: Network },
-  ];
-
-  const button = (active: boolean) =>
-    `relative flex h-9 w-9 items-center justify-center rounded-ds-md transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-bright)] ${
-      active
-        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-        : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
-    }`;
+  const [pinned, setPinned] = useState(true);
+  const Grip = pinned ? ChevronLeft : ChevronRight;
+  const Theme = dark ? Sun : Moon;
+  const button = 'prototype-rail-tool relative flex h-9 w-9 items-center justify-center rounded-ds-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-bright)]';
 
   return (
-    <nav
-      data-tour="rail"
-      aria-label="Primary navigation"
-      className="flex h-full w-13 shrink-0 flex-col items-center justify-between bg-[var(--surface-subtle)] py-2 select-none"
-    >
-      <div className="flex flex-col items-center gap-1">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = view === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onChangeView(item.id)}
-              title={item.label}
-              aria-label={item.label}
-              aria-current={active ? 'page' : undefined}
-              className={button(active)}
-            >
-              <Icon className="h-4.5 w-4.5" strokeWidth={1.85} />
-              {item.badge && item.badge > 0 ? (
-                <span
-                  aria-label={`${item.badge} pending approval`}
-                  className="tabular-nums absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--warn)] px-1 font-mono text-mono-sm font-semibold text-[var(--on-accent)] ring-2 ring-[var(--surface)] dark:bg-[var(--warn)] dark:text-[var(--on-accent)]"
-                >
-                  {item.badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-col items-center gap-1">
-        <button
-          type="button"
-          onClick={onToggleAccount}
-          title="Saiful Panca · Workspace owner"
-          aria-label="Account menu"
-          aria-expanded={accountOpen}
-          className="font-display flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-label font-semibold text-[var(--accent)] transition-colors hover:brightness-95"
-        >
+    <div className="prototype-rail-zone" data-pinned={pinned}>
+      <button type="button" className="prototype-rail-grip" aria-pressed={pinned}
+        aria-label={pinned ? 'Hide rail' : 'Pin rail'} title={pinned ? 'Hide rail' : 'Pin rail'} onClick={() => setPinned(!pinned)}>
+        <Grip size={14} aria-hidden />
+      </button>
+      <nav data-tour="rail" aria-label="Primary navigation"
+        className="prototype-rail flex h-full w-13 shrink-0 select-none flex-col items-center gap-2 bg-[var(--surface)] py-3">
+        <span className="flex h-9 w-9 items-center justify-center text-[var(--accent)]" title="Legos Studio">
+          <Blocks size={17} aria-hidden />
+        </span>
+        <button type="button" className={button} title="Workspace" aria-label="Sessions & code"
+          aria-current={view === 'sessions' && !activityOpen ? 'page' : undefined}
+          onClick={() => onChangeView('sessions')}><Layers size={19} aria-hidden /></button>
+        <button type="button" className={button} title="Needs you & activity" aria-label="Needs you & activity"
+          aria-pressed={Boolean(activityOpen)} disabled={!onActivity} onClick={onActivity}>
+          <Bell size={19} aria-hidden />
+          {needsCount > 0 && <span aria-label={`${needsCount} pending approvals`}
+            className="absolute right-0 top-0 grid h-4 min-w-4 place-items-center rounded-full bg-[var(--warn)] px-1 text-mono-sm text-[var(--on-accent)]">
+            {needsCount}
+          </span>}
+        </button>
+        <button type="button" className={button} disabled title="Tasks · Coming soon" aria-label="Tasks · Coming soon">
+          <ListTodo size={19} aria-hidden />
+        </button>
+        <button type="button" className={button} disabled title="Scheduler · Coming soon" aria-label="Scheduler · Coming soon">
+          <CalendarClock size={19} aria-hidden />
+        </button>
+        <div className="grow" />
+        {!onActivity && ([
+          ['home', 'Home dashboard', House], ['board', 'Board · all goals', Columns3], ['agents', 'Org chart & A2A', Network],
+        ] as const).map(([id, label, Icon]) => <button key={id} type="button" className={button} title={label}
+          aria-label={label} aria-current={view === id ? 'page' : undefined} onClick={() => onChangeView(id)}>
+          <Icon size={19} aria-hidden />
+        </button>)}
+        {onTheme && <button type="button" className={button} aria-label={dark ? 'Light theme' : 'Dark theme'}
+          title={dark ? 'Light theme' : 'Dark theme'} onClick={onTheme}><Theme size={19} aria-hidden /></button>}
+        <button type="button" className={button} title="Settings" aria-label="Settings"
+          aria-current={view === 'settings' ? 'page' : undefined} onClick={() => onChangeView('settings')}>
+          <Settings size={19} aria-hidden />
+        </button>
+        <button type="button" onClick={onToggleAccount} title="Account menu" aria-label="Account menu" aria-expanded={accountOpen}
+          className="font-display flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-label font-semibold text-[var(--accent)] transition-colors hover:brightness-95">
           SP
         </button>
-      </div>
-    </nav>
+      </nav>
+    </div>
   );
 }

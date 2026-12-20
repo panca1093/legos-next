@@ -114,7 +114,7 @@ try {
   await shot('session-review');
   step('start → the goal waits in review with both checks passed; nothing was pushed');
 
-  await page.getByRole('button', { name: 'Board · all goals' }).click();
+  await page.getByRole('button', { name: 'Work Items' }).click();
   await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Add a hello file' }).waitFor();
   await shot('board-needs');
   await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Add a hello file' }).click();
@@ -123,7 +123,7 @@ try {
   await shot('session-done');
   step('accept → done with PR #42 on the card');
 
-  await page.getByRole('button', { name: 'Board · all goals' }).click();
+  await page.getByRole('button', { name: 'Work Items' }).click();
   await page.getByRole('region', { name: 'Done' }).getByRole('button', { name: 'Add a hello file' }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Needs you' }).getByText('Nothing waiting on you.').count(), 1);
   await shot('board');
@@ -134,7 +134,7 @@ try {
     await reference.setViewportSize({ width: 1440, height: 860 });
     await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
     await reference.goto(prototype);
-    await reference.getByRole('button', { name: 'Board · all goals' }).click();
+    await reference.getByRole('button', { name: 'Work Items' }).click();
     await reference.getByRole('heading', { name: 'Board' }).waitFor();
     await reference.screenshot({ path: join(shots, 'f1-prototype-board-light.png') });
     await reference.evaluate(() => document.documentElement.classList.add('dark'));

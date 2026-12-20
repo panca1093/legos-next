@@ -1,0 +1,186 @@
+.lx-composer.studio-composer {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.studio-composer .lx-composer-card {
+  display: grid;
+  grid-template-columns: var(--control-md) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+.studio-composer .lx-composer-card > textarea {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  min-width: 0;
+  max-height: calc(var(--space-8) * 6);
+  padding: 0 var(--space-1);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+
+.studio-composer .composer-toolbar {
+  display: contents;
+}
+
+.studio-composer .composer-attachments {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.studio-composer .composer-actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) > textarea {
+  width: 100%;
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) .composer-toolbar {
+  display: flex;
+  justify-content: space-between;
+}
+
+.studio-composer :is(.lx-send, .attachment-toggle) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  padding: 0;
+  margin: 0;
+}
+
+.studio-composer .lx-send {
+  border-radius: var(--radius-md);
+}
+
+.studio-composer .lx-send:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.studio-composer .lx-send:not(:disabled):hover { opacity: .9; }
+
+.studio-composer .attachment-toggle[aria-expanded="true"] {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.composer-files,
+.composer-meta,
+.composer-scope,
+.composer-pickers,
+.composer-agent,
+.composer-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.composer-meta,
+.composer-scope,
+.composer-files {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.composer-meta {
+  justify-content: space-between;
+  margin-top: var(--space-1);
+}
+
+.composer-pickers {
+  min-width: 0;
+  margin-left: auto;
+}
+
+.composer-agent,
+.composer-file {
+  min-width: 0;
+  padding-inline: var(--space-2);
+  font-size: var(--type-body-sm-size);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.composer-files {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.composer-file {
+  padding-block: var(--space-1);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.studio-composer .composer-meta :is(.lx-chip, .engine-picker-trigger, .access-trigger) {
+  min-height: var(--control-md);
+}
+
+.studio-composer .composer-meta :is(.engine-picker-popover, .access-menu) {
+  right: 0;
+  left: auto;
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.studio-composer .composer-meta .engine-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.composer-meta-chat .composer-scope {
+  flex: 1 1 calc(var(--control-md) * 4);
+  flex-wrap: nowrap;
+}
+
+.composer-meta-chat .composer-agent {
+  flex: 0 1 auto;
+  max-width: 40%;
+}
+
+.composer-path {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--type-body-sm-size);
+  white-space: nowrap;
+}
+
+.composer-path > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.composer-path > span,
+.composer-meta-chat .composer-agent > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-path > .composer-branch {
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-sm-size);
+}

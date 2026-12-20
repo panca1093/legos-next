@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FolderGit2, GitBranch, Plus, X } from 'lucide-react';
+import { Folder, FolderGit2, GitBranch, Link2, Plus, X } from 'lucide-react';
 import type { AgentProfile, McpServer, WorkspaceSpace } from '../types/studio';
 
 interface AddSpaceModalProps {
@@ -15,6 +15,12 @@ interface AddSpaceModalProps {
     repo: { name: string; remoteUrl: string; defaultBranch: string }
   ) => void;
 }
+
+const REPO_SOURCES = [
+  { id: 'local', title: 'Browse local', icon: Folder },
+  { id: 'clone', title: 'Clone from URL', icon: Link2 },
+  { id: 'create', title: 'Create new repo', icon: Plus },
+] as const;
 
 const SPACE_COLORS = ['#0f766e', '#0369a1', '#4338ca', '#b45309', '#334155'];
 
@@ -39,6 +45,7 @@ export function AddSpaceModal({
 
   // Repo fields
   const [attachRepo, setAttachRepo] = useState(true);
+  const [sourceMode, setSourceMode] = useState<(typeof REPO_SOURCES)[number]['id']>('local');
   const [repoName, setRepoName] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
   const [defaultBranch, setDefaultBranch] = useState('main');
@@ -58,6 +65,7 @@ export function AddSpaceModal({
       }
       setSpaceName('');
       setSpaceDesc('');
+      setSourceMode('local');
       setRepoName('');
       setRemoteUrl('');
       setDefaultBranch('main');
@@ -66,15 +74,18 @@ export function AddSpaceModal({
 
   if (!open) return null;
 
+  const location = remoteUrl.trim();
+  const derivedName = location.replace(/\/+$/, '').replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).at(-1) || '';
+  const name = repoName.trim() || (sourceMode !== 'create' ? derivedName : '');
+  const repository = name && (sourceMode === 'create' || location)
+    ? { name, remoteUrl: sourceMode === 'create' ? '' : location, defaultBranch: defaultBranch.trim() || 'main' }
+    : undefined;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === 'repo') {
-      const cleanName = repoName.trim() || 'billing-worker';
-      onAddRepoToSpace(targetSpaceId, {
-        name: cleanName,
-        remoteUrl: remoteUrl.trim() || `git@github.com:panca/${cleanName}.git`,
-        defaultBranch: defaultBranch.trim() || 'main',
-      });
+      if (!repository || !targetSpaceId) return;
+      onAddRepoToSpace(targetSpaceId, repository);
       onClose();
       return;
     }
@@ -83,16 +94,7 @@ export function AddSpaceModal({
     if (!cleanSpaceName) return;
 
     const id = `space-${Date.now()}`;
-    const cleanRepoName = repoName.trim();
-    const initialRepo =
-      attachRepo && cleanRepoName
-        ? {
-            name: cleanRepoName,
-            remoteUrl:
-              remoteUrl.trim() || `git@github.com:panca/${cleanRepoName}.git`,
-            defaultBranch: defaultBranch.trim() || 'main',
-          }
-        : undefined;
+    const initialRepo = attachRepo ? repository : undefined;
 
     const newSpace: WorkspaceSpace = {
       id,
@@ -136,12 +138,12 @@ export function AddSpaceModal({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={handleSubmit}
-        className="w-full max-w-xl overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
+        className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
       >
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-6 py-3">
           <div>
             <h2 className="font-display text-title font-semibold text-[var(--ink)]">
-              {mode === 'space' ? 'Create workspace space' : 'Connect git repository'}
+              {mode === 'space' ? 'Create workspace' : 'Connect git repository'}
             </h2>
             <p className="text-label text-[var(--ink-muted)]">
               Spaces scope shared memory, repositories, agent access, and monthly spend caps.
@@ -297,49 +299,37 @@ export function AddSpaceModal({
                 Repository configuration
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Repository source">
+                {REPO_SOURCES.map(({ id, title, icon: Icon }) => (
+                  <button key={id} type="button" role="radio" aria-checked={sourceMode === id}
+                    className={`flex items-center gap-2 rounded-ds-md border p-2 text-label ${sourceMode === id ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-subtle)] bg-[var(--surface)]'}`}
+                    onClick={() => { setSourceMode(id); setRemoteUrl(''); }}>
+                    <Icon size={16} aria-hidden />{title}
+                  </button>
+                ))}
+              </div>
+              {sourceMode !== 'create' && <label className="block space-y-1">
+                <span className="text-label text-[var(--ink-muted)]">{sourceMode === 'local' ? 'Repository folder' : 'Repository URL'}</span>
+                <input type="text" value={remoteUrl} onChange={(e) => setRemoteUrl(e.target.value)}
+                  placeholder={sourceMode === 'local' ? '~/code/billing-worker' : 'https://github.com/team/project.git'}
+                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
+              </label>}
+              {sourceMode !== 'local' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-label text-[var(--ink-muted)]">Repository name</span>
-                  <input
-                    type="text"
-                    required={mode === 'repo'}
-                    value={repoName}
-                    onChange={(e) => setRepoName(e.target.value)}
-                    placeholder="e.g. billing-worker"
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  />
+                  <span className="text-label text-[var(--ink-muted)]">{sourceMode === 'create' ? 'Repository name' : 'Name (optional)'}</span>
+                  <input type="text" value={repoName} onChange={(e) => setRepoName(e.target.value)}
+                    placeholder={derivedName || 'e.g. billing-worker'}
+                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none" />
                 </label>
-
-                <label className="space-y-1">
+                {sourceMode === 'create' && <label className="space-y-1">
                   <span className="text-label text-[var(--ink-muted)]">Default branch</span>
                   <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2">
-                    <GitBranch className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                    <input
-                      type="text"
-                      value={defaultBranch}
-                      onChange={(e) => setDefaultBranch(e.target.value)}
-                      className="w-full bg-transparent font-mono text-mono text-[var(--ink)] focus:outline-none"
-                    />
+                    <GitBranch size={14} className="text-[var(--ink-muted)]" aria-hidden />
+                    <input type="text" value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)}
+                      className="w-full bg-transparent font-mono text-mono text-[var(--ink)] focus:outline-none" />
                   </div>
-                </label>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-label text-[var(--ink-muted)]">
-                  Git SSH URL or local daemon path
-                </span>
-                <input
-                  type="text"
-                  value={remoteUrl}
-                  onChange={(e) => setRemoteUrl(e.target.value)}
-                  placeholder="git@github.com:panca/billing-worker.git or ~/code/billing-worker"
-                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-
-              <div className="text-label text-[var(--ink-muted)]">
-                Worktree isolation enabled · agents check out branches under <span className="font-mono">.factory/wt/*</span> automatically.
-              </div>
+                </label>}
+              </div>}
             </div>
           ) : null}
 
@@ -407,7 +397,7 @@ export function AddSpaceModal({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-[var(--border-subtle)] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--border-subtle)] px-6 py-3">
           <button
             type="button"
             onClick={onClose}
@@ -417,6 +407,7 @@ export function AddSpaceModal({
           </button>
           <button
             type="submit"
+            disabled={mode === 'repo' ? !repository || !targetSpaceId : !spaceName.trim()}
             className="flex items-center gap-2 rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
           >
             <Plus className="h-3.5 w-3.5" />

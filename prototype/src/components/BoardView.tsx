@@ -27,7 +27,7 @@ export function BoardView({ items, spaces, agents, onOpen, onAnswer }: BoardView
     <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--canvas)]">
       <div className="flex flex-wrap items-end justify-between gap-3 px-8 pt-6 pb-3">
         <div>
-          <h1 className="font-display text-display font-semibold text-[var(--ink)]">Board</h1>
+          <h1 className="font-display text-display font-semibold text-[var(--ink)]">Work Items</h1>
           <p className="text-body text-[var(--ink-muted)]">
             {needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} Every goal across your spaces.
           </p>

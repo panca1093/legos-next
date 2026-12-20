@@ -1431,7 +1431,10 @@ export default function App() {
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail
         view={view}
-        onChangeView={(v) => setView(v)}
+        onChangeView={(v) => { setView(v); if (v === 'sessions') setSidebarOpen(true); }}
+        onActivity={() => { setView('sessions'); setInspectorOpen(true); setInspectorTab('now'); }}
+        onTheme={() => setDark(d => !d)}
+        dark={dark}
         needsCount={needsCount}
         accountOpen={accountOpen}
         onToggleAccount={() => setAccountOpen((v) => !v)}
@@ -1727,8 +1730,8 @@ export default function App() {
                     setNewTabMenuOpen((v) => !v);
                   }}
                   aria-expanded={newTabMenuOpen}
-                  title="New agent tab"
-                  aria-label="New agent tab"
+                  title="New tab"
+                  aria-label="New tab"
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-md border transition-colors ${
                     newTabMenuOpen
                       ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -1836,7 +1839,7 @@ export default function App() {
                   />
                   <div
                     role="menu"
-                    aria-label="Start new agent tab"
+                    aria-label="Open a tab"
                     className="absolute right-40 top-11 z-40 w-76 overflow-hidden rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
                   >
                     <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
@@ -1851,7 +1854,14 @@ export default function App() {
                       />
                     </div>
 
-                    {/* Orca Quick Icon Utility Strip */}
+                    <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-[var(--surface-hover)]"
+                      onClick={() => { setNewTabMenuOpen(false); openNewSession(); }}>
+                      <Plus size={15} />New session
+                    </button>
+                    <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-[var(--surface-hover)]"
+                      onClick={() => { setNewTabMenuOpen(false); toggleTerminal(); }}>
+                      <SquareTerminal size={15} />Terminal session
+                    </button>
                     <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
                       <div className="flex items-center gap-1">
                         <button
@@ -1996,6 +2006,8 @@ export default function App() {
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {sidebarOpen ? (
                 <WorkspaceSidebar
+                  onDashboard={() => setView('home')}
+                  onBoard={() => setView('board')}
                   width={layout.sidebar}
                   spaces={spaces}
                   sessions={sessions}
@@ -2157,6 +2169,7 @@ export default function App() {
 
       {view === 'settings' ? (
         <SettingsView
+          onOrganization={() => setView('agents')}
           update={update}
           activeTab={settingsTab}
           onChangeTab={setSettingsTab}

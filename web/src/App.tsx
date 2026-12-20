@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Compass, Moon, Settings, Sun, X } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -233,6 +233,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const phone = usePhone();
+  const [activity, setActivity] = useState(false);
   const [left, setLeft] = useState(true);
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
@@ -593,6 +594,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }, [api]);
 
   function openNewSession(target: SessionTarget) {
+    setView('sessions');
+    setActivity(false);
     setSessionTarget(target);
     if (target.spaceId) setTabScope(target.spaceId);
     setTabs((items) => items.some((item) => item.key === newSessionTab.key) ? items : [...items, newSessionTab]);
@@ -603,6 +606,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
 
   function open(next: Tab | null) {
     if (!next) return;
+    setActivity(false);
     if (next.kind === 'new') {
       if (!sessionTarget) {
         const spaceId = (tabScope !== 'direct' ? tabScope : trees[0]?.space?.id) || '';
@@ -701,7 +705,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     setError('');
     const current = conversation.key;
     const body: Schema['ChatInput'] = {
-      text,
+      ...(text.trim() ? { text } : {}),
       ...(files.length ? { attachments: files } : {}),
       ...(options?.delivery ? { delivery: options.delivery } : {}),
       ...(options?.quotes?.length ? { quotes: options.quotes } : {}),
@@ -853,7 +857,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const packetGoalIds = new Set(packetQuestions.map((pkt) => pkt.goal_id));
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
-  const openNeeds = () => { setView('sessions'); setRight(true); setInspectorTab('now'); };
+  const openNeeds = () => {
+    setView('sessions');
+    if (phone) {
+      setRight(true);
+      setInspectorTab('now');
+    } else {
+      setActivity(true);
+      setLeft(true);
+    }
+  };
   const openHistory = (target: HistoryTarget) => {
     setHistoryTarget(target); setView('sessions'); setRight(true); setInspectorTab('history');
   };
@@ -1101,7 +1114,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
 
   const chatAgents = inspectedAgent?.archived ? [...agents, inspectedAgent] : agents;
   const chatThread = conversation && <ChatThread archived={inspectedAgent?.archived} onOpenMemory={showMemory} key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
-                  kind={conversation.kind} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
+                  kind={conversation.kind} spaceName={conversation.kind === 'session' ? spaces.find(space => space.id === activeSpaceId)?.name : undefined} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
                   messages={messages} agents={chatAgents} permissions={permissions} goals={goals} handoffs={handoffs}
                   busy={busy}
                   accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
@@ -1126,10 +1139,68 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       <button key={goal.id} type="button" className="inspector-approval" onClick={() => openGoal(goal)}>{goal.title} · {needsText(goal)}</button>),
   ] : [];
 
+  const showPageLibrary = !phone && left && (view === 'home' || view === 'board');
+  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={conversation?.key ?? active} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
+                onDashboard={() => setView('home')} onBoard={() => setView('board')}
+                onOpen={(next) => { setView('sessions'); open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
+                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
+                onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />;
+  const recent = activity ? sessions.filter(item => !item.in_history && item.id)
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 10) : [];
+  const spaceGoals = goals.filter(goal => goal.space_id === activeSpaceId);
+  const pendingWork = needsTotal ? <>
+    <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
+    {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
+      <CircleAlert size={14} aria-hidden />
+      <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+    </button>)}
+    {packetQuestions.map((pkt) => <button type="button" className="inspector-approval" key={pkt.id} onClick={() => { setFocusPacketId(pkt.packet_id); setView('agents'); }}>
+      <CircleAlert size={14} aria-hidden />
+      <span><strong>{pkt.packet_type}</strong><small>{pkt.summary}</small></span>
+    </button>)}
+    {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
+      <Icon name="alert" size={14} />
+      <span><strong>{card.name} budget exhausted</strong>
+        <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
+    </button>)}
+    {pendingHandoffs.map((item) => <button type="button" className="inspector-approval" key={item.id} onClick={() => {
+      if (item.chat_kind === 'agent') {
+        const target = agents.find((a) => a.id === item.chat_external_id);
+        if (target) open(agentTab(target));
+      } else {
+        const target = sessions.find((s) => s.id === item.chat_external_id);
+        if (target) open(sessionTab(target));
+      }
+    }}>
+      <CircleAlert size={14} aria-hidden />
+      <span><strong>Handoff: {item.title}</strong><small>To {item.engine_name}{item.model_id ? ` · ${item.model_id}` : ''}</small></span>
+    </button>)}
+    {needs.map((item) => {
+      const session = sessions.find((session) => session.id === item.session_id);
+      const command = item.tool_call?.title;
+      return <details className="inspector-approval" key={item.id}>
+        <summary>
+          <CircleAlert size={14} aria-hidden />
+          <span>
+            <strong>{session?.title || 'Permission requested'}</strong>
+            {typeof command === 'string' && <small>{command}</small>}
+          </span>
+        </summary>
+        <PermissionCard value={item} agents={agents} onAnswer={answer} />
+      </details>;
+    })}
+  </> : <p>Nothing needs you right now.</p>;
+
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        {!phone && <NavRail view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => setAccount(!account)} />}
+        {!phone && <NavRail view={view} onTheme={toggleTheme} dark={dark}
+          activityOpen={activity && left && view === 'sessions'} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => {
+            setProfile(undefined);
+            setActivity(false);
+            if (next === 'sessions') setLeft(true);
+            setView(next);
+          }} onToggleAccount={() => setAccount(!account)} />}
         {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
           <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
             <Settings size={15} aria-hidden />
@@ -1152,6 +1223,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           </button>
         </div>}
         {view !== 'sessions' && <div className="view-drag" data-tauri-drag-region />}
+        {showPageLibrary && <div className="page-library">
+          <button className="account-action" type="button" onClick={() => setView('sessions')}><ArrowLeft size={14}/>Back to chat</button>
+          {library}
+        </div>}
         {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
@@ -1201,6 +1276,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         )
         : view === 'settings' ? (
           <SettingsView
+            onOrganization={() => setView('agents')}
             api={api}
             daemonOrigin={node.origin}
             update={update}
@@ -1219,7 +1295,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           />
         ) : null}
         <div className="workbench-main" hidden={view !== 'sessions'}>
-          <WorkbenchBar agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
+          <WorkbenchBar
+            sidebarTitle={activity && !phone ? 'Activity' : 'Legos Studio'}
+            onNewSession={() => {
+              if (!activeSpaceId) { setSpaceModal({}); return; }
+              const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
+              openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
+            }}
+            onTerminal={terminalAvailable && terminalTargets.length ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
+            branchLabel={activeCheckout && [activeCheckout.repo, activeCheckout.branch].filter(Boolean).join(' / ')}
+            agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsCount={needsTotal} needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}
             canForward={forward.some((key) => tabs.some((item) => item.key === key))}
@@ -1227,11 +1312,17 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             label={tabLabel} onToggleSidebar={() => setLeft(!left)} onToggleInspector={() => setRight(!right)}
             onNavigate={navigate} onOpen={open} onClose={close} />
           <div className="workbench-body">
-            {left && <>
-              <WorkspaceSidebar api={api} trees={trees} agents={agents} active={conversation?.key ?? active} width={width} needs={needsSessions} visible={view === 'sessions'}
-                onOpen={(next) => { open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
-                onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
-                onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />
+            {left && !showPageLibrary && <>
+              {activity && !phone ? <aside className="workspace-sidebar activity-library" style={{ width }} aria-label="Activity">
+                <button type="button" className="account-action" onClick={() => setActivity(false)}><ArrowLeft size={14} />Workspace</button>
+                {pendingWork}
+                <div className="inspector-section-heading"><h3>Recent sessions</h3></div>
+                {recent.map(item => <button key={item.id} type="button" className="inspector-approval" onClick={() => open(sessionTab(item))}>
+                  <MessagesSquare size={14}/><span><strong>{item.title}</strong>
+                  <small>{spaces.find(space => space.id === item.space_id)?.name} · {item.busy ? 'Working' : item.snippet || 'New session'}</small></span>
+                </button>)}
+                {!recent.length && <p>No recent sessions.</p>}
+              </aside> : library}
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
                 onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
@@ -1267,8 +1358,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
                 <header className="inspector-header" hidden={Boolean(inspectedAgent)}>
-                  <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : inspectorTab === 'explorer' ? 'Workspace Explorer' : 'Needs you & goals'}</h2>
-                  {inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
+                  <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : inspectorTab === 'explorer' ? 'Workspace Explorer' : phone ? 'Needs you & goals' : 'Workspace'}</h2>
+                  {phone && inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
                 <div className="inspector-content" hidden={Boolean(inspectedAgent)}>
                   {inspectorTab === 'history' ? (historyTarget
@@ -1284,48 +1375,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   : inspectorTab === 'memory' ? memoryTarget ? <MemoryPanel api={api} target={memoryTarget} agents={agents}
                     refresh={memoryTick} onError={setError} spaces={spaces} onSource={showSource}
                     selectedNoteId={memoryLink?.scope === memoryTarget.scope + ':' + memoryTarget.id ? memoryLink.id : undefined} /> : <p>Open a conversation to see its memory.</p>
-                  : needsTotal ? <>
-                    <div className="inspector-section-heading"><h3>Needs you</h3><span>{needsTotal}</span></div>
-                    {goalNeeds.map((goal) => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
-                      <CircleAlert size={14} aria-hidden />
-                      <span><strong>{goal.title}</strong><small>{needsText(goal)}</small></span>
+                  : phone ? pendingWork : <>
+                    <div className="inspector-section-heading"><h3>Goals</h3><span>{spaceGoals.length}</span></div>
+                    {spaceGoals.map(goal => <button type="button" className="inspector-approval" key={goal.id} onClick={() => openGoal(goal)}>
+                      <span><strong>{goal.title}</strong><small>{needsText(goal) || goal.status}</small></span>
                     </button>)}
-                    {packetQuestions.map((pkt) => <button type="button" className="inspector-approval" key={pkt.id} onClick={() => { setFocusPacketId(pkt.packet_id); setView('agents'); }}>
-                      <CircleAlert size={14} aria-hidden />
-                      <span><strong>{pkt.packet_type}</strong><small>{pkt.summary}</small></span>
-                    </button>)}
-                    {budgetCards.map((card) => <button type="button" className="inspector-approval" key={card.id} onClick={() => setBudgetEditor(card)}>
-                      <Icon name="alert" size={14} />
-                      <span><strong>{card.name} budget exhausted</strong>
-                        <small>{card.unit === 'usd' ? `${usd(card.spent)} / ${usd(card.limit)}` : `${card.spent.toLocaleString()} / ${card.limit.toLocaleString()} tokens`} · Edit budget</small></span>
-                    </button>)}
-                    {pendingHandoffs.map((item) => <button type="button" className="inspector-approval" key={item.id} onClick={() => {
-                      if (item.chat_kind === 'agent') {
-                        const target = agents.find((a) => a.id === item.chat_external_id);
-                        if (target) open(agentTab(target));
-                      } else {
-                        const target = sessions.find((s) => s.id === item.chat_external_id);
-                        if (target) open(sessionTab(target));
-                      }
-                    }}>
-                      <CircleAlert size={14} aria-hidden />
-                      <span><strong>Handoff: {item.title}</strong><small>To {item.engine_name}{item.model_id ? ` · ${item.model_id}` : ''}</small></span>
-                    </button>)}
-                    {needs.map((item) => {
-                      const session = sessions.find((session) => session.id === item.session_id);
-                      const command = item.tool_call?.title;
-                      return <details className="inspector-approval" key={item.id}>
-                        <summary>
-                          <CircleAlert size={14} aria-hidden />
-                          <span>
-                            <strong>{session?.title || 'Permission requested'}</strong>
-                            {typeof command === 'string' && <small>{command}</small>}
-                          </span>
-                        </summary>
-                        <PermissionCard value={item} agents={agents} onAnswer={answer} />
-                      </details>;
-                    })}
-                  </> : <p>Nothing needs you right now.</p>}
+                    {!spaceGoals.length && <p>No goals in this workspace yet.</p>}
+                    {needsTotal > 0 && <button type="button" className="account-action" onClick={openNeeds}>View activity ({needsTotal})</button>}
+                  </>}
                 </div>
                 {inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
                   spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
@@ -1335,7 +1392,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
                   onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
                   onSettings={next => { setSettingsTab(next); setView('settings'); }}
-                  onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
+                  onOpenOrganization={() => setView('agents')} onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
                   onSession={session => open(sessionTab(session))}
                   onRun={run => showSource({ chat_id: run.session_id || '', chat_kind: run.session_id ? 'session' : 'agent',
                     agent_id: inspectedAgent.id, turn_id: run.id || '', goal_id: run.goal_id })}

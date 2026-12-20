@@ -1328,6 +1328,7 @@ export function ChatThread({
           ) : null}
 
           <Composer
+            studio
             autoGrow
             value={draft}
             onChange={onDraftChange}

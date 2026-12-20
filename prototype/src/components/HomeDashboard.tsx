@@ -194,10 +194,10 @@ export function HomeDashboard({
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
-              Good morning, Panca
+              Agent Dashboard
             </h1>
             <p className="text-label text-[var(--ink-secondary)]">
-              Universal control plane for distributed workflows — build alongside autonomous agents.
+              Monitor your agents, workspaces and recent activity.
             </p>
           </div>
 

@@ -123,7 +123,7 @@ try {
     JSON.stringify({ origin, token, deviceId: pair.device.id }));
   page = await context.newPage();
   await page.goto(web);
-  const home = page.getByRole('button', { name: 'Home dashboard' });
+  const home = page.getByRole('button', { name: 'Agent Dashboard' });
   await home.click();
   const homeRegion = page.getByRole('region', { name: 'Home dashboard' });
   const meter = homeRegion.getByRole('progressbar', { name: 'Workspace USD budget' });
@@ -207,7 +207,7 @@ try {
     const reference = await context.newPage();
     await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
     await reference.goto(prototype);
-    await reference.getByRole('button', { name: 'Home dashboard' }).click();
+    await reference.getByRole('button', { name: 'Agent Dashboard' }).click();
     await reference.getByRole('heading', { name: 'Recent Agent Activities' }).waitFor();
     await screenshots(reference, 'prototype', 'home');
     await reference.getByRole('button', { name: 'Adjust cap' }).click();

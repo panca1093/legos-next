@@ -418,6 +418,7 @@ try {
   await available.waitFor();
   assert.equal(await available.getByRole('option', { name: /Gemini CLI|Kimi Code|GitHub Copilot|OpenCode|^Pi/ }).count(), 0);
   await page.keyboard.press('Escape');
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Org chart & A2A' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
@@ -500,6 +501,7 @@ try {
     };
   }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
   await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
+  await desktopApi.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await desktopApi.getByRole('button', { name: 'Org chart & A2A' }).click();
   await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
   const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });

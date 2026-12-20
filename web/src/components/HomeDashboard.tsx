@@ -210,8 +210,8 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
     <div className="home-content">
       <header className="home-header">
         <div className="home-header-title">
-          <h1>Home</h1>
-          <p className="home-subtitle">Universal control plane for distributed workflows — build alongside autonomous agents.</p>
+          <h1>Agent Dashboard</h1>
+          <p className="home-subtitle">Monitor your agents, workspaces and recent activity.</p>
         </div>
         <div className="home-actions">
           <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add space</Button>

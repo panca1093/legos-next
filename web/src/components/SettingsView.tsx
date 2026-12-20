@@ -21,6 +21,7 @@ export type SettingsTab = 'general' | 'mcp' | 'skills';
 type ApprovalPolicy = AccessLevel;
 
 interface SettingsViewProps {
+  onOrganization?: () => void;
   api: Client;
   daemonOrigin: string;
   update: AppUpdate;
@@ -56,6 +57,7 @@ function slugify(name: string): string {
 }
 
 export function SettingsView({
+  onOrganization,
   api,
   daemonOrigin,
   update,
@@ -508,6 +510,10 @@ export function SettingsView({
           <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
             Workspace settings
           </h1>
+          {onOrganization && <button type="button" onClick={onOrganization}
+            className="mt-2 inline-flex items-center gap-2 text-body-sm font-medium text-[var(--accent)] hover:underline">
+            Org chart &amp; A2A
+          </button>}
           <p className="mt-1 text-body text-[var(--ink-2)]">
             Configure execution guardrails, Model Context Protocol (MCP) tool servers, and modular plugin skills.
           </p>
