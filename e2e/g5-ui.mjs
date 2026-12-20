@@ -855,8 +855,8 @@ try {
     const dialogOpen = async (page) => { await page.getByRole('button', { name: 'Add space or repository' }).click(); await page.getByRole('dialog').waitFor(); };
     await dialogOpen(p6);
     await shotBoth(p6, 'g5-25-dialog-new-space');
-    await p6.getByRole('dialog').getByRole('button', { name: 'Add Repo to Space' }).click();
-    await p6.getByLabel('Target space').waitFor();
+    await p6.getByRole('dialog').getByRole('button', { name: 'Add repository instead' }).click();
+    await p6.getByLabel('Space').waitFor();
     await shotBoth(p6, 'g5-25-dialog-add-repo');
     await p6.keyboard.press('Escape');
     const phone = await open(n6, { width: 390, height: 844 });

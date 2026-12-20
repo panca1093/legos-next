@@ -340,26 +340,26 @@ try {
   // 4. Workspace dialog: Create new repo and Clone from URL cards enabled & working.
   await sidebar.getByRole('button', { name: 'Add space or repository' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('Add Repo to Space', { exact: true }).click();
-  const createCard = dialog.getByRole('radio', { name: /Create new repo/ });
-  const cloneCard = dialog.getByRole('radio', { name: /Clone from URL/ });
-  assert.equal(await createCard.isDisabled(), false, 'Create new repo card enabled');
-  assert.equal(await cloneCard.isDisabled(), false, 'Clone from URL card enabled');
+  await dialog.getByRole('button', { name: 'Add repository instead' }).click();
+  const createCard = dialog.getByRole('radio', { name: /New repo/ });
+  const cloneCard = dialog.getByRole('radio', { name: /Clone URL/ });
+  assert.equal(await createCard.isDisabled(), false, 'New repo card enabled');
+  assert.equal(await cloneCard.isDisabled(), false, 'Clone URL card enabled');
 
   await createCard.click();
   await dialog.getByRole('textbox', { name: 'Repository name' }).fill('fresh-repo');
   await shot('workspace-dialog');
-  await dialog.getByRole('button', { name: 'Connect repository' }).click();
+  await dialog.getByRole('button', { name: 'Add repository', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await sidebar.getByRole('button', { name: /fresh-repo/ }).first().waitFor();
   step('Workspace dialog Create new repo creates and attaches a repository');
 
   await sidebar.getByRole('button', { name: 'Add space or repository' }).click();
-  await dialog.getByText('Add Repo to Space', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add repository instead' }).click();
   await cloneCard.click();
   await dialog.getByRole('textbox', { name: 'Repository URL' }).fill(`http://127.0.0.1:${gitHttpPort}/`);
   await dialog.getByRole('textbox', { name: 'Name (optional)' }).fill('cloned-demo');
-  await dialog.getByRole('button', { name: 'Connect repository' }).click();
+  await dialog.getByRole('button', { name: 'Add repository', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await sidebar.getByRole('button', { name: /cloned-demo/ }).first().waitFor();
   step('Workspace dialog Clone from URL clones and attaches a repository');

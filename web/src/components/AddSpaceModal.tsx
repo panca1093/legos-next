@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
+import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
 import { readUsdLimit } from './BudgetEditor';
 import { attachRepository, errorText, type Client, type Schema } from '../lib/client';
 import type { Tree } from './WorkspaceSidebar';
@@ -43,20 +43,23 @@ const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
 type RepoSourceMode = 'local' | 'clone' | 'create';
 
 const sources = [
-  { id: 'local', icon: 'folder', title: 'Browse local', note: 'A folder on the daemon machine' },
-  { id: 'clone', icon: 'link', title: 'Clone from URL', note: 'A Git SSH or HTTPS address' },
-  { id: 'create', icon: 'plus', title: 'Create new repo', note: 'Start an empty repository' },
+  { id: 'local', icon: 'folder', title: 'Local folder' },
+  { id: 'clone', icon: 'link', title: 'Clone URL' },
+  { id: 'create', icon: 'plus', title: 'New repo' },
 ] as const;
 
 function SourceCards({ value, onChange, disabled }: { value: RepoSourceMode; onChange: (next: RepoSourceMode) => void; disabled?: boolean }) {
   return <div className="source-cards" role="radiogroup" aria-label="Repository source">
-    {sources.map(({ id, icon, title, note }) => <button data-ds-raw="selectable card with a radio role" key={id} type="button" role="radio"
+    {sources.map(({ id, icon, title }) => <button data-ds-raw="selectable card with a radio role" key={id} type="button" role="radio"
       aria-checked={value === id} disabled={disabled} onClick={() => onChange(id)}>
-      <Icon name={icon} size={16} />
+      <Icon name={icon} size={18} />
       <span className="source-card-title">{title}</span>
-      <span className="source-card-note">{note}</span>
     </button>)}
   </div>;
+}
+
+function spaceInitials(name: string): string {
+  return name.trim().slice(0, 2).toUpperCase() || 'SP';
 }
 
 function repoNameFromUrl(raw: string): string {
@@ -76,7 +79,7 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   const [budget, setBudget] = useState('');
   const [description, setDescription] = useState('');
   const [color, setColor] = useState<(typeof emblems)[number]>('teal');
-  const [withRepo, setWithRepo] = useState(true);
+  const [withRepo, setWithRepo] = useState(false);
   const [sourceMode, setSourceMode] = useState<RepoSourceMode>('local');
   const [repoPath, setRepoPath] = useState('');
   const [cloneUrl, setCloneUrl] = useState('');
@@ -162,39 +165,57 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
   }} aria-labelledby="workspace-dialog-title">
     <form onSubmit={submit}>
       <header className="workspace-dialog-header">
-        <div>
-          <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'Create workspace' : 'Connect git repository'}</h2>
-          <p className="workspace-dialog-sub">Spaces scope shared memory, repositories, agent access and monthly spend caps.</p>
+        <div className="workspace-dialog-title-row">
+          <Icon name={mode === 'space' ? 'spaces' : 'repo'} size={18} />
+          <h2 id="workspace-dialog-title" className="title">{mode === 'space' ? 'New space' : 'Add repository'}</h2>
         </div>
         <IconButton icon="x" label="Close modal" onClick={() => { if (!saving) onClose(); }} />
       </header>
       <div className="workspace-dialog-fields">
-        <Segmented label="Creation mode" value={mode} onChange={(value: string) => { if (!saving && !created && (value === 'space' || trees.length)) setMode(value as 'space' | 'repo'); }}
-          options={[{ value: 'space', label: 'New Space' }, { value: 'repo', label: 'Add Repo to Space' }]} />
         {mode === 'space' ? <>
-          <fieldset className="dialog-row" disabled={locked}>
-            <Field label="Space name" value={spaceName} maxLength={64} placeholder="e.g. Billing Core"
+          <fieldset className="space-title-row" disabled={locked}>
+            <span className="space-mark space-emblem-preview" data-emblem={color} aria-hidden>{spaceInitials(spaceName)}</span>
+            <Field label="Space name" value={spaceName} maxLength={64} placeholder="e.g. Studio launch"
               onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSpaceName(event.target.value)} />
-            <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
           </fieldset>
-          <fieldset className="dialog-row" disabled={locked}>
-            <Field label="Description" value={description} maxLength={280} placeholder="Scope of repos, docs, and memory"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value)} />
-            <div className="dialog-agents">
-              <span className="dialog-label">Emblem color</span>
-              <div className="emblem-swatches" role="radiogroup" aria-label="Emblem color">
-                {emblems.map((name) => <button data-ds-raw="color swatch" key={name} type="button" role="radio" aria-checked={color === name} aria-label={name}
-                  data-emblem={name} onClick={() => setColor(name)} />)}
-              </div>
+          <fieldset className="space-color-row" disabled={locked}>
+            <span className="dialog-label">Color</span>
+            <div className="emblem-swatches" role="radiogroup" aria-label="Color">
+              {emblems.map((name) => <button data-ds-raw="color swatch" key={name} type="button" role="radio" aria-checked={color === name} aria-label={name}
+                data-emblem={name} onClick={() => setColor(name)}>
+                {color === name && <Icon name="check" size={12} stroke={2.6} />}
+              </button>)}
             </div>
           </fieldset>
-          {!created && <label className="dialog-check">
+          <fieldset disabled={locked}>
+            <Field label="Description (optional)" value={description} maxLength={280} placeholder="Website and launch checklist"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value)} />
+          </fieldset>
+          {!created && agents.length > 0 && <div className="space-agents-row">
+            <span className="dialog-label">{agents.length === 1 ? 'Assigned agent' : 'Assigned agents'}</span>
+            <div className="dialog-chips" role="group" aria-label="Assigned agents">
+              {agents.map((agent) => <button data-ds-raw="toggle chip" key={agent.id} type="button" aria-pressed={picked.includes(agent.id || '')}
+                onClick={() => setPicked(picked.includes(agent.id || '') ? picked.filter((id) => id !== agent.id) : [...picked, agent.id || ''])}>
+                <Icon name="user" size={14} />
+                <span>{agent.name}</span>
+              </button>)}
+            </div>
+          </div>}
+          <details className="space-budget-details">
+            <summary>Monthly budget · {budget.trim() ? `$${budget.trim()}` : 'No limit'}</summary>
+            <fieldset disabled={locked}>
+              <Field className="home-budget-field" label="Monthly cap (USD)" inputMode="decimal" value={budget} placeholder="No limit"
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => setBudget(event.target.value)} />
+            </fieldset>
+          </details>
+          {!created && <label className="space-attach-row">
             <input type="checkbox" checked={withRepo} onChange={(event) => setWithRepo(event.target.checked)} />
-            Connect an initial git repository now
+            <Icon name="repo" size={15} />
+            <span>Add a repository</span>
+            <span className="space-attach-optional">Optional</span>
           </label>}
         </> : <label className="lx-field">
-          <span className="lx-field-label">Target space</span>
+          <span className="lx-field-label">Space</span>
           <span className="lx-input">
             <select data-ds-raw="native select inside the design-system field frame" value={spaceId} required onChange={(event) => setSpaceId(event.target.value)}>
               {trees.map(({ space }) => <option key={space?.id} value={space?.id}>{space?.name}</option>)}
@@ -203,7 +224,6 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
           </span>
         </label>}
         {showRepo && <fieldset className="repository-fields" disabled={saving}>
-          <div className="repository-heading"><Icon name="repo" size={14} /> Repository configuration</div>
           <SourceCards value={sourceMode} onChange={(next) => { setSourceMode(next); setError(''); }} disabled={saving} />
           {sourceMode === 'local' ? (
             repoPath
@@ -234,22 +254,23 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, onClose, onS
             </div>
           )}
         </fieldset>}
-        {mode === 'space' && !created && agents.length > 0 && <div className="dialog-agents">
-          <span className="dialog-label">Assigned agents</span>
-          <div className="dialog-chips" role="group" aria-label="Assigned agents">
-            {agents.map((agent) => <button data-ds-raw="toggle chip" key={agent.id} type="button" aria-pressed={picked.includes(agent.id || '')}
-              onClick={() => setPicked(picked.includes(agent.id || '') ? picked.filter((id) => id !== agent.id) : [...picked, agent.id || ''])}>{agent.name}</button>)}
-          </div>
-        </div>}
         {error && <p role="alert" className="form-error">{error}</p>}
       </div>
       <footer className="workspace-dialog-footer">
-        <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="accent" icon="plus" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
-          {saving
-            ? (showRepo && sourceMode === 'clone' ? 'Cloning repository…' : showRepo && sourceMode === 'create' ? 'Creating repository…' : 'Saving…')
-            : (mode === 'repo' || created ? 'Connect repository' : 'Create space')}
-        </Button>
+        {!created && mode === 'space' && trees.length > 0 && (
+          <button type="button" className="workspace-mode-switch" onClick={() => setMode('repo')}>Add repository instead</button>
+        )}
+        {!created && mode === 'repo' && !defaultSpaceId && (
+          <button type="button" className="workspace-mode-switch" onClick={() => setMode('space')}>New space instead</button>
+        )}
+        <div className="workspace-footer-actions">
+          <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="accent" className="workspace-submit" disabled={saving || (mode === 'space' && !created && !spaceName.trim()) || ((mode === 'repo' || !!created) && !repoReady)}>
+            {saving
+              ? (showRepo && sourceMode === 'clone' ? 'Cloning repository…' : showRepo && sourceMode === 'create' ? 'Creating repository…' : 'Saving…')
+              : (mode === 'repo' || created ? 'Add repository' : 'Create space')}
+          </Button>
+        </div>
       </footer>
     </form>
   </dialog>;

@@ -128,31 +128,31 @@ try {
   step('"+" on a branch row opens a session on that existing branch');
 
   await page.getByRole('button', { name: 'Add space or repository' }).click();
-  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
-  await shot('add-space-folder-picker');
-  step('the add-space dialog browses the daemon machine for a repository');
-
-  const modal = page.getByRole('dialog', { name: 'Create workspace' });
-  await modal.getByText('Spaces scope shared memory').waitFor();
+  const modal = page.getByRole('dialog', { name: 'New space' });
   await modal.getByLabel('Space name').waitFor();
-  await modal.getByLabel('Monthly cap (USD)').waitFor();
-  await modal.getByText('Repository configuration').waitFor();
   await modal.getByRole('group', { name: 'Assigned agents' }).waitFor();
-  const source = modal.getByRole('radiogroup', { name: 'Repository source' });
-  assert.equal(await source.getByRole('radio').count(), 3);
-  assert.equal(await source.getByRole('radio', { name: /Browse local/ }).getAttribute('aria-checked'), 'true');
-  for (const name of [/Clone from URL/, /Create new repo/]) assert.equal(await source.getByRole('radio', { name }).isDisabled(), false);
+  await modal.getByText('Monthly budget · No limit').waitFor();
   await shot('add-space-new-space');
-  await modal.getByRole('button', { name: 'Add Repo to Space' }).click();
-  await page.getByRole('dialog', { name: 'Connect git repository' }).getByLabel('Target space').waitFor();
+  await modal.getByRole('button', { name: 'Add repository instead' }).click();
+  const repoModal = page.getByRole('dialog', { name: 'Add repository' });
+  await repoModal.getByLabel('Space').waitFor();
+  const source = repoModal.getByRole('radiogroup', { name: 'Repository source' });
+  assert.equal(await source.getByRole('radio').count(), 3);
+  assert.equal(await source.getByRole('radio', { name: /Local folder/ }).getAttribute('aria-checked'), 'true');
+  for (const name of [/Clone URL/, /New repo/]) assert.equal(await source.getByRole('radio', { name }).isDisabled(), false);
+  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
   assert.equal(await page.getByLabel('Repository name').count() + (await page.getByRole('textbox', { name: 'Default branch' }).count()), 0, 'the repository name and branch come from the repo itself');
   await shot('add-space-add-repo');
+  await shot('add-space-folder-picker');
+  step('the add-space dialog browses the daemon machine for a repository');
   step('the add-space dialog follows the prototype for a new space and for a repo in an existing space');
 
-  await page.getByRole('dialog').getByRole('button', { name: 'New Space' }).click();
-  await page.getByRole('dialog', { name: 'Create workspace' }).getByLabel('Space name').fill('Dialog space');
-  await page.getByLabel('Description').fill('Billing repos and runbooks');
+  await repoModal.getByRole('button', { name: 'New space instead' }).click();
+  await page.getByRole('dialog', { name: 'New space' }).getByLabel('Space name').fill('Dialog space');
+  await page.getByLabel('Description (optional)').fill('Billing repos and runbooks');
   await page.getByRole('radio', { name: 'blue' }).click();
+  await page.getByLabel(/Add a repository/).check();
+  await page.getByText('No sub-folders').or(page.locator('.folder-picker-list button').first()).first().waitFor();
   const choose = page.locator('.folder-picker-list');
   await choose.getByRole('button', { name: 'work', exact: false }).click();
   await choose.getByRole('button', { name: 'dialog-repo', exact: false }).click();
