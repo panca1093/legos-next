@@ -732,7 +732,8 @@ try {
         // Draft goals are sessionless (they run in the space's goals chat), so the destination is the goal's space.
         const space = (await n2.items('/spaces')).find((x) => x.id === goal.space_id);
         assert.equal(goal.session_id ?? null, null);
-        await p2.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
+        const landing = p2.getByRole('heading', { name: /What.s next for|What are we working on\?/ });
+        await landing.waitFor();
         const scope = p2.getByRole('group', { name: 'Session scope' });
         const spaceChip = scope.getByRole('button', { name: 'Space', exact: true });
         assert.equal(await spaceChip.innerText(), space.name, `${title}: the goal's space is selected`);
@@ -743,7 +744,7 @@ try {
         } else if (await branchChip.count()) assert.match(await branchChip.innerText(), /main/, `${title}: starts from main`);
         assert.equal(await p2.locator('section.chat-thread').isHidden(), true, `left the home chat for ${title}`);
         await shotBoth(p2, `g5-19-go-to-studio-${i}`);
-        if (/look into/.test(await p2.getByRole('heading', { name: /What should we look into in/ }).innerText().catch(() => ''))) await shotBoth(p2, 'g5-24-landing-space');
+        if (await landing.innerText() === 'What are we working on?') await shotBoth(p2, 'g5-24-landing-space');
         await p2.reload();
         await p2.getByRole('region', { name: 'Your work' }).waitFor();
       }
@@ -838,7 +839,7 @@ try {
         await sidebar();
         if (index === 0) await newChat.click();
         else await scopedSessions.nth(index - 1).click();
-        const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for|What should we look into in/ });
+        const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for/ });
         await heading.waitFor();
         const kind = /working on/.test(await heading.innerText()) ? 'agent' : /next for/.test(await heading.innerText()) ? 'repo' : 'space';
         if (seen.has(kind)) continue;

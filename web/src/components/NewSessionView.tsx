@@ -139,7 +139,6 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const locked = saving || !!created;
   const repo = repos.find(({ source }) => source?.id === sourceId)?.source;
   const spaceName = tree?.space?.name || '';
-  const flying = branches.filter((item) => item.worktree_id).length;
   const modes = [
     { id: 'new' as const, label: 'New worktree', note: 'Fresh isolated branch', disabled: false },
     { id: 'direct' as const, label: 'On branch', note: 'Reuse worktree or local checkout', disabled: !branches.some((item) => !item.checked_out_elsewhere) },
@@ -156,16 +155,14 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const agentStart = !!target.agentId && !sourceId;
   const engineName = engines.find((engine) => engine.id === leadAgent?.engine_id)?.name;
   const accessTitle = leadAgent?.access_level ? `Chat access · ${accessLabel(leadAgent.access_level)}` : 'Chat access · Default';
-  const spaceInfo = [tree?.space?.description, tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
 
-  const leadName = leadAgent?.name || 'The lead agent';
-  const repoSub = repo && catalog
-    ? `Base ${catalog.current_branch || 'main'} · ${flying} ${flying === 1 ? 'worktree' : 'worktrees'} in flight. ${
-      pinned ? `${leadName} will continue in the selected ${pinned.branch || 'detached'} worktree.` : apiMode === 'checkout' ? `${leadName} will edit your local ${branch} checkout directly.`
-        : apiMode === 'reuse' ? `${leadName} will continue in the existing ${branch} worktree.`
-          : `${leadName} works in an isolated worktree and stops for your review.`
-    }`
-    : `${spaceInfo ? `${spaceInfo}. ` : ''}Share links or questions and ${leadName} will use the space memory.`;
+  const scopeDescription = repo
+    ? pinned ? `Continue in the selected ${pinned.branch || 'detached'} worktree.`
+      : !catalog ? '' : mode === 'new' ? `Start in an isolated worktree from ${branch}.`
+        : apiMode === 'checkout' ? `Continue on ${branch} in the current checkout.`
+          : `Continue on ${branch} in an existing branch or worktree.`
+    : agentStart ? `Start a private session with ${leadAgent?.name || 'the lead agent'}.`
+      : 'Use workspace memory without a repository.';
 
   return (
     <div className="workbench-main flex min-h-0 flex-1 overflow-y-auto px-5 py-8" hidden={!visible} inert={!visible}>
@@ -173,7 +170,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         <header className="new-session-head">
           <strong className="new-session-eyebrow">New session</strong>
           <h1 className="new-session-title">
-            {agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
+            {repo ? `What’s next for ${repo.name}?` : 'What are we working on?'}
           </h1>
           <div className="new-session-scope" role="group" aria-label="Session scope">
             <ComposerMenu icon="spaces" title="Space" label={spaceName || 'Space'} disabled={locked || !spaceOptions.length}
@@ -203,7 +200,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
               <span className="new-session-branch">{pinned.branch || 'Detached worktree'}</span>
             </span>}
           </div>
-          <p className="new-session-sub">{agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repoSub}</p>
+          <p className="new-session-sub">{scopeDescription}</p>
         </header>
 
         <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
@@ -220,17 +217,17 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
               <AttachmentPicker files={files} disabled={saving} onChange={setFiles} onError={setError} />
               <div className="composer-actions">
                 <button type="submit" className="lx-send" disabled={submitDisabled || (!prompt.trim() && !files.length)}
-                  aria-label={created ? 'Retry message' : 'Start session'}>
-                  <Icon name="arrowUp" size={15} />
+                  aria-label={created ? 'Retry message' : 'Start session'} title={created ? 'Retry message' : 'Start session (Enter)'}>
+                  <Icon name="arrowUp" size={17} />
                 </button>
               </div>
             </div>
           </div>
-          <div className="composer-meta new-session-meta">
+          <div className="composer-meta">
             <div className="composer-scope">
               <ComposerMenu title="Lead agent"
                 label={<span className="new-session-agent-label">
-                  {leadAgent && <AgentIcon agent={leadAgent} size="xs" showTooltip={false} />}
+                  {leadAgent && <AgentIcon agent={leadAgent} size="sm" showTooltip={false} />}
                   <span>{leadAgent?.name || 'No lead agent'}</span>
                 </span>}
                 disabled={locked || !leads.length} value={lead}
@@ -246,7 +243,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
                 <Code2 size={14} aria-hidden />
                 <span>{engineName}</span>
               </span>}
-              <span className="new-session-access" title={accessTitle} aria-label={accessTitle}>
+              <span className="new-session-access" role="img" title={accessTitle} aria-label={accessTitle}>
                 <Icon name="shield" size={14} />
               </span>
             </div>

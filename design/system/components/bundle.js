@@ -329,23 +329,27 @@
 
   function Composer(p) {
     var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
-    R.useLayoutEffect(function () { var el = area.current; if (p.autoGrow && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow]);
+    R.useLayoutEffect(function () { var el = area.current; if ((p.autoGrow || p.studio) && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow, p.studio]);
     function set(x) { if (p.onChange) p.onChange(x); else st[1](x); }
     function send() { if (!v.trim() || p.disabled) return; p.onSend && p.onSend(v.trim()); if (p.value == null) st[1](""); }
     var ctx = Array.isArray(p.context) ? p.context.length > 0 && p.context.map(function (c) { return h(ComposerChip, { key: c.label, icon: c.icon || "folder", label: c.label, menu: c.menu }); }) : p.context;
     var model = p.model && !R.isValidElement(p.model) && p.model.label ? h(ComposerChip, { icon: "sparkle", label: p.model.label, detail: p.model.detail, menu: p.model.menu }) : p.model;
-    var access = typeof p.access === "string" ? h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
-    return h("div", { className: cx("lx-composer", p.autoGrow && "lx-composer-grow") },
-      ctx && h("div", { className: "lx-composer-ctx" }, ctx),
+    var access = typeof p.access === "string" ? p.studio
+      ? h("span", { className: "lx-chip lx-chip-icon", role: "img", "aria-label": p.access, title: p.access }, h(Icon, { name: "shield", size: 14 }))
+      : h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
+    var attach = p.onAttach !== null && (p.onAttach !== undefined || !p.studio)
+      && h("button", { type: "button", className: cx("lx-chip lx-chip-icon", p.studio && "attachment-toggle"), onClick: p.onAttach, "aria-label": p.studio ? "Attachments" : "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: p.studio ? 18 : 15 }));
+    var submit = h("button", { className: "lx-send", type: "button", disabled: !v.trim() || p.disabled, onClick: send, "aria-label": p.sendLabel || "Send" }, h(Icon, { name: "arrowUp", size: p.studio ? 17 : 15, stroke: 2.2 }));
+    return h("div", { className: cx("lx-composer", (p.autoGrow || p.studio) && "lx-composer-grow", p.studio && "studio-composer") },
+      !p.studio && ctx && h("div", { className: "lx-composer-ctx" }, ctx),
       h("div", { className: "lx-composer-card" },
-        h("textarea", { ref: area, value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.autoGrow ? 1 : p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
-        h("div", { className: "lx-composer-bar" },
-          p.onAttach !== null && p.onAttach !== undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", onClick: p.onAttach, "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
-          p.onAttach === undefined && h("button", { type: "button", className: "lx-chip lx-chip-icon", "aria-label": "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: 15 })),
-          model,
-          h("span", { style: { flex: 1 } }),
-          access,
-          h("button", { className: "lx-send", type: "button", disabled: !v.trim() || p.disabled, onClick: send, "aria-label": p.sendLabel || "Send" }, h(Icon, { name: "arrowUp", size: 15, stroke: 2.2 })))));
+        h("textarea", { ref: area, value: v, placeholder: p.placeholder || "Ask anything, @ to mention, / for commands", rows: p.autoGrow || p.studio ? 1 : p.rows || 2, maxLength: p.maxLength, autoFocus: p.autoFocus, onChange: function (e) { set(e.target.value); }, onKeyDown: function (e) { if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent && e.nativeEvent.isComposing)) { e.preventDefault(); send(); } }, "aria-label": p.ariaLabel || "Message" }),
+        p.studio
+          ? h("div", { className: "lx-composer-bar lx-studio-toolbar" }, attach, submit)
+          : h("div", { className: "lx-composer-bar" }, attach, model, h("span", { style: { flex: 1 } }), access, submit)),
+      p.studio && (ctx || model || access) && h("div", { className: "lx-studio-meta" },
+        h("div", { className: "lx-studio-scope" }, ctx),
+        h("div", { className: "lx-studio-pickers" }, model, access)));
   }
 
   function Stepper(p) {

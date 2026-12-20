@@ -7,9 +7,10 @@ type Props = {
   api: Client;
   accessPath: string;
   activeEngine?: Schema['Engine'];
+  iconOnly?: boolean;
 };
 
-export function AccessPicker({ api, accessPath, activeEngine }: Props) {
+export function AccessPicker({ api, accessPath, activeEngine, iconOnly }: Props) {
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<Schema['ChatAccess']>();
   const [saving, setSaving] = useState(false);
@@ -118,8 +119,10 @@ export function AccessPicker({ api, accessPath, activeEngine }: Props) {
       onClick={toggle}
     >
       <Icon name="shield" size={14} />
-      {(level || error) && <span>{level ? accessLabel(level) : 'Unavailable'}</span>}
-      <Icon name="chevronDown" size={12} />
+      {!iconOnly && <>
+        {(level || error) && <span>{level ? accessLabel(level) : 'Unavailable'}</span>}
+        <Icon name="chevronDown" size={12} />
+      </>}
     </button>
     {open && <div className="access-menu">
       <div className="access-menu-heading">Access level</div>

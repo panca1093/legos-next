@@ -96,8 +96,8 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-19T13:00:00+07:00",
-    "note": "Add apps catalog row (AppRow) for the shared connector catalog in Settings and the agent drawer"
+    "at": "2026-12-19T14:12:46Z",
+    "note": "Add the compact Studio composer layout and permission shield to Composer"
   },
   "layout": "files",
   "libraries": [

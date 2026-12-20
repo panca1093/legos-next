@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Code2 } from 'lucide-react';
 import { Button, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { isCustomAgent, isStarterEngine } from '../lib/conversations';
@@ -200,6 +201,7 @@ export function EngineModelPicker({
       aria-expanded={open}
       onClick={toggle}
     >
+      <Code2 size={14} aria-hidden />
       <span>{triggerLabel}</span>
       {asksBeforeChange && <span className="engine-picker-badge">asks before every change</span>}
       <Icon name="chevronDown" size={13} />

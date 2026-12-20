@@ -1178,7 +1178,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   kind={conversation.kind} spaceName={conversation.kind === 'session' ? spaces.find(space => space.id === activeSpaceId)?.name : undefined} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
                   messages={messages} agents={chatAgents} permissions={permissions || []} goals={goals} handoffs={handoffs}
                   busy={busy}
-                  accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
+                  accessControl={<AccessPicker iconOnly key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
                       : `/sessions/${conversation.id}/access`} />}

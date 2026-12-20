@@ -627,7 +627,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             )}
             <AttachmentList files={files} disabled={sending} onChange={updateFiles} />
             <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
-              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
+              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
               rows={1} maxLength={20_000} onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
@@ -664,11 +664,12 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           <div className="composer-meta composer-meta-chat">
             <div className="composer-scope">
               {lead && <span className="composer-agent" title={lead.name}>
-                <AgentIcon agent={lead} size="xs" showTooltip={false} /><span>{lead.name}</span>
+                <AgentIcon agent={lead} size="sm" showTooltip={false} /><span>{lead.name}</span>
               </span>}
+              {lead && <Icon name="chevronRight" size={12} />}
               <span className="composer-path" title={kind === 'agent' ? 'Direct chat' : [spaceName, repo || 'No worktree', branch].filter(Boolean).join(' · ')}>
                 {kind === 'agent' ? <><Icon name="chat" size={14} />Direct chat</> : <>
-                  {spaceName && <><Icon name="folder" size={14} /><span>{spaceName}</span></>}
+                  {spaceName && <><Icon name="spaces" size={13} /><span>{spaceName}</span><Icon name="chevronRight" size={12} /></>}
                   <Icon name={repo ? 'repo' : 'folder'} size={14} /><span>{repo || 'No worktree'}</span>
                   {branch && <><Icon name="branch" size={14} /><span className="composer-branch">{branch}</span></>}
                 </>}

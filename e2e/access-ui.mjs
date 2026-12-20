@@ -110,7 +110,9 @@ try {
   const rows = menu.getByRole('menuitemradio');
   const row = (name) => menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) });
   await trigger.waitFor({ timeout: 15000 });
-  await trigger.filter({ hasText: 'Accept edits' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Chat access level · Accept edits', exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await trigger.textContent(), '', 'permission control displays only the shield');
+  assert.equal(await trigger.getAttribute('title'), 'Chat access level · Accept edits');
   assert(chatAccessPath, 'picker requested the agent chat access endpoint');
   const homePath = chatAccessPath;
 
@@ -132,7 +134,7 @@ try {
   // 2. Override looser than the default survives a default change.
   await row('Full access').click();
   await menu.waitFor({ state: 'hidden' });
-  await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Chat access level · Full access', exact: true }).waitFor({ timeout: 15000 });
   let access = await api(homePath);
   assert.deepEqual([access.level, access.source], ['full-access', 'chat']);
   await setDefault('plan');
@@ -141,7 +143,7 @@ try {
   await trigger.click();
   await menu.getByRole('menuitem', { name: 'Follow default (Plan)' }).waitFor({ timeout: 15000 });
   await menu.getByRole('menuitem', { name: 'Follow default (Plan)' }).click();
-  await trigger.filter({ hasText: 'Plan' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Chat access level · Plan', exact: true }).waitFor({ timeout: 15000 });
   access = await api(homePath);
   assert.deepEqual([access.level, access.source], ['plan', 'default']);
   step('Full access override stays full-access (source chat) when the default becomes plan; "Follow default (Plan)" resets it');
@@ -183,7 +185,7 @@ try {
   // 4. Another chat of the same space is independent.
   await trigger.click();
   await row('Full access').click();
-  await trigger.filter({ hasText: 'Full access' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Chat access level · Full access', exact: true }).waitFor({ timeout: 15000 });
   assert(await trigger.evaluate((el) => el === document.activeElement), 'choosing a row returns focus to the trigger');
   const otherSession = await api(`/spaces/${space}/sessions`, 'POST', { mode: 'none', title: 'Independent chat' });
   const other = await api(`/sessions/${otherSession.id}/access`, 'POST', { level: 'plan' });

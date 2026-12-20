@@ -88,7 +88,7 @@ try {
   await page.reload();
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
+  await page.getByRole('heading', { name: /What.s next for/ }).waitFor();
   const mode = page.getByRole('button', { name: 'Worktree mode' });
   await mode.waitFor();
   await mode.click();
@@ -99,6 +99,9 @@ try {
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /main/);
   await sleep(300);
   await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout.png') });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout-dark.png') });
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
   await mode.click();
   await page.getByRole('menuitemradio', { name: /New worktree/ }).click();
   await page.getByLabel('First message').fill('run the session command');

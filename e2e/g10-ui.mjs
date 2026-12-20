@@ -176,7 +176,15 @@ try {
     await page.getByLabel('Open a tab').getByRole('button', { name: 'New session', exact: true }).click();
   };
   await openNewSession();
+  const scope = page.getByRole('group', { name: 'Session scope' });
+  assert.equal((await scope.getByRole('button', { name: 'Space', exact: true }).boundingBox()).height, 32,
+    'launch scope controls use the approved compact row height');
+  const compactField = await firstMessage.boundingBox();
+  await firstMessage.fill('First line\nSecond line\nThird line');
+  assert((await firstMessage.boundingBox()).height > compactField.height, 'first message grows with its draft');
   await firstMessage.fill('Payments draft');
+  assert.equal((await firstMessage.boundingBox()).height, compactField.height, 'first message returns to one line');
+  step('New Session uses compact scope controls and the first message grows and shrinks with the draft');
   await firstMessage.locator('..').locator('input[type=file]').first().setInputFiles({
     name: 'payments.txt', mimeType: 'text/plain', buffer: Buffer.from('Only for the Payments draft'),
   });
@@ -206,7 +214,8 @@ try {
   await tablist.getByRole('button', { name: 'Close Pricing' }).click();
   await tablist.getByRole('tab', { name: 'New session' }).waitFor();
   await sidebar.getByRole('button', { name: 'Pricing' }).waitFor({ state: 'hidden' });
-  await page.getByRole('heading', { name: 'What should we look into in Research?', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'What are we working on?', exact: true }).waitFor();
+  assert.match(await scope.getByRole('button', { name: 'Space', exact: true }).innerText(), /Research/);
   assert.equal(await firstMessage.inputValue(), '');
   assert.equal(await paymentsFile.count(), 0, 'Research starts without Payments attachments');
   await firstMessage.fill('Research draft');
@@ -219,11 +228,13 @@ try {
   await tablist.getByRole('tab', { name: 'Healthz' }).waitFor();
   await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
   await newSession.click();
-  await page.getByRole('heading', { name: 'What should we look into in Payments?', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'What are we working on?', exact: true }).waitFor();
+  assert.match(await scope.getByRole('button', { name: 'Space', exact: true }).innerText(), /Payments/);
   assert.equal(await firstMessage.inputValue(), 'Payments draft');
   await page.getByRole('button', { name: 'Previous tab' }).click();
   await page.getByRole('button', { name: 'Previous tab' }).click();
-  await page.getByRole('heading', { name: 'What should we look into in Payments?', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'What are we working on?', exact: true }).waitFor();
+  assert.match(await scope.getByRole('button', { name: 'Space', exact: true }).innerText(), /Payments/);
   assert.equal(await tablist.getByRole('tab', { name: 'Webhooks' }).count(), 0, 'changing launch scope keeps the draft in its owning tab dock');
   assert.equal(await firstMessage.inputValue(), 'Research draft');
   assert.equal(await paymentsFile.count(), 0, 'changing launch scope does not import the other draft attachments');
