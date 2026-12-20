@@ -204,6 +204,66 @@ try {
   await page.setViewportSize(viewport);
   step('the two-column sections stack within the compact Home viewport');
 
+  await page.route('**/api/v1/activity?*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('latest') !== 'true') return route.continue();
+    const response = await route.fetch();
+    const items = Array.from({ length: 53 }, (_, index) => ({
+      id: `fixture-${index}`, actor: 'Pagination fixture',
+      action: `fixture.${String(index).padStart(2, '0')}`, at: new Date(2100, 0, index + 1).toISOString(),
+    }));
+    await route.fulfill({ response, json: { items: items.slice(0, Number(url.searchParams.get('limit') || 50)) } });
+  });
+  await page.getByRole('button', { name: 'Back to chat' }).click();
+  await home.click();
+  const search = homeRegion.getByRole('textbox', { name: 'Search activities' });
+  await search.fill('Pagination fixture');
+  const rows = homeRegion.locator('.home-recent tbody tr');
+  const next = homeRegion.getByRole('button', { name: 'Next page' });
+  const previous = homeRegion.getByRole('button', { name: 'Previous page' });
+  await rows.first().getByText('fixture 52', { exact: true }).waitFor();
+  assert.equal(await rows.count(), 50);
+  assert(await previous.isDisabled());
+  await next.click();
+  assert.equal(await rows.count(), 3);
+  await rows.last().getByText('fixture 00', { exact: true }).waitFor();
+  assert(await next.isDisabled());
+  await previous.click();
+  assert.equal(await rows.count(), 50);
+  await next.click();
+  await search.fill('fixture 52');
+  await rows.first().getByText('fixture 52', { exact: true }).waitFor();
+  await search.fill('Pagination fixture');
+  assert.equal(await rows.count(), 50);
+  await next.click();
+  const filters = homeRegion.getByRole('group', { name: 'Filter activities' });
+  await filters.getByRole('button', { name: 'Completed' }).click();
+  await homeRegion.getByText('No matching agent activities.').waitFor();
+  await filters.getByRole('button', { name: 'All' }).click();
+  assert.equal(await rows.count(), 50);
+  step('Recent agent activities pages sorted matches and resets on search and status changes');
+
+  const back = page.getByRole('button', { name: 'Back to chat' });
+  const title = page.getByText('Legos Studio', { exact: true }).filter({ visible: true });
+  for (const name of ['Agent Dashboard', 'Work Items']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    const header = await back.boundingBox();
+    const sidebarTitle = await title.boundingBox();
+    assert(Math.abs((header.y + header.height / 2) - (sidebarTitle.y + sidebarTitle.height / 2)) <= 2);
+  }
+  const handle = page.getByRole('separator', { name: 'Resize page sidebar' });
+  const oldWidth = Number(await handle.getAttribute('aria-valuenow'));
+  await handle.press('ArrowRight');
+  assert.equal(Number(await handle.getAttribute('aria-valuenow')), oldWidth + 16);
+  await handle.press('ArrowLeft');
+  const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  await toggle.click();
+  await title.waitFor({ state: 'hidden' });
+  await toggle.click();
+  await title.waitFor();
+  await screenshots(page, 'ui', 'work-items');
+  step('Dashboard and Work Items keep the studio title aligned with Back to chat');
+
   if (prototype) {
     const reference = await context.newPage();
     await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));

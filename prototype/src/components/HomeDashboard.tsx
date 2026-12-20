@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -29,6 +29,8 @@ import type {
 import { MetricsView } from './MetricsView';
 import { AgentIcon } from './AgentIcon';
 import type { NewSessionTarget } from './WorkspaceSidebar';
+
+const ACTIVITY_PAGE_SIZE = 50;
 
 interface HomeDashboardProps {
   spaces: WorkspaceSpace[];
@@ -71,6 +73,7 @@ export function HomeDashboard({
   onToggleSkill,
   onUpdateSpendLimit,
 }: HomeDashboardProps) {
+  const [activityPage, setActivityPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'Needs approval' | 'In Progress' | 'Completed'
@@ -158,6 +161,13 @@ export function HomeDashboard({
     });
   }, [liveActivities, searchQuery, statusFilter, activeSpaceFilter, agents]);
 
+  const lastActivityPage = Math.max(0, Math.ceil(filteredActivities.length / ACTIVITY_PAGE_SIZE) - 1);
+  const page = Math.min(activityPage, lastActivityPage);
+  const pageStart = page * ACTIVITY_PAGE_SIZE;
+  const visibleActivities = filteredActivities.slice(pageStart, pageStart + ACTIVITY_PAGE_SIZE);
+  useEffect(() => { setActivityPage(0); }, [searchQuery, statusFilter, spaceFilterId]);
+  useEffect(() => { setActivityPage((current) => Math.min(current, lastActivityPage)); }, [lastActivityPage]);
+
   const toggleRow = (id: string) =>
     setSelectedRows((prev) => ({ ...prev, [id]: !prev[id] }));
 
@@ -188,7 +198,7 @@ export function HomeDashboard({
   };
 
   return (
-    <main className="flex-1 overflow-y-auto bg-[var(--canvas)] px-5 py-4 lg:px-6 lg:py-5">
+    <main className="min-w-0 flex-1 overflow-y-auto bg-[var(--canvas)] px-5 py-4 lg:px-6 lg:py-5">
       <div className="mx-auto max-w-[1400px] space-y-4">
         {/* Compact Top Greeting Header */}
         <header className="flex flex-wrap items-center justify-between gap-3">
@@ -208,7 +218,7 @@ export function HomeDashboard({
               className="flex items-center gap-2 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add space
+              Add workspace
             </button>
             <button
               type="button"
@@ -1002,7 +1012,7 @@ export function HomeDashboard({
                         </td>
                       </tr>
                     ) : (
-                      filteredActivities.map((act) => {
+                      visibleActivities.map((act) => {
                         const ag = agentById(act.agentId);
                         const checked = !!selectedRows[act.id];
                         return (
@@ -1079,6 +1089,16 @@ export function HomeDashboard({
                   </tbody>
                 </table>
               </div>
+              {lastActivityPage > 0 && <footer aria-label="Activity pagination"
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-4 py-2 text-label text-[var(--ink-muted)]">
+                <span aria-live="polite">{pageStart + 1}–{pageStart + visibleActivities.length} of {filteredActivities.length}</span>
+                <div className="flex gap-2">
+                  <button type="button" className="rounded-ds-sm bg-[var(--surface-hover)] px-3 py-1 disabled:opacity-50"
+                    disabled={page === 0} onClick={() => setActivityPage(page - 1)}>Previous page</button>
+                  <button type="button" className="rounded-ds-sm bg-[var(--surface-hover)] px-3 py-1 disabled:opacity-50"
+                    disabled={page === lastActivityPage} onClick={() => setActivityPage(page + 1)}>Next page</button>
+                </div>
+              </footer>}
             </section>
       </div>
     </main>

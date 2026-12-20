@@ -1423,6 +1423,42 @@ export default function App() {
     );
   };
 
+  const isStudioPage = view === 'home' || view === 'board';
+  const workspaceLibrary = (
+    <WorkspaceSidebar
+      page={isStudioPage ? view : undefined}
+      onDashboard={() => setView('home')}
+      onBoard={() => setView('board')}
+      width={layout.sidebar}
+      spaces={spaces}
+      sessions={sessions}
+      agents={agents}
+      activeTab={activeTab}
+      healthzState={healthzState}
+      typingAgentId={typing?.agentId || null}
+      onOpenSession={openTab}
+      onOpenDirectAgent={handleOpenDirectAgent}
+      onNewSession={openNewSession}
+      onOpenAddSpace={(defaultSpaceId) =>
+        setAddSpaceModal({ open: true, defaultSpaceId })
+      }
+      needs={needs}
+      onOpenSearch={() => setPaletteOpen(true)}
+      needsSessionIds={needsSessionIds}
+    />
+  );
+  const sidebarResize = (
+    <ResizeHandle
+      orientation="vertical"
+      label="Resize sidebar"
+      value={layout.sidebar}
+      min={PANE_LIMITS.sidebar[0]}
+      max={PANE_LIMITS.sidebar[1]}
+      defaultValue={DEFAULT_LAYOUT.sidebar}
+      onChange={setPane('sidebar')}
+    />
+  );
+
   return (
     <div className="h-screen w-screen text-[var(--ink)]">
       <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--surface)]">
@@ -1526,8 +1562,25 @@ export default function App() {
       ) : null}
 
       {/* 2. Primary View Router */}
-      {view === 'home' ? (
-        <HomeDashboard
+      {isStudioPage && sidebarOpen && <>
+        <div className="flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
+          <header className="flex h-[calc(var(--control-md)+var(--space-4))] shrink-0 items-center gap-2 px-4">
+            <span className="text-body font-semibold tracking-tight">Legos Studio</span>
+            <button type="button" aria-label="Toggle sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(false)}
+              className="grid h-control-sm w-control-sm place-items-center rounded-ds-sm hover:bg-[var(--surface-hover)]"><PanelLeft size={14} aria-hidden /></button>
+          </header>
+          <div className="min-h-0 flex-1">{workspaceLibrary}</div>
+        </div>
+        {sidebarResize}
+      </>}
+      {isStudioPage && <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-[calc(var(--control-md)+var(--space-4))] shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4">
+          {!sidebarOpen && <button type="button" aria-label="Toggle sidebar" aria-expanded={false} onClick={() => setSidebarOpen(true)}
+            className="grid h-control-sm w-control-sm place-items-center rounded-ds-sm hover:bg-[var(--surface-hover)]"><PanelLeft size={14} aria-hidden /></button>}
+          <button type="button" onClick={() => setView('sessions')}
+            className="flex h-control-sm items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)]"><ArrowLeft size={14} aria-hidden />Back to chat</button>
+        </header>
+        {view === 'home' ? <HomeDashboard
           spaces={spaces}
           sessions={sessions}
           agents={agents}
@@ -1568,8 +1621,14 @@ export default function App() {
               monthlySpendLimitUsd: limitUsd,
             }))
           }
-        />
-      ) : null}
+        /> : <BoardView
+          items={overview}
+          spaces={spaces}
+          agents={agents}
+          onOpen={(item) => openOverviewItem(item, true)}
+          onAnswer={answerNeed}
+        />}
+      </div>}
 
       {view === 'sessions' ? (
         <div className="flex min-w-0 flex-1 overflow-hidden">
@@ -1989,39 +2048,7 @@ export default function App() {
 
             {/* 3-Column Workbench Body */}
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              {sidebarOpen ? (
-                <WorkspaceSidebar
-                  onDashboard={() => setView('home')}
-                  onBoard={() => setView('board')}
-                  width={layout.sidebar}
-                  spaces={spaces}
-                  sessions={sessions}
-                  agents={agents}
-                  activeTab={activeTab}
-                  healthzState={healthzState}
-                  typingAgentId={typing?.agentId || null}
-                  onOpenSession={openTab}
-                  onOpenDirectAgent={handleOpenDirectAgent}
-                  onNewSession={openNewSession}
-                  onOpenAddSpace={(defaultSpaceId) =>
-                    setAddSpaceModal({ open: true, defaultSpaceId })
-                  }
-                  needs={needs}
-                  onOpenSearch={() => setPaletteOpen(true)}
-                  needsSessionIds={needsSessionIds}
-                />
-              ) : null}
-              {sidebarOpen ? (
-                <ResizeHandle
-                  orientation="vertical"
-                  label="Resize sidebar"
-                  value={layout.sidebar}
-                  min={PANE_LIMITS.sidebar[0]}
-                  max={PANE_LIMITS.sidebar[1]}
-                  defaultValue={DEFAULT_LAYOUT.sidebar}
-                  onChange={setPane('sidebar')}
-                />
-              ) : null}
+              {sidebarOpen && <>{workspaceLibrary}{sidebarResize}</>}
 
               {/* Center Workbench Pane (+ optional side pane) over the terminal dock */}
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -2140,15 +2167,7 @@ export default function App() {
         />
       ) : null}
 
-      {view === 'board' ? (
-        <BoardView
-          items={overview}
-          spaces={spaces}
-          agents={agents}
-          onOpen={(item) => openOverviewItem(item, true)}
-          onAnswer={answerNeed}
-        />
-      ) : null}
+
 
       {view === 'metrics' ? <MetricsView agents={agents} /> : null}
 

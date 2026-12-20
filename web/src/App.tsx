@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, Settings, Sun, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, PanelLeft, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
@@ -1200,9 +1200,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       <button key={goal.id} type="button" className="inspector-approval" onClick={() => openGoal(goal)}>{goal.title} · {needsText(goal)}</button>),
   ] : [];
 
-  const showPageLibrary = !phone && left && (view === 'home' || view === 'board');
+  const isStudioPage = view === 'home' || view === 'board';
+  const showPageLibrary = isStudioPage && !phone && left;
+  const resizeSidebar = (value: number) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); };
   const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={conversation?.key ?? active} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
-                onDashboard={() => setView('home')} onBoard={() => setView('board')}
+                page={isStudioPage ? view : undefined} onDashboard={() => setView('home')} onBoard={() => setView('board')}
                 onOpen={(next) => { setView('sessions'); open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
                 onRefresh={() => { void loadWorkspace().catch((error) => setError(errorText(error))); }} />;
@@ -1285,16 +1287,31 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             Forget paired node
           </button>
         </div>}
-        {view !== 'sessions' && <div className="view-drag" data-tauri-drag-region />}
-        {showPageLibrary && <div className="page-library">
-          <button className="account-action" type="button" onClick={() => setView('sessions')}><ArrowLeft size={14}/>Back to chat</button>
-          {library}
-        </div>}
-        {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
+        {view !== 'sessions' && !isStudioPage && <div className="view-drag" data-tauri-drag-region />}
+        {showPageLibrary && <>
+          <div className="page-library">
+            <header className="studio-page-bar">
+              <span className="text-body font-semibold tracking-tight">Legos Studio</span>
+              <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar" aria-expanded={left}
+                title="Toggle sidebar (⌘B)" onClick={() => setLeft(false)}><PanelLeft size={14} aria-hidden /></button>
+            </header>
+            {library}
+          </div>
+          <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
+            defaultValue={defaultWidth('--sidebar-width')} label="Resize page sidebar" onChange={resizeSidebar} />
+        </>}
+        {isStudioPage && <div className="studio-page">
+          <header className="studio-page-bar" data-tauri-drag-region>
+            {!showPageLibrary && !phone && <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar"
+              aria-expanded={false} title="Toggle sidebar (⌘B)" onClick={() => setLeft(true)}><PanelLeft size={14} aria-hidden /></button>}
+            <button className="account-action" type="button" onClick={() => setView('sessions')}><ArrowLeft size={14} aria-hidden />Back to chat</button>
+          </header>
+          {view === 'home' ? <HomeDashboard api={api} refresh={homeTick} agents={customAgents} allAgents={agents} engines={engines} trees={trees}
           needs={needsTotal} pendingSessions={needsSessions} onNeeds={openNeeds}
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
-        : view === 'board' ? <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />
-        : view === 'agents' ? (
+          : <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />}
+        </div>}
+        {view === 'agents' ? (
           <AgentsView
             api={api}
             agents={agents.filter(isVisibleAgent)}
@@ -1399,7 +1416,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               </aside> : library}
               <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
                 defaultValue={defaultWidth('--sidebar-width')} label="Resize sidebar"
-                onChange={(value) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); }} />
+                onChange={resizeSidebar} />
             </>}
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}

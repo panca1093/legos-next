@@ -24,9 +24,10 @@ function SessionStatus({ waiting, busy }: { waiting: boolean; busy?: boolean }) 
   return null;
 }
 
-export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, width, needs, visible, onOpen, onNew, onSpace, onRefresh, onDashboard, onBoard }: {
+export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, width, needs, visible, onOpen, onNew, onSpace, onRefresh, page, onDashboard, onBoard }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; active?: string; activeSpaceId?: string; width?: number; needs: ReadonlySet<string>; visible: boolean;
   onOpen: (tab: Tab | null) => void; onNew: (target: SessionTarget) => void; onSpace: (spaceId?: string) => void; onRefresh?: () => void;
+  page?: 'home' | 'board';
   onDashboard: () => void; onBoard: () => void;
 }) {
   const [search, setSearch] = useState('');
@@ -78,8 +79,8 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
       <Button size="sm" variant="accent" icon="plus" disabled={!newSessionSpace}
         onClick={() => newSessionSpace && onNew({ spaceId: newSessionSpace })}>New session</Button>
       <div className="library-shortcuts">
-        <button type="button" className="tree-row" onClick={onDashboard}><LayoutDashboard size={16} aria-hidden />Agent Dashboard</button>
-        <button type="button" className="tree-row" onClick={onBoard}><Columns3 size={16} aria-hidden />Work Items</button>
+        <button type="button" className="tree-row" aria-current={page === 'home' ? 'page' : undefined} onClick={onDashboard}><LayoutDashboard size={16} aria-hidden />Agent Dashboard</button>
+        <button type="button" className="tree-row" aria-current={page === 'board' ? 'page' : undefined} onClick={onBoard}><Columns3 size={16} aria-hidden />Work Items</button>
       </div>
     </div>
     <div className="sidebar-tree">

@@ -50,6 +50,7 @@ interface WorkspaceSidebarProps {
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
   onOpenSearch: () => void;
+  page?: 'home' | 'board';
   onDashboard?: () => void;
   onBoard?: () => void;
 }
@@ -69,6 +70,7 @@ export function WorkspaceSidebar({
   needs,
   needsSessionIds,
   onOpenSearch,
+  page,
   onDashboard,
   onBoard,
 }: WorkspaceSidebarProps) {
@@ -191,8 +193,8 @@ export function WorkspaceSidebar({
           <Plus size={14} aria-hidden /> New session
         </button>
         <div className="mt-1">
-          {onDashboard && <button type="button" onClick={onDashboard} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)]"><LayoutDashboard size={16} aria-hidden />Agent Dashboard</button>}
-          {onBoard && <button type="button" onClick={onBoard} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)]"><Columns3 size={16} aria-hidden />Work Items</button>}
+          {onDashboard && <button type="button" onClick={onDashboard} aria-current={page === 'home' ? 'page' : undefined} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]"><LayoutDashboard size={16} aria-hidden />Agent Dashboard</button>}
+          {onBoard && <button type="button" onClick={onBoard} aria-current={page === 'board' ? 'page' : undefined} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]"><Columns3 size={16} aria-hidden />Work Items</button>}
         </div>
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-3">
