@@ -270,7 +270,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                     <button
                       type="button"
                       onClick={() => toggleSort('name')}
-                      className="flex items-center gap-1 hover:text-[var(--ink)]"
+                      className="flex h-6 items-center rounded-ds-xs gap-1 hover:text-[var(--ink)]"
                     >
                       Agent
                       <ArrowUpDown className="h-3 w-3" />
@@ -281,7 +281,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                     <button
                       type="button"
                       onClick={() => toggleSort('jobs')}
-                      className="ml-auto flex items-center gap-1 hover:text-[var(--ink)]"
+                      className="ml-auto flex h-6 items-center rounded-ds-xs gap-1 hover:text-[var(--ink)]"
                     >
                       Jobs
                       <ArrowUpDown className="h-3 w-3" />
@@ -294,7 +294,7 @@ export function MetricsView({ agents, embedded = false }: MetricsViewProps) {
                     <button
                       type="button"
                       onClick={() => toggleSort('errors')}
-                      className="ml-auto flex items-center gap-1 hover:text-[var(--ink)]"
+                      className="ml-auto flex h-6 items-center rounded-ds-xs gap-1 hover:text-[var(--ink)]"
                     >
                       Errors
                       <ArrowUpDown className="h-3 w-3" />

@@ -516,9 +516,10 @@ export function HomeDashboard({
                         type="button"
                         aria-pressed={chartMode === m}
                         onClick={() => setChartMode(m)}
+                        style={chartMode === m ? { boxShadow: 'var(--shadow-frame)' } : undefined}
                         className={`h-6 rounded-full px-3 text-label font-medium transition-colors ${
                           chartMode === m
-                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
+                            ? 'bg-[var(--surface)] text-[var(--ink)]'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         }`}
                       >
