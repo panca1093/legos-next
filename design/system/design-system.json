@@ -96,8 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-19T14:12:46Z",
-    "note": "Add the compact Studio composer layout and permission shield to Composer"
+    "at": "2026-12-20T07:30:00Z",
+    "via": "Claude Code",
+    "note": "Studio V2: compact composer layout and permission shield, V2 shell styles, refreshed Prototype card"
   },
   "layout": "files",
   "libraries": [
