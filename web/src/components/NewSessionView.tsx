@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { Code2, FolderPlus } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Button, ComposerMenu, Icon, NewThreadLanding } from 'virtual:legos-design-system';
+import { Button, ComposerMenu, Icon } from 'virtual:legos-design-system';
 import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type FileSelection } from './ComposerAttachments';
+import { accessLabel } from '../lib/accessLevels';
 import { errorText, type Client, type Schema } from '../lib/client';
 import type { BranchList, SessionTarget, Tab } from '../lib/conversations';
 import { sessionTab, type Tree } from './WorkspaceSidebar';
@@ -42,15 +44,14 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         : 'existing';
   const submitDisabled = saving || (!created && (!lead || pinnedGone || (!!sourceId && !pinned && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
   const repoWorktreeIds = (repos.find(({ source }) => source?.id === sourceId)?.worktrees || []).map((wt) => wt.id).join(',');
-  const presets = trees.flatMap(({ space, repos }) => {
+  const spaceOptions = trees.flatMap(({ space }) => {
     if (!space?.id || (target.agentId && !space.agent_ids?.includes(target.agentId))) return [];
-    return [
-      { key: `${space.id}:`, spaceId: space.id, sourceId: '', label: space.name || '', detail: 'No repository' },
-      ...repos.flatMap(({ source }) => source?.id ? [{
-        key: `${space.id}:${source.id}`, spaceId: space.id, sourceId: source.id, label: source.name || '', detail: space.name || '',
-      }] : []),
-    ];
+    return [{ id: space.id, label: space.name || '' }];
   });
+  const repoOptions = [
+    { id: '', label: 'No repository' },
+    ...repos.flatMap(({ source }) => source?.id ? [{ id: source.id, label: source.name || '' }] : []),
+  ];
 
   useEffect(() => {
     if (!sourceId) return;
@@ -154,61 +155,8 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const leadAgent = leads.find((agent) => agent.id === lead);
   const agentStart = !!target.agentId && !sourceId;
   const engineName = engines.find((engine) => engine.id === leadAgent?.engine_id)?.name;
-  const starters = agentStart
-    ? [{ label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
-      { label: 'Make a plan', sample: 'Plan the next two weeks of work', icon: 'target' as const },
-      { label: 'Give me a task', sample: 'Draft an on-call runbook', icon: 'hammer' as const }]
-    : repo
-    ? [{ label: 'Audit this repo', sample: `Audit ${repo.name} and propose a focused goal with verification checks`, icon: 'search' as const },
-      { label: 'Fix a bug', sample: 'Find and fix the most likely bug in the failing tests', icon: 'hammer' as const },
-      { label: 'Plan a change', sample: `Plan the next change to ${repo.name}`, icon: 'target' as const }]
-    : [{ label: 'Summarize what we know', sample: 'Synthesize the key open questions in this space', icon: 'search' as const },
-      { label: 'Think together', sample: 'What would make us abandon this idea?', icon: 'brain' as const },
-      { label: 'Make a plan', sample: 'Plan the next two weeks of research', icon: 'target' as const }];
-
+  const accessTitle = leadAgent?.access_level ? `Chat access · ${accessLabel(leadAgent.access_level)}` : 'Chat access · Default';
   const spaceInfo = [tree?.space?.description, tree?.space?.sources_summary, tree?.space?.memory_notes ? `${tree.space.memory_notes} memory notes` : ''].filter(Boolean).join(' · ');
-  const composer = (
-    <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <div className="lx-composer-card">
-        <AttachmentList files={files} disabled={saving} onChange={setFiles} />
-        <textarea ref={field} data-ds-raw="multiline composer" value={prompt} onChange={(event) => setPrompt(event.target.value)}
-          placeholder="Describe the task or ask a question…" aria-label="First message" rows={1} maxLength={20_000}
-          autoFocus={visible} disabled={saving} onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            if (prompt.trim() || files.length) void submit();
-          }} />
-        <div className="lx-composer-bar composer-toolbar">
-          <AttachmentPicker files={files} disabled={saving} onChange={setFiles} onError={setError} />
-          <div className="composer-actions">
-            <button type="submit" className="lx-send" disabled={submitDisabled || (!prompt.trim() && !files.length)}
-              aria-label={created ? 'Retry message' : 'Start session'}>
-              <Icon name="arrowUp" size={15} />
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="composer-meta"><div className="composer-scope">
-        <ComposerMenu title="Lead agent" label={leadAgent?.name || 'No lead agent'} disabled={locked || !leads.length} value={lead}
-          options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))} onChange={setLeadId} />
-        <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository or space" label={spaceName} detail={repo?.name || 'No repo'} disabled={locked} value={`${spaceId}:${sourceId}`}
-          options={presets.map((item) => ({ id: item.key, label: item.label, note: item.detail }))}
-          onChange={(key) => {
-            const item = presets.find((preset) => preset.key === key);
-            if (!item) return;
-            if (item.spaceId === spaceId && item.sourceId === sourceId) { setWorktreeId(''); return; }
-            if (item.spaceId !== spaceId) { setSpaceId(item.spaceId); setLeadId(''); }
-            switchSource(item.sourceId);
-          }} />
-        {sourceId && catalog && !worktreeId && <>
-          <ComposerMenu icon="branch" title="Worktree mode" label={modes.find((item) => item.id === mode)?.label || ''} disabled={locked} value={mode}
-            options={modes} onChange={(id) => switchMode(id as Mode)} />
-          <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'} label={branch} disabled={locked} value={branch}
-            options={branchOptions} onChange={setBranch} />
-        </>}
-      </div>{engineName && <span className="composer-agent">{engineName}</span>}</div>
-    </form>
-  );
 
   const leadName = leadAgent?.name || 'The lead agent';
   const repoSub = repo && catalog
@@ -221,17 +169,101 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
 
   return (
     <div className="workbench-main flex min-h-0 flex-1 overflow-y-auto px-5 py-8" hidden={!visible} inert={!visible}>
-      <div className="mx-auto my-auto w-full min-w-0">
-        <NewThreadLanding subject={agentStart ? 'agent' : repo ? 'repo' : 'space'}
-          eyebrow={agentStart && leadAgent ? `${leadAgent.name}${engineName ? ` · ${engineName}` : ''}` : repo ? `${spaceName} · repo` : 'Space'}
-          title={agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
-          sub={agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repoSub}
-          avatar={agentStart && leadAgent ? <AgentIcon agent={leadAgent} size="xl" showTooltip={false} animate /> : undefined}
-          composer={<>{composer}{(error || pinnedGone) && <p role="alert" className="form-error">{error || 'This worktree is no longer available. Pick the repository again or reopen it from the workspace tree.'}</p>}
-            {created && <div><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}</>}
-          starters={locked ? [] : starters.map(({ label, sample, icon }) => ({ label, sample, icon, onPick: () => { setPrompt(sample); void submit(sample); } }))}
-          footer={<><Button variant="ghost" icon="plus" onClick={onAddSpace}>Add space / repo</Button>{!locked && !prompt.trim() && files.length === 0 &&
-            <Button variant="ghost" disabled={submitDisabled} onClick={() => void submit('')}>Start empty session</Button>}</>} />
+      <div className="new-session-launch">
+        <header className="new-session-head">
+          <strong className="new-session-eyebrow">New session</strong>
+          <h1 className="new-session-title">
+            {agentStart ? 'What are we working on?' : repo ? `What’s next for ${repo.name}?` : `What should we look into in ${spaceName}?`}
+          </h1>
+          <div className="new-session-scope" role="group" aria-label="Session scope">
+            <ComposerMenu icon="spaces" title="Space" label={spaceName || 'Space'} disabled={locked || !spaceOptions.length}
+              value={spaceId} options={spaceOptions}
+              onChange={(nextSpaceId) => {
+                if (nextSpaceId === spaceId) return;
+                setSpaceId(nextSpaceId);
+                setLeadId('');
+                const nextRepos = trees.find((item) => item.space?.id === nextSpaceId)?.repos || [];
+                switchSource(target.agentId ? '' : nextRepos[0]?.source?.id || '');
+              }} />
+            <ComposerMenu icon={repo ? 'repo' : 'chat'} title="Repository" label={repo?.name || 'No repository'} disabled={locked}
+              value={sourceId} options={repoOptions}
+              onChange={(nextSourceId) => {
+                if (nextSourceId === sourceId) { setWorktreeId(''); return; }
+                switchSource(nextSourceId);
+              }} />
+            {sourceId && catalog && !worktreeId && <>
+              <ComposerMenu icon="branch" title="Worktree mode" label={modes.find((item) => item.id === mode)?.label || ''} disabled={locked}
+                value={mode} options={modes} onChange={(id) => switchMode(id as Mode)} />
+              <ComposerMenu title={mode === 'new' ? 'Base branch' : 'Branch'}
+                label={<span className="new-session-branch">{branch}</span>}
+                disabled={locked} value={branch} options={branchOptions} onChange={setBranch} />
+            </>}
+            {pinned && <span className="new-session-pinned" title={pinned.branch || 'Detached worktree'}>
+              <Icon name="branch" size={14} />
+              <span className="new-session-branch">{pinned.branch || 'Detached worktree'}</span>
+            </span>}
+          </div>
+          <p className="new-session-sub">{agentStart ? 'Bring a rough idea or a specific task. We can figure out the rest together.' : repoSub}</p>
+        </header>
+
+        <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+          <div className="lx-composer-card">
+            <AttachmentList files={files} disabled={saving} onChange={setFiles} />
+            <textarea ref={field} data-ds-raw="multiline composer" value={prompt} onChange={(event) => setPrompt(event.target.value)}
+              placeholder="Describe the task or ask a question…" aria-label="First message" rows={1} maxLength={20_000}
+              autoFocus={visible} disabled={saving} onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (prompt.trim() || files.length) void submit();
+              }} />
+            <div className="lx-composer-bar composer-toolbar">
+              <AttachmentPicker files={files} disabled={saving} onChange={setFiles} onError={setError} />
+              <div className="composer-actions">
+                <button type="submit" className="lx-send" disabled={submitDisabled || (!prompt.trim() && !files.length)}
+                  aria-label={created ? 'Retry message' : 'Start session'}>
+                  <Icon name="arrowUp" size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="composer-meta new-session-meta">
+            <div className="composer-scope">
+              <ComposerMenu title="Lead agent"
+                label={<span className="new-session-agent-label">
+                  {leadAgent && <AgentIcon agent={leadAgent} size="xs" showTooltip={false} />}
+                  <span>{leadAgent?.name || 'No lead agent'}</span>
+                </span>}
+                disabled={locked || !leads.length} value={lead}
+                options={leads.map((agent) => ({ id: agent.id || '', label: agent.name || '' }))}
+                onChange={setLeadId} />
+              <button type="button" className="lx-chip new-session-add-repo" onClick={onAddSpace}>
+                <FolderPlus size={14} aria-hidden />
+                <span>Add repository</span>
+              </button>
+            </div>
+            <div className="composer-pickers">
+              {engineName && <span className="new-session-engine" title={`Engine · ${engineName}`}>
+                <Code2 size={14} aria-hidden />
+                <span>{engineName}</span>
+              </span>}
+              <span className="new-session-access" title={accessTitle} aria-label={accessTitle}>
+                <Icon name="shield" size={14} />
+              </span>
+            </div>
+          </div>
+        </form>
+
+        {(error || pinnedGone) && <p role="alert" className="form-error new-session-error">
+          {error || 'This worktree is no longer available. Pick the repository again or reopen it from the workspace tree.'}
+        </p>}
+        {created && <div className="new-session-retry"><button type="button" className="ghost-button" onClick={close}>Open session</button></div>}
+
+        <footer className="new-session-foot">
+          <small>{prompt.trim() || files.length ? 'First message sets the session title' : 'Start empty or send a first message'}</small>
+          {!locked && !prompt.trim() && files.length === 0 && (
+            <Button variant="ghost" size="sm" disabled={submitDisabled} onClick={() => void submit('')}>Start empty session</Button>
+          )}
+        </footer>
       </div>
     </div>
   );

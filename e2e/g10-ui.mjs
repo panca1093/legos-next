@@ -200,8 +200,8 @@ try {
   assert.equal(await firstMessage.inputValue(), '');
   assert.equal(await paymentsFile.count(), 0, 'Research starts without Payments attachments');
   await firstMessage.fill('Research draft');
-  await page.getByRole('button', { name: 'Repository or space' }).click();
-  await page.getByRole('menuitemradio', { name: /Payments.*No repository/ }).click();
+  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Payments', exact: true }).click();
   step('closing a space last tab lands on New session');
 
   // Switch back to Payments: Healthz and Webhooks tabs are restored.
