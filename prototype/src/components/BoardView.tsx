@@ -40,7 +40,7 @@ export function BoardView({ items, spaces, agents, onOpen, onAnswer }: BoardView
               aria-pressed={spaceId === s.id}
               onClick={() => setSpaceId(s.id)}
               className={`rounded-full px-3 py-1 text-label font-medium transition-colors ${
-                spaceId === s.id ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                spaceId === s.id ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
               {s.name}

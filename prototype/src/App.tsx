@@ -1596,7 +1596,7 @@ export default function App() {
           {!sidebarOpen && <button type="button" aria-label="Toggle sidebar" aria-expanded={false} onClick={() => setSidebarOpen(true)}
             className="grid h-control-sm w-control-sm place-items-center rounded-ds-sm hover:bg-[var(--surface-hover)]"><PanelLeft size={14} aria-hidden /></button>}
           <button type="button" onClick={() => setView('sessions')}
-            className="flex h-control-sm items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)]"><ArrowLeft size={14} aria-hidden />Back to chat</button>
+            className="flex h-control-sm items-center gap-2 rounded-ds-sm px-2 text-body-sm font-medium hover:bg-[var(--surface-hover)]"><ArrowLeft size={14} aria-hidden />Back to chat</button>
         </header>
         {view === 'home' ? <HomeDashboard
           spaces={spaces}

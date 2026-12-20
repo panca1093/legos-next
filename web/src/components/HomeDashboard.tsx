@@ -226,7 +226,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
         </div>
         <div className="home-actions">
           <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add workspace</Button>
-          <Button size="md" variant="primary" icon="plus" className="home-new-session" onClick={() => onNewSession()}>New session</Button>
+          <Button size="md" variant="primary" icon="plus" onClick={() => onNewSession()}>New session</Button>
         </div>
       </header>
       {(error || saveError) && <p role="alert" className="form-error">{error || saveError}</p>}

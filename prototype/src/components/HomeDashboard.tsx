@@ -215,7 +215,7 @@ export function HomeDashboard({
             <button
               type="button"
               onClick={() => onOpenAddSpace()}
-              className="flex items-center gap-2 rounded-ds-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-label font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
+              className="flex h-control-md items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-body-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               Add workspace
@@ -223,7 +223,7 @@ export function HomeDashboard({
             <button
               type="button"
               onClick={() => onNewSession()}
-              className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+              className="flex h-control-md items-center gap-2 rounded-full bg-[var(--primary)] px-4 text-body-sm font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               New session
@@ -506,24 +506,23 @@ export function HomeDashboard({
                   </div>
 
                   <div
-                    role="tablist"
+                    role="group"
                     aria-label="Chart metric"
-                    className="flex items-center rounded-ds-md bg-[var(--surface-subtle)] p-1"
+                    className="flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] p-1"
                   >
                     {(['jobs', 'tokens'] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
-                        role="tab"
-                        aria-selected={chartMode === m}
+                        aria-pressed={chartMode === m}
                         onClick={() => setChartMode(m)}
-                        className={`rounded-ds-sm px-2 py-1 text-label font-medium capitalize transition-colors ${
+                        className={`h-6 rounded-full px-3 text-label font-medium transition-colors ${
                           chartMode === m
                             ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        {m}
+                        {m === 'jobs' ? 'Jobs' : 'Tokens'}
                       </button>
                     ))}
                   </div>

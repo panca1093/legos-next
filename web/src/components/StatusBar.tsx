@@ -329,7 +329,7 @@ export function StatusBar({
       <div className="status-segment">
         <button
           type="button"
-          className="status-button"
+          className="status-button status-usage"
           aria-expanded={usageOpen}
           title="Subscription usage"
           onClick={() => {
