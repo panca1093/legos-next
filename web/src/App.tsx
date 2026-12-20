@@ -1133,6 +1133,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
   const inspectedAgent = conversation?.kind === 'agent'
     ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
+  const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget));
   function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
     if (chat?.kind !== 'agent') return;
     open({ kind: 'identity', id: chat.id, key: `identity:${chat.id}:${file}`, label: file, file, origin: chat.key });
@@ -1430,11 +1431,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 defaultValue={defaultWidth('--inspector-width')} label="Resize inspector" invert
                 onChange={(value) => { setInspectorWidth(value); localStorage.setItem('legos.inspector', String(value)); }} />
               <aside className="inspector" style={{ width: inspectorWidth }} aria-label="Workspace inspector">
-                <header className="inspector-header" hidden={Boolean(inspectedAgent)}>
+                <header className="inspector-header" hidden={showAgentInspector}>
                   <h2>{inspectorTab === 'history' ? historyTarget?.label || 'Session history' : inspectorTab === 'memory' ? memoryTarget?.label.replace('memory', 'Memory') || 'Memory' : inspectorTab === 'explorer' ? 'Workspace Explorer' : phone ? 'Needs you & goals' : 'Workspace'}</h2>
                   {phone && inspectorTab === 'now' && needsTotal > 0 && <span className="text-[var(--warn)]">{needsTotal} need you</span>}
                 </header>
-                <div className="inspector-content" hidden={Boolean(inspectedAgent)}>
+                <div className="inspector-content" hidden={showAgentInspector}>
                   {inspectorTab === 'history' ? (historyTarget
                     ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
                     : <SessionHistoryPanel sessions={sessions} trees={trees} agents={agents} engines={engines}
@@ -1457,7 +1458,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     {needsTotal > 0 && <button type="button" className="account-action" onClick={openNeeds}>View activity ({needsTotal})</button>}
                   </>}
                 </div>
-                {inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
+                {showAgentInspector && inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
                   spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
                   archived={Boolean(inspectedAgent.archived)} protectedAgent={Boolean(inspectedAgent.implicit_engine || inspectedAgent.id === home?.agent_id)}
                   initialTarget={profile?.agent.id === inspectedAgent.id ? profile.target : undefined}

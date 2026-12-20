@@ -178,7 +178,7 @@ try {
   await inspector.getByText('1,600 tokens', { exact: false }).waitFor();
   step('artifact chart segments switch metrics and keyboard drill-down opens job and run History');
   await page.getByRole('button', { name: '1 items need you' }).click();
-  const card = inspector.getByRole('button', { name: /Workspace budget exhausted/ });
+  const card = page.getByRole('complementary', { name: 'Activity' }).getByRole('button', { name: /Workspace budget exhausted/ });
   assert.equal(await card.count(), 1);
   await card.click();
   const editor = page.getByRole('dialog', { name: 'Workspace budget' });
@@ -190,6 +190,7 @@ try {
   await editor.waitFor({ state: 'hidden' });
   await card.waitFor({ state: 'hidden' });
   assert.equal((await request('/workspace/settings')).data.monthly_spend_limit_usd, 200);
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
   await home.click();
   await meter.waitFor();
   assert.equal(await meter.getAttribute('aria-valuenow'), '50');
