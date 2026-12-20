@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import type { components } from './schema';
 
 export type Schema = components['schemas'];
@@ -271,5 +272,7 @@ export const CONNECTOR_CATEGORIES: { id: Schema['ConnectorCategory']; label: str
 ];
 
 export function openAuthorization(url: string) {
-  if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener');
+  if (!/^https:\/\//.test(url)) return;
+  if (isTauri()) void openUrl(url);
+  else window.open(url, '_blank', 'noopener');
 }
