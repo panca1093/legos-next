@@ -199,8 +199,11 @@ try {
   assert.equal(await panel.getByRole('textbox', { name: 'Role' }).count(), 0);
   await button('Edit profile', panel).click();
   await panel.getByLabel('Role', { exact: true }).fill('writer');
-  await button('Flyer', panel).click();
-  await button('Save profile', panel).click();
+  const characterPicker = panel.getByRole('group', { name: 'Character' });
+  await button('Next character', characterPicker).click();
+  await button('Next character', characterPicker).click();
+  await panel.getByText('Flyer · 3 of 4').waitFor();
+  await button('Save changes', panel).click();
   await panel.getByText('Profile saved', { exact: true }).waitFor();
   const profile = await api(base);
   assert.equal(profile.role, 'writer');
@@ -279,7 +282,7 @@ try {
   await rosterDrawer.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await button('Edit profile', rosterDrawer).click();
   assert.equal(await rosterDrawer.getByLabel('Role', { exact: true }).inputValue(), 'writer');
-  assert.equal(await button('Flyer', rosterDrawer).getAttribute('aria-pressed'), 'true');
+  await rosterDrawer.getByText('Flyer · 3 of 4').waitFor();
   await button('Back to settings', rosterDrawer).click();
   await shot('roster-settings');
   await button('Soul', rosterDrawer).click();

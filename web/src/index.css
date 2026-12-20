@@ -1682,3 +1682,4 @@ a.explorer-source:hover { background: var(--surface-3); }
 .inspector-approval[data-tone="done"] small { color: var(--muted); }
 .agent-tab-strip [role="tab"] { width: var(--control-md); height: var(--control-md); justify-content: center; position: relative; }
 .agent-tab-strip [role="tab"] > span { position: absolute; top: 0; right: 0; }
+.lx-seg [role="tab"][aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-frame); }

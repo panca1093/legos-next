@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, ArrowLeft, ArrowRight, Asterisk, Check, CheckCircle2, Circle, CodeXml, ExternalLink, KeyRound, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
+import { AlertTriangle, Asterisk, Check, CheckCircle2, Circle, CodeXml, ExternalLink, KeyRound, Loader2, Orbit, Pi, Github, MoonStar, Sparkles, SquareTerminal, Server, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AgentCharacter, Button, Field } from 'virtual:legos-design-system';
 import { ApiError, Client, errorText, isMacDesktop, type Page, type Pairing, type Schema } from '../lib/client';
 import { isStarterEngine } from '../lib/conversations';
 import { SetupFrame } from './SetupFrame';
 import { StreamClient } from '../lib/stream';
-import { characters, type CharacterId } from './AgentIcon';
+import { CharacterPicker, characters, type CharacterId } from './AgentIcon';
 
 type Props = {
   pairing: Pairing;
@@ -63,9 +63,10 @@ const fresh: Slot = { panel: { s: 'needs_login' }, modelId: '' };
 
 export type EngineSelection = { id: string; modelId: string; label: string };
 
-export function EngineSetup({ api, onboarding = false, onReady }: {
+export function EngineSetup({ api, onboarding = false, initial, onReady }: {
   api: Client;
   onboarding?: boolean;
+  initial?: { engineId: string; modelId?: string };
   onReady: (selection: EngineSelection | null) => void;
 }) {
   const [engines, setEngines] = useState<Schema['Engine'][]>([]);
@@ -112,7 +113,7 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     try {
       const { data } = await api.request<{ models?: Schema['ChatModels'] }>(`/engines/${id}/test`, 'POST', {});
       if (loadingModels.current.get(id) !== request) return;
-      patch(id, { models: data.models ?? { items: [] }, modelId: data.models?.current_model_id || '' });
+      patch(id, { models: data.models ?? { items: [] }, modelId: (id === initial?.engineId && initial.modelId) || data.models?.current_model_id || '' });
     } catch (err) {
       if (loadingModels.current.get(id) !== request) return;
       patch(id, { panel: { s: 'failed', message: id === 'eng_pi' && err instanceof ApiError && err.problem.code === 'auth_required' ? PI_SETUP : `Engine test failed. ${errorText(err)}` }, models: undefined, modelId: '' });
@@ -185,10 +186,10 @@ export function EngineSetup({ api, onboarding = false, onReady }: {
     let alive = true;
     api.request<Page<Schema['Engine']>>('/engines').then(({ data, seq }) => {
       if (!alive) return;
-      const list = (data.items || []).filter((e) => e.status !== 'unsupported' && (!onboarding || isStarterEngine(e)));
+      const list = (data.items || []).filter((e) => e.status !== 'unsupported' && (!onboarding || initial || isStarterEngine(e)));
       enginesRef.current = list;
       setEngines(list);
-      if (onboarding && list.length) void select((list.find((e) => e.prepare?.state === 'ready') ?? list[0]).id!);
+      if (onboarding && list.length) void select((list.find((e) => e.id === initial?.engineId) ?? list.find((e) => e.prepare?.state === 'ready') ?? list[0]).id!);
       const onState = (state: string) => {
         if (state !== 'connected' || !alive) return;
         const first = firstConnect.current;
@@ -540,7 +541,6 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
   const engineName = selection?.label.split(' · ')[0] || 'your engine';
   const steps = [`Create ${displayName}'s profile`, `Start ${engineName}`, 'Check workspace access', 'Prepare first message'];
   const status = ['Setting up your orchestrator…', `Opening a session with ${selection?.label.split(' · ')[1] || 'the model'}…`, 'Checking which apps are connected…', 'Opening Home chat…'];
-  const turn = (by: number) => setCharacter(characters[(position + by + characters.length) % characters.length].id);
 
   async function start() {
     if (!selection || !ready || run && !run.error) return;
@@ -561,15 +561,6 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
       if (!aborted.current) setRun((cur) => ({ step: cur?.step ?? 0, error: errorText(err) }));
     }
   }
-
-  const side = (by: number) => {
-    const next = characters[(position + by + characters.length) % characters.length];
-    return <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => turn(by)}
-      className={`flex items-center gap-2 rounded-ds-md text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${by > 0 ? 'flex-row-reverse' : ''}`}>
-      {by < 0 ? <ArrowLeft className="h-4 w-4" aria-hidden /> : <ArrowRight className="h-4 w-4" aria-hidden />}
-      <AgentCharacter src={next.src} still className="h-20 w-20 opacity-50 transition-opacity hover:opacity-100" />
-    </button>;
-  };
 
   return <SetupFrame dark={dark} onToggleDark={onToggleDark} pairing={pairing}>
     {run && <>
@@ -597,12 +588,7 @@ export function FirstAgent({ pairing, dark, onToggleDark, onFinish }: Props) {
     <div hidden={!!run} className="flex w-full flex-col items-center gap-4">
       <h1 className="text-display">Meet your first agent</h1>
       <p className="max-w-xs text-body text-[var(--ink-secondary)]">I'll organize your tasks, coordinate your apps and keep track of what's next.</p>
-      <div role="group" aria-label="Character" className="mt-4 flex items-center justify-center gap-2" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowLeft' ? -1 : 1); } }}>
-        {side(-1)}
-        <AgentCharacter key={character} src={picked.src} anim={picked.anim} className="h-44 w-44" alt={picked.label} />
-        {side(1)}
-      </div>
-      <p aria-live="polite" className="text-label text-[var(--ink-muted)]">{picked.label} · {position + 1} of {characters.length}</p>
+      <div className="mt-4"><CharacterPicker value={character} onChange={setCharacter} /></div>
       <div className="mt-2 grid w-full gap-4 text-left">
         <Field label="Agent name" value={name} maxLength={40} placeholder="Give your agent a name" onChange={(e) => setName(e.target.value)} />
         <EngineSetup api={api} onboarding onReady={setSelection} />

@@ -20,7 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { AgentFigure, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
+import { AgentFigure, CharacterCarousel, FIGURE_OUTFITS, FigureOutfitContext } from './AgentFigure';
 import type { FigureOutfit } from './AgentFigure';
 import { OrchestratorChat } from './OrchestratorChat';
 import type { ChatState, Client, OpeningResult } from './OrchestratorChat';
@@ -119,7 +119,8 @@ interface OnboardingV3Props {
   onFinish: (result?: OpeningResult) => void;
 }
 
-const SELECT = `h-control-md w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body-sm text-[var(--ink)] disabled:opacity-40 focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
+export const FIELD = `h-control-lg w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
+export const SELECT = `h-control-md w-full rounded-ds-sm border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-body-sm text-[var(--ink)] disabled:opacity-40 focus:border-[var(--accent)] focus:outline-none focus:ring-4 focus:ring-[var(--accent-tint)]`;
 
 export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props) {
   const params = new URLSearchParams(window.location.search);
@@ -139,8 +140,6 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
   const [live, setLive] = useState(!initial);
   const prepStart = useRef(Date.now());
   const engine = engineOf(engineKey);
-  const position = FIGURE_OUTFITS.findIndex((f) => f.id === palette);
-  const turn = (by: number) => setPalette(FIGURE_OUTFITS[(position + by + FIGURE_OUTFITS.length) % FIGURE_OUTFITS.length].id);
   const ready = panel.s === 'signed-in';
 
   useEffect(() => {
@@ -267,25 +266,11 @@ export function OnboardingV3({ dark, onToggleDark, onFinish }: OnboardingV3Props
     );
   }
 
-  const hero = FIGURE_OUTFITS[position];
-  const side = (by: number) => (
-    <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => turn(by)}
-      className={`flex items-center gap-2 rounded-ds-md text-[var(--muted)] ${by > 0 ? 'flex-row-reverse' : ''} ${FOCUS}`}>
-      {by < 0 ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
-      <AgentFigure outfit={FIGURE_OUTFITS[(position + by + FIGURE_OUTFITS.length) % FIGURE_OUTFITS.length].id} still className="h-20 w-20 opacity-50 transition-opacity hover:opacity-100" />
-    </button>
-  );
-
   return frame(
     <>
       <h1 tabIndex={-1} className="text-display outline-none">Meet your first agent</h1>
       <p className="text-body text-[var(--ink-2)]">I'll organize your tasks, coordinate your apps and keep track of what's next.</p>
-      <div className="mt-4 flex items-center justify-center gap-2" onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowLeft' ? -1 : 1); } }}>
-        {side(-1)}
-        <AgentFigure key={palette} className="h-44 w-44" />
-        {side(1)}
-      </div>
-      <p aria-live="polite" className="text-label text-[var(--muted)]">{hero.label} · {position + 1} of {FIGURE_OUTFITS.length}</p>
+      <div className="mt-4"><CharacterCarousel value={palette} onChange={setPalette} /></div>
       <div className="mt-2 grid w-full gap-4 text-left">
         <label className="block">
           <span className="mb-1 block text-label text-[var(--ink-2)]">Agent name</span>

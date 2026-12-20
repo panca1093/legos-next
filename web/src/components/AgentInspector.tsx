@@ -155,7 +155,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
   const modelPage = tab === 'model' && !archived;
-  const settingsSection = { profile: 'Profile', model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
+  const settingsSection = { profile: 'Your agent', model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
     memory: 'Memory', skills: 'Skills', 'agent-tools': 'Tools' }[tab as 'profile' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools'];
   const inSettings = tab === 'settings' || Boolean(settingsSection);
   const identity = tab === 'soul' ? 'SOUL.md' : tab === 'instructions' ? 'AGENTS.md' : undefined;
