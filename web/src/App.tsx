@@ -176,7 +176,7 @@ export default function App() {
     <AppUpdateCard u={update} />
   </>;
   return <>
-    <Workbench key={activeNode.id} node={activeNode} nodes={nodeStore.nodes} dark={dark}
+    <Workbench key={JSON.stringify([activeNode.id, activeNode.deviceId])} node={activeNode} nodes={nodeStore.nodes} dark={dark}
       update={update}
       toggleTheme={() => setDark(!dark)} onSwitchNode={(id) => void switchNode(id)} onAddNode={addNode}
       disconnect={async () => {
@@ -203,6 +203,24 @@ type WorkbenchProps = {
 };
 type SpaceModal = { defaultSpaceId?: string };
 
+function applyConfirmedHistory(tree: Tree, flags: ReadonlyMap<string, boolean>): Tree {
+  const apply = (session: Schema['SessionSummary']) => {
+    const flag = flags.get(session.id);
+    return flag === undefined ? session : { ...session, in_history: flag };
+  };
+  return {
+    ...tree,
+    loose_sessions: tree.loose_sessions?.map(apply),
+    repos: tree.repos?.map((repo) => ({
+      ...repo,
+      worktrees: repo.worktrees?.map((worktree) => ({
+        ...worktree,
+        sessions: worktree.sessions?.map(apply),
+      })),
+    })),
+  };
+}
+
 function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAddNode, disconnect }: WorkbenchProps) {
   const api = useMemo(() => new Client(node.origin, node.token), [node.origin, node.token]);
   const [trees, setTrees] = useState<Tree[]>([]);
@@ -214,7 +232,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [budgetEditor, setBudgetEditor] = useState<BudgetTarget>();
   const [homeTick, setHomeTick] = useState(0);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
-  const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>([]);
+  const [permissions, setPermissions] = useState<Schema['PermissionRequest'][]>();
   const [goals, setGoals] = useState<Goal[]>([]);
   const [handoffs, setHandoffs] = useState<Schema['Handoff'][]>([]);
   const [packets, setPackets] = useState<Schema['Packet'][]>([]);
@@ -230,7 +248,24 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
   const [tabScope, setTabScope] = useState('direct');
-  const closedWhileLive = useRef<Set<string>>(new Set());
+  const deferredCloseKey = `legos.deferred-close.${JSON.stringify([node.id, node.deviceId])}`;
+  const [deferredClose] = useState(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(deferredCloseKey) || '[]');
+      return new Set<string>(Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const rememberDeferredClose = useCallback((id: string, pending: boolean) => {
+    if (deferredClose.has(id) === pending) return;
+    if (pending) deferredClose.add(id);
+    else deferredClose.delete(id);
+    try {
+      if (deferredClose.size) localStorage.setItem(deferredCloseKey, JSON.stringify([...deferredClose]));
+      else localStorage.removeItem(deferredCloseKey);
+    } catch { /* Keep the intent for this mount if local storage is unavailable. */ }
+  }, [deferredClose, deferredCloseKey]);
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'offline'>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -299,6 +334,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   tabRef.current = tab;
 
   const workspaceRequest = useRef(0);
+  const confirmedHistory = useRef(new Map<string, { flag: boolean; through: number }>());
   const loadWorkspace = useCallback(async () => {
     const request = ++workspaceRequest.current;
     const [spaceSnapshot, agentSnapshot, engineSnapshot] = await Promise.all([
@@ -308,7 +344,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const trees = await Promise.all((spaceSnapshot.data.items || []).filter((space) => space.id).map(async (space) =>
       api.request<Tree>(`/spaces/${space.id}/tree`)));
     if (request === workspaceRequest.current) {
-      setTrees(trees.map(({ data }) => data));
+      const flags = new Map<string, boolean>();
+      for (const [id, confirmed] of confirmedHistory.current) {
+        if (request <= confirmed.through) flags.set(id, confirmed.flag);
+        else confirmedHistory.current.delete(id);
+      }
+      setTrees(trees.map(({ data }) => flags.size ? applyConfirmedHistory(data, flags) : data));
       setAgents(agentSnapshot.data.items || []);
       setEngines(engineSnapshot.data.items || []);
     }
@@ -478,11 +519,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       if (frame.topic === 'needs' && frame.seq > permissionFloor) {
         if (frame.type === 'permission.requested') {
           const next = frame.data as Schema['PermissionRequest'];
-          setPermissions((items) => [...items.filter((value) => value.id !== next.id), next]);
+          setPermissions((items) => [...(items || []).filter((value) => value.id !== next.id), next]);
         }
         if (frame.type === 'permission.resolved') {
           const update = frame.data as { permission_id: string; outcome: Schema['PermissionRequest']['outcome']; option_id: string; by: string };
-          setPermissions((items) => items.map((item) => item.id === update.permission_id ?
+          setPermissions((items) => (items || []).map((item) => item.id === update.permission_id ?
             { ...item, state: 'resolved', outcome: update.outcome, selected_option_id: update.option_id, answered_by: update.by } : item));
         }
       }
@@ -577,25 +618,38 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return scope === null || scope === (activeTabScope || tabScope);
   }), [tabs, scopeOf, tabScope, activeTabScope]);
 
-  const setSessionInHistory = useCallback((sessionId: string, inHistory: boolean) => {
-    const patchTree = (flag: boolean) => setTrees((prev) => prev.map((tree) => ({
-      ...tree,
-      loose_sessions: (tree.loose_sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: flag } : s),
-      repos: (tree.repos || []).map((repo) => ({
-        ...repo,
-        worktrees: (repo.worktrees || []).map((wt) => ({
-          ...wt,
-          sessions: (wt.sessions || []).map((s) => s.id === sessionId ? { ...s, in_history: flag } : s),
-        })),
-      })),
-    })));
-    patchTree(inHistory);
-    void api.request(`/sessions/${sessionId}`, 'PATCH', { in_history: inHistory })
-      .catch((reason) => {
-        patchTree(!inHistory);
-        setError(errorText(reason));
-      });
-  }, [api]);
+  const historyWrites = useRef(new Map<string, { flag: boolean; done: Promise<boolean> }>());
+  const setSessionInHistory = useCallback((sessionId: string, flag: boolean) => {
+    const writes = historyWrites.current;
+    const previous = writes.get(sessionId);
+    if (previous?.flag === flag) return previous.done;
+
+    const operation = { flag, done: (previous?.done ?? Promise.resolve()).then(async () => {
+      if (writes.get(sessionId) !== operation) return false;
+      try {
+        const { data } = await api.request<Schema['SessionSummary']>(`/sessions/${sessionId}`, 'PATCH', { in_history: flag });
+        const confirmed = Boolean(data.in_history);
+        // A tree load already in flight could have captured the old flag.
+        confirmedHistory.current.set(sessionId, { flag: confirmed, through: workspaceRequest.current });
+        const flags = new Map([[sessionId, confirmed]]);
+        setTrees((trees) => trees.map((tree) => applyConfirmedHistory(tree, flags)));
+        if (writes.get(sessionId) !== operation) return false;
+        if (confirmed === flag && flag) rememberDeferredClose(sessionId, false);
+        return confirmed === flag;
+      } catch (reason) {
+        if (writes.get(sessionId) === operation) {
+          rememberDeferredClose(sessionId, false);
+          setError(errorText(reason));
+          void loadWorkspace().catch(() => undefined);
+        }
+        return false;
+      } finally {
+        if (writes.get(sessionId) === operation) writes.delete(sessionId);
+      }
+    }) };
+    writes.set(sessionId, operation);
+    return operation.done;
+  }, [api, loadWorkspace, rememberDeferredClose]);
 
   function openNewSession(target: SessionTarget) {
     setView('sessions');
@@ -608,14 +662,22 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     if (!next) return;
     setActivity(false);
     if (next.kind === 'session') {
-      closedWhileLive.current.delete(next.id);
       const targetSession = sessions.find((s) => s.id === next.id);
-      const hasLiveWorktree = !targetSession?.worktree_id
-        || worktrees.some((w) => w.worktree.id === targetSession.worktree_id);
-      if (targetSession?.in_history && hasLiveWorktree) {
-        setSessionInHistory(next.id, false);
+      if (targetSession?.worktree_id && !worktrees.some((w) => w.worktree.id === targetSession.worktree_id)) return;
+      rememberDeferredClose(next.id, false);
+      if (targetSession?.in_history) {
+        const selected = tabRef.current?.key;
+        void setSessionInHistory(next.id, false).then((confirmed) => {
+          if (confirmed && selected === tabRef.current?.key) activate(next);
+        });
+        return;
       }
+      if (historyWrites.current.get(next.id)?.flag) void setSessionInHistory(next.id, false);
     }
+    activate(next);
+  }
+
+  function activate(next: Tab) {
     const scope = scopeOf(next);
     if (scope) setTabScope(scope);
     if (next.key === active) return;
@@ -650,9 +712,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       const sess = sessions.find((s) => s.id === closing.id);
       const live = Boolean(sess?.busy || needsSessions.has(closing.id) || (conversation?.key === closing.key && busy));
       if (live) {
-        closedWhileLive.current.add(closing.id);
+        rememberDeferredClose(closing.id, true);
       } else {
-        setSessionInHistory(closing.id, true);
+        void setSessionInHistory(closing.id, true);
       }
     }
     const scope = closing ? scopeOf(closing) : null;
@@ -821,7 +883,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   async function answer(id: string, option: string, remember?: boolean) {
     try {
       const { data } = await api.request<Schema['PermissionRequest']>(`/permissions/${id}/answer`, 'POST', { option_id: option, remember });
-      setPermissions((items) => items.map((item) => item.id === id ? data : item));
+      setPermissions((items) => (items || []).map((item) => item.id === id ? data : item));
       setError('');
     } catch (error) { setError(errorText(error)); }
   }
@@ -836,7 +898,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
   }
 
-  const needs = permissions.filter((item) => item.state === 'pending');
+  const needs = (permissions || []).filter((item) => item.state === 'pending');
   const pendingHandoffs = handoffs.filter((item) => item.state === 'pending');
   const packetGoalIds = new Set(packetQuestions.map((pkt) => pkt.goal_id));
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
@@ -866,25 +928,19 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
   const needsSessions = useMemo(() => new Set(needs.flatMap((item) => item.session_id ? [item.session_id] : [])), [needs]);
   useEffect(() => {
-    if (!closedWhileLive.current.size) return;
-    for (const id of [...closedWhileLive.current]) {
+    if (!permissions) return;
+    for (const id of deferredClose) {
       const key = `session:${id}`;
-      if (tabs.some((item) => item.key === key)) {
-        closedWhileLive.current.delete(id);
-        continue;
-      }
       const sess = sessions.find((s) => s.id === id);
-      if (!sess || sess.in_history) {
-        closedWhileLive.current.delete(id);
+      if (!sess) continue;
+      if (sess.in_history || tabs.some((item) => item.key === key)) {
+        rememberDeferredClose(id, false);
         continue;
       }
-      const live = Boolean(sess.busy || needsSessions.has(id) || (conversation?.key === key && busy));
-      if (!live) {
-        closedWhileLive.current.delete(id);
-        setSessionInHistory(id, true);
-      }
+      const live = sess.busy || needsSessions.has(id) || (conversation?.key === key && busy);
+      if (!live) void setSessionInHistory(id, true);
     }
-  }, [sessions, needsSessions, tabs, conversation?.key, busy, setSessionInHistory]);
+  }, [permissions, deferredClose, sessions, needsSessions, tabs, conversation?.key, busy, rememberDeferredClose, setSessionInHistory]);
   const defaultWidth = (token: string) => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
   function openHomeSpace(spaceId: string) {
     setView('sessions');
@@ -1106,7 +1162,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const chatAgents = inspectedAgent?.archived ? [...agents, inspectedAgent] : agents;
   const chatThread = conversation && <ChatThread archived={inspectedAgent?.archived} onOpenMemory={showMemory} key={conversation.key} home={homeCtx} label={conversation.kind === 'agent' ? 'Home Chat' : tabLabel(conversation)}
                   kind={conversation.kind} spaceName={conversation.kind === 'session' ? spaces.find(space => space.id === activeSpaceId)?.name : undefined} lead={lead ?? inspectedAgent} repo={activeCheckout?.repo} branch={activeCheckout?.branch}
-                  messages={messages} agents={chatAgents} permissions={permissions} goals={goals} handoffs={handoffs}
+                  messages={messages} agents={chatAgents} permissions={permissions || []} goals={goals} handoffs={handoffs}
                   busy={busy}
                   accessControl={<AccessPicker key={`${conversation.key}:${engine?.id || ''}`} api={api} activeEngine={engine}
                     accessPath={conversation.kind === 'agent'

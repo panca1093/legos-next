@@ -22,6 +22,13 @@ mkdirSync(shots, { recursive: true });
 const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const step = (text) => console.log(`PASS ${text}`);
+const waitFor = async (condition, label) => {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await condition()) return;
+    await sleep(100);
+  }
+  assert.fail(label);
+};
 
 const dir = mkdtempSync(join(tmpdir(), 'legos-g10-ui-'));
 mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin'));
@@ -29,7 +36,7 @@ symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({
   Rhea: [
     [{ text: 'Webhooks chat intact after reopen.' }],
-    [{ text: 'Second turn reply.' }],
+    [{ permission: { kind: 'execute', title: 'History rollover approval' } }, { text: 'Second turn reply.' }],
   ],
 }));
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json') };
@@ -125,6 +132,14 @@ try {
   await context.addInitScript(([value]) => sessionStorage.setItem('legos.pairing', value),
     [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
   page = await context.newPage();
+  let suppressHistoryEvent = false;
+  await page.routeWebSocket('**/api/v1/stream?*', (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      const frame = JSON.parse(message.toString());
+      if (suppressHistoryEvent && frame.type === 'session.updated' && frame.data?.id === webhooks.id) return;
+      socket.send(message);
+    });
+  });
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
 
@@ -180,7 +195,7 @@ try {
   // Closing the last tab of Research lands on New session.
   await tablist.getByRole('button', { name: 'Close Pricing' }).click();
   await tablist.getByRole('tab', { name: 'New session' }).waitFor();
-  assert.equal(await sidebar.getByRole('button', { name: 'Pricing' }).count(), 0, 'closed Pricing removed from sidebar');
+  await sidebar.getByRole('button', { name: 'Pricing' }).waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'What should we look into in Research?', exact: true }).waitFor();
   assert.equal(await firstMessage.inputValue(), '');
   assert.equal(await paymentsFile.count(), 0, 'Research starts without Payments attachments');
@@ -217,8 +232,82 @@ try {
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Webhooks chat intact after reopen.').waitFor({ timeout: 30000 });
 
+  const webhooksPath = `${origin}/api/v1/sessions/${webhooks.id}`;
+  const webhooksRow = sidebar.getByRole('button', { name: 'Webhooks', exact: true });
+  const holdPatch = async (rejection) => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let intercepted = false;
+    const intercept = async (route) => {
+      if (intercepted || route.request().method() !== 'PATCH') return route.continue();
+      intercepted = true;
+      entered.resolve();
+      await release.promise;
+      if (rejection) {
+        await route.fulfill({ status: 409, json: { detail: rejection },
+          headers: { 'access-control-allow-origin': new URL(page.url()).origin } });
+      } else {
+        await route.continue();
+      }
+      await page.unroute(webhooksPath, intercept);
+    };
+    await page.route(webhooksPath, intercept);
+    return { entered: entered.promise, release: release.resolve };
+  };
+
+  const rejectedClose = await holdPatch('History close rejected by fixture');
   await tablist.getByRole('button', { name: 'Close Webhooks' }).click();
-  await page.waitForFunction(() => !document.querySelector('[aria-label="Workspace tree"]')?.textContent?.includes('Webhooks'));
+  await rejectedClose.entered;
+  assert.equal(await webhooksRow.count(), 1, 'sidebar keeps the session during an unconfirmed close');
+  rejectedClose.release();
+  await page.getByText('History close rejected by fixture', { exact: true }).waitFor();
+  assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, false);
+  await webhooksRow.click();
+
+  const supersededClose = await holdPatch();
+  await tablist.getByRole('button', { name: 'Close Webhooks' }).click();
+  await supersededClose.entered;
+  await webhooksRow.click();
+  const restored = page.waitForResponse((response) => response.url() === webhooksPath
+    && response.request().method() === 'PATCH' && response.request().postDataJSON().in_history === false);
+  supersededClose.release();
+  assert.equal((await restored).ok(), true);
+  await webhooksRow.waitFor();
+  assert.equal(await tablist.getByRole('tab', { name: 'Webhooks', exact: true }).count(), 1);
+  step('a delayed close and overlapping reopen retain the latest intent');
+
+  const treePath = `${origin}/api/v1/spaces/${payments}/tree`;
+  let capturedTree = false;
+  let replayingTree = false;
+  const releaseTree = Promise.withResolvers();
+  const holdOldTree = async (route) => {
+    if (replayingTree) return route.continue();
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    if (!capturedTree && snapshot.loose_sessions.some((session) => session.title === 'Healthz refreshed')) {
+      assert.equal(snapshot.loose_sessions.find((session) => session.id === webhooks.id).in_history, false);
+      capturedTree = true;
+    }
+    await releaseTree.promise;
+    await route.fulfill({ response });
+  };
+  const confirmedClose = await holdPatch();
+  suppressHistoryEvent = true;
+  await page.route(treePath, holdOldTree);
+  await tablist.getByRole('button', { name: 'Close Webhooks' }).click();
+  await confirmedClose.entered;
+  await api(`/sessions/${healthz.id}`, 'PATCH', { title: 'Healthz refreshed' });
+  await waitFor(() => capturedTree, 'a stale workspace snapshot was captured');
+  confirmedClose.release();
+  await webhooksRow.waitFor({ state: 'hidden' });
+  replayingTree = true;
+  releaseTree.resolve();
+  await sidebar.getByRole('button', { name: 'Healthz refreshed', exact: true }).waitFor();
+  assert.equal(await webhooksRow.count(), 0, 'stale tree refresh preserves the confirmed close');
+  await page.unrouteAll({ behavior: 'wait' });
+  suppressHistoryEvent = false;
+  step('an older workspace snapshot preserves newer confirmed History');
+
   const closedSession = await api(`/sessions/${webhooks.id}`);
   assert.equal(closedSession.in_history, true, 'daemon persists in_history=true');
 
@@ -231,7 +320,16 @@ try {
   step('closed session moves off sidebar into Session history');
 
   // Reopen from Session history.
-  await historyRegion.getByRole('button', { name: /Webhooks/ }).click();
+  const historyRow = historyRegion.getByRole('button', { name: /Webhooks/ });
+  const rejectedReopen = await holdPatch('History reopen rejected by fixture');
+  await historyRow.click();
+  await rejectedReopen.entered;
+  await historyRow.waitFor();
+  await tablist.getByRole('tab', { name: 'Webhooks', exact: true }).waitFor({ state: 'hidden' });
+  rejectedReopen.release();
+  await page.getByText('History reopen rejected by fixture', { exact: true }).waitFor();
+  assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, true);
+  await historyRow.click();
   await sidebar.getByRole('button', { name: 'Webhooks' }).waitFor();
   await tablist.getByRole('tab', { name: 'Webhooks' }).waitFor();
   await page.getByText('Webhooks chat intact after reopen.').waitFor();
@@ -275,6 +373,45 @@ try {
   assert.equal(await newSession.count(), 0, 'creating a session clears its draft tab');
   assert((await api(`/spaces/${payments}/sessions`)).items.some(({ title }) => title === 'Research draft'));
   step('successful creation uses the retained launch target and clears the draft');
+
+  const sendForApproval = async () => {
+    await page.getByRole('textbox', { name: 'Message' }).fill('Ask for approval');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    let approval;
+    await waitFor(async () => {
+      approval = (await api('/permissions?state=all')).items.find((item) => item.session_id === webhooks.id && item.state === 'pending');
+      return approval;
+    }, 'Webhooks waits for approval');
+    await page.getByText('History rollover approval', { exact: true }).first().waitFor();
+    return approval;
+  };
+  const answerApproval = (approval) => api(`/permissions/${approval.id}/answer`, 'POST', { option_id: approval.options[0].optionId });
+  const closeWebhooks = () => tablist.getByRole('button', { name: 'Close Webhooks' }).click();
+
+  await webhooksRow.click();
+  const cancelledClose = await sendForApproval();
+  await closeWebhooks();
+  await webhooksRow.click();
+  await page.reload();
+  await webhooksRow.waitFor();
+  await answerApproval(cancelledClose);
+  await waitFor(async () => !(await api(`/sessions/${webhooks.id}`)).busy, 'Webhooks settles after approval');
+  await webhooksRow.getByText(/^\d+ msgs$/).waitFor();
+  await webhooksRow.click();
+  await page.getByText('Second turn reply.', { exact: true }).waitFor();
+  assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, false);
+  step('reopening a waiting session cancels deferred close across reload');
+
+  const deferred = await sendForApproval();
+  await closeWebhooks();
+  await webhooksRow.waitFor();
+  await page.reload();
+  await webhooksRow.waitFor();
+  assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, false);
+  await answerApproval(deferred);
+  await webhooksRow.waitFor({ state: 'hidden' });
+  assert.equal((await api(`/sessions/${webhooks.id}`)).in_history, true);
+  step('deferred close survives reload and enters History after approval settles');
 } catch (error) {
   failed = true;
   console.error(error);
