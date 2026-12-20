@@ -241,7 +241,7 @@ export function AgentsView({
                 onClick={() => setSubView('org')}
                 className={`rounded-ds-md px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
                   subView === 'org'
-                    ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -265,7 +265,8 @@ export function AgentsView({
             <button
               type="button"
               onClick={openNewDrawer}
-              className="flex items-center gap-2 rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+              style={{ paddingInline: 'calc((var(--space-3) + var(--space-4)) / 2)' }}
+              className="inline-flex h-control-md shrink-0 items-center justify-center gap-2 rounded-full border border-transparent text-body-sm font-medium whitespace-nowrap transition-opacity hover:opacity-90 bg-[var(--accent)] text-[var(--on-accent)]"
             >
               <Plus className="h-3.5 w-3.5" />
               Hire agent
@@ -679,7 +680,8 @@ export function AgentsView({
                   <button
                     type="submit"
                     disabled={!summary.trim() || fromId === toId}
-                    className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 disabled:opacity-40 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+                    style={{ paddingInline: 'calc((var(--space-3) + var(--space-4)) / 2)' }}
+                    className="inline-flex h-control-md shrink-0 items-center justify-center gap-2 rounded-full border border-transparent text-body-sm font-medium whitespace-nowrap transition-opacity hover:opacity-90 bg-[var(--primary)] text-[var(--on-primary)] disabled:opacity-40"
                   >
                     <Send className="h-3.5 w-3.5" />
                     Send

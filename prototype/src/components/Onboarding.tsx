@@ -404,7 +404,7 @@ export interface FrameStep {
 /** The onboarding window: the deep step panel on the left, the step content on the right. */
 export function OnboardingFrame({ steps, note, onSkip, children }: { steps: FrameStep[]; note: string; onSkip: () => void; children: ReactNode }) {
   return (
-    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-3 text-[var(--ink)]">
+    <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 bg-[var(--canvas)] p-3 text-body text-[var(--ink)]">
       <div className="flex h-full overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)]">
         <aside className="hidden w-72 shrink-0 flex-col gap-8 bg-[var(--deep)] p-6 text-[var(--on-deep)] md:flex">
           <div className="font-display text-body font-semibold">Legos Studio</div>
