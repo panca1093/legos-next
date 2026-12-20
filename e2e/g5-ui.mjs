@@ -733,8 +733,10 @@ try {
         const space = (await n2.items('/spaces')).find((x) => x.id === goal.space_id);
         assert.equal(goal.session_id ?? null, null);
         await p2.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
-        await p2.locator('.lx-landing', { hasText: space.name }).waitFor();
-        const branchChip = p2.getByRole('button', { name: /^(Base branch|Branch)$/ });
+        const scope = p2.getByRole('group', { name: 'Session scope' });
+        const spaceChip = scope.getByRole('button', { name: 'Space', exact: true });
+        assert.equal(await spaceChip.innerText(), space.name, `${title}: the goal's space is selected`);
+        const branchChip = scope.getByRole('button', { name: /^(Base branch|Branch)$/ });
         if (goal.candidate?.branch) {
           assert.ok((await branchChip.innerText()).includes(goal.candidate.branch), `${title}: the goal's branch is selected`);
           if (goal.candidate.worktree_id) assert.match(await p2.getByRole('button', { name: 'Worktree mode' }).innerText(), /On branch/);
@@ -748,13 +750,16 @@ try {
     });
 
     await check('Your work Plan something new / New task choose an entry mode without a prompt call', async () => {
+      await p2.reload();
+      const work = p2.getByRole('region', { name: 'Your work' });
+      await work.waitFor();
       const prompts = n2.prompted();
-      await p2.getByRole('region', { name: 'Your work' }).getByRole('button', { name: 'Plan something new' }).click();
+      await work.getByRole('button', { name: 'Plan something new' }).click();
       await p2.getByText("What do you want to orchestrate? I'll break it into goals.").last().waitFor();
       assert.equal((await n2.api('/home')).mode, 'plan');
       assert.equal(n2.prompted(), prompts);
       await p2.reload();
-      await p2.getByRole('region', { name: 'Your work' }).getByRole('button', { name: 'New task' }).click();
+      await work.getByRole('button', { name: 'New task' }).click();
       await replies(p2).filter({ hasText: 'Brainstorm first' }).waitFor({ timeout: 15000 });
       const labels = await replyLabels(p2);
       assert.ok(labels.includes('Brainstorm first') && labels.length >= 2 && labels.length <= 4, `brainstorm stays reachable with accepted goals: ${labels}`);
@@ -855,8 +860,9 @@ try {
     const dialogOpen = async (page) => { await page.getByRole('button', { name: 'Add space or repository' }).click(); await page.getByRole('dialog').waitFor(); };
     await dialogOpen(p6);
     await shotBoth(p6, 'g5-25-dialog-new-space');
-    await p6.getByRole('dialog').getByRole('button', { name: 'Add repository instead' }).click();
-    await p6.getByLabel('Space').waitFor();
+    const dialog = p6.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Add repository instead' }).click();
+    await dialog.getByRole('combobox', { name: 'Space', exact: true }).waitFor();
     await shotBoth(p6, 'g5-25-dialog-add-repo');
     await p6.keyboard.press('Escape');
     const phone = await open(n6, { width: 390, height: 844 });
