@@ -188,13 +188,12 @@ export function AddSpaceModal({ defaultSpaceId, spaces, agents, dark, onClose, o
                 className={`grid justify-items-center gap-2 rounded-ds-md border px-2 py-3 text-body-sm font-medium ${FOCUS} ${id === sourceMode ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]' : 'border-[var(--line)] bg-[var(--surface-2)] text-[var(--ink-2)]'}`}
                 onClick={() => setSourceMode(id)}><Icon size={18} />{title}</button>)}
             </div>
-            {sourceMode === 'local' ? <div>
-              {repoPath
-                ? <div className="flex items-center gap-2 rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-2">
-                  <Folder size={14} /><span className="flex-1 truncate text-mono" title={repoPath}>{repoPath}</span>
-                  <button type="button" className={BTN.ghost} onClick={() => setBrowsing(true)}>Change</button>
-                </div>
-                : <button type="button" className={BTN.quiet} onClick={() => setBrowsing(true)}><Folder size={14} />Open folder</button>}
+            {sourceMode === 'local' ? <div className={label}><span id="repo-folder-label">Repository folder</span>
+              <button type="button" aria-labelledby="repo-folder-label" title={repoPath || undefined} className={`flex items-center gap-2 text-left ${field}`} onClick={() => setBrowsing(true)}>
+                <Folder size={14} />
+                <span className={`flex-1 truncate ${repoPath ? 'text-mono text-[var(--ink)]' : 'text-[var(--muted)]'}`}>{repoPath || 'Choose a folder…'}</span>
+                <span className="text-label font-medium text-[var(--accent)]">Browse</span>
+              </button>
             </div> : sourceMode === 'clone' ? <>
               <label className={label}>Repository URL
                 <input className={field} value={cloneUrl} placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git" onChange={(event) => setCloneUrl(event.target.value)} />

@@ -286,10 +286,15 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, chooseFolder
         {showRepo && <fieldset className="repository-fields" disabled={saving || choosingNative}>
           <SourceCards value={sourceMode} onChange={(next) => { setSourceMode(next); setError(''); }} disabled={saving} />
           {sourceMode === 'local' ? (
-            repoPath
-              ? <div className="picked-folder"><Icon name="folder" size={14} /><span className="mono truncate" title={repoPath}>{repoPath}</span>
-                <Button size="sm" variant="ghost" onClick={() => void openFolder()}>Change</Button></div>
-              : <div><Button variant="quiet" icon="folder" onClick={() => void openFolder()}>Open folder</Button></div>
+            <div className="lx-field">
+              <span className="lx-field-label" id="repo-folder-label">Repository folder</span>
+              <button data-ds-raw="path box that opens the folder chooser" type="button" className="lx-input folder-box" aria-labelledby="repo-folder-label"
+                title={repoPath || undefined} onClick={() => void openFolder()}>
+                <Icon name="folder" size={14} />
+                <span className={repoPath ? 'mono truncate' : 'truncate folder-box-empty'}>{repoPath || 'Choose a folder…'}</span>
+                <span className="folder-box-browse">Browse</span>
+              </button>
+            </div>
           ) : sourceMode === 'clone' ? (
             <div className="space-y-3">
               <Field label="Repository URL" value={cloneUrl} maxLength={4096} placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
