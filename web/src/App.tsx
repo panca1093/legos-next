@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSquare, Moon, PanelLeft, Settings, Sun, X } from 'lucide-react';
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
@@ -397,7 +397,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => { alive = false; };
   }, [loadWorkspace, refreshHome]);
 
-  const toggleTerminal = useCallback((target?: TerminalTarget) => {
+  function toggleTerminal() {
     if (!terminalAvailable) return;
     if (view === 'sessions' && fullTerminal) {
       if (lastNonTerminal.current) {
@@ -408,21 +408,23 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       }
       return;
     }
-    if (!terminalOpen) setTerminalEntryTarget(target);
+    if (!terminalOpen && sessionTarget?.worktreeId && !preferredTerminal) return;
+    if (!terminalOpen) setTerminalEntryTarget(preferredTerminal);
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
-  }, [terminalAvailable, view, fullTerminal, terminalOpen]);
+  }
+  const toggleFromShortcut = useEffectEvent(toggleTerminal);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.metaKey && (!event.ctrlKey || (event.target instanceof Element && event.target.closest('.xterm')))) return;
       if (event.key.toLowerCase() === 'b') { event.preventDefault(); setLeft((value) => !value); }
       if (event.key.toLowerCase() === 'i') { event.preventDefault(); setRight((value) => !value); }
-      if (event.key.toLowerCase() === 'j' && terminalAvailable) { event.preventDefault(); toggleTerminal(); }
+      if (event.key.toLowerCase() === 'j' && terminalAvailable) { event.preventDefault(); toggleFromShortcut(); }
     };
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [terminalAvailable, toggleTerminal]);
+  }, [terminalAvailable]);
 
   const origin = isCodeTab(tab) || isIdentityTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
   const fileOwner = isIdentityTab(tab) && (agents.find(agent => agent.id === tab.id) ?? (profile?.agent.id === tab.id ? profile.agent : undefined));
@@ -1069,7 +1071,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   ];
   const terminalScope = sessionTarget?.spaceId || activeSession?.space_id || activeTabScope || tabScope;
   const scopedTerminalTargets = terminalScope === 'direct' ? terminalTargets : terminalTargets.filter(({ spaceId }) => spaceId === terminalScope);
-  const preferredTerminal = scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0];
+  const preferredTerminal = sessionTarget?.worktreeId
+    ? scopedTerminalTargets.find(({ id }) => id === sessionTarget.worktreeId)
+    : scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0];
 
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
   const explorerSpace = trees.find(({ space }) => space?.id === explorerEntry?.spaceId);
@@ -1409,7 +1413,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
               openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
             }}
-            onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(preferredTerminal); } : undefined}
+            onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
             branchLabel={activeCheckout && [activeCheckout.repo, activeCheckout.branch].filter(Boolean).join(' / ')}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
@@ -1506,7 +1510,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
         terminalOpen={fullTerminal && view === 'sessions'}
-        onToggleTerminal={terminalAvailable ? () => toggleTerminal() : undefined}
+        onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
       {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => undefined} />}
     </div>

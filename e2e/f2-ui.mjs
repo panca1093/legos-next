@@ -157,6 +157,23 @@ precmd() {
   await newTab.click();
   assert.equal(await newTerminal.isDisabled(), true, 'an empty space cannot use another space’s terminal target');
   assert.deepEqual((await api('/terminals')).items, []);
+  const launches = {};
+  for (const entry of ['shortcut', 'status bar', 'pinned draft']) {
+    if (entry !== 'pinned draft') await ownerPage.getByRole('button', { name: 'Implement health checks', exact: true }).click();
+    if (entry === 'shortcut') await ownerPage.keyboard.press('Meta+j');
+    else if (entry === 'status bar') await toggle(ownerPage).click();
+    else {
+      await ownerPage.getByRole('button', { name: 'New session on session/healthz in payments-api' }).click();
+      await newTab.click();
+      await newTerminal.click();
+    }
+    await eventually(async () => (await api('/terminals')).items.length === 1, entry);
+    launches[entry] = (await api('/terminals')).items[0].worktree_id;
+    await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+    await eventually(async () => (await api('/terminals')).items.length === 0, 'terminal closed');
+  }
+  assert.deepEqual(launches, { shortcut: second.worktree_id, 'status bar': second.worktree_id, 'pinned draft': second.worktree_id });
+  step('⌘J, status bar and pinned draft + menu launch the selected worktree');
   await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
   await newTab.click();
   await newTerminal.click();
