@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { highlightedCode } from './CodeEditor';
 
-const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) => {
-  if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
-  if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>;
+const inline = (text: string, scope = ''): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) => {
+  const key = `${scope}${index}`;
+  if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) return <code key={key}>{part.slice(1, -1)}</code>;
+  if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) return <strong key={key}>{part.slice(2, -2)}</strong>;
   return part;
 });
 
@@ -100,7 +101,7 @@ export function Markdown({ text, document = false }: { text: string; document?: 
     } else {
       const para: string[] = [];
       for (; i < lines.length && lines[i].trim() && !lines[i].startsWith('```') && !bullet.test(lines[i]) && !heading.test(lines[i]) && !startsTable(i); i++) para.push(lines[i]);
-      blocks.push(<p key={blocks.length}>{para.flatMap((value, index) => index ? [<br key={`br${index}`} />, ...inline(value)] : inline(value))}</p>);
+      blocks.push(<p key={blocks.length}>{para.flatMap((value, index) => index ? [<br key={`br${index}`} />, ...inline(value, `${index}:`)] : inline(value, '0:'))}</p>);
     }
   }
   return <div className={document ? "markdown markdown-document" : "message-text markdown"}>{blocks}</div>;
