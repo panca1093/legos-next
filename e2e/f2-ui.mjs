@@ -299,6 +299,12 @@ precmd() {
   await api('/node/settings', 'PATCH', { terminal: { enabled: true } });
   await toggle(ownerPage).waitFor();
   assert.deepEqual((await api('/terminals')).items, []);
+  const emptyPage = await studioPage(pair);
+  await emptyPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await emptyPage.keyboard.press('Meta+j');
+  await emptyPage.getByText('Add a repository or folder to open a terminal.').waitFor();
+  assert.equal(await emptyPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0, '⌘J in an empty space must not offer another space’s repo');
+  assert.deepEqual((await api('/terminals')).items, []);
   assert.deepEqual(errors, []);
   step('closing a pane ends its shell; Settings revokes the guest and hides its toggle, then disabling the node closes all remaining terminals');
 } finally {

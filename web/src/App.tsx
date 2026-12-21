@@ -1441,7 +1441,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
-                  <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget || preferredTerminal}
+                  <TerminalWorkspace api={api} targets={terminalTargets} scopedTargets={scopedTerminalTargets} preferred={terminalEntryTarget || preferredTerminal}
                     visible={view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}
