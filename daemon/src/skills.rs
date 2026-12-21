@@ -283,8 +283,8 @@ async fn update_skill(
         return Err(Error::not_found());
     };
     if enabled == Some(false) {
-        let mut harnesses: Vec<(String, Option<String>)> = sqlx::query_as(
-            "DELETE FROM harness_ledger WHERE kind='skill' AND id=? RETURNING harness, hash",
+        let records: Vec<(String, String, String, String)> = sqlx::query_as(
+            "DELETE FROM harness_ledger WHERE kind='skill' AND id=? RETURNING harness, file, key, hash",
         )
         .bind(&slug)
         .fetch_all(&mut *tx)
@@ -294,12 +294,20 @@ async fn update_skill(
                 .bind(&slug)
                 .fetch_all(&mut *tx)
                 .await?;
-        harnesses.extend(legacy.into_iter().map(|harness| (harness, None)));
-        for (harness, hash) in harnesses {
+        let harnesses = records.into_iter().map(|(harness, file, key, hash)| {
+            (harness, Some(crate::harness::Owned { file, key, hash }))
+        });
+        for (harness, record) in harnesses.chain(legacy.into_iter().map(|name| (name, None))) {
             let home = crate::harness::default_home()
                 .map_err(|error| Error::conflict(error.to_string()))?;
-            crate::harness::sync_skill(&home, &harness, &slug, None, hash.as_deref())
-                .map_err(|error| Error::conflict(error.to_string()))?;
+            crate::harness::sync_skill(
+                &home,
+                &harness,
+                &slug,
+                None,
+                record.as_ref().map(crate::harness::WriteGuard::Ledger),
+            )
+            .map_err(|error| Error::conflict(error.to_string()))?;
         }
     }
     sqlx::query(

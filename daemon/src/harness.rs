@@ -223,6 +223,22 @@ pub struct Owned {
     pub hash: String,
 }
 
+#[derive(Clone, Copy)]
+pub enum WriteGuard<'a> {
+    Ledger(&'a Owned),
+    ExpectedHash(&'a str),
+}
+
+impl Owned {
+    fn check_destination(&self, path: &Path, key: &str) -> Result<()> {
+        ensure!(
+            path.to_str() == Some(self.file.as_str()) && self.key == key,
+            "harness entry {key} does not match the recorded destination"
+        );
+        Ok(())
+    }
+}
+
 pub fn owned_server(
     home: &Path,
     harness: &str,
@@ -248,24 +264,28 @@ fn should_edit(
     desired: &Value,
     key: &str,
     enabled: bool,
-    owned_hash: Option<&str>,
+    guard: Option<WriteGuard<'_>>,
 ) -> Result<bool> {
-    let owned = existing.is_some_and(|entry| match owned_hash {
-        Some(hash) => entry_hash(entry) == hash,
+    let owned = existing.is_some_and(|entry| match guard {
+        Some(WriteGuard::Ledger(record)) => entry_hash(entry) == record.hash,
+        Some(WriteGuard::ExpectedHash(hash)) => entry_hash(entry) == hash,
         None => entry["env"]["STUDIO_MCP_OWNER"] == "studio",
     });
+    if matches!(guard, Some(WriteGuard::ExpectedHash(_))) {
+        ensure!(owned, "harness entry {key} changed during reconciliation");
+    }
     if enabled {
         if existing == Some(desired) {
             return Ok(false);
         }
         ensure!(
-            existing.is_none() || owned,
+            existing.is_none() || owned || matches!(guard, Some(WriteGuard::Ledger(_))),
             "harness entry {key} is not owned by Studio"
         );
         return Ok(true);
     }
     ensure!(
-        owned_hash.is_none() || existing.is_none() || owned,
+        guard.is_none() || existing.is_none() || owned,
         "harness entry {key} changed outside Studio and was kept"
     );
     Ok(owned)
@@ -276,7 +296,7 @@ fn edit_codex(
     key: &str,
     desired: &Value,
     enabled: bool,
-    owned_hash: Option<&str>,
+    guard: Option<WriteGuard<'_>>,
 ) -> Result<Option<Vec<u8>>> {
     let mut config = codex_config(bytes)?;
     if !should_edit(
@@ -284,7 +304,7 @@ fn edit_codex(
         desired,
         key,
         enabled,
-        owned_hash,
+        guard,
     )? {
         return Ok(None);
     }
@@ -308,16 +328,10 @@ fn edit_json(
     key: &str,
     desired: Value,
     enabled: bool,
-    owned_hash: Option<&str>,
+    guard: Option<WriteGuard<'_>>,
 ) -> Result<Option<Vec<u8>>> {
     let mut config = json_config(bytes)?;
-    if !should_edit(
-        config["mcpServers"].get(key),
-        &desired,
-        key,
-        enabled,
-        owned_hash,
-    )? {
+    if !should_edit(config["mcpServers"].get(key), &desired, key, enabled, guard)? {
         return Ok(None);
     }
     if enabled {
@@ -343,7 +357,7 @@ pub fn sync_server(
     port: u16,
     data: &Path,
     enabled: bool,
-    owned_hash: Option<&str>,
+    guard: Option<WriteGuard<'_>>,
 ) -> Result<()> {
     let _lock = WRITE_LOCK
         .lock()
@@ -351,11 +365,14 @@ pub fn sync_server(
     let path = server_path(home, harness)?;
     let before = read_config(&path)?;
     let key = format!("studio-{server}");
+    if let Some(WriteGuard::Ledger(record)) = guard {
+        record.check_destination(&path, &key)?;
+    }
     let desired = proxy_entry(harness, server, port, data)?;
     let after = if harness == "codex" {
-        edit_codex(before.as_deref(), &key, &desired, enabled, owned_hash)?
+        edit_codex(before.as_deref(), &key, &desired, enabled, guard)?
     } else {
-        edit_json(before.as_deref(), &key, desired, enabled, owned_hash)?
+        edit_json(before.as_deref(), &key, desired, enabled, guard)?
     };
     let Some(after) = after else {
         return Ok(());
@@ -483,7 +500,7 @@ pub fn sync_skill(
     harness: &str,
     slug: &str,
     source: Option<&Path>,
-    owned_hash: Option<&str>,
+    guard: Option<WriteGuard<'_>>,
 ) -> Result<()> {
     let _lock = WRITE_LOCK
         .lock()
@@ -491,12 +508,26 @@ pub fn sync_skill(
     let destination = skill_path(home, harness, slug)?;
     let (installed, marker) = installed_skill(&destination)?;
     let installed_hash = owned_tree_hash(&installed, marker.as_ref());
+    match guard {
+        Some(WriteGuard::Ledger(record)) => {
+            record.check_destination(&destination, slug)?;
+            if source.is_none() && marker.is_some() {
+                ensure!(
+                    record.hash == installed_hash,
+                    "skill {slug} changed outside Studio and was kept"
+                );
+            }
+        }
+        Some(WriteGuard::ExpectedHash(hash)) => {
+            ensure!(
+                marker.is_some() && hash == installed_hash,
+                "skill {slug} changed during reconciliation"
+            );
+        }
+        None => {}
+    }
     let Some(source) = source else {
         if let Some(owned) = marker {
-            ensure!(
-                owned_hash.is_none_or(|hash| hash == installed_hash),
-                "skill {slug} changed outside Studio and was kept"
-            );
             for (path, file) in installed
                 .iter()
                 .rev()
@@ -531,12 +562,6 @@ pub fn sync_skill(
     }
 
     let tree = source_tree(source)?;
-    if let (Some(_), Some(hash)) = (&marker, owned_hash) {
-        ensure!(
-            hash == installed_hash || installed == tree,
-            "skill {slug} changed outside Studio and was kept"
-        );
-    }
     let parent = destination
         .parent()
         .context("skill path has no parent directory")?;
@@ -1759,6 +1784,9 @@ fn reconcile_server(
     data: &Path,
     owned: Option<&Owned>,
 ) -> Result<Outcome> {
+    if let Some(record) = owned {
+        record.check_destination(&server_path(home, harness)?, &format!("studio-{server}"))?;
+    }
     let want = entry_hash(&proxy_entry(harness, server, port, data)?);
     let Some(existing) = existing_entry(home, harness, server)? else {
         return Ok(if owned.is_some() {
@@ -1780,7 +1808,15 @@ fn reconcile_server(
         });
     }
     if have != want {
-        sync_server(home, harness, server, port, data, true, Some(&have))?;
+        sync_server(
+            home,
+            harness,
+            server,
+            port,
+            data,
+            true,
+            Some(WriteGuard::ExpectedHash(&have)),
+        )?;
     }
     let next = owned_server(home, harness, server, port, data)?;
     Ok(if owned == Some(&next) {
@@ -1799,6 +1835,9 @@ fn reconcile_skill(
     owned: Option<&Owned>,
 ) -> Result<Outcome> {
     let destination = skill_path(home, harness, slug)?;
+    if let Some(record) = owned {
+        record.check_destination(&destination, slug)?;
+    }
     if metadata(&destination)?.is_none() {
         return Ok(if owned.is_some() {
             Outcome::Dropped
@@ -1822,7 +1861,13 @@ fn reconcile_skill(
     let next = if have == want.hash || !rewrite {
         Owned { hash: have, ..want }
     } else {
-        sync_skill(home, harness, slug, Some(source), Some(&have))?;
+        sync_skill(
+            home,
+            harness,
+            slug,
+            Some(source),
+            Some(WriteGuard::ExpectedHash(&have)),
+        )?;
         want
     };
     Ok(if owned == Some(&next) {
@@ -2412,6 +2457,144 @@ mod tests {
             "personal"
         );
         assert!(sync_skill(home.path(), "claude", "grafana", Some(&source), None).is_err());
+    }
+
+    #[test]
+    fn resync_rejects_another_file_or_key() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("data");
+        let owned = owned_server(home.path(), "claude", "grafana", 4400, &data).unwrap();
+        let foreign = json!({"command": "/bin/echo"});
+        put_claude_entry(home.path(), foreign.clone());
+        for stale in [
+            Owned {
+                file: "other/.claude.json".into(),
+                ..owned.clone()
+            },
+            Owned {
+                key: "studio-other".into(),
+                ..owned.clone()
+            },
+        ] {
+            assert!(
+                sync_server(
+                    home.path(),
+                    "claude",
+                    "grafana",
+                    4400,
+                    &data,
+                    true,
+                    Some(WriteGuard::Ledger(&stale))
+                )
+                .is_err()
+            );
+            assert_eq!(claude_entry(home.path()), foreign);
+        }
+    }
+
+    #[test]
+    fn reconcile_server_preserves_edits_after_observation() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("data");
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
+        let observed = entry_hash(&claude_entry(home.path()));
+        let edit = json!({"command": "/bin/echo"});
+        put_claude_entry(home.path(), edit.clone());
+        assert!(
+            sync_server(
+                home.path(),
+                "claude",
+                "grafana",
+                5500,
+                &data,
+                true,
+                Some(WriteGuard::ExpectedHash(&observed))
+            )
+            .is_err()
+        );
+        assert_eq!(claude_entry(home.path()), edit);
+    }
+
+    #[test]
+    fn skill_ledger_cannot_replace_or_remove_another_install() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("SKILL.md"), "v1").unwrap();
+        sync_skill(home.path(), "claude", "grafana", Some(source.path()), None).unwrap();
+        let other = owned_skill(home.path(), "codex", "grafana", source.path()).unwrap();
+        fs::write(source.path().join("SKILL.md"), "v2").unwrap();
+        for install in [Some(source.path()), None] {
+            assert!(
+                sync_skill(
+                    home.path(),
+                    "claude",
+                    "grafana",
+                    install,
+                    Some(WriteGuard::Ledger(&other))
+                )
+                .is_err()
+            );
+        }
+        let file = skill_path(home.path(), "claude", "grafana")
+            .unwrap()
+            .join("SKILL.md");
+        assert_eq!(fs::read_to_string(file).unwrap(), "v1");
+    }
+
+    #[test]
+    fn reconcile_skill_preserves_edits_after_observation() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("SKILL.md"), "v1").unwrap();
+        sync_skill(home.path(), "claude", "grafana", Some(source.path()), None).unwrap();
+        let observed = owned_skill(home.path(), "claude", "grafana", source.path()).unwrap();
+        let file = skill_path(home.path(), "claude", "grafana")
+            .unwrap()
+            .join("SKILL.md");
+        fs::write(&file, "outside edit").unwrap();
+        fs::write(source.path().join("SKILL.md"), "v2").unwrap();
+        assert!(
+            sync_skill(
+                home.path(),
+                "claude",
+                "grafana",
+                Some(source.path()),
+                Some(WriteGuard::ExpectedHash(&observed.hash))
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), "outside edit");
+    }
+
+    #[test]
+    fn resync_overwrites_drifted_studio_entry_but_not_foreign_one() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("node");
+        let config = home.path().join(".claude.json");
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
+        let owned = owned_server(home.path(), "claude", "grafana", 4400, &data).unwrap();
+        let want = fs::read_to_string(&config).unwrap();
+
+        let mut drifted: Value = serde_json::from_str(&want).unwrap();
+        drifted["mcpServers"]["studio-grafana"]["command"] = json!("/usr/bin/false");
+        fs::write(&config, drifted.to_string()).unwrap();
+        sync_server(
+            home.path(),
+            "claude",
+            "grafana",
+            4400,
+            &data,
+            true,
+            Some(WriteGuard::Ledger(&owned)),
+        )
+        .unwrap();
+        assert!(server_status(home.path(), "claude", "grafana", 4400, &data).unwrap());
+
+        let mut foreign: Value = serde_json::from_str(&want).unwrap();
+        foreign["mcpServers"]["studio-grafana"] = json!({"command": "/bin/echo"});
+        fs::write(&config, foreign.to_string()).unwrap();
+        assert!(sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), foreign.to_string());
     }
 
     #[test]
@@ -3018,20 +3201,8 @@ mod tests {
                 "grafana",
                 4400,
                 &data,
-                true,
-                Some(&owned.hash)
-            )
-            .is_err()
-        );
-        assert!(
-            sync_server(
-                home.path(),
-                "claude",
-                "grafana",
-                4400,
-                &data,
                 false,
-                Some(&owned.hash)
+                Some(WriteGuard::Ledger(&owned))
             )
             .is_err()
         );
@@ -3112,7 +3283,14 @@ mod tests {
         ));
 
         fs::write(dir.join("notes.txt"), "foreign").unwrap();
-        sync_skill(home.path(), "gemini", "grafana", None, Some(&next.hash)).unwrap();
+        sync_skill(
+            home.path(),
+            "gemini",
+            "grafana",
+            None,
+            Some(WriteGuard::Ledger(&next)),
+        )
+        .unwrap();
         assert_eq!(
             fs::read_to_string(dir.join("notes.txt")).unwrap(),
             "foreign"
@@ -3151,16 +3329,24 @@ mod tests {
                 home.path(),
                 "claude",
                 "grafana",
-                Some(source.path()),
-                Some(&owned.hash)
+                None,
+                Some(WriteGuard::Ledger(&owned))
             )
             .is_err()
         );
-        assert!(sync_skill(home.path(), "claude", "grafana", None, Some(&owned.hash)).is_err());
         assert_eq!(
             fs::read_to_string(dir.join("SKILL.md")).unwrap(),
             "hand edited"
         );
+        sync_skill(
+            home.path(),
+            "claude",
+            "grafana",
+            Some(source.path()),
+            Some(WriteGuard::Ledger(&owned)),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "v2");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3213,7 +3399,7 @@ mod tests {
                 0,
                 &daemon.config.data,
                 false,
-                Some(&owned.hash),
+                Some(WriteGuard::Ledger(&owned)),
             )
             .unwrap();
             let config: Value =

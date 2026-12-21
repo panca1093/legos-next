@@ -1471,7 +1471,7 @@ fn write_harness_server(
         port,
         data,
         enabled,
-        owned.map(|owned| owned.hash.as_str()),
+        owned.map(harness::WriteGuard::Ledger),
     )
     .map_err(sync_error)?;
     enabled
@@ -1682,7 +1682,7 @@ async fn sync_skill(
             &name,
             &slug,
             enabled.then_some(source.as_path()),
-            owned.as_ref().map(|owned| owned.hash.as_str()),
+            owned.as_ref().map(harness::WriteGuard::Ledger),
         )
         .map_err(sync_error)?;
     }
