@@ -181,7 +181,12 @@ try {
   full = await composer.getAttribute('data-value');
   assert.equal(full.length, 20_000, 'typing at the limit adds nothing');
   assert.equal(full.slice(0, 3), 'xxx', 'typing at the limit does not delete the tail either');
-  step('composer cuts a paste to 20,000 characters without dropping existing text');
+  for (let i = 0; i < 3; i++) await composer.press('Shift+ArrowRight');
+  await page.keyboard.press('Backquote');
+  full = await composer.getAttribute('data-value');
+  assert.equal(full.length, 20_000, 'wrapping a selection at the limit changes nothing');
+  assert.equal(full.slice(0, 3), 'xxx', 'wrapping a selection at the limit keeps the selected text');
+  step('composer cuts a paste to 20,000 characters without dropping existing text, and a wrap that would overflow does nothing');
 
   await put('sent with ctrl enter');
   await composer.press('Control+Enter');
