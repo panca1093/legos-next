@@ -39,6 +39,24 @@ function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory
 
 type Part = Message['parts'][number];
 
+const LIST_LINE = /^(\s*)(?:([-*+])|(\d+)([.)]))\s+(.*)$/;
+
+function composerEdit(key: string, shift: boolean, value: string, start: number, end: number) {
+  if (key === '`' && start !== end) {
+    const selected = value.slice(start, end);
+    const wrap = selected.includes('\n') ? ['```\n', '\n```'] : ['`', '`'];
+    return { value: value.slice(0, start) + wrap[0] + selected + wrap[1] + value.slice(end), start: start + wrap[0].length, end: end + wrap[0].length };
+  }
+  if (key !== 'Enter' || !shift || start !== end) return undefined;
+  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  const item = LIST_LINE.exec(value.slice(lineStart, start));
+  if (!item) return undefined;
+  if (!item[5]) return { value: value.slice(0, lineStart) + value.slice(end), start: lineStart, end: lineStart };
+  const marker = item[2] || `${Number(item[3]) + 1}${item[4]}`;
+  const insert = `\n${item[1]}${marker} `;
+  return { value: value.slice(0, start) + insert + value.slice(end), start: start + insert.length, end: start + insert.length };
+}
+
 const stripCd = (command: string) => command.replace(/^cd \S+\s*(?:;|&&)\s*/, '');
 
 function ToolStep({ part }: { part: Part }) {
@@ -457,7 +475,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
                   return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
-                if (part.type === 'text') return user ? <p className="message-text" key={index}>{part.text}</p> : <Markdown key={index} text={part.text} />;
+                if (part.type === 'text') return <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <p className="tool-row" key={index}>
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
@@ -634,6 +652,14 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
               placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
               rows={1} maxLength={20_000} onKeyDown={(event) => {
+                const area = event.currentTarget;
+                const edit = event.nativeEvent.isComposing ? undefined : composerEdit(event.key, event.shiftKey, area.value, area.selectionStart, area.selectionEnd);
+                if (edit) {
+                  event.preventDefault();
+                  setDraft(edit.value);
+                  requestAnimationFrame(() => area.setSelectionRange(edit.start, edit.end));
+                  return;
+                }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
                     event.preventDefault();
