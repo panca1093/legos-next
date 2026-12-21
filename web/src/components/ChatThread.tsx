@@ -182,6 +182,7 @@ type Props = {
   busy: boolean;
   accessControl?: React.ReactNode;
   engineControl?: React.ReactNode;
+  changes?: React.ReactNode;
   home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
   onCancelQueued?: (messageId: string) => Promise<void>;
@@ -195,7 +196,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -514,6 +515,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             <HomeWorkCard ctx={home} goals={goals} agents={agents} />
           </div>
         </article>}
+        {!busy && changes}
       </div>
     </div>
     {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>

@@ -58,6 +58,7 @@ function newSessionTab(target: SessionTarget): Extract<Tab, { kind: 'new' }> {
   return { kind: 'new', id: 'new', key: `new:${crypto.randomUUID()}`, label: 'New session', target };
 }
 const CodeViewer = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CodeViewer })));
+const ChangesCard = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.ChangesCard })));
 const CandidateDiff = lazy(() => import('./components/CodeViewer').then((module) => ({ default: module.CandidateDiff })));
 
 function hasSetup(agent: Schema['Agent']) {
@@ -1198,6 +1199,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
                       : `/sessions/${conversation.id}/access`} />}
+                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} refresh={`${messages.at(-1)?.id}:${messages.at(-1)?.state}`} /></Suspense>}
                   onSend={send} onCancelQueued={cancelQueued}
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}

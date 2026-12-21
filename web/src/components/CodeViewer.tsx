@@ -1,4 +1,5 @@
 import { Button, DiffView, Icon, Segmented } from 'virtual:legos-design-system';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Client } from '../lib/client';
 import { changeName, patchRows, previewUrl, usePreview, type DiffFile, type SourceFile, type Worktree, type WorktreeDiff } from '../lib/code';
@@ -112,6 +113,24 @@ function FileDiff({ file }: { file: DiffFile }) {
       <DiffView path={file.path} lines={lines.slice(start, start + DIFF_ROWS_PER_PAGE)} />
     </div>
   </div>;
+}
+
+export function ChangesCard({ api, worktreeId, refresh }: { api: Client; worktreeId: string; refresh?: string }) {
+  const diff = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'), refresh)?.data;
+  const [open, setOpen] = useState<string>();
+  if (!diff?.files.length) return null;
+  return <section className="changes-card" aria-label="Changed files">
+    <div className="code-title code-metadata"><span>{diff.files.length} changed {diff.files.length === 1 ? 'file' : 'files'}</span><DiffCounts added={diff.added} removed={diff.removed} /></div>
+    {diff.files.map((file) => <div key={file.path}>
+      <button type="button" className="tool-step" aria-expanded={open === file.path} onClick={() => setOpen(open === file.path ? undefined : file.path)}>
+        <span className="tool-step-kind">{changeName[file.change] || file.change}</span>
+        <span className="tool-step-title" title={file.path}>{file.path}</span>
+        <DiffCounts added={file.added} removed={file.removed} />
+        {open === file.path ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+      </button>
+      {open === file.path && <FileDiff file={file} />}
+    </div>)}
+  </section>;
 }
 
 function BranchLabel({ branch }: { branch?: string }) {
