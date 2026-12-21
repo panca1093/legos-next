@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { Field, Segmented } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
 import { agentDisplayName } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
 import type { Tree } from './WorkspaceSidebar';
+import './library.css';
 
 function formatTime(value?: string | null) {
   if (!value) return '—';
@@ -23,16 +25,13 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
 
-  const whereOf = (session: Schema['SessionSummary']) => {
-    for (const tree of trees) {
-      for (const repo of tree.repos || []) {
-        const wt = (repo.worktrees || []).find((item) => item.id === session.worktree_id);
-        if (wt?.branch) return wt.branch;
-      }
-      if (tree.space?.id === session.space_id && tree.space?.name) return tree.space.name;
-    }
-    return '';
-  };
+  const locations = new Map(trees.flatMap(({ repos }) => (repos || []).flatMap(({ source, worktrees }) =>
+    (worktrees || []).filter(({ id }) => id).map(({ id, branch }) => [id, [source?.name, branch].filter(Boolean).join(' / ')] as const))));
+  function whereOf(session: Schema['SessionSummary']) {
+    return (session.worktree_id && locations.get(session.worktree_id))
+      || trees.find(({ space }) => space?.id === session.space_id)?.space?.name
+      || '';
+  }
 
   const closed = sessions.filter((session) => session.in_history);
   const scoped = closed.filter((session) => {
@@ -51,7 +50,7 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
       || where.includes(q);
   }).sort((a, b) => (b.last_message_at || b.updated_at || '').localeCompare(a.last_message_at || a.updated_at || ''));
 
-  return <div className="space-y-3" aria-label="Session history">
+  return <div className="space-y-2 session-history" aria-label="Session history">
     <Segmented label="History scope" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[
       { value: 'worktree', label: 'Worktree' },
       { value: 'space', label: 'Space' },
@@ -68,16 +67,19 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
           const engine = engines.find((item) => item.id === agent?.engine_id)?.name;
           const where = whereOf(session);
           const isActive = activeSession?.id === session.id;
-          return <button key={session.id} type="button" onClick={() => onOpen(session)}
-            className={`w-full space-y-2 rounded-ds-md border p-3 text-left ${
+          const missing = Boolean(session.worktree_id && !locations.has(session.worktree_id));
+          return <button key={session.id} type="button" data-ds-raw="session history card" onClick={() => onOpen(session)} disabled={missing}
+            className={`w-full space-y-1 rounded-ds-md border p-2 text-left ${
               isActive
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                : 'border-[var(--line)] bg-[var(--surface-2)] hover:border-[var(--line-strong)]'
+                : 'border-[var(--line)] bg-[var(--surface)] enabled:hover:border-[var(--line-strong)]'
             }`}>
-            <div className="flex items-center justify-between gap-2">
-              <strong className="truncate text-label font-semibold text-[var(--ink)]">{session.title || 'Session'}</strong>
-              {where && <span className="shrink-0 truncate font-mono text-mono-sm text-[var(--muted)]">{where}</span>}
+            <div className="flex items-center gap-2">
+              <strong className="truncate text-body-sm font-semibold text-[var(--ink)]">{session.title || 'Session'}</strong>
+              {!missing && <RotateCcw size={13} className="ml-auto shrink-0 text-[var(--accent)]" aria-label="Reopen session" />}
             </div>
+            {where && <p className="truncate font-mono text-mono-sm text-[var(--muted)]" title={where}>{where}</p>}
+            {missing && <p className="text-label text-[var(--muted)]">Worktree unavailable. This session remains in history.</p>}
             <p className="line-clamp-2 text-label text-[var(--muted)]">{session.snippet || 'Session started.'}</p>
             <div className="flex items-center gap-2 pt-1 text-label tabular-nums text-[var(--muted)]">
               {agent && <AgentIcon agent={agent} size="xs" showTooltip={false} />}

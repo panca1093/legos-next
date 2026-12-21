@@ -91,7 +91,7 @@ export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
   return <div aria-label="Terminal workspace" className="terminal-workspace">
     <div className="terminal-grid" ref={frame}>
       {!layout && <div className="terminal-empty">
-        {preferred || targets[0] ? <button className="secondary-button" type="button" onClick={() => start(preferred || targets[0])}>
+        {preferred ? <button className="secondary-button" type="button" onClick={() => start(preferred)}>
           <Plus size={14} aria-hidden /> New terminal
         </button> : <p>Add a repository or folder to open a terminal.</p>}
       </div>}

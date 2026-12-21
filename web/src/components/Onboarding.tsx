@@ -94,6 +94,14 @@ export function Onboarding({ dark, onToggleDark, initial, onPaired, nodes, onSwi
 
   useEffect(() => () => approvalAbort.current?.abort(), []);
 
+  const autoConnected = useRef(false);
+  useEffect(() => {
+    if (!desktop || initial || autoConnected.current) return;
+    autoConnected.current = true;
+    void next();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function askExistingDevice() {
     approvalAbort.current?.abort();
     const abort = new AbortController();
@@ -168,17 +176,28 @@ export function Onboarding({ dark, onToggleDark, initial, onPaired, nodes, onSwi
   }
 
   let body: ReactNode;
-  if (step === 0) {
+  if (step === 0 && desktop) {
+    body = (
+      <>
+        <h1 ref={headingRef} tabIndex={-1} className={heading}>Setting up on this Mac</h1>
+        <p className={lead}>Legos runs on this Mac using your local sign-ins.</p>
+        {(pending || !error) && <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" aria-label="Connecting" />}
+        {!pending && error && <div className="flex flex-col items-center gap-3">
+          <Button size="lg" variant="accent" trailing="arrowRight" onClick={() => void next()}>Try again</Button>
+          <button type="button" className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => openPairing('remote')}>Connect to a remote server</button>
+        </div>}
+      </>
+    );
+  } else if (step === 0) {
     body = (
       <>
         <p className={kicker}>Welcome to Legos Studio</p>
         <h1 ref={headingRef} tabIndex={-1} className={heading}>Hand off the work. Keep the decisions.</h1>
         <p className={lead}>Start with one teammate. Talk through a rough idea, challenge a plan, or give them a task to run.</p>
-        <div className="mt-3 flex flex-col items-start gap-3">
-          <Button size="lg" variant="accent" disabled={pending} trailing={pending ? 'spinner' : 'arrowRight'}
-            onClick={() => desktop ? void next() : openPairing('local')}>{pending ? 'Connecting…' : desktop && error ? 'Try again' : 'Get started'}</Button>
-          <p className="text-body-sm text-[var(--ink-muted)]">{desktop ? 'Runs on this Mac using your local sign-ins.' : 'Pair this browser with a computer running Legos.'}</p>
-          <button type="button" disabled={pending} className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => openPairing('remote')}>{desktop ? 'Connect to a remote server' : 'I have a pairing code'}</button>
+        <div className="mt-3 flex flex-col items-center gap-3">
+          <Button size="lg" variant="accent" trailing="arrowRight" onClick={() => openPairing('local')}>Get started</Button>
+          <p className="text-body-sm text-[var(--ink-muted)]">Pair this browser with a computer running Legos.</p>
+          <button type="button" className="text-body text-[var(--accent)] underline underline-offset-2" onClick={() => openPairing('remote')}>I have a pairing code</button>
         </div>
       </>
     );
@@ -191,7 +210,7 @@ export function Onboarding({ dark, onToggleDark, initial, onPaired, nodes, onSwi
         <fieldset disabled={pending || !!approval} className="min-w-0">
           <Segmented label="Daemon location" value={where} onChange={(value) => openPairing(value === 'remote' ? 'remote' : 'local')} options={[{ value: 'local', label: 'This Mac' }, { value: 'remote', label: 'Remote server' }]} />
         </fieldset>
-        <div className="space-y-4">
+        <div className="w-full space-y-4 text-left">
           {where === 'local' ? (
             <div className="flex items-center gap-3 rounded-ds-lg border border-[var(--border-subtle)] p-3">
               <Server className="h-5 w-5 text-[var(--ink-muted)]" />
@@ -241,15 +260,13 @@ export function Onboarding({ dark, onToggleDark, initial, onPaired, nodes, onSwi
   const planner = characters[1];
   return (
     <div role="dialog" aria-modal="true" aria-label="Set up Legos Studio" className="fixed inset-0 z-50 flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
-      <SetupFrame dark={dark} onToggleDark={onToggleDark} portrait={<>
-        <AgentCharacter src={planner.src} anim={planner.anim} size="lg" alt={planner.label} />
-        <p className="text-heading">{step === 0 ? 'Your first teammate' : where === 'local' ? 'This Mac' : 'Remote server'}</p>
-      </>}>
-        <form key={step} onSubmit={(e) => { e.preventDefault(); if (step === 1 && canContinue && !pending) void next(); }} className="animate-msg-rise flex flex-col gap-5">
+      <SetupFrame dark={dark} onToggleDark={onToggleDark}>
+        <AgentCharacter src={planner.src} anim={planner.anim} className="h-24 w-24" alt={planner.label} />
+        <form key={step} onSubmit={(e) => { e.preventDefault(); if (step === 1 && canContinue && !pending) void next(); }} className="flex w-full flex-col items-center gap-4">
           {body}
           {error && <p role="alert" className="text-[length:var(--type-body-size)] text-[var(--danger)]">{error}</p>}
           {step === 1 && (
-            <div className="flex items-center justify-between gap-2 pt-2">
+            <div className="flex w-full items-center justify-between gap-2 pt-2">
               <Button variant="ghost" icon="arrowLeft" disabled={pending || !!approval} onClick={() => { setError(''); setStep(0); }}>Back</Button>
               <Button type="submit" variant="accent" trailing={pending ? 'spinner' : 'arrowRight'} disabled={pending || !canContinue}>{where === 'local' ? 'Use this Mac' : 'Pair'}</Button>
             </div>

@@ -20,9 +20,9 @@ const CAP = 8;
 // Each screen: prototype query, whether web shows it unpaired, and the nav button both sides click.
 const SCREENS = [
   { name: 'onboarding', proto: '?onboarding=v0.3&state=pick', webUnpaired: true },
-  { name: 'home', nav: 'Home dashboard' },
+  { name: 'home', nav: 'Agent Dashboard' },
   { name: 'sessions', nav: 'Sessions & code' },
-  { name: 'board', nav: 'Board · all goals' },
+  { name: 'board', nav: 'Work Items' },
   { name: 'agents', nav: 'Org chart & A2A' },
 ].filter((s) => !only || s.name === only);
 const GEOMETRY = ['height', 'radius', 'padding', 'fontSize', 'fontWeight'];
@@ -118,6 +118,8 @@ const open = async (side, screen, theme) => {
   const page = await context.newPage();
   const query = side === 'proto' ? `${screen.proto ?? '?'}${theme === 'dark' ? '&theme=dark' : ''}` : '';
   await page.goto(`http://127.0.0.1:${side === 'proto' ? protoPort : webPort}/${query}`);
+  if (screen.nav === 'Org chart & A2A') await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  if (['Agent Dashboard', 'Work Items'].includes(screen.nav)) await page.getByRole('button', { name: 'Sessions & code', exact: true }).click();
   if (screen.nav) await page.getByRole('button', { name: screen.nav, exact: true }).click({ timeout: 20000 });
   else await page.getByRole('heading').first().waitFor({ timeout: 20000 });
   await sleep(600);

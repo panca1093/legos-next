@@ -1328,30 +1328,39 @@ export function ChatThread({
           ) : null}
 
           <Composer
+            studio
             autoGrow
             value={draft}
             onChange={onDraftChange}
             onSend={handleSubmit}
             textareaRef={textareaRef}
             label="Message your agents"
-            placeholder="Ask anything, @ to mention agents, / for commands"
+            placeholder={`Message ${agentById(session.leadAgentId).name}…`}
             context={
-              isDirectChat ? (
-                <ComposerChip icon={MessageSquare} label={`Direct · ${agentById(session.leadAgentId).name}`} chevron={false} />
-              ) : session.repoName ? (
-                <>
-                  <ComposerChip icon={FolderGit2} label={session.repoName} chevron={false} />
-                  <ComposerChip icon={GitBranch} label={session.branch || 'main'} chevron={false} />
-                </>
-              ) : (
-                <ComposerChip icon={FolderGit2} label="Research space · no worktree" chevron={false} />
-              )
+              <>
+                <span className="flex min-w-0 items-center gap-1 px-1 text-body-sm font-medium">
+                  <AgentIcon agent={agentById(session.leadAgentId)} size="sm" showTooltip={false} />
+                  {agentById(session.leadAgentId).name}
+                </span>
+                <ChevronRight size={12} aria-hidden />
+                {isDirectChat ? (
+                  <ComposerChip icon={MessageSquare} label="Direct chat" chevron={false} />
+                ) : session.repoName ? (
+                  <>
+                    <ComposerChip icon={FolderGit2} label={session.repoName} chevron={false} />
+                    <ComposerChip icon={GitBranch} label={session.branch || 'main'} chevron={false} />
+                  </>
+                ) : (
+                  <ComposerChip icon={FolderGit2} label="Research space · no worktree" chevron={false} />
+                )}
+              </>
             }
             attach={
               <div className="relative">
                 <ComposerChip
                   icon={Plus}
-                  label={enabledSourcesCount}
+                  label={null}
+                  className="h-control-md w-control-md justify-center px-0 [&>svg]:text-[var(--ink)]"
                   chevron={false}
                   aria-expanded={sourcesOpen}
                   onClick={() => {
@@ -1464,7 +1473,6 @@ export function ChatThread({
               <ComposerChip
                 icon={Sparkles}
                 label={ENGINES[agentById(session.leadAgentId).engine].name}
-                detail={agentById(session.leadAgentId).name}
                 chevron={false}
                 title={`${agentById(session.leadAgentId).name} · ${ENGINES[agentById(session.leadAgentId).engine].name}`}
               />
@@ -1473,7 +1481,9 @@ export function ChatThread({
               <div className="relative min-w-0">
                 <ComposerChip
                   icon={ShieldCheck}
-                  label={policyLabel[policy]}
+                  label={null}
+                  chevron={false}
+                  className="h-control-md w-control-md justify-center px-0"
                   aria-expanded={policyOpen}
                   onClick={() => {
                     setPolicyOpen((v) => !v);

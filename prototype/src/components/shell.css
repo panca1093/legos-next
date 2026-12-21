@@ -1,0 +1,90 @@
+.prototype-rail-zone {
+  position: relative;
+  z-index: 5;
+  width: calc(var(--space-8) + var(--space-5));
+  height: 100%;
+  flex: none;
+}
+
+.prototype-rail {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.prototype-rail-tool {
+  color: var(--ink-muted);
+}
+
+.prototype-rail-tool:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.prototype-rail-tool:is([aria-current="page"], [aria-pressed="true"]) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.prototype-rail-tool:disabled {
+  opacity: .55;
+}
+
+.prototype-rail-grip {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  left: 100%;
+  top: 50%;
+  z-index: 1;
+  width: var(--space-5);
+  height: var(--control-lg);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ds-radius-radius-pill);
+  background: var(--surface);
+  color: var(--ink-muted);
+}
+
+.prototype-rail-zone[data-pinned="false"] {
+  position: absolute;
+  left: 0;
+  width: var(--space-2);
+}
+
+.prototype-rail-zone[data-pinned="false"] .prototype-rail {
+  visibility: hidden;
+}
+
+.prototype-rail-zone[data-pinned="false"] .prototype-rail-grip {
+  left: 0;
+  transform: translateY(-50%);
+}
+
+.prototype-rail-zone[data-pinned="false"]:has(:focus-visible) {
+  width: calc(var(--space-8) + var(--space-5));
+}
+
+.prototype-rail-zone[data-pinned="false"]:has(:focus-visible) .prototype-rail {
+  visibility: visible;
+  box-shadow: var(--shadow-pop);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .prototype-rail-zone[data-pinned="false"]:hover {
+    width: calc(var(--space-8) + var(--space-5));
+  }
+
+  .prototype-rail-zone[data-pinned="false"]:hover .prototype-rail {
+    visibility: visible;
+    box-shadow: var(--shadow-pop);
+  }
+
+  .prototype-rail-zone[data-pinned="true"] .prototype-rail-grip {
+    opacity: 0;
+  }
+
+  .prototype-rail-zone:is(:hover, :has(:focus-visible)) .prototype-rail-grip {
+    left: 100%;
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}

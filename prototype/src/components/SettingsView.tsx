@@ -23,6 +23,7 @@ import type {
 } from '../types/studio';
 
 interface SettingsViewProps {
+  onOrganization?: () => void;
   update: AppUpdate;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
@@ -44,6 +45,7 @@ interface SettingsViewProps {
 }
 
 export function SettingsView({
+  onOrganization,
   update,
   activeTab,
   onChangeTab,
@@ -179,6 +181,10 @@ export function SettingsView({
           <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
             Workspace settings
           </h1>
+          {onOrganization && <button type="button" onClick={onOrganization}
+            className="mt-2 inline-flex items-center gap-2 text-body-sm font-medium text-[var(--accent)] hover:underline">
+            Org chart &amp; A2A
+          </button>}
           <p className="mt-1 text-body text-[var(--ink-secondary)]">
             Configure execution guardrails, Model Context Protocol (MCP) tool servers, and modular plugin skills.
           </p>

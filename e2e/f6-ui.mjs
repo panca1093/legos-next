@@ -123,7 +123,7 @@ try {
     JSON.stringify({ origin, token, deviceId: pair.device.id }));
   page = await context.newPage();
   await page.goto(web);
-  const home = page.getByRole('button', { name: 'Home dashboard' });
+  const home = page.getByRole('button', { name: 'Agent Dashboard' });
   await home.click();
   const homeRegion = page.getByRole('region', { name: 'Home dashboard' });
   const meter = homeRegion.getByRole('progressbar', { name: 'Workspace USD budget' });
@@ -178,7 +178,7 @@ try {
   await inspector.getByText('1,600 tokens', { exact: false }).waitFor();
   step('artifact chart segments switch metrics and keyboard drill-down opens job and run History');
   await page.getByRole('button', { name: '1 items need you' }).click();
-  const card = inspector.getByRole('button', { name: /Workspace budget exhausted/ });
+  const card = page.getByRole('complementary', { name: 'Activity' }).getByRole('button', { name: /Workspace budget exhausted/ });
   assert.equal(await card.count(), 1);
   await card.click();
   const editor = page.getByRole('dialog', { name: 'Workspace budget' });
@@ -190,6 +190,7 @@ try {
   await editor.waitFor({ state: 'hidden' });
   await card.waitFor({ state: 'hidden' });
   assert.equal((await request('/workspace/settings')).data.monthly_spend_limit_usd, 200);
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
   await home.click();
   await meter.waitFor();
   assert.equal(await meter.getAttribute('aria-valuenow'), '50');
@@ -203,11 +204,87 @@ try {
   await page.setViewportSize(viewport);
   step('the two-column sections stack within the compact Home viewport');
 
+  await page.route('**/api/v1/activity?*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('latest') !== 'true') return route.continue();
+    const response = await route.fetch();
+    const items = Array.from({ length: 53 }, (_, index) => ({
+      id: `fixture-${index}`, actor: 'Pagination fixture',
+      action: `fixture.${String(index).padStart(2, '0')}`, at: new Date(2100, 0, index + 1).toISOString(),
+    }));
+    await route.fulfill({ response, json: { items: items.slice(0, Number(url.searchParams.get('limit') || 50)) } });
+  });
+  await page.getByRole('button', { name: 'Back to chat' }).click();
+  await home.click();
+  const search = homeRegion.getByRole('textbox', { name: 'Search activities' });
+  await search.fill('Pagination fixture');
+  const rows = homeRegion.locator('.home-recent tbody tr');
+  const next = homeRegion.getByRole('button', { name: 'Next page' });
+  const previous = homeRegion.getByRole('button', { name: 'Previous page' });
+  await rows.first().getByText('fixture 52', { exact: true }).waitFor();
+  assert.equal(await rows.count(), 50);
+  assert(await previous.isDisabled());
+  await next.click();
+  assert.equal(await rows.count(), 3);
+  await rows.last().getByText('fixture 00', { exact: true }).waitFor();
+  assert(await next.isDisabled());
+  await previous.click();
+  assert.equal(await rows.count(), 50);
+  await next.click();
+  await search.fill('fixture 52');
+  await rows.first().getByText('fixture 52', { exact: true }).waitFor();
+  await search.fill('Pagination fixture');
+  assert.equal(await rows.count(), 50);
+  await next.click();
+  const filters = homeRegion.getByRole('group', { name: 'Filter activities' });
+  await filters.getByRole('button', { name: 'Completed' }).click();
+  await homeRegion.getByText('No matching agent activities.').waitFor();
+  await filters.getByRole('button', { name: 'All' }).click();
+  assert.equal(await rows.count(), 50);
+  step('Recent agent activities pages sorted matches and resets on search and status changes');
+
+  const back = page.getByRole('button', { name: 'Back to chat' });
+  const title = page.getByText('Legos Studio', { exact: true }).filter({ visible: true });
+  for (const name of ['Agent Dashboard', 'Work Items']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('button', { name: 'Needs you & activity' }).click();
+    assert(await back.isVisible(), name + ' should stay open while checking activity');
+    await page.getByRole('complementary', { name: 'Activity' }).getByRole('button', { name: 'Workspace', exact: true }).click();
+    const header = await back.boundingBox();
+    const sidebarTitle = await title.boundingBox();
+    assert(Math.abs((header.y + header.height / 2) - (sidebarTitle.y + sidebarTitle.height / 2)) <= 2);
+  }
+  const handle = page.getByRole('separator', { name: 'Resize page sidebar' });
+  const oldWidth = Number(await handle.getAttribute('aria-valuenow'));
+  await handle.press('ArrowRight');
+  assert.equal(Number(await handle.getAttribute('aria-valuenow')), oldWidth + 16);
+  await handle.press('ArrowLeft');
+  const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  await toggle.click();
+  await title.waitFor({ state: 'hidden' });
+  await toggle.click();
+  await title.waitFor();
+  await screenshots(page, 'ui', 'work-items');
+  step('Dashboard and Work Items keep the studio title aligned with Back to chat');
+
+  await page.getByRole('button', { name: 'Needs you & activity' }).click();
+  const activity = page.getByRole('complementary', { name: 'Activity' });
+  await activity.getByRole('button', { name: /^Platform goal/ }).click();
+  await back.waitFor({ state: 'hidden' });
+  await activity.waitFor({ state: 'hidden' });
+  const workbench = page.getByLabel('Workbench bar');
+  const activeTab = workbench.getByRole('tab', { name: /^Platform goal/, selected: true });
+  const newTab = workbench.getByRole('button', { name: 'New tab' });
+  const tabBox = await activeTab.boundingBox();
+  const addBox = await newTab.boundingBox();
+  assert(Math.abs((tabBox.y + tabBox.height / 2) - (addBox.y + addBox.height / 2)) <= 2);
+  step('Opening an Activity session returns to chat and the New tab button aligns with the selected tab');
+
   if (prototype) {
     const reference = await context.newPage();
     await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
     await reference.goto(prototype);
-    await reference.getByRole('button', { name: 'Home dashboard' }).click();
+    await reference.getByRole('button', { name: 'Agent Dashboard' }).click();
     await reference.getByRole('heading', { name: 'Recent Agent Activities' }).waitFor();
     await screenshots(reference, 'prototype', 'home');
     await reference.getByRole('button', { name: 'Adjust cap' }).click();

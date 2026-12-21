@@ -13,7 +13,7 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 
 ## How to get to it (user POV)
 
-Account menu → Settings, MCP & skills → MCP Connections (Add apps, Add MCP server, Found in your harnesses) or Plugin Skills. For an agent: Org chart & A2A → Agent roster → Open → Tools → Add apps. The Edit panel and Settings drawer link back to Settings for definitions.
+Account menu → Settings, MCP & skills → MCP Connections (Add apps, Add MCP server, Found in your harnesses) or Plugin Skills. For an agent, open Account menu → Settings, MCP & skills → Org chart & A2A → Agent roster → Open → Tools → Add apps. The Edit panel and Settings drawer link back to Settings for definitions.
 
 ## Driving it with verify-legos
 

@@ -24,23 +24,23 @@ export function BoardView({ items, spaces, agents, onOpen, onAnswer }: BoardView
   const needs = shown.filter((i) => i.status === 'needs').length;
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--canvas)]">
-      <div className="flex flex-wrap items-end justify-between gap-3 px-8 pt-6 pb-3">
+    <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface-subtle)]">
+      <div className="flex flex-wrap items-end justify-between gap-3 p-6">
         <div>
-          <h1 className="font-display text-display font-semibold text-[var(--ink)]">Board</h1>
+          <h1 className="font-display text-display font-semibold text-[var(--ink)]">Work Items</h1>
           <p className="text-body text-[var(--ink-muted)]">
-            {needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} Every goal across your spaces.
+            {needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} All workspaces and direct chats.
           </p>
         </div>
         <div role="group" aria-label="Space" className="flex flex-wrap items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface)] p-1">
-          {[{ id: 'all', name: 'All' }, ...spaces.map((s) => ({ id: s.id, name: s.name }))].map((s) => (
+          {[{ id: 'all', name: 'All' }, { id: 'direct', name: 'Direct' }, ...spaces.filter((s) => s.id !== 'direct').map((s) => ({ id: s.id, name: s.name }))].map((s) => (
             <button
               key={s.id}
               type="button"
               aria-pressed={spaceId === s.id}
               onClick={() => setSpaceId(s.id)}
               className={`rounded-full px-3 py-1 text-label font-medium transition-colors ${
-                spaceId === s.id ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                spaceId === s.id ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
               {s.name}
@@ -49,7 +49,7 @@ export function BoardView({ items, spaces, agents, onOpen, onAnswer }: BoardView
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto px-8 pb-6 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto px-6 pb-6 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map((status) => {
           const list = shown.filter((i) => i.status === status);
           return (

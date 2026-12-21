@@ -60,6 +60,7 @@ const roster = label => page.getByRole('tab', { name: label, exact: typeof label
 const file = page.locator('section[aria-label="SOUL.md"]');
 const settings = () => button(name + ' settings', panel).click();
 const open = async (archived = false) => {
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button('Org chart & A2A').click();
   await roster(archived ? 'Archived' : /^Agent roster/);
   await button('Open ' + name).click();
@@ -93,12 +94,12 @@ try {
   await shot('tools');
   const capabilities = '**' + base + '/capabilities';
   await page.route(capabilities, route => route.fulfill({ json: { items: [
-    { id: 'review', name: 'Review', delivery: 'gateway http' },
-    { id: 'deploy', name: 'Deploy', reason: 'Disabled by owner' },
+    { kind: 'server', name: 'Review', origin: 'managed', delivery: 'gateway_http' },
+    { kind: 'server', name: 'Deploy', origin: 'managed', delivery: 'omitted', reason: 'Disabled by owner' },
   ] } }));
   await tab('Home');
   await tab('Tools');
-  await panel.getByText('gateway http').waitFor();
+  await panel.getByText('Via Studio gateway').waitFor();
   await panel.getByText('Disabled by owner').waitFor();
   await shot('tools-contract-fixture');
   await page.unroute(capabilities);
@@ -183,7 +184,7 @@ try {
   await shot('skills-drawer');
   await button('Back to settings', panel).click();
   await button('Tools', panel).click();
-  await panel.getByText('Tool list unavailable').waitFor();
+  await panel.getByText('Not delivered').waitFor();
   await button('Back to settings', panel).click();
   const schedule = panel.getByRole('checkbox', { name: /Review open branches/ });
   await schedule.click();
@@ -192,21 +193,31 @@ try {
   await schedule.click();
   await eventually(async () => !(await schedule.isChecked()));
   await eventually(async () => !(await api('/routines/' + routine.id)).enabled);
-  await button('Chat access level', panel).click();
+  await panel.getByRole('button', { name: /^Chat access level/ }).click();
   await panel.locator('[role="menuitemradio"][data-level="plan"]').click();
   await eventually(async () => (await api(base + '/chat/access')).level === 'plan');
   assert.equal(await panel.getByRole('textbox', { name: 'Role' }).count(), 0);
+  await api(base + '/chat/model', { model_id: 'large' });
+  await page.route('**/engines/eng_codex/login*', route => route.fulfill({ json: { signed_in: true, state: 'signed_in', account: 'verify@example.com' } }));
   await button('Edit profile', panel).click();
   await panel.getByLabel('Role', { exact: true }).fill('writer');
-  await button('Flyer', panel).click();
-  await button('Save profile', panel).click();
+  const characterPicker = panel.getByRole('group', { name: 'Character' });
+  await button('Next character', characterPicker).click();
+  await button('Next character', characterPicker).click();
+  await panel.getByText('Flyer · 3 of 4').waitFor();
+  const modelWrites = [];
+  const onRequest = r => { if (r.url().endsWith(base + '/chat/model') && r.method() === 'POST') modelWrites.push(r.url()); };
+  page.on('request', onRequest);
+  await button('Save changes', panel).click();
   await panel.getByText('Profile saved', { exact: true }).waitFor();
+  page.off('request', onRequest);
+  assert.equal(modelWrites.length, 0, 'a role-only save must not POST chat/model');
   const profile = await api(base);
   assert.equal(profile.role, 'writer');
   assert.equal(profile.character, 'flyer');
   assert.equal((await api(base + '/chat/access')).level, 'plan');
+  assert.equal((await api(base + '/chat/model')).current_model_id, 'large', 'a role-only save must not reset the model');
   assert.equal((await api(files + 'SOUL.md')).text, '# Drawer edit');
-
   await button('Preview role Soul', panel).click();
   await panel.locator('.markdown .md-heading').getByText('Writer', { exact: true }).waitFor();
   await shot('profile-soul');
@@ -224,6 +235,21 @@ try {
   await button('Back to settings', panel).click();
   const profileCard = button('Edit profile', panel);
   await profileCard.waitFor();
+  await button('Edit profile', panel).click();
+  const modelSelect = panel.getByLabel('Model', { exact: true });
+  await eventually(async () => modelSelect.isEnabled());
+  await modelSelect.selectOption('small');
+  const modelPost = page.waitForRequest(r => r.url().endsWith(base + '/chat/model') && r.method() === 'POST');
+  await button('Save changes', panel).click();
+  assert.equal((await modelPost).postDataJSON().model_id, 'small');
+  await panel.getByText('Profile saved', { exact: true }).waitFor();
+  await eventually(async () => (await api(base + '/chat/model')).current_model_id === 'small');
+  assert.equal((await api(base + '/chat/model')).current_model_id, 'small', 'a changed model is saved');
+  await page.unroute('**/engines/eng_codex/login*');
+  await button('Back to settings', panel).click();
+  await button('Edit profile', panel).waitFor();
+  console.log('PASS agent settings Model select saves the chosen model');
+
   const breadcrumb = panel.getByRole('navigation', { name: 'Breadcrumb' });
   assert(await breadcrumb.getByText(name, { exact: true }).evaluate(element => element.clientWidth >= element.scrollWidth));
   const typography = locator => locator.evaluate(element => {
@@ -269,6 +295,7 @@ try {
   await search.waitFor({ state: 'hidden' });
   await shot('model');
   await button('Back to settings', panel).click();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button('Org chart & A2A').click();
   await roster(/^Agent roster/);
   const card = page.locator('section').filter({ has: button('Open ' + name) });
@@ -277,7 +304,7 @@ try {
   await rosterDrawer.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await button('Edit profile', rosterDrawer).click();
   assert.equal(await rosterDrawer.getByLabel('Role', { exact: true }).inputValue(), 'writer');
-  assert.equal(await button('Flyer', rosterDrawer).getAttribute('aria-pressed'), 'true');
+  await rosterDrawer.getByText('Flyer · 3 of 4').waitFor();
   await button('Back to settings', rosterDrawer).click();
   await shot('roster-settings');
   await button('Soul', rosterDrawer).click();

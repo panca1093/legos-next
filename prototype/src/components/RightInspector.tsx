@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -126,9 +127,9 @@ export function RightInspector({
       agentId: s.leadAgentId,
       msgs: s.id === 'healthz' ? 7 + (healthzState.testsDone ? 2 : 0) + (healthzState.merged ? 3 : 0) : s.messages.length,
       ago: s.createdAt,
-      where: s.branch || 'Launch research',
+      where: [s.repoName, s.branch].filter(Boolean).join(' / ') || 'Workspace',
       scope:
-        here && s.branch && s.branch === here.branch && s.repoName === here.repoName
+        here && s.spaceId === here.spaceId && s.branch && s.branch === here.branch && s.repoName === here.repoName
           ? ('worktree' as const)
           : !here || s.spaceId === here.spaceId
             ? ('space' as const)
@@ -802,9 +803,6 @@ export function RightInspector({
               <span className="font-display text-body font-semibold text-[var(--ink)]">
                 Session history
               </span>
-              <span className="text-label text-[var(--ink-muted)]">
-                Indexed just now
-              </span>
             </div>
 
             {/* Scope segmented control */}
@@ -840,7 +838,8 @@ export function RightInspector({
             <div className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <input
-                type="text"
+                type="search"
+                aria-label="Search past sessions"
                 value={historyQuery}
                 onChange={(e) => setHistoryQuery(e.target.value)}
                 placeholder="Search past sessions…"
@@ -861,18 +860,21 @@ export function RightInspector({
                   <button
                     key={h.id}
                     type="button"
+                    disabled={!h.openable}
                     onClick={() => {
                       if (h.openable) onOpenSession(h.id);
                     }}
-                    className={`w-full space-y-2 rounded-ds-md border p-3 text-left transition-colors ${
+                    className={`w-full space-y-1 rounded-ds-md border p-3 text-left transition-colors ${
                       isActive
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--surface)] enabled:hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    <div className="text-label font-semibold text-[var(--ink)]">
-                      {h.title}
+                    <div className="flex items-center gap-2 text-label font-semibold text-[var(--ink)]">
+                      <span className="truncate">{h.title}</span>
+                      {h.openable && <RotateCcw size={13} className="ml-auto shrink-0 text-[var(--accent)]" aria-label="Reopen session" />}
                     </div>
+                    {h.where && <p className="truncate font-mono text-mono-sm text-[var(--ink-muted)]" title={h.where}>{h.where}</p>}
                     <p className="line-clamp-2 text-label leading-4 text-[var(--ink-muted)]">
                       {h.excerpt}
                     </p>

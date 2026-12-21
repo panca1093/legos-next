@@ -33,16 +33,16 @@ export function Explorer({ api, worktree, diff, refresh, selected, onOpen, choic
   return <div className="explorer">
     <div className="explorer-context">
       <div className="explorer-title">
+        <Icon name="folder" size={16} className="text-[var(--accent)]" />
         <strong className="truncate" title={worktree.repo}>{worktree.repo}</strong>
-        {worktree.branch && <span className="code-branch" title={worktree.branch}><Icon name="branch" size={13} /><span className="truncate">{worktree.branch}</span></span>}
       </div>
       {(path || diff) && <p className="code-metadata explorer-path" title={path}>
         {path && <span className="truncate">{path}</span>}
         {diff && <span className="shrink-0">{path && '· '}{diff.files.length} changed</span>}
       </p>}
-      {choices.length > 1 && <select aria-label="Worktree" value={worktree.id} onChange={(event) => onChoose(event.target.value)}>
+      {choices.length > 1 ? <select aria-label="Worktree" value={worktree.id} onChange={(event) => onChoose(event.target.value)}>
         {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.repo} / {choice.branch || 'Detached checkout'}</option>)}
-      </select>}
+      </select> : worktree.branch && <span className="code-branch" title={worktree.branch}><Icon name="branch" size={13} /><span className="truncate">{worktree.branch}</span></span>}
     </div>
     <Field id={filterId} className="explorer-filter" label="Filter files" icon="search" placeholder="Filter files…"
       value={filter} onChange={(event: ChangeEvent<HTMLInputElement>) => setFilter(event.currentTarget.value)} />

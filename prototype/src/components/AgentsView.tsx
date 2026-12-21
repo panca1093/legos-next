@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
-import { AgentFigure, FIGURE_OUTFITS } from './AgentFigure';
+import { AgentFigure, CharacterCarousel, FIGURE_OUTFITS } from './AgentFigure';
+import { BTN, FIELD, SELECT } from './OnboardingV3';
 import { AgentPage } from './AgentPage';
 import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
 import type {
@@ -208,6 +209,7 @@ export function AgentsView({
           mcpServers={mcpServers}
           onBack={() => setPage(null)}
           onEdit={() => setEditing({ agent: { ...pageAgent }, isNew: false })}
+          onSave={(patch) => onSaveAgent({ ...pageAgent, ...patch }, false)}
           onOpenSettings={onOpenSettings}
         />
       </main>
@@ -217,61 +219,31 @@ export function AgentsView({
   return (
     <main className="relative flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-6">
       <div className="mx-auto max-w-[1380px] space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
-          <div>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
             <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
               Org chart & structured A2A
             </h1>
-            <p className="mt-1 text-body text-[var(--ink-secondary)]">
+            <p className="text-label text-[var(--ink-secondary)]">
               Explicit reporting hierarchy, hard budget caps, and typed agent-to-agent handoffs—no chaotic group chats.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div
-              role="tablist"
-              aria-label="Agents view mode"
-              className="flex items-center rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subView === 'org'}
-                onClick={() => setSubView('org')}
-                className={`rounded-ds-md px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
-                  subView === 'org'
-                    ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                Org chart & A2A
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subView === 'roster'}
-                onClick={() => setSubView('roster')}
-                className={`rounded-ds-md px-4 py-2 text-label font-medium transition-colors whitespace-nowrap ${
-                  subView === 'roster'
-                    ? 'bg-[var(--primary)] text-[var(--on-primary)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)]'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                Agent roster ({agents.length})
-              </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div role="tablist" aria-label="Agents view mode" className="inline-flex gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-2)] p-1">
+              {([['org', 'Org chart & A2A'], ['roster', `Agent roster (${agents.length})`]] as const).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={subView === id} onClick={() => setSubView(id)}
+                  className="h-control-sm whitespace-nowrap rounded-full px-3 text-label font-medium text-[var(--muted)] hover:text-[var(--ink)] aria-selected:bg-[var(--surface)] aria-selected:text-[var(--ink)] aria-selected:shadow-[var(--shadow-frame)]">
+                  {label}
+                </button>
+              ))}
             </div>
-
-            <button
-              type="button"
-              onClick={openNewDrawer}
-              className="flex items-center gap-2 rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-bright)] whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
-            >
+            <button type="button" onClick={openNewDrawer} className={`${BTN.primary} h-control-md`}>
               <Plus className="h-3.5 w-3.5" />
               Hire agent
             </button>
           </div>
-        </div>
+        </header>
 
         {/* SUBVIEW 1: PAPERCLIP-STYLE ORG CHART & A2A PROTOCOL */}
         {subView === 'org' ? (
@@ -679,7 +651,8 @@ export function AgentsView({
                   <button
                     type="submit"
                     disabled={!summary.trim() || fromId === toId}
-                    className="flex items-center gap-2 rounded-ds-md bg-[var(--primary)] px-4 py-2 text-label font-medium text-[var(--on-primary)] transition-colors hover:opacity-90 disabled:opacity-40 whitespace-nowrap dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
+                    style={{ paddingInline: 'calc((var(--space-3) + var(--space-4)) / 2)' }}
+                    className="inline-flex h-control-md shrink-0 items-center justify-center gap-2 rounded-full border border-transparent text-body-sm font-medium whitespace-nowrap transition-opacity hover:opacity-90 bg-[var(--primary)] text-[var(--on-primary)] disabled:opacity-40"
                   >
                     <Send className="h-3.5 w-3.5" />
                     Send
@@ -856,7 +829,7 @@ export function AgentsView({
             className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
-              <h2 className="font-display text-title font-semibold text-[var(--ink)]">
+              <h2 className="text-title text-[var(--ink)]">
                 {editing.isNew ? 'Hire agent into org chart' : `Edit ${editing.agent.name}`}
               </h2>
               <button
@@ -870,27 +843,7 @@ export function AgentsView({
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
-              <div className="space-y-1">
-                <span className="text-label font-medium text-[var(--ink-muted)]">Character</span>
-                <div role="radiogroup" aria-label="Character" className="flex gap-2">
-                  {FIGURE_OUTFITS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={editing.agent.character === f.id}
-                      aria-label={f.label}
-                      title={f.label}
-                      onClick={() => setEditing({ ...editing, agent: { ...editing.agent, character: f.id } })}
-                      className={`overflow-hidden rounded-ds-md border bg-[var(--surface-2)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
-                        editing.agent.character === f.id ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <AgentFigure outfit={f.id} size="md" still={editing.agent.character !== f.id} />
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {editing.isNew ? <CharacterCarousel size="sm" value={editing.agent.character} onChange={(character) => setEditing({ ...editing, agent: { ...editing.agent, character } })} /> : null}
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-label font-medium text-[var(--ink-muted)]">Name</span>
@@ -904,7 +857,7 @@ export function AgentsView({
                         agent: { ...editing.agent, name: e.target.value },
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className={FIELD}
                   />
                 </label>
                 <label className="space-y-1">
@@ -919,7 +872,7 @@ export function AgentsView({
                         agent: { ...editing.agent, title: e.target.value, role: e.target.value },
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className={FIELD}
                   />
                 </label>
               </div>
@@ -937,7 +890,7 @@ export function AgentsView({
                         agent: { ...editing.agent, reportsTo: e.target.value },
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    className={FIELD}
                   >
                     <option value="human">Panca (Board)</option>
                     {agents
@@ -969,7 +922,7 @@ export function AgentsView({
                         },
                       })
                     }
-                    className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                    className={`${FIELD} font-mono tabular-nums`}
                   />
                 </label>
               </div>
@@ -987,7 +940,7 @@ export function AgentsView({
                       agent: { ...editing.agent, heartbeat: e.target.value },
                     })
                   }
-                  className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className={FIELD}
                 />
               </label>
 
@@ -1005,7 +958,7 @@ export function AgentsView({
                       agent: { ...editing.agent, soul: e.target.value },
                     })
                   }
-                  className="w-full resize-none rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3 text-body text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className={`${SELECT} h-auto resize-none py-2`}
                 />
               </label>
 
@@ -1079,22 +1032,14 @@ export function AgentsView({
                   agent={editing.agent}
                   onOpen={(target) => { const id = editing.agent.id; setEditing(null); setPage({ id, target }); }}
                   onEngineChange={(engine) => setEditing({ ...editing, agent: { ...editing.agent, engine } })}
+                  onSave={(patch) => setEditing({ ...editing, agent: { ...editing.agent, ...patch } })}
                 />
               )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-ds-md px-4 py-2 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-ds-md bg-[var(--accent)] px-4 py-2 text-label font-medium text-[var(--on-accent)] hover:bg-[var(--accent-bright)] dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
-              >
+              <button type="button" onClick={() => setEditing(null)} className={BTN.quiet}>Cancel</button>
+              <button type="submit" className={BTN.accent}>
                 {editing.isNew ? 'Hire agent' : 'Save changes'}
               </button>
             </div>

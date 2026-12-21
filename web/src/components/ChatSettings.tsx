@@ -14,7 +14,7 @@ export const DEFAULT_CHAT_PREFS: ChatPrefs = { textSize: 13, width: 'comfortable
 export const TEXT_SIZE_MIN = 11;
 export const TEXT_SIZE_MAX = 18;
 
-const WIDTH: Record<ChatWidth, string | null> = { comfortable: 'var(--chat-measure)', wide: '(var(--chat-measure) + var(--inspector-width))', full: null };
+const WIDTH: Record<ChatWidth, string | null> = { comfortable: '(var(--chat-measure) - var(--space-6) * 2)', wide: '(var(--chat-measure) + var(--inspector-width))', full: null };
 const WIDTH_OPTIONS: { id: ChatWidth; label: string }[] = [
   { id: 'comfortable', label: 'Comfortable' },
   { id: 'wide', label: 'Wide' },

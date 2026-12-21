@@ -1,4 +1,4 @@
-import { AgentCharacter } from 'virtual:legos-design-system';
+import { AgentCharacter, Icon } from 'virtual:legos-design-system';
 import type { Schema } from '../lib/client';
 import mechanic from '../../../design/system/assets/Agents/mechanic.png';
 import mechanicAnim from '../../../design/system/assets/Agents/mechanic.webp';
@@ -27,20 +27,30 @@ export function characterFor(agent: { character?: CharacterId | null; role?: str
   return characters[0];
 }
 
-export function CharacterPicker({ value, onChange, className = '', darkSurface = false }: {
+export function CharacterPicker({ value, onChange, size = 'md' }: {
   value: CharacterId;
   onChange: (value: CharacterId) => void;
-  className?: string;
-  darkSurface?: boolean;
+  size?: 'sm' | 'md';
 }) {
-  return <div className={`flex gap-2 ${className}`} role="group" aria-label="Character">
-    {characters.map(c => <button key={c.id} type="button" title={c.label} aria-label={c.label}
-      aria-pressed={value === c.id} onClick={() => onChange(c.id)}
-      className={`overflow-hidden rounded-full border-2 p-1 focus-visible:outline-2 focus-visible:outline-offset-2 ${darkSurface
-        ? 'border-[var(--on-deep)]/20 bg-[var(--deep)] hover:border-[var(--deep-muted)] aria-pressed:border-[var(--deep-muted)] focus-visible:outline-[var(--deep-muted)]'
-        : 'border-[var(--line)] hover:border-[var(--accent)] aria-pressed:border-[var(--accent)] focus-visible:outline-[var(--accent)]'}`}>
-      <AgentCharacter src={c.src} still className="h-8 w-8" />
-    </button>)}
+  const position = Math.max(0, characters.findIndex(c => c.id === value));
+  const picked = characters[position];
+  const turn = (by: number) => onChange(characters[(position + by + characters.length) % characters.length].id);
+  const side = (by: number) => {
+    const next = characters[(position + by + characters.length) % characters.length];
+    return <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => turn(by)}
+      className={`flex items-center gap-2 rounded-ds-md text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${by > 0 ? 'flex-row-reverse' : ''}`}>
+      <Icon name={by < 0 ? 'arrowLeft' : 'arrowRight'} size={16} />
+      <AgentCharacter src={next.src} still className={`${size === 'sm' ? 'h-14 w-14' : 'h-20 w-20'} opacity-50 transition-opacity hover:opacity-100`} />
+    </button>;
+  };
+  return <div className="flex flex-col items-center gap-2">
+    <div role="group" aria-label="Character" className="flex items-center justify-center gap-2"
+      onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); turn(e.key === 'ArrowLeft' ? -1 : 1); } }}>
+      {side(-1)}
+      <AgentCharacter key={value} src={picked.src} anim={picked.anim} className={size === 'sm' ? 'h-28 w-28' : 'h-44 w-44'} alt={picked.label} />
+      {side(1)}
+    </div>
+    <p aria-live="polite" className="text-label text-[var(--ink-muted)]">{picked.label} · {position + 1} of {characters.length}</p>
   </div>;
 }
 

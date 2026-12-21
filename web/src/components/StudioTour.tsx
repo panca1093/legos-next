@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TourHint } from 'virtual:legos-design-system';
 
 const STEPS = [
-  { target: 'rail', title: 'The rail', body: 'Switch between Home, Sessions, the Board and Agents. Settings and the theme live in the account menu.' },
-  { target: 'sidebar', title: 'The sidebar', body: 'Your agents, spaces and their sessions. Open any of them to pick up where you left off.' },
+  { target: 'rail', title: 'The rail', body: 'Switch between your workspace and activity. Open Settings for agents and tools.' },
+  { target: 'sidebar', title: 'The sidebar', body: 'Open Agent Dashboard, Work Items or a session in your workspace.' },
   { target: 'needs', title: 'Needs you', body: 'Approvals and reviews that wait for you show up here, so work never stalls unseen.' },
   { target: 'composer', title: 'The composer', body: 'Talk to your teammate here. Nothing starts until you accept a proposal.' },
 ];

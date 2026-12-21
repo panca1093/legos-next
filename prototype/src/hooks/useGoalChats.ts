@@ -16,7 +16,6 @@ type QuestionEntry = Extract<GoalEntry, { kind: 'question' }>;
 
 const STEP_MS = 900;
 
-export const GOAL_TYPES: GoalType[] = ['code', 'doc', 'research', 'decision', 'ops', 'data'];
 
 export const TYPE_NAME: Record<GoalType, string> = {
   code: 'Code change',

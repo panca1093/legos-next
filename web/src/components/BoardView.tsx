@@ -9,17 +9,17 @@ export function BoardView({ goals, spaces, agents, onOpen }: {
   goals: Goal[]; spaces: Schema['Space'][]; agents: Schema['Agent'][]; onOpen: (goal: Goal) => void;
 }) {
   const [spaceId, setSpaceId] = useState('all');
-  const shown = goals.filter((goal) => column(goal) && (spaceId === 'all' || goal.space_id === spaceId));
+  const shown = goals.filter((goal) => column(goal) && (spaceId === 'all' || (spaceId === 'direct' ? !goal.space_id : goal.space_id === spaceId)));
   const needs = shown.filter((goal) => column(goal) === 'needs').length;
   const spaceName = (id?: string) => spaces.find((space) => space.id === id)?.name || '';
   return <main className="board" aria-label="Board">
     <header>
       <div>
-        <h1>Board</h1>
-        <p>{needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} Every goal across your spaces.</p>
+        <h1>Work Items</h1>
+        <p>{needs === 0 ? 'Nothing needs you.' : needs === 1 ? 'One thing needs you.' : `${needs} things need you.`} All workspaces and direct chats.</p>
       </div>
       <div role="group" aria-label="Space" className="board-filter">
-        {[{ id: 'all', name: 'All' }, ...spaces.map((space) => ({ id: space.id || '', name: space.name || '' }))].map((space) =>
+        {[{ id: 'all', name: 'All' }, { id: 'direct', name: 'Direct' }, ...spaces.map((space) => ({ id: space.id || '', name: space.name || '' }))].map((space) =>
           <button key={space.id} type="button" aria-pressed={spaceId === space.id} onClick={() => setSpaceId(space.id)}>{space.name}</button>)}
       </div>
     </header>

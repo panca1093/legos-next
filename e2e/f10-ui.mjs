@@ -137,20 +137,20 @@ try {
   await statusButton.waitFor();
   const statusCount = Number((await statusButton.getAttribute('aria-label')).match(/^(\d+)/)[1]);
 
-  await page.getByRole('button', { name: 'Board · all goals' }).click();
+  await page.getByRole('button', { name: 'Work Items' }).click();
   const needsColumn = page.getByRole('region', { name: 'Needs you' }).or(page.locator('section[aria-label="Needs you"]'));
   await needsColumn.locator('.board-card').first().waitFor();
   const boardCount = await needsColumn.locator('.board-card').count();
   await shot('board');
 
-  await page.getByRole('button', { name: 'Home dashboard' }).click();
+  await page.getByRole('button', { name: 'Agent Dashboard' }).click();
   const tile = page.getByRole('region', { name: 'Home dashboard' }).locator('.home-tile', { hasText: 'Needs approval' });
   await tile.waitFor();
   const homeCount = Number((await tile.locator('strong').innerText()).trim());
   await shot('home');
 
   await statusButton.click();
-  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' });
+  const inspector = page.getByRole('complementary', { name: 'Activity' });
   await inspector.waitFor();
   await shot('needs-list');
 

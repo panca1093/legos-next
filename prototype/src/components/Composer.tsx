@@ -8,9 +8,9 @@ import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
 const chip = () => `inline-flex h-control-sm min-w-0 max-w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
 
 /** A quiet composer control: icon, label, optional muted detail and a chevron when it opens something. */
-export function ComposerChip({ icon: Icon, label, detail, chevron = true, ...rest }: { icon?: LucideIcon; label: ReactNode; detail?: string; chevron?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+export function ComposerChip({ icon: Icon, label, detail, chevron = true, className = '', ...rest }: { icon?: LucideIcon; label: ReactNode; detail?: string; chevron?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button type="button" className={chip()} {...rest}>
+    <button type="button" className={`${chip()} ${className}`} {...rest}>
       {Icon ? <Icon className="h-4 w-4 shrink-0 text-[var(--muted)]" /> : null}
       <span className="truncate">{label}</span>
       {detail ? <span className="truncate text-[var(--muted)]">{detail}</span> : null}
@@ -20,7 +20,7 @@ export function ComposerChip({ icon: Icon, label, detail, chevron = true, ...res
 }
 
 /** A ComposerChip that opens a single-choice menu. */
-export function ComposerMenu<T extends string>({ icon, label, detail, title, options, value, onChange, align = 'left' }: {
+export function ComposerMenu<T extends string>({ icon, label, detail, title, options, value, onChange, align = 'left', className }: {
   icon?: LucideIcon;
   label: ReactNode;
   detail?: string;
@@ -29,11 +29,12 @@ export function ComposerMenu<T extends string>({ icon, label, detail, title, opt
   value: T;
   onChange: (id: T) => void;
   align?: 'left' | 'right';
+  className?: string;
 }) {
   const { open, setOpen, rootRef } = useMenu();
   return (
     <div ref={rootRef} className="relative min-w-0">
-      <ComposerChip icon={icon} label={label} detail={detail} aria-haspopup="menu" aria-expanded={open} aria-label={title} onClick={() => setOpen((v) => !v)} />
+      <ComposerChip className={className} icon={icon} label={label} detail={detail} aria-haspopup="menu" aria-expanded={open} aria-label={title} onClick={() => setOpen((v) => !v)} />
       {open ? (
         <div role="menu" aria-label={title} className={`${MENU} bottom-full mb-2 w-64 ${align === 'right' ? 'right-0' : 'left-0'}`}>
           {options.map((o) => (
@@ -73,7 +74,7 @@ export function QuickReplies({ options }: { options: { label: string; onClick: (
   );
 }
 
-export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow }: {
+export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow, studio, sendLabel, onStartEmpty }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -85,20 +86,45 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   access?: ReactNode;
   textareaRef?: Ref<HTMLTextAreaElement>;
   autoGrow?: boolean;
+  studio?: boolean;
+  sendLabel?: string;
+  onStartEmpty?: () => void;
 }) {
   const area = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const el = area.current;
-    if (autoGrow && el) {
+    if ((autoGrow || studio) && el) {
       el.style.height = 'auto';
       el.style.height = `${el.scrollHeight}px`;
     }
-  }, [value, autoGrow]);
+  }, [value, autoGrow, studio]);
+  const metadata = studio && (context || model || access) ? (
+    <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">{context}</div>
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{model}{access}</div>
+    </div>
+  ) : null;
+  const send = (
+    <button
+      type="button"
+      onClick={onSend}
+      disabled={!value.trim()}
+      aria-label={sendLabel || 'Send'}
+      className={studio
+        ? `flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-md bg-[var(--accent)] text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`
+        : `ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] transition-opacity disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
+    >
+      <ArrowUp className="h-4 w-4" />
+    </button>
+  );
   return (
-    <div data-tour="composer" className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2">
-      {context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
-      <div className="rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
-        <label>
+    <div data-tour="composer" className={studio ? undefined : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"}>
+      {!studio && context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
+      <div className={studio
+        ? "grid grid-cols-[var(--control-md)_minmax(0,1fr)_auto] items-center gap-1 rounded-ds-lg border border-[color-mix(in_srgb,var(--line-strong)_52%,var(--line))] bg-[var(--surface)] p-2 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"
+        : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"}>
+        {studio && <div>{attach}</div>}
+        <label className={studio ? "flex min-w-0 flex-1 self-center" : undefined}>
           <span className="sr-only">{label}</span>
           <textarea
             ref={(node) => {
@@ -106,12 +132,12 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
               if (typeof textareaRef === 'function') textareaRef(node);
               else if (textareaRef) (textareaRef as MutableRefObject<HTMLTextAreaElement | null>).current = node;
             }}
-            rows={autoGrow ? 1 : 2}
-            style={autoGrow ? { maxHeight: 'calc(var(--space-6) * 7)' } : undefined}
+            rows={autoGrow || studio ? 1 : 2}
+            style={studio ? { maxHeight: 'min(30dvh, calc(var(--space-8) * 8))' } : autoGrow ? { maxHeight: 'calc(var(--space-6) * 7)' } : undefined}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 if (value.trim()) onSend();
               }
@@ -120,21 +146,16 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
             className="w-full resize-none bg-transparent px-1 text-body text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
           />
         </label>
-        <div className="flex items-center gap-1">
+        {studio ? send : <div className="flex items-center gap-1">
           {attach ? <div className="flex shrink-0">{attach}</div> : null}
           <div className="flex min-w-0 flex-1 items-center">{model}</div>
           {access ? <div className="flex min-w-0 shrink items-center">{access}</div> : null}
-          <button
-            type="button"
-            onClick={onSend}
-            disabled={!value.trim()}
-            aria-label="Send"
-            className={`ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] transition-opacity disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
-          >
-            <ArrowUp className="h-4 w-4" />
-          </button>
-        </div>
+          {send}
+        </div>}
       </div>
+      {metadata}
+      {onStartEmpty && !value.trim() && <button type="button" onClick={onStartEmpty}
+        className={`rounded-ds-sm px-2 py-1 text-body-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)] ${FOCUS}`}>Start empty session</button>}
     </div>
   );
 }

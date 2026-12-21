@@ -1,8 +1,9 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AccessPicker } from './AccessPicker';
 import { AgentIcon, CharacterPicker, characterFor } from './AgentIcon';
+import { EngineSetup, type EngineSelection } from './FirstAgent';
 import { Markdown } from './Markdown';
 import { HarnessIcon, HarnessModelPicker } from './HarnessModelPicker';
 
@@ -58,18 +59,35 @@ export function AgentProfileEditor({ api, agent, onReload }: {
   agent: Agent;
   onReload: () => Promise<void>;
 }) {
+  const nameId = useId();
   const roleId = useId();
+  const [name, setName] = useState(agent.name);
   const [role, setRole] = useState(agent.role);
   const [character, setCharacter] = useState(characterFor(agent).id);
+  const [modelId, setModelId] = useState<string>();
+  const [selection, setSelection] = useState<EngineSelection | null>(null);
+  const [baseModel, setBaseModel] = useState<string>();
+  const armed = useRef(false);
   const [preview, setPreview] = useState<{ role: string; text: string; hash: string }>();
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const onReady = useCallback((value: EngineSelection | null) => { if (value) { armed.current = true; setBaseModel((prev) => prev ?? value.modelId); } setSelection(value); }, []);
+  const editedName = name.trim() !== agent.name;
   const editedRole = role.trim() !== agent.role;
   const editedCharacter = character !== characterFor(agent).id;
-  const changed = editedRole || editedCharacter;
+  const editedEngine = Boolean(selection && selection.id !== agent.engine_id);
+  const editedModel = Boolean(selection && selection.modelId && (editedEngine || selection.modelId !== baseModel));
+  const changed = editedName || editedRole || editedCharacter || editedEngine || editedModel;
   const path = `/agents/${agent.id}`;
   const file = `${path}/files/SOUL.md`;
+
+  useEffect(() => {
+    let active = true;
+    api.request<Schema['ChatModels']>(`${path}/chat/model`)
+      .then(({ data }) => { if (active) setModelId(data.current_model_id ?? ''); }, () => { if (active) setModelId(''); });
+    return () => { active = false; };
+  }, [api, path, agent.engine_id]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -83,9 +101,12 @@ export function AgentProfileEditor({ api, agent, onReload }: {
   async function saveProfile() {
     const { etag } = await api.request(path);
     await api.request(path, 'PATCH', {
+      ...(editedName ? { name: name.trim() } : {}),
       ...(editedRole ? { role: role.trim() } : {}),
       ...(editedCharacter || (editedRole && !agent.character) ? { character } : {}),
+      ...(editedEngine && selection ? { engine_id: selection.id } : {}),
     }, etag ? { 'If-Match': etag } : undefined);
+    if (editedModel && selection) { await api.request(`${path}/chat/model`, 'POST', { model_id: selection.modelId }); setBaseModel(selection.modelId); }
     await onReload();
     setStatus('Profile saved');
   }
@@ -114,21 +135,17 @@ export function AgentProfileEditor({ api, agent, onReload }: {
   }
 
   return <div className="space-y-5">
-    <section className="space-y-3" aria-label="Edit profile">
-      <div className="flex items-center gap-3">
-        <AgentIcon agent={{ ...agent, role, character }} size="lg" />
-        <h2 className="min-w-0 truncate text-title">{agent.name}</h2>
-      </div>
-      <fieldset disabled={busy} className="space-y-3">
-        <div className="space-y-2">
-          <span className="text-body-sm font-medium text-[var(--ink)]">Avatar</span>
-          <CharacterPicker value={character} onChange={value => { setCharacter(value); setPreview(undefined); }} />
-        </div>
+    <section className="flex flex-col items-center gap-4" aria-label="Edit profile">
+      <CharacterPicker size="sm" value={character} onChange={value => { setCharacter(value); setPreview(undefined); }} />
+      <fieldset disabled={busy} className="grid w-full gap-4 text-left">
+        <Field id={nameId} label="Agent name" maxLength={40} value={name}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value)} />
         <Field id={roleId} label="Role" maxLength={48} value={role}
           onChange={(event: React.ChangeEvent<HTMLInputElement>) => { setRole(event.target.value); setPreview(undefined); }} />
+        {modelId !== undefined && <EngineSetup api={api} onboarding initial={{ engineId: agent.engine_id, modelId }} onReady={onReady} />}
       </fieldset>
-      <Button variant="primary" size="sm" disabled={busy || !changed || !role.trim()}
-        onClick={() => void run(saveProfile)}>Save profile</Button>
+      <Button size="lg" variant="accent" className="w-full" disabled={busy || !changed || !role.trim() || !name.trim() || (armed.current && !selection)}
+        onClick={() => void run(saveProfile)}>Save changes</Button>
     </section>
     <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4" aria-label="Role Soul">
       <h3 className="text-heading">Soul</h3>

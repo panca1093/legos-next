@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// G7 enables "Start together" only when `codex login status` reports signed in.
+// G7 enables "Start with" only when `codex login status` reports signed in.
 export function fakeCodexLogin(bin) {
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\n[ "$*" = "login status" ] && { echo "Logged in using ChatGPT"; exit 0; }\nexit 1\n');
   chmodSync(join(bin, 'codex'), 0o755);
 }
 
 export async function startCodex(page) {
-  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
-  await page.getByRole('textbox', { name: /^Name/ }).fill('Codex');
-  await page.getByRole('button', { name: /^Codex/ }).click();
-  await page.getByRole('button', { name: /Start together/ }).click();
+  await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+  await page.getByRole('textbox', { name: /^Agent name/ }).fill('Codex');
+  await page.getByLabel('Harness').selectOption({ label: 'Codex' });
+  await page.getByRole('button', { name: /^Start with / }).click();
   await page.getByLabel('Direct agents').getByText('Codex', { exact: true }).waitFor();
 }
 

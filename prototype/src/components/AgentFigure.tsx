@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import type { FigureOutfit } from '../types/studio';
 import flyerAnim from '../assets/agents/flyer.webp';
 import flyer from '../assets/agents/flyer.png';
@@ -32,5 +33,29 @@ export function AgentFigure({ outfit, size, still = false, className = '' }: { o
       {still ? null : <source srcSet={figure.anim} media="(prefers-reduced-motion: no-preference)" />}
       <img src={figure.src} alt="" draggable={false} className={`shrink-0 select-none ${size ? SIZE[size] : ''} ${className}`} />
     </picture>
+  );
+}
+
+/** The ← character → carousel shared by first-run setup, the Hire drawer and the agent's own profile. */
+export function CharacterCarousel({ value, onChange, size = 'md' }: { value: FigureOutfit; onChange: (value: FigureOutfit) => void; size?: 'sm' | 'md' }) {
+  const position = Math.max(0, FIGURE_OUTFITS.findIndex((f) => f.id === value));
+  const at = (by: number) => FIGURE_OUTFITS[(position + by + FIGURE_OUTFITS.length) % FIGURE_OUTFITS.length];
+  const side = (by: number) => (
+    <button type="button" aria-label={by < 0 ? 'Previous character' : 'Next character'} onClick={() => onChange(at(by).id)}
+      className={`flex items-center gap-2 rounded-ds-md text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${by > 0 ? 'flex-row-reverse' : ''}`}>
+      {by < 0 ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+      <AgentFigure outfit={at(by).id} still className={`${size === 'sm' ? 'h-14 w-14' : 'h-20 w-20'} opacity-50 transition-opacity hover:opacity-100`} />
+    </button>
+  );
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <div role="group" aria-label="Character" className="flex items-center justify-center gap-2"
+        onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); onChange(at(e.key === 'ArrowLeft' ? -1 : 1).id); } }}>
+        {side(-1)}
+        <AgentFigure key={value} outfit={value} className={size === 'sm' ? 'h-28 w-28' : 'h-44 w-44'} />
+        {side(1)}
+      </div>
+      <p aria-live="polite" className="text-label text-[var(--muted)]">{FIGURE_OUTFITS[position].label} · {position + 1} of {FIGURE_OUTFITS.length}</p>
+    </div>
   );
 }
