@@ -65,11 +65,18 @@ export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: 
   useEffect(() => {
     let alive = true;
     const get = <T,>(path: string) => api.request<T>(path).then((res) => res.data).catch(() => undefined);
+    // The daemon answers 409 while another chat call holds the reservation; the model name is optional.
+    const getModels = async () => {
+      for (let tries = 0; tries < 3 && alive; tries++) {
+        try { return (await api.request<Schema['ChatModels']>(`/agents/${agentId}/chat/model`)).data; }
+        catch (reason) { if (!(reason instanceof ApiError && reason.status === 409)) return undefined; await new Promise((done) => setTimeout(done, 800)); }
+      }
+    };
     void (async () => {
       const agent = await get<Schema['Agent']>(`/agents/${agentId}`);
       const [engine, models, caps] = await Promise.all([
         agent?.engine_id ? get<Schema['Engine']>(`/engines/${agent.engine_id}`) : undefined,
-        get<Schema['ChatModels']>(`/agents/${agentId}/chat/model`),
+        getModels(),
         get<Schema['AgentCapabilities']>(`/agents/${agentId}/capabilities`),
       ]);
       if (alive && engine) setSetup({

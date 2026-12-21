@@ -386,7 +386,13 @@ try {
   assert.deepEqual(await identities(), beforeStart);
   if (reused) assert.equal((await get(`/agents/${reused.id}/chat/model`)).current_model_id, 'opus');
   pass('a rejected model leaves the agent and model unchanged before retry');
-  await page.route('**/home', async (route) => { await sleep(1500); await route.continue(); }, { times: 1 });
+  let homeSeen = false;
+  let modelBusy = 0;
+  await page.route('**/home', async (route) => { homeSeen = true; await sleep(1500); await route.continue(); }, { times: 1 });
+  await page.route('**/agents/*/chat/model', (route) => {
+    if (homeSeen && route.request().method() === 'GET' && modelBusy++ < 2) return route.fulfill({ status: 409, json: { code: 'conflict', title: 'Conflict', status: 409, detail: 'Chat is busy' } });
+    return route.continue();
+  });
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByText('Opening Home chat…').waitFor();
   assert.equal(await page.locator('[aria-current="step"]').innerText(), 'Prepare first message');
@@ -395,6 +401,9 @@ try {
   await page.getByLabel('Direct agents').getByText('Mira').waitFor();
   await page.getByRole('group', { name: 'Your setup' }).getByText('Setup complete').waitFor();
   await page.getByRole('group', { name: 'Your setup' }).getByText(/Claude Code.* is ready with/).waitFor();
+  assert.equal(modelBusy, 3, 'the setup card retried chat/model after two 409s');
+  await page.unroute('**/agents/*/chat/model');
+  pass('a busy chat (409) does not drop the model from the setup card');
   await sleep(800);
   assert.equal(await page.locator('.inspector-content').count(), 0);
   await shotBoth(page, 'web-06-standing-chat');
