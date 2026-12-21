@@ -39,8 +39,10 @@ function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory
 
 type Part = Message['parts'][number];
 
+const stripCd = (command: string) => command.replace(/^cd \S+\s*(?:;|&&)\s*/, '');
+
 function ToolStep({ part }: { part: Part }) {
-  const title = part.title || '';
+  const title = stripCd(part.title || '');
   const expandable = !!part.output || title.length > 72 || title.includes('\n');
   const [open, setOpen] = useState(false);
   const row = <>
@@ -135,7 +137,7 @@ export function PermissionCard({ value, agents = [], onAnswer }: {
         }}>{option.kind === 'allow_once' && <Check size={14} aria-hidden />}{option.name || 'Answer'}</button>
     )}>
     {(typeof command === 'string' || title) && <code className="permission-command">
-      <span>{typeof command === 'string' ? <><b>$</b> {command}</> : title}</span></code>}
+      <span>{typeof command === 'string' ? <><b>$</b> {stripCd(command)}</> : title}</span></code>}
   </ApprovalCard>;
 }
 
