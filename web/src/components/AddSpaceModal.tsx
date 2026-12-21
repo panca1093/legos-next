@@ -101,7 +101,6 @@ function RepositoryFolderDialog({ api, start, onPick, onClose }: {
         }} />
       </div>
       <footer className="workspace-dialog-footer">
-        <Button variant="ghost" icon="arrowLeft" onClick={close}>Back</Button>
         <Button variant="ghost" onClick={close}>Cancel</Button>
       </footer>
     </div>

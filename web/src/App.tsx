@@ -362,11 +362,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         else confirmedHistory.current.delete(id);
       }
       setTrees(trees.map(({ data }) => flags.size ? applyConfirmedHistory(data, flags) : data));
+      const live = new Set(trees.flatMap(({ data }) => [
+        ...(data.loose_sessions || []),
+        ...(data.repos || []).flatMap((repo) => (repo.worktrees || []).flatMap((worktree) => worktree.sessions || [])),
+      ].flatMap((item) => item.id ? [item.id] : [])));
+      for (const id of [...deferredClose]) if (!live.has(id)) rememberDeferredClose(id, false);
       setAgents(agentSnapshot.data.items || []);
       setEngines(engineSnapshot.data.items || []);
     }
     return { seq: Math.min(spaceSnapshot.seq, agentSnapshot.seq, ...trees.map(({ seq }) => seq)), agents: agentSnapshot.data.items || [] };
-  }, [api]);
+  }, [api, deferredClose, rememberDeferredClose]);
   const refreshHome = useCallback(async () => {
     const { data } = await api.request<Schema['Home']>('/home');
     const { data: page } = await api.request<Page<Schema['Draft']>>(`/drafts?chat_id=${encodeURIComponent(data.chat_id)}`);

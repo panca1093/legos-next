@@ -146,7 +146,7 @@ try {
   await folderDialog.getByText('No sub-folders').or(folderDialog.locator('.folder-picker-list button').first()).first().waitFor();
   assert.equal(await folderDialog.getByRole('button', { name: 'Use this repository' }).count(), 0);
   await shot('add-space-folder-picker');
-  await folderDialog.getByRole('button', { name: 'Back' }).click();
+  await folderDialog.getByRole('button', { name: 'Cancel' }).click();
   await repoModal.getByRole('button', { name: 'Repository folder' }).waitFor();
   assert.equal(await page.getByLabel('Repository name').count() + (await page.getByRole('textbox', { name: 'Default branch' }).count()), 0, 'the repository name and branch come from the repo itself');
   await shot('add-space-add-repo');

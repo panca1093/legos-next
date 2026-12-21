@@ -37,7 +37,7 @@ export function NavRail({ view, needsCount, pairPending, accountOpen, phone, onC
     <nav aria-label="Primary navigation" data-tour="rail" className="studio-rail">
       <div className="rail-drag" data-tauri-drag-region />
       <span className="studio-shell-mark" title="Legos Studio"><Blocks size={17} aria-hidden /></span>
-      <button type="button" className="icon-button" title="Workspace" aria-label="Sessions & code"
+      <button type="button" className="icon-button" title="Sessions & code" aria-label="Sessions & code"
         aria-current={view === 'sessions' && !activityOpen ? 'page' : undefined}
         onClick={() => onChangeView('sessions')}><Layers size={19} aria-hidden /></button>
       {onActivity && <button type="button" data-tour="needs" className="icon-button relative" title="Needs you & activity"
