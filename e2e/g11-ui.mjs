@@ -197,18 +197,25 @@ try {
   await panel.locator('[role="menuitemradio"][data-level="plan"]').click();
   await eventually(async () => (await api(base + '/chat/access')).level === 'plan');
   assert.equal(await panel.getByRole('textbox', { name: 'Role' }).count(), 0);
+  await api(base + '/chat/model', { model_id: 'large' });
   await button('Edit profile', panel).click();
   await panel.getByLabel('Role', { exact: true }).fill('writer');
   const characterPicker = panel.getByRole('group', { name: 'Character' });
   await button('Next character', characterPicker).click();
   await button('Next character', characterPicker).click();
   await panel.getByText('Flyer · 3 of 4').waitFor();
+  const modelWrites = [];
+  const onRequest = r => { if (r.url().endsWith(base + '/chat/model') && r.method() === 'POST') modelWrites.push(r.url()); };
+  page.on('request', onRequest);
   await button('Save changes', panel).click();
   await panel.getByText('Profile saved', { exact: true }).waitFor();
+  page.off('request', onRequest);
+  assert.equal(modelWrites.length, 0, 'a role-only save must not POST chat/model');
   const profile = await api(base);
   assert.equal(profile.role, 'writer');
   assert.equal(profile.character, 'flyer');
   assert.equal((await api(base + '/chat/access')).level, 'plan');
+  assert.equal((await api(base + '/chat/model')).current_model_id, 'large', 'a role-only save must not reset the model');
   assert.equal((await api(files + 'SOUL.md')).text, '# Drawer edit');
 
   await button('Preview role Soul', panel).click();
