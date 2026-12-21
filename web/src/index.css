@@ -158,7 +158,7 @@ code { font-family: var(--font-mono); }
 }
 .sidebar-cluster.is-open { width: var(--sidebar-width); }
 .mac-fullscreen .sidebar-cluster { position: relative; z-index: 6; padding-left: calc(var(--space-8) * 2 + var(--space-5) - var(--rail-width)); }
-.mac-fullscreen .sidebar-cluster > :first-child { position: absolute; left: var(--space-3); }
+.mac-fullscreen .sidebar-cluster > :first-child { position: absolute; left: calc(var(--space-3) - var(--rail-width)); }
 .mac-fullscreen .sidebar-cluster > :last-child { margin-left: auto; }
 .agent-tab-strip { container-type: inline-size; }
 @container (width < 16rem) {
