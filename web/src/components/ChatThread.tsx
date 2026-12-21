@@ -659,8 +659,11 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   event.preventDefault();
                   area.setSelectionRange(edit.from, edit.to);
                   const applied = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete');
-                  if (!applied) setDraft(area.value.slice(0, edit.from) + edit.text + area.value.slice(edit.to));
-                  requestAnimationFrame(() => area.setSelectionRange(edit.select[0], edit.select[1]));
+                  if (applied) area.setSelectionRange(edit.select[0], edit.select[1]);
+                  else {
+                    setDraft(area.value.slice(0, edit.from) + edit.text + area.value.slice(edit.to));
+                    requestAnimationFrame(() => area.setSelectionRange(edit.select[0], edit.select[1]));
+                  }
                   return;
                 }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
