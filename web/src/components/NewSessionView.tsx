@@ -12,7 +12,7 @@ type Mode = 'new' | 'direct';
 
 export function NewSessionView({ api, trees, agents, engines, target, visible, onTerminalTarget, onAddSpace, onClose, onCreated }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
-  onTerminalTarget: (selection: SessionTarget) => void; onClose: () => void; onCreated: (tab: Tab) => void;
+  onTerminalTarget: (selection: SessionTarget | null) => void; onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
   const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
@@ -48,11 +48,13 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const submitDisabled = saving || (!created && (!lead || pinnedGone || (!!sourceId && !pinned && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
   const directBranch = mode === 'direct' ? branch : !catalog && sourceId === target.sourceId ? target.branch : undefined;
   const terminalWorktreeId = worktreeId || (directBranch
-    ? selectedBranch?.worktree_id || repoWorktrees.find((item) => item.branch === directBranch)?.id
+    ? selectedBranch?.worktree_id || repoWorktrees.find((item) => item.branch === directBranch && item.state === 'active'
+      && (!item.external || directBranch === catalog?.current_branch))?.id
     : undefined);
+  const missingCheckout = !!directBranch && !terminalWorktreeId && directBranch !== catalog?.current_branch;
   useLayoutEffect(() => {
-    if (visible) onTerminalTarget({ spaceId, sourceId, worktreeId: terminalWorktreeId });
-  }, [visible, onTerminalTarget, spaceId, sourceId, terminalWorktreeId]);
+    if (visible) onTerminalTarget(missingCheckout ? null : { spaceId, sourceId, worktreeId: terminalWorktreeId });
+  }, [visible, onTerminalTarget, missingCheckout, spaceId, sourceId, terminalWorktreeId]);
 
   const repoWorktreeIds = repoWorktrees.map((wt) => wt.id).join(',');
   const spaceOptions = trees.flatMap(({ space }) => {

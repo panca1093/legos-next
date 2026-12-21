@@ -61,6 +61,7 @@ precmd() {
   git('init', '-b', 'main');
   git('add', '.');
   git('commit', '-m', 'Add health handler and tests');
+  git('branch', 'unmounted');
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const code = execFileSync(studio, ['init', '--port', String(port)], { env, encoding: 'utf8' })
@@ -198,6 +199,30 @@ precmd() {
   await newTab.click();
   await newTerminal.click();
   const switchedBranch = await readLaunch();
+
+  await pinnedDraft.click();
+  await choose('Branch', /^unmounted/);
+  await newTab.click();
+  const unmountedDisabled = await newTerminal.isDisabled();
+  await newTab.click();
+
+  await healthSession.click();
+  await ownerPage.keyboard.press('Meta+j');
+  await eventually(async () => (await api('/terminals')).items[0]?.worktree_id === second.worktree_id, 'health shell');
+  await ownerPage.getByRole('button', { name: 'Close pane' }).click();
+  await eventually(async () => (await api('/terminals')).items.length === 0, 'last pane closed');
+  await ownerPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.getByRole('tab', { name: 'Terminal', selected: true }).waitFor();
+  const restart = ownerPage.getByRole('button', { name: 'New terminal', exact: true });
+  assert.deepEqual({ unmountedDisabled, staleRestart: await restart.count() }, { unmountedDisabled: true, staleRestart: 0 });
+  await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+  await pinnedDraft.click();
+  await ownerPage.keyboard.press('Meta+j');
+  await toggle(ownerPage).click();
+  assert.equal(await ownerPage.getByRole('tab', { name: 'Terminal' }).count(), 0);
+  assert.deepEqual((await api('/terminals')).items, []);
+  step('no stale restart after closing the last pane and no shell on an unchecked-out branch');
 
   await pinnedDraft.click();
   await ownerPage.locator('.tab[data-active=true]').getByRole('button', { name: /Close New session/ }).click();

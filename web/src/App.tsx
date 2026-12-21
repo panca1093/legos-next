@@ -313,7 +313,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const pair = usePendingPairRequests(api, terminalAllowed, pairTick);
   const terminalAvailable = Boolean(terminalAccess?.enabled && terminalAllowed);
   const lastNonTerminal = useRef('');
-  const [terminalEntryTarget, setTerminalEntryTarget] = useState<TerminalTarget>();
+  const [terminalEntryId, setTerminalEntryId] = useState<string>();
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
@@ -329,7 +329,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
-  const [draftTarget, setDraftTarget] = useState<SessionTarget>();
+  const [draftTarget, setDraftTarget] = useState<SessionTarget | null>();
   const sessionTarget = tab?.kind === 'new' ? draftTarget : undefined;
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
@@ -409,8 +409,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       }
       return;
     }
-    if (!terminalOpen && draftTargetId && !preferredTerminal) return;
-    if (!terminalOpen || !terminalEntryTarget) setTerminalEntryTarget(preferredTerminal);
+    if (!terminalOpen && terminalBlocked) return;
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
@@ -1073,9 +1072,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const terminalScope = sessionTarget?.spaceId || activeSession?.space_id || activeTabScope || tabScope;
   const scopedTerminalTargets = terminalScope === 'direct' ? terminalTargets : terminalTargets.filter(({ spaceId }) => spaceId === terminalScope);
   const draftTargetId = sessionTarget?.worktreeId || sessionTarget?.sourceId;
-  const preferredTerminal = draftTargetId
+  const preferredTerminal = sessionTarget === null ? undefined : draftTargetId
     ? scopedTerminalTargets.find(({ id }) => id === draftTargetId)
     : scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0];
+
+  const terminalBlocked = sessionTarget === null || (!!draftTargetId && !preferredTerminal);
+  useLayoutEffect(() => {
+    if (!fullTerminal) setTerminalEntryId(preferredTerminal?.id);
+  }, [fullTerminal, preferredTerminal?.id]);
+  const terminalEntryTarget = terminalTargets.find(({ id }) => id === terminalEntryId);
 
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
   const explorerSpace = trees.find(({ space }) => space?.id === explorerEntry?.spaceId);
