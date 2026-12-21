@@ -141,13 +141,17 @@ try {
   await card.getByText('hello').first().waitFor();
   step('changed-files card lists notes.md and expands its diff');
 
-  await composer.fill('Now one more file');
+  await composer.fill('Now one more file: src/*.ts and 2*3*4\n>= 5 fails\n\n- p\n\n- q');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Second turn done.').waitFor({ timeout: 30000 });
   await card.getByRole('button', { name: /second\.md/ }).waitFor({ timeout: 15000 });
   await card.getByText('1 changed file this turn').waitFor();
   assert.equal(await card.getByRole('button', { name: /notes\.md/ }).count(), 0, 'the card shows only what the last turn changed');
-  step('changed-files card after a second turn shows only that turn\'s file');
+  const second = page.locator('.user-message .markdown').last();
+  assert.equal(await second.locator('em, blockquote').count(), 0, 'globs and >= are plain text');
+  assert.equal(await second.locator('ul').count(), 1, 'a blank line between items keeps one list');
+  assert.equal(await second.locator('ul > li').count(), 2);
+  step('changed-files card after a second turn shows only that turn\'s file; globs and >= stay plain, a loose list stays one list');
 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);
