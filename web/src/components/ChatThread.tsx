@@ -45,22 +45,23 @@ function composerEdit(key: string, shift: boolean, value: string, start: number,
   if (key === '`' && start !== end) {
     const selected = value.slice(start, end);
     const wrap = selected.includes('\n') ? ['```\n', '\n```'] : ['`', '`'];
-    return { value: value.slice(0, start) + wrap[0] + selected + wrap[1] + value.slice(end), start: start + wrap[0].length, end: end + wrap[0].length };
+    return { from: start, to: end, text: wrap[0] + selected + wrap[1], select: [start + wrap[0].length, end + wrap[0].length] };
   }
   if (key !== 'Enter' || !shift || start !== end) return undefined;
   const lineStart = value.lastIndexOf('\n', start - 1) + 1;
   const item = LIST_LINE.exec(value.slice(lineStart, start));
   if (!item) return undefined;
-  if (!item[5]) return { value: value.slice(0, lineStart) + value.slice(end), start: lineStart, end: lineStart };
+  if (!item[5]) return { from: lineStart, to: end, text: '', select: [lineStart, lineStart] };
   const marker = item[2] || `${Number(item[3]) + 1}${item[4]}`;
-  const insert = `\n${item[1]}${marker} `;
-  return { value: value.slice(0, start) + insert + value.slice(end), start: start + insert.length, end: start + insert.length };
+  const text = `\n${item[1]}${marker} `;
+  return { from: start, to: end, text, select: [start + text.length, start + text.length] };
 }
 
-const stripCd = (command: string) => command.replace(/^cd \S+\s*(?:;|&&)\s*/, '');
+const stripCd = (command: string) => command.replace(/^cd (?:\/[\w.-]+)*\/worktrees\/wt_[A-Z0-9]+\s*(?:;|&&)\s*/, '');
 
 function ToolStep({ part }: { part: Part }) {
-  const title = stripCd(part.title || '');
+  const raw = part.title || '';
+  const title = stripCd(raw);
   const expandable = !!part.output || title.length > 72 || title.includes('\n');
   const [open, setOpen] = useState(false);
   const row = <>
@@ -75,7 +76,7 @@ function ToolStep({ part }: { part: Part }) {
       ? <button type="button" className="tool-step" aria-expanded={open} onClick={() => setOpen(!open)}>{row}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}</button>
       : <div className="tool-step" title={title}>{row}</div>}
     {open && <>
-      {(title.length > 72 || title.includes('\n')) && <pre className="tool-step-body">{title}</pre>}
+      {(title.length > 72 || title.includes('\n')) && <pre className="tool-step-body">{raw}</pre>}
       {part.output && <pre className="tool-step-body">{part.output}</pre>}
     </>}
   </div>;
@@ -155,7 +156,7 @@ export function PermissionCard({ value, agents = [], onAnswer }: {
         }}>{option.kind === 'allow_once' && <Check size={14} aria-hidden />}{option.name || 'Answer'}</button>
     )}>
     {(typeof command === 'string' || title) && <code className="permission-command">
-      <span>{typeof command === 'string' ? <><b>$</b> {stripCd(command)}</> : title}</span></code>}
+      <span>{typeof command === 'string' ? <><b>$</b> {command}</> : title}</span></code>}
   </ApprovalCard>;
 }
 
@@ -656,8 +657,10 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 const edit = event.nativeEvent.isComposing ? undefined : composerEdit(event.key, event.shiftKey, area.value, area.selectionStart, area.selectionEnd);
                 if (edit) {
                   event.preventDefault();
-                  setDraft(edit.value);
-                  requestAnimationFrame(() => area.setSelectionRange(edit.start, edit.end));
+                  area.setSelectionRange(edit.from, edit.to);
+                  const applied = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete');
+                  if (!applied) setDraft(area.value.slice(0, edit.from) + edit.text + area.value.slice(edit.to));
+                  requestAnimationFrame(() => area.setSelectionRange(edit.select[0], edit.select[1]));
                   return;
                 }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

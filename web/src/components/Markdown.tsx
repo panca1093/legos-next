@@ -2,12 +2,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { highlightedCode } from './CodeEditor';
 
-const TOKEN = /(``.+?``|`[^`]+`|\*\*.+?\*\*|(?<!\w)__.+?__(?!\w)|~~.+?~~|\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*\s](?:[^*]*[^*\s])?\*|(?<!\w)_[^_\s](?:[^_]*[^_\s])?_(?!\w))/;
+const TOKEN = /(```.+?```|``.+?``|`[^`]+`|\*\*.+?\*\*|__.+?__|~~.+?~~|\[[^\][]{1,200}\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*[^*\s](?:[^*]*[^*\s])?\*|_[^_\s](?:[^_]*[^_\s])?_)/;
 
-const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map((part, index) => {
+const inline = (text: string, scope = ''): ReactNode[] => text.split(TOKEN).map((part, index, parts) => {
   if (index % 2 === 0) return part;
+  const loose = !part.startsWith('**') && !part.startsWith('`') && !part.startsWith('~~') && !part.startsWith('[');
+  const inner = part.slice(part.startsWith('__') ? 2 : 1, part.startsWith('__') ? -2 : -1);
+  if (loose && (/[\w/]/.test(parts[index - 1].slice(-1)) || /[\w/]/.test(parts[index + 1].charAt(0)) || /^[./]/.test(inner))) return part;
   const key = `${scope}${index}`;
   const deeper = `${key}:`;
+  if (part.startsWith('```')) return <code key={key}>{part.slice(3, -3)}</code>;
   if (part.startsWith('``')) return <code key={key}>{part.slice(2, -2)}</code>;
   if (part.startsWith('`')) return <code key={key}>{part.slice(1, -1)}</code>;
   if (part.startsWith('**')) return <strong key={key}>{inline(part.slice(2, -2), deeper)}</strong>;
@@ -24,8 +28,8 @@ const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, ''
 const isSeparator = (line = '') => line.includes('-') && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 const bullet = /^(\s*)(?:([-*+])|(\d+)[.)])\s+/;
 const rule = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
-const fence = /^(\s*)(```|~~~)(.*)$/;
-const quote = /^\s*>/;
+const fence = /^(\s*)(```|~~~)([^`]*)$/;
+const quote = /^\s*>(?: |$)/;
 const heading = /^#{1,6}\s/;
 
 function MdTable({ head, rows }: { head: string[]; rows: string[][] }) {
@@ -119,6 +123,8 @@ function blocksOf(lines: string[], document: boolean, tight = false): ReactNode[
           } else break;
         }
         items.push(<li key={items.length}>{blocksOf(content, document, true)}</li>);
+        const sibling = lines.findIndex((value, at) => at >= i && value.trim());
+        if (i < lines.length && !lines[i].trim() && sibling > i && indentOf(lines[sibling]) === base && !!bullet.exec(lines[sibling])?.[3] === ordered && bullet.test(lines[sibling])) i = sibling;
       }
       blocks.push(ordered ? <ol start={start} key={blocks.length}>{items}</ol> : <ul key={blocks.length}>{items}</ul>);
     } else if (heading.test(line)) {
@@ -141,6 +147,7 @@ function blocksOf(lines: string[], document: boolean, tight = false): ReactNode[
       const para: string[] = [];
       for (; i < lines.length && lines[i].trim() && !fence.test(lines[i]) && !bullet.test(lines[i]) && !heading.test(lines[i]) && !quote.test(lines[i]) && !rule.test(lines[i]) && !startsTable(i); i++) para.push(lines[i]);
       const content = para.flatMap((value, index) => index ? [<br key={`br${index}`} />, ...inline(value, `${index}:`)] : inline(value, '0:'));
+      if (tight && blocks.length) blocks.push(<br key={`gap${blocks.length}`} />);
       blocks.push(tight ? <span key={blocks.length}>{content}</span> : <p key={blocks.length}>{content}</p>);
     }
   }
@@ -148,6 +155,12 @@ function blocksOf(lines: string[], document: boolean, tight = false): ReactNode[
 }
 
 export function Markdown({ text, document = false }: { text: string; document?: boolean }) {
-  const blocks = blocksOf(text.replace(/^\t+/gm, (tabs) => '  '.repeat(tabs.length)).split('\n'), document);
+  let inFence = false;
+  const lines = text.split('\n').map((line) => {
+    if (fence.test(line)) inFence = !inFence;
+    else if (!inFence) return line.replace(/^\t+/, (tabs) => '  '.repeat(tabs.length));
+    return line;
+  });
+  const blocks = blocksOf(lines, document);
   return <div className={document ? "markdown markdown-document" : "message-text markdown"}>{blocks}</div>;
 }
