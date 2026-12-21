@@ -106,7 +106,7 @@ export function AgentProfileEditor({ api, agent, onReload }: {
       ...(editedCharacter || (editedRole && !agent.character) ? { character } : {}),
       ...(editedEngine && selection ? { engine_id: selection.id } : {}),
     }, etag ? { 'If-Match': etag } : undefined);
-    if (editedModel && selection) await api.request(`${path}/chat/model`, 'POST', { model_id: selection.modelId });
+    if (editedModel && selection) { await api.request(`${path}/chat/model`, 'POST', { model_id: selection.modelId }); setBaseModel(selection.modelId); }
     await onReload();
     setStatus('Profile saved');
   }
