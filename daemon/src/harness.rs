@@ -259,7 +259,7 @@ fn should_edit(
             return Ok(false);
         }
         ensure!(
-            existing.is_none() || owned,
+            existing.is_none() || owned || owned_hash.is_some(),
             "harness entry {key} is not owned by Studio"
         );
         return Ok(true);
@@ -531,12 +531,6 @@ pub fn sync_skill(
     }
 
     let tree = source_tree(source)?;
-    if let (Some(_), Some(hash)) = (&marker, owned_hash) {
-        ensure!(
-            hash == installed_hash || installed == tree,
-            "skill {slug} changed outside Studio and was kept"
-        );
-    }
     let parent = destination
         .parent()
         .context("skill path has no parent directory")?;
@@ -2415,6 +2409,37 @@ mod tests {
     }
 
     #[test]
+    fn resync_overwrites_drifted_studio_entry_but_not_foreign_one() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("node");
+        let config = home.path().join(".claude.json");
+        sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).unwrap();
+        let owned = owned_server(home.path(), "claude", "grafana", 4400, &data).unwrap();
+        let want = fs::read_to_string(&config).unwrap();
+
+        let mut drifted: Value = serde_json::from_str(&want).unwrap();
+        drifted["mcpServers"]["studio-grafana"]["command"] = json!("/usr/bin/false");
+        fs::write(&config, drifted.to_string()).unwrap();
+        sync_server(
+            home.path(),
+            "claude",
+            "grafana",
+            4400,
+            &data,
+            true,
+            Some(&owned.hash),
+        )
+        .unwrap();
+        assert!(server_status(home.path(), "claude", "grafana", 4400, &data).unwrap());
+
+        let mut foreign: Value = serde_json::from_str(&want).unwrap();
+        foreign["mcpServers"]["studio-grafana"] = json!({"command": "/bin/echo"});
+        fs::write(&config, foreign.to_string()).unwrap();
+        assert!(sync_server(home.path(), "claude", "grafana", 4400, &data, true, None).is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), foreign.to_string());
+    }
+
+    #[test]
     fn codex_user_toml_keeps_foreign_tables_and_comments() {
         let home = tempfile::tempdir().unwrap();
         let data = home.path().join("node");
@@ -3018,18 +3043,6 @@ mod tests {
                 "grafana",
                 4400,
                 &data,
-                true,
-                Some(&owned.hash)
-            )
-            .is_err()
-        );
-        assert!(
-            sync_server(
-                home.path(),
-                "claude",
-                "grafana",
-                4400,
-                &data,
                 false,
                 Some(&owned.hash)
             )
@@ -3146,21 +3159,20 @@ mod tests {
             .unwrap(),
             Outcome::Drift
         ));
-        assert!(
-            sync_skill(
-                home.path(),
-                "claude",
-                "grafana",
-                Some(source.path()),
-                Some(&owned.hash)
-            )
-            .is_err()
-        );
         assert!(sync_skill(home.path(), "claude", "grafana", None, Some(&owned.hash)).is_err());
         assert_eq!(
             fs::read_to_string(dir.join("SKILL.md")).unwrap(),
             "hand edited"
         );
+        sync_skill(
+            home.path(),
+            "claude",
+            "grafana",
+            Some(source.path()),
+            Some(&owned.hash),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "v2");
     }
 
     #[tokio::test(flavor = "multi_thread")]

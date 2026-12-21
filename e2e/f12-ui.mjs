@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -366,7 +366,7 @@ try {
   await agyAssignment.click();
   await agySettled(true);
   const agyEntry = JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key];
-  assert.equal(agyEntry.command, 'studio');
+  assert.equal(agyEntry.command, realpathSync(studio));
   assert.deepEqual(agyEntry.args, ['mcp-proxy', grafana.id]);
   assert.equal(agyEntry.disabled, false);
   assert.equal(agyEntry.env.STUDIO_MCP_HARNESS, 'antigravity');
@@ -387,7 +387,7 @@ try {
   assert.equal(await harnessButton(group, 'Codex').getAttribute('aria-pressed'), 'false');
   const { mcpServers } = config();
   const entry = mcpServers[key];
-  assert.equal(entry.command, 'studio');
+  assert.equal(entry.command, realpathSync(studio));
   assert.deepEqual(entry.args, ['mcp-proxy', grafana.id]);
   assert.deepEqual(mcpServers.personal, foreign);
   assert.equal(Object.keys(mcpServers).length, 2);
