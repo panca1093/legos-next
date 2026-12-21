@@ -534,7 +534,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             <HomeWorkCard ctx={home} goals={goals} agents={agents} />
           </div>
         </article>}
-        {!busy && changes}
+        {changes}
       </div>
     </div>
     {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>

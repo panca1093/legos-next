@@ -41,6 +41,9 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({
     { tool: { sessionUpdate: 'tool_call', toolCallId: 't2', kind: 'execute', title: 'cd ~ && rm -rf build', status: 'completed' } },
     { write: { path: 'notes.md', content: 'hello\nworld\n' } },
     { text: reply },
+  ], [
+    { write: { path: 'second.md', content: 'again\n' } },
+    { text: 'Second turn done.' },
   ]],
 }));
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), NO_PROXY: '127.0.0.1,localhost' };
@@ -133,10 +136,18 @@ try {
   step('cd to the session worktree is hidden in tool steps; any other cd stays visible');
 
   const card = page.getByRole('region', { name: 'Changed files' });
-  await card.getByText('1 changed file').waitFor({ timeout: 15000 });
+  await card.getByText('1 changed file this turn').waitFor({ timeout: 15000 });
   await card.getByRole('button', { name: /notes\.md/ }).click();
   await card.getByText('hello').first().waitFor();
   step('changed-files card lists notes.md and expands its diff');
+
+  await composer.fill('Now one more file');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByText('Second turn done.').waitFor({ timeout: 30000 });
+  await card.getByRole('button', { name: /second\.md/ }).waitFor({ timeout: 15000 });
+  await card.getByText('1 changed file this turn').waitFor();
+  assert.equal(await card.getByRole('button', { name: /notes\.md/ }).count(), 0, 'the card shows only what the last turn changed');
+  step('changed-files card after a second turn shows only that turn\'s file');
 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);

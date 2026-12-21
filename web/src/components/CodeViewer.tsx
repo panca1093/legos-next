@@ -115,13 +115,29 @@ function FileDiff({ file }: { file: DiffFile }) {
   </div>;
 }
 
-export function ChangesCard({ api, worktreeId, refresh }: { api: Client; worktreeId: string; refresh?: string }) {
-  const diff = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'), refresh)?.data;
+export function ChangesCard({ api, worktreeId, refresh, busy, turn }: { api: Client; worktreeId: string; refresh?: string; busy: boolean; turn?: string }) {
+  const fetched = usePreview<WorktreeDiff>(api, previewUrl(worktreeId, 'diff'), refresh)?.data;
+  const last = useRef<{ before?: WorktreeDiff; now?: WorktreeDiff; turn?: string }>({ turn });
+  const [seen, setSeen] = useState(last.current);
   const [open, setOpen] = useState<string>();
-  if (!diff?.files.length) return null;
+  useEffect(() => {
+    if (busy || !fetched || fetched === last.current.now) return;
+    last.current = { before: last.current.turn !== turn ? last.current.now : last.current.before, now: fetched, turn };
+    setSeen(last.current);
+  }, [busy, fetched, turn]);
+  const { before, now } = seen;
+  const files = useMemo(() => {
+    if (!now) return [];
+    if (!before) return now.files;
+    const was = new Map(before.files.map((file) => [file.path, file.patch]));
+    return now.files.filter((file) => was.get(file.path) !== file.patch);
+  }, [before, now]);
+  if (busy || !files.length) return null;
+  const added = files.reduce((sum, file) => sum + file.added, 0);
+  const removed = files.reduce((sum, file) => sum + file.removed, 0);
   return <section className="changes-card" aria-label="Changed files">
-    <div className="code-title code-metadata"><span>{diff.files.length} changed {diff.files.length === 1 ? 'file' : 'files'}</span><DiffCounts added={diff.added} removed={diff.removed} /></div>
-    {diff.files.map((file) => <div key={file.path}>
+    <div className="code-title code-metadata"><span>{files.length} changed {files.length === 1 ? 'file' : 'files'}{before ? ' this turn' : ''}</span><DiffCounts added={added} removed={removed} /></div>
+    {files.map((file) => <div key={file.path}>
       <button type="button" className="tool-step" aria-expanded={open === file.path} onClick={() => setOpen(open === file.path ? undefined : file.path)}>
         <span className="tool-step-kind">{changeName[file.change] || file.change}</span>
         <span className="tool-step-title" title={file.path}>{file.path}</span>

@@ -1199,7 +1199,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     accessPath={conversation.kind === 'agent'
                       ? `/agents/${conversation.id}/chat/access`
                       : `/sessions/${conversation.id}/access`} />}
-                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} refresh={`${messages.at(-1)?.id}:${messages.at(-1)?.state}`} /></Suspense>}
+                  changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} busy={busy} turn={messages.at(-1)?.id} refresh={`${messages.at(-1)?.id}:${messages.at(-1)?.state}:${busy}`} /></Suspense>}
                   onSend={send} onCancelQueued={cancelQueued}
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
