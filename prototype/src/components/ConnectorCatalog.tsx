@@ -55,7 +55,13 @@ type Filter = 'all' | 'composio' | 'custom' | (typeof CONNECTOR_CATEGORIES)[numb
  * The one Add apps dialog (G12 D59, D62), opened from Settings › Connectors and from the agent drawer.
  * `agent` is set from the drawer, which only adds the allow-this-agent step.
  */
-export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProfile[]; agent?: AgentProfile; onClose: () => void }) {
+export function ConnectorCatalog({ agents, agent, onClose, inline, onSaved }: {
+  agents: AgentProfile[];
+  agent?: AgentProfile;
+  onClose: () => void;
+  inline?: boolean;
+  onSaved?: (app: CatalogApp, agents: string[], tools: string[]) => void;
+}) {
   const store = useConnectors();
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
@@ -65,7 +71,8 @@ export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProf
   const [url, setUrl] = useState('');
   const [picked, setPicked] = useState<CatalogApp>();
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => { if (!inline) dialog.current?.showModal(); }, [inline]);
+  const close = () => inline ? onClose() : dialog.current?.close();
 
   const pool = filter === 'composio' ? COMPOSIO_APPS : filter === 'custom' ? store.custom : filter === 'all' ? allApps(store.custom) : CATALOG.filter((a) => a.category === filter);
   const rows = pool.filter((a) => `${a.name} ${a.line}`.toLowerCase().includes(query.toLowerCase()));
@@ -90,15 +97,16 @@ export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProf
     setPicked(app);
   };
 
+  const Container = inline ? 'section' : 'dialog';
   return (
-    <dialog
-      ref={dialog}
+    <Container
+      ref={inline ? undefined : dialog}
       aria-label={agent ? `Add apps to ${agent.name}` : 'Add apps'}
       onClose={onClose}
-      className="m-auto w-full max-w-3xl rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"
+      className={inline ? 'rounded-ds-md border border-[var(--border-subtle)] p-4' : "m-auto w-full max-w-3xl rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"}
     >
       {picked ? (
-        <ConnectorSteps app={picked} agents={agents} agent={agent} onBack={() => setPicked(undefined)} onDone={() => dialog.current?.close()} />
+        <ConnectorSteps app={picked} agents={agents} agent={agent} onBack={() => setPicked(undefined)} onDone={(agents, tools) => { if (onSaved) onSaved(picked, agents, tools); else close(); }} />
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
@@ -134,15 +142,15 @@ export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProf
             {chip('custom', 'Custom')}
           </div>
           <p className="text-label text-[var(--ink-muted)]">Apps {rows.length}</p>
-          <ul className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+          <ul className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto lg:grid-cols-2">
             {rows.map((a) => {
               const s = stateOf(a);
               return (
                 <li key={a.id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
                   <AppTile name={a.name} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-body font-medium text-[var(--ink)]">{a.name}{a.composio ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>
-                    <div className="truncate text-label text-[var(--ink-muted)]">{a.line}</div>
+                    <div className="break-words text-body font-medium text-[var(--ink)]">{a.name}{a.composio ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>
+                    <div className="break-words text-body-sm text-[var(--ink-muted)]">{a.line}</div>
                   </div>
                   {s === 'Allowed' ? (
                     <span className="flex items-center gap-1 text-label text-[var(--ok)]"><Check className="h-4 w-4" aria-hidden /> Allowed</span>
@@ -155,9 +163,9 @@ export function ConnectorCatalog({ agents, agent, onClose }: { agents: AgentProf
               );
             })}
           </ul>
-          <div className="flex justify-end"><button type="button" className={BTN.ghost} onClick={() => dialog.current?.close()}>Close</button></div>
+          <div className="flex justify-end"><button type="button" className={BTN.ghost} onClick={close}>Close</button></div>
         </div>
       )}
-    </dialog>
+    </Container>
   );
 }

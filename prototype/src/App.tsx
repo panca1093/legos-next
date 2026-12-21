@@ -141,12 +141,19 @@ export default function App() {
   const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : (['settings', 'agents'] as const).find((v) => v === new URLSearchParams(window.location.search).get('view')) ?? 'home');
   const update = useAppUpdate();
   const openWorkerRef = useRef(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    const section = new URLSearchParams(window.location.search).get('section');
+    return section === 'mcp' || section === 'skills' ? section : 'general';
+  });
+  const [openCatalog, setOpenCatalog] = useState(false);
+  const [fromStudio, setFromStudio] = useState(false);
+  const [settingsCaller, setSettingsCaller] = useState<NavView>('home');
+  const [settingsAgent, setSettingsAgent] = useState<{ agentId: string; capabilityId?: string }>();
   const [activityOpen, setActivityOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [tour, setTour] = useState(TOUR_PARAM);
-  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3' || (localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM));
+  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3' || (localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM && view !== 'settings' && view !== 'agents'));
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
   useEffect(() => {
@@ -307,9 +314,17 @@ export default function App() {
   }, []);
 
   const navigateView = useCallback((nextView: NavView, nextSettingsTab?: SettingsTab) => {
+    if (nextView !== 'settings' || view !== 'settings') {
+      setSettingsAgent(undefined);
+      setFromStudio(false);
+    }
+    if (nextView === 'settings' && view !== 'settings') {
+      setSettingsCaller(view);
+      setOpenCatalog(view === 'home' && nextSettingsTab === 'mcp');
+    }
     setView(nextView);
     if (nextSettingsTab) setSettingsTab(nextSettingsTab);
-  }, []);
+  }, [view]);
 
   // Tabs belong to a space; the strip shows the active space's tabs plus the global ones (new, terminal).
   const scopeOf = useCallback(
@@ -1486,7 +1501,7 @@ export default function App() {
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail
         view={view}
-        onChangeView={(v) => { setActivityOpen(false); setView(v); if (v === 'sessions') setSidebarOpen(true); }}
+        onChangeView={(v) => { setActivityOpen(false); navigateView(v); if (v === 'sessions') setSidebarOpen(true); }}
         activityOpen={activityOpen && sidebarOpen && (isStudioPage || view === 'sessions')}
         onActivity={() => {
           if (!isStudioPage) setView('sessions');
@@ -2178,8 +2193,17 @@ export default function App() {
           onSaveAgent={handleSaveAgent}
           onDispatchA2A={handleDispatchA2A}
           mcpServers={mcpServers}
-          onOpenSettings={(tab) => { setSettingsTab(tab); setView('settings'); }}
-          initialAgentId={new URLSearchParams(window.location.search).get('agent') ?? undefined}
+          onOpenSettings={(tab, target) => {
+            if (!fromStudio) setSettingsCaller('agents');
+            setOpenCatalog(false);
+            setSettingsAgent(target);
+            setSettingsTab(tab);
+            setView('settings');
+          }}
+          initialAgentSettings={settingsAgent ? settingsTab === 'skills' ? 'skills' : 'tools' : undefined}
+          onBackFromAgentSettings={fromStudio ? () => setView('settings') : undefined}
+          onChangeMcpServer={(server) => setMcpServers((prev) => prev.map((m) => m.id === server.id ? server : m))}
+          initialAgentId={settingsAgent?.agentId ?? new URLSearchParams(window.location.search).get('agent') ?? undefined}
         />
       ) : null}
 
@@ -2187,9 +2211,17 @@ export default function App() {
 
       {view === 'metrics' ? <MetricsView agents={agents} /> : null}
 
-      {view === 'settings' ? (
+      <div className={view === 'settings' ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
         <SettingsView
-          onOrganization={() => setView('agents')}
+          onBack={() => setView(settingsCaller)}
+          openCatalog={openCatalog}
+          initialServerId={settingsAgent?.capabilityId}
+          onViewAgent={(agentId, capabilityId) => {
+            setFromStudio(true);
+            setSettingsAgent({ agentId, capabilityId });
+            setView('agents');
+          }}
+          onOrganization={() => navigateView('agents')}
           update={update}
           activeTab={settingsTab}
           onChangeTab={setSettingsTab}
@@ -2251,7 +2283,7 @@ export default function App() {
           }
           onAddSkill={(skill) => setPluginSkills((prev) => [skill, ...prev])}
         />
-      ) : null}
+      </div>
 
       </div>
 

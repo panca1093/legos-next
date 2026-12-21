@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  ChevronLeft,
   ExternalLink,
   FileText,
   FolderOpen,
@@ -14,9 +13,9 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { AGENT_CHATS, AGENT_FILES, AGENT_NEEDS, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS } from '../data/agentHome';
+import { AGENT_CHATS, AGENT_NEEDS, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS } from '../data/agentHome';
 import { AgentIcon } from './AgentIcon';
-import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
+import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
 import { AgentConnectors } from './CapabilitiesSettings';
 import type { AgentProfile, McpServer, SettingsTab } from '../types/studio';
 
@@ -38,31 +37,37 @@ function serverReaches(srv: McpServer, agent: AgentProfile) {
 /** The agent page (G11 D45): an addition to the Edit panel, laid out like Orca's bot page. */
 export function AgentPage({
   agent,
+  archived,
+  onLifecycle,
   agents,
   mcpServers,
   onBack,
-  onEdit,
+  onBackFromSettings,
   onSave,
   onOpenSettings,
   initialTarget,
+  files,
+  onSaveFile,
 }: {
   agent: AgentProfile;
+  archived: boolean;
+  onLifecycle?: (action: AgentLifecycleAction) => void;
   agents: AgentProfile[];
   initialTarget?: AgentSettingsTarget;
+  files: Record<string, string>;
+  onSaveFile: (name: string, value: string) => void;
   mcpServers: McpServer[];
   onBack: () => void;
-  onEdit: () => void;
+  onBackFromSettings?: () => void;
   onSave: (patch: Partial<AgentProfile>) => void;
-  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenSettings: (tab: SettingsTab, target?: AgentStudioTarget) => void;
 }) {
-  const [tab, setTab] = useState<PanelTab>(
-    initialTarget === 'tools' || initialTarget === 'skills' ? 'tools' : initialTarget ? 'files' : 'home',
-  );
-  const [settings, setSettings] = useState(false);
-  const firstFile = initialTarget === 'instructions' ? 'AGENTS.md' : 'SOUL.md';
+  const [tab, setTab] = useState<PanelTab>('home');
+  const [settings, setSettings] = useState(Boolean(initialTarget));
+  const [target, setTarget] = useState<AgentSettingsTarget>(initialTarget ?? 'overview');
+  const firstFile = 'SOUL.md';
   const [file, setFile] = useState(firstFile);
-  const [files, setFiles] = useState(AGENT_FILES);
-  const [draft, setDraft] = useState(AGENT_FILES[firstFile]);
+  const [draft, setDraft] = useState(files[firstFile]);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
   const [notes, setNotes] = useState(AGENT_NOTES);
   const needs = AGENT_NEEDS[agent.id] ?? [];
@@ -71,10 +76,9 @@ export function AgentPage({
   const soulLine = (files['SOUL.md'].split('\n').find((l) => l && !l.startsWith('#')) ?? '').slice(0, 90);
 
   const openFile = (name: string) => { setFile(name); setDraft(files[name]); setChangedOnDisk(false); };
-  const open = (target: AgentSettingsTarget) => {
-    setSettings(false);
-    if (target === 'tools' || target === 'skills') setTab('tools');
-    else { setTab('files'); if (target !== 'memory') openFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md'); }
+  const openSettings = (next: AgentSettingsTarget = 'overview') => {
+    setTarget(next);
+    setSettings(true);
   };
 
   return (
@@ -84,13 +88,13 @@ export function AgentPage({
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           Agents
         </button>
-        <button type="button" onClick={onEdit} className="rounded-ds-md px-3 py-1 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]">
+        <button type="button" onClick={() => openSettings()} className="rounded-ds-md px-3 py-1 text-label font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]">
           Edit {agent.name}
         </button>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <section aria-label={`Chat with ${agent.name}`} className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+        <section aria-label={`Chat with ${agent.name}`} className="hidden min-w-0 flex-1 flex-col gap-3 p-4 lg:flex">
           <div className="flex items-center gap-2">
             <AgentIcon agent={agent} size="sm" />
             <div>
@@ -107,7 +111,7 @@ export function AgentPage({
           <div className="mt-auto rounded-ds-md border border-[var(--border-subtle)] px-3 py-3 text-body text-[var(--ink-muted)]">Message {agent.name}…</div>
         </section>
 
-        <aside aria-label={`${agent.name} panel`} className="flex w-[380px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface)]">
+        <aside aria-label={`${agent.name} panel`} className="flex w-[380px] max-w-full shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface)]">
           <div role="tablist" aria-label="Agent panel" className="flex gap-1 border-b border-[var(--border-subtle)] p-2">
             {TABS.map(({ id, label, icon: Icon }) => (
               <button
@@ -126,19 +130,7 @@ export function AgentPage({
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-            {settings ? (
-              <>
-                <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-label text-[var(--ink-muted)]">
-                  <button type="button" onClick={() => setSettings(false)} aria-label="Back" className="rounded-ds-sm p-1 hover:bg-[var(--surface-hover)]">
-                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
-                  </button>
-                  {agent.name} / <span className="font-medium text-[var(--ink)]">Settings</span>
-                </nav>
-                <AgentSettings agent={agent} onOpen={open} onSave={onSave} />
-              </>
-            ) : null}
-
-            {!settings && tab === 'home' ? (
+            {tab === 'home' ? (
               <>
                 <div className="flex items-start gap-3">
                   <AgentIcon agent={agent} size="md" />
@@ -146,7 +138,7 @@ export function AgentPage({
                     <div className="text-body font-semibold text-[var(--ink)]">{agent.name}</div>
                     <p className="truncate text-label text-[var(--ink-muted)]">{soulLine}</p>
                   </div>
-                  <button type="button" onClick={() => setSettings(true)} aria-label={`${agent.name} settings`} className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
+                  <button type="button" onClick={() => openSettings()} aria-label={`${agent.name} settings`} className="rounded-ds-sm p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
                     <Settings className="h-4 w-4" aria-hidden />
                   </button>
                 </div>
@@ -177,7 +169,7 @@ export function AgentPage({
               </>
             ) : null}
 
-            {!settings && tab === 'chats' ? (
+            {tab === 'chats' ? (
               <ul className="space-y-2">
                 {AGENT_CHATS.map((c) => (
                   <li key={c.id} className="flex items-center justify-between rounded-ds-md border border-[var(--border-subtle)] p-3">
@@ -191,8 +183,11 @@ export function AgentPage({
               </ul>
             ) : null}
 
-            {!settings && tab === 'tools' ? (
+            {tab === 'tools' ? (
               <>
+                <button type="button" onClick={() => openSettings('tools')} className="text-body text-[var(--accent)] hover:underline">
+                  Manage apps &amp; skills
+                </button>
                 <section className="space-y-2">
                   <h3 className="text-label font-medium text-[var(--ink-muted)]">Its own skills · folder</h3>
                   <button type="button" onClick={() => { setTab('files'); openFile('skills/review-checklist/SKILL.md'); }} className="w-full rounded-ds-md border border-[var(--border-subtle)] p-3 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
@@ -221,7 +216,7 @@ export function AgentPage({
               </>
             ) : null}
 
-            {!settings && tab === 'files' ? (
+            {tab === 'files' ? (
               <>
                 <section className="space-y-1">
                   <h3 className="text-label font-medium text-[var(--ink-muted)]">~/.legos/agents/{agent.id}/</h3>
@@ -245,16 +240,17 @@ export function AgentPage({
                   </p>
                 ) : null}
                 <textarea
-                  value={draft}
+                  readOnly={archived}
+                  value={archived ? files[file] : draft}
                   onChange={(e) => setDraft(e.target.value)}
                   aria-label={file}
                   rows={8}
                   className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 font-mono text-label text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
-                <div className="flex items-center justify-between">
+                {!archived && <div className="flex items-center justify-between">
                   <button type="button" onClick={() => setChangedOnDisk(true)} className="text-label text-[var(--ink-muted)] underline">Simulate an edit outside Studio</button>
-                  <button type="button" onClick={() => setFiles((f) => ({ ...f, [file]: draft }))} className="rounded-ds-md bg-[var(--accent)] px-3 py-1 text-label font-medium text-[var(--on-accent)] hover:opacity-90">Save</button>
-                </div>
+                  <button type="button" onClick={() => onSaveFile(file, draft)} className="rounded-ds-md bg-[var(--accent)] px-3 py-1 text-label font-medium text-[var(--on-accent)] hover:opacity-90">Save</button>
+                </div>}
                 <section className="space-y-2">
                   <h3 className="text-label font-medium text-[var(--ink-muted)]">Memory · from the database</h3>
                   {notes.map((n) => (
@@ -265,6 +261,7 @@ export function AgentPage({
                       </div>
                       <button
                         type="button"
+                        disabled={archived}
                         aria-pressed={n.pinned}
                         aria-label={n.pinned ? `Unpin ${n.title}` : `Pin ${n.title}`}
                         onClick={() => setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, pinned: !x.pinned } : x)))}
@@ -279,6 +276,23 @@ export function AgentPage({
             ) : null}
           </div>
         </aside>
+        <AgentSettings
+          agent={agent}
+          archived={archived}
+          onLifecycle={onLifecycle}
+          agents={agents}
+          open={settings}
+          initialTarget={target}
+          mcpServers={mcpServers}
+          files={files}
+          onSaveFile={(name, content) => {
+            onSaveFile(name, content);
+            if (file === name) setDraft(content);
+          }}
+          onBack={() => { setSettings(false); onBackFromSettings?.(); }}
+          onOpenSettings={onOpenSettings}
+          onSave={onSave}
+        />
       </div>
     </div>
   );

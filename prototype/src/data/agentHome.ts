@@ -105,19 +105,19 @@ export const FOUND_IN_HARNESSES: FoundItem[] = [
     id: 'mcp-f1', kind: 'mcp', name: 'sentry', detail: 'stdio · env SENTRY_TOKEN',
     sources: [
       { id: 'sentry-claude', harness: 'claude', location: '~/.claude.json · mcpServers.sentry' },
-      { id: 'sentry-antigravity', harness: 'antigravity', location: '~/.gemini/antigravity/mcp_config.json · mcpServers.sentry' },
+      { id: 'sentry-antigravity', harness: 'antigravity', location: '~/.gemini/antigravity/mcp_config.json · mcpServers.sentry', moveResult: 'conflict' },
     ],
   },
   {
-    id: 'mcp-f2', kind: 'mcp', name: 'linear', detail: 'HTTP · header Authorization',
-    sources: [{ id: 'linear-claude', harness: 'claude', location: '~/.claude.json · mcpServers.linear', moveResult: 'conflict' }],
+    id: 'mcp-f2', kind: 'mcp', name: 'Linear', detail: 'HTTP · credential present',
+    sources: [{ id: 'linear-codex', harness: 'codex', location: '~/.codex/config.toml · mcp_servers.linear', moveResult: 'partial' }],
   },
   {
     id: 'notion', kind: 'mcp', name: 'Notion', detail: 'Signed in through Claude', inherited: true,
     sources: [{ id: 'notion-claude', harness: 'claude', location: 'claude.ai connector' }],
   },
   {
-    id: 'mcp-github', kind: 'mcp', name: 'GitHub MCP', detail: 'HTTP · header Authorization',
+    id: 'mcp-found-github', kind: 'mcp', name: 'GitHub MCP', detail: 'HTTP · header Authorization',
     sources: [{ id: 'github-codex', harness: 'codex', location: '~/.codex/config.toml · mcp_servers.github' }],
   },
   {

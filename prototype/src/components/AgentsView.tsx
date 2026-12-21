@@ -11,11 +11,12 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { AGENT_FILES } from '../data/agentHome';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
 import { AgentFigure, CharacterCarousel, FIGURE_OUTFITS } from './AgentFigure';
 import { BTN, FIELD, SELECT } from './OnboardingV3';
 import { AgentPage } from './AgentPage';
-import { AgentSettings, type AgentSettingsTarget } from './AgentSettings';
+import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
 import type {
   A2APacket,
   A2APacketType,
@@ -34,7 +35,10 @@ interface AgentsViewProps {
   onMessageAgent: (agentName: string) => void;
   onSaveAgent: (agent: AgentProfile, isNew: boolean) => void;
   mcpServers: McpServer[];
-  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenSettings: (tab: SettingsTab, target?: AgentStudioTarget) => void;
+  initialAgentSettings?: AgentSettingsTarget;
+  onBackFromAgentSettings?: () => void;
+  onChangeMcpServer?: (server: McpServer) => void;
   initialAgentId?: string;
   onDispatchA2A: (packet: Omit<A2APacket, 'id' | 'timestamp'>) => void;
 }
@@ -56,7 +60,7 @@ const PACKET_TYPES: { id: A2APacketType; label: string }[] = [
 ];
 
 export function AgentsView({
-  agents,
+  agents: roster,
   a2aPackets,
   healthzState,
   typingAgentId,
@@ -66,11 +70,33 @@ export function AgentsView({
   mcpServers,
   onOpenSettings,
   initialAgentId,
+  initialAgentSettings,
+  onBackFromAgentSettings,
 }: AgentsViewProps) {
-  const [page, setPage] = useState<{ id: string; target?: AgentSettingsTarget } | null>(initialAgentId ? { id: initialAgentId } : null);
+  const [page, setPage] = useState<{ id: string; target?: AgentSettingsTarget } | null>(initialAgentId ? { id: initialAgentId, target: initialAgentSettings } : null);
   const [subView, setSubView] = useState<'org' | 'roster'>('org');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('rhea');
   const [editing, setEditing] = useState<{ agent: AgentProfile; isNew: boolean } | null>(null);
+  const [settingsAgentId, setSettingsAgentId] = useState<string | null>(null);
+  const [pipLifecycle, setPipLifecycle] = useState<'active' | 'archived' | 'deleted'>('active');
+  const agents = useMemo(() => pipLifecycle === 'deleted' ? roster.filter(({ id }) => id !== 'pip') : roster, [pipLifecycle, roster]);
+  const settingsAgent = agents.find((agent) => agent.id === settingsAgentId);
+  const [agentFiles, setAgentFiles] = useState<Record<string, Record<string, string>>>({});
+  const updatePipLifecycle = (action: AgentLifecycleAction) => {
+    setPipLifecycle(action === 'archive' ? 'archived' : action === 'delete' ? 'deleted' : 'active');
+    if (action === 'delete') {
+      setPage(null);
+      setSettingsAgentId(null);
+      setAgentFiles((previous) => {
+        const remaining = { ...previous };
+        delete remaining.pip;
+        return remaining;
+      });
+    }
+  };
+  const saveAgentFile = (id: string, name: string, content: string) => {
+    setAgentFiles((previous) => ({ ...previous, [id]: { ...AGENT_FILES, ...previous[id], [name]: content } }));
+  };
 
   // A2A Dispatcher form state
   const [fromId, setFromId] = useState<string>('rhea');
@@ -204,11 +230,15 @@ export function AgentsView({
         <AgentPage
           key={`${pageAgent.id}:${page?.target ?? ''}`}
           agent={pageAgent}
+          archived={pageAgent.id === 'pip' && pipLifecycle === 'archived'}
+          onLifecycle={pageAgent.id === 'pip' ? updatePipLifecycle : undefined}
           agents={agents}
           initialTarget={page?.target}
+          files={agentFiles[pageAgent.id] ?? AGENT_FILES}
+          onSaveFile={(name, content) => saveAgentFile(pageAgent.id, name, content)}
           mcpServers={mcpServers}
           onBack={() => setPage(null)}
-          onEdit={() => setEditing({ agent: { ...pageAgent }, isNew: false })}
+          onBackFromSettings={onBackFromAgentSettings}
           onSave={(patch) => onSaveAgent({ ...pageAgent, ...patch }, false)}
           onOpenSettings={onOpenSettings}
         />
@@ -461,7 +491,7 @@ export function AgentsView({
                                           type="button"
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            setEditing({ agent: { ...rep }, isNew: false });
+                                            setSettingsAgentId(rep.id);
                                           }}
                                           className="text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
                                         >
@@ -781,7 +811,8 @@ export function AgentsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditing({ agent: { ...ag }, isNew: false })}
+                      onClick={() => setSettingsAgentId(ag.id)}
+                      aria-label={`Edit ${ag.name}`}
                       className="flex items-center gap-2 rounded-ds-md px-3 py-2 text-label font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] whitespace-nowrap"
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -810,6 +841,23 @@ export function AgentsView({
       </div>
 
       {/* Slide-over Hire / Edit Agent Drawer */}
+      {settingsAgent ? (
+        <AgentSettings
+          key={settingsAgent.id}
+          agent={settingsAgent}
+          archived={settingsAgent.id === 'pip' && pipLifecycle === 'archived'}
+          onLifecycle={settingsAgent.id === 'pip' ? updatePipLifecycle : undefined}
+          files={agentFiles[settingsAgent.id] ?? AGENT_FILES}
+          onSaveFile={(name, content) => saveAgentFile(settingsAgent.id, name, content)}
+          agents={agents}
+          open
+          mcpServers={mcpServers}
+          onBack={() => setSettingsAgentId(null)}
+          onOpenSettings={onOpenSettings}
+          onSave={(patch) => onSaveAgent({ ...settingsAgent, ...patch }, false)}
+        />
+      ) : null}
+
       {editing ? (
         <div
           role="dialog"
@@ -944,7 +992,6 @@ export function AgentsView({
                 />
               </label>
 
-              {editing.isNew ? (<>
               <label className="block space-y-1">
                 <span className="text-label font-medium text-[var(--ink-muted)]">
                   Working principle (soul)
@@ -1027,14 +1074,7 @@ export function AgentsView({
                   })}
                 </div>
               </div>
-              </>) : (
-                <AgentSettings
-                  agent={editing.agent}
-                  onOpen={(target) => { const id = editing.agent.id; setEditing(null); setPage({ id, target }); }}
-                  onEngineChange={(engine) => setEditing({ ...editing, agent: { ...editing.agent, engine } })}
-                  onSave={(patch) => setEditing({ ...editing, agent: { ...editing.agent, ...patch } })}
-                />
-              )}
+
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
