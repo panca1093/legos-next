@@ -885,7 +885,7 @@ async fn compose_prompt(
         if let Some(dir) = &session_cwd {
             // Engines otherwise `cd` to the main clone path listed below.
             static_preamble.push_str(&format!(
-                "Your working directory is the session worktree {}. Run commands there and do not cd out of it.\n",
+                "Your working directory is the session worktree {}. Your shell already starts there: run commands directly and do not prefix them with cd.\n",
                 dir.display()
             ));
         }

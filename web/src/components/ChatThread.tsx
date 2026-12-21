@@ -39,8 +39,29 @@ function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory
 
 type Part = Message['parts'][number];
 
+const LIST_LINE = /^(\s*)(?:([-*+])|(\d+)([.)]))\s+(.*)$/;
+
+function composerEdit(key: string, shift: boolean, value: string, start: number, end: number) {
+  if (key === '`' && start !== end) {
+    const selected = value.slice(start, end);
+    const wrap = selected.includes('\n') ? ['```\n', '\n```'] : ['`', '`'];
+    return { from: start, to: end, text: wrap[0] + selected + wrap[1], select: [start + wrap[0].length, end + wrap[0].length] };
+  }
+  if (key !== 'Enter' || !shift || start !== end) return undefined;
+  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  const item = LIST_LINE.exec(value.slice(lineStart, start));
+  if (!item) return undefined;
+  if (!item[5]) return { from: lineStart, to: end, text: '', select: [lineStart, lineStart] };
+  const marker = item[2] || `${Number(item[3]) + 1}${item[4]}`;
+  const text = `\n${item[1]}${marker} `;
+  return { from: start, to: end, text, select: [start + text.length, start + text.length] };
+}
+
+const stripCd = (command: string) => command.replace(/^cd (?:\/[\w.-]+)*\/worktrees\/wt_[A-Z0-9]+\s*(?:;|&&)\s*/, '');
+
 function ToolStep({ part }: { part: Part }) {
-  const title = part.title || '';
+  const raw = part.title || '';
+  const title = stripCd(raw);
   const expandable = !!part.output || title.length > 72 || title.includes('\n');
   const [open, setOpen] = useState(false);
   const row = <>
@@ -55,7 +76,7 @@ function ToolStep({ part }: { part: Part }) {
       ? <button type="button" className="tool-step" aria-expanded={open} onClick={() => setOpen(!open)}>{row}{open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}</button>
       : <div className="tool-step" title={title}>{row}</div>}
     {open && <>
-      {(title.length > 72 || title.includes('\n')) && <pre className="tool-step-body">{title}</pre>}
+      {(title.length > 72 || title.includes('\n')) && <pre className="tool-step-body">{raw}</pre>}
       {part.output && <pre className="tool-step-body">{part.output}</pre>}
     </>}
   </div>;
@@ -180,6 +201,7 @@ type Props = {
   busy: boolean;
   accessControl?: React.ReactNode;
   engineControl?: React.ReactNode;
+  changes?: React.ReactNode;
   home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
   onCancelQueued?: (messageId: string) => Promise<void>;
@@ -193,7 +215,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -454,7 +476,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
                   return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
-                if (part.type === 'text') return user ? <p className="message-text" key={index}>{part.text}</p> : <Markdown key={index} text={part.text} />;
+                if (part.type === 'text') return <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <p className="tool-row" key={index}>
                   <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
                   {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
@@ -512,6 +534,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             <HomeWorkCard ctx={home} goals={goals} agents={agents} />
           </div>
         </article>}
+        {changes}
       </div>
     </div>
     {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>
@@ -630,6 +653,19 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
               placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
               rows={1} maxLength={20_000} onKeyDown={(event) => {
+                const area = event.currentTarget;
+                const edit = event.nativeEvent.isComposing ? undefined : composerEdit(event.key, event.shiftKey, area.value, area.selectionStart, area.selectionEnd);
+                if (edit) {
+                  event.preventDefault();
+                  area.setSelectionRange(edit.from, edit.to);
+                  const applied = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete');
+                  if (applied) area.setSelectionRange(edit.select[0], edit.select[1]);
+                  else {
+                    setDraft(area.value.slice(0, edit.from) + edit.text + area.value.slice(edit.to));
+                    requestAnimationFrame(() => area.setSelectionRange(edit.select[0], edit.select[1]));
+                  }
+                  return;
+                }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
                     event.preventDefault();

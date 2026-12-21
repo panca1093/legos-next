@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// Chat renderer, composer list/backtick edits, changed-files card and cd-prefix hiding in a worktree session (light and dark screenshots).
+// Usage: node e2e/chat-render-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots]
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = resolve(import.meta.dirname, '..');
+const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
+const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
+const studio = resolve(arg('studio', 'daemon/target/debug/studio'));
+const fakeengine = resolve(arg('fakeengine', 'daemon/target/fakeengine'));
+const shots = resolve(arg('shots', 'e2e/screenshots'));
+mkdirSync(shots, { recursive: true });
+
+const freePort = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const step = (text) => console.log(`PASS ${text}`);
+
+const dir = mkdtempSync(join(tmpdir(), 'legos-chat-render-'));
+const repo = join(dir, 'payments-api');
+mkdirSync(join(dir, 'home')); mkdirSync(join(dir, 'bin')); mkdirSync(repo);
+symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
+writeFileSync(join(repo, 'README.md'), '# Payments API\n');
+const git = (...args) => execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', ...args], { cwd: repo, encoding: 'utf8' });
+git('init', '-b', 'main'); git('add', '.'); git('commit', '-m', 'Initial');
+
+const reply = [
+  'Done:', '',
+  '1. step one', '   - nested a', '   ```bash', '   ls -la', '   ```', '2. step two', '',
+  '**Amf-prod already moved it to kubedns:** `http://svc:80/x` ([docs](https://example.com)).',
+  'second line with `code`',
+].join('\n');
+writeFileSync(join(dir, 'turns.json'), JSON.stringify({
+  Rhea: [[
+    { tool: { sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'execute', title: 'cd /tmp/.legos/worktrees/wt_01ABCDEF; ls', status: 'completed' } },
+    { tool: { sessionUpdate: 'tool_call', toolCallId: 't2', kind: 'execute', title: 'cd ~ && rm -rf build', status: 'completed' } },
+    { write: { path: 'notes.md', content: 'hello\nworld\n' } },
+    { text: reply },
+  ], [
+    { write: { path: 'second.md', content: 'again\n' } },
+    { text: 'Second turn done.' },
+  ]],
+}));
+const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), NO_PROXY: '127.0.0.1,localhost' };
+
+const daemonPort = await freePort();
+const webPort = await freePort();
+const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' });
+const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
+const procs = [
+  spawn(studio, ['serve'], { env, stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+];
+process.on('exit', () => procs.forEach((p) => p.kill()));
+for (const url of [`http://127.0.0.1:${daemonPort}/api/v1/health`, `http://127.0.0.1:${webPort}/`]) {
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    assert(i < 100, `${url} did not start`);
+    await sleep(100);
+  }
+}
+
+const origin = `http://127.0.0.1:${daemonPort}`;
+let token = '';
+const api = async (path, method = 'GET', body) => {
+  const response = await fetch(`${origin}/api/v1${path}`, { method, body: body && JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) } });
+  const data = await response.json().catch(() => null);
+  assert(response.ok, `${method} ${path}: ${response.status} ${JSON.stringify(data)}`);
+  return data;
+};
+const paired = await api('/pair', 'POST', { code, device_name: 'Render UI', platform: 'macos' });
+token = paired.token;
+const space = (await api('/spaces', 'POST', { name: 'Payments' })).id;
+const lead = (await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space] })).id;
+await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space });
+const source = await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'payments-api', path: repo });
+await api(`/spaces/${space}/sessions`, 'POST', { mode: 'branch', source_id: source.id, branch: 'session/render', title: 'Render check', lead_agent_id: lead });
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let failed = false;
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(([value]) => sessionStorage.setItem('legos.pairing', value), [JSON.stringify({ origin, token, deviceId: paired.device.id })]);
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${webPort}/`);
+  await page.getByRole('button', { name: 'Sessions & code' }).click();
+  await page.getByText('Render check').first().click();
+  const composer = page.getByRole('textbox', { name: 'Message' });
+
+  await composer.fill('- one');
+  await composer.press('Shift+Enter');
+  assert.equal(await composer.inputValue(), '- one\n- ');
+  await composer.type('two');
+  await composer.press('Shift+Enter');
+  await composer.press('Shift+Enter');
+  assert.equal(await composer.inputValue(), '- one\n- two\n', 'Shift+Enter on an empty item removes the marker');
+  await composer.fill('1. a');
+  await composer.press('Shift+Enter');
+  assert.equal(await composer.inputValue(), '1. a\n2. ');
+  await composer.fill('use foo here');
+  await composer.evaluate((el) => { el.focus(); el.setSelectionRange(4, 7); });
+  await page.keyboard.press('Backquote');
+  assert.equal(await composer.inputValue(), 'use `foo` here');
+  await composer.press('Meta+z');
+  assert.equal(await composer.inputValue(), 'use foo here', 'undo reverts the wrap');
+  step('composer: Shift+Enter continues bullets and numbers, removes an empty marker; backtick wraps a selection and undo works');
+
+  await composer.fill('Please write notes\n- a\n- b\n\n`x` and *y*');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const agent = page.locator('.agent-message .markdown').last();
+  await agent.locator('ol > li > ul > li', { hasText: 'nested a' }).waitFor({ timeout: 30000 });
+  await agent.locator('ol > li > figure code', { hasText: 'ls -la' }).waitFor();
+  assert.equal(await agent.locator('strong').count(), 1);
+  assert.equal(await agent.locator('a[href="https://example.com"]').count(), 1);
+  const user = page.locator('.user-message .markdown').last();
+  assert.equal(await user.locator('ul > li').count(), 2);
+  assert.equal(await user.locator('em').innerText(), 'y');
+  step('agent reply renders nested list, fence inside a list item, bold, code and link; user message renders its list and inline markup');
+
+  const before = await agent.innerText();
+  for (let i = 0; i < 3; i++) await agent.getByText('already moved it to kubedns').dblclick();
+  assert.equal(await agent.innerText(), before, 'double-click re-renders must not change the text');
+  assert.equal(await agent.locator('strong').count(), 1);
+  step('double-clicking message text does not duplicate bold spans');
+
+  const group = page.locator('.tool-group-toggle').last();
+  await group.click();
+  await page.locator('.tool-step-title', { hasText: /^ls$/ }).waitFor();
+  await page.locator('.tool-step-title', { hasText: 'cd ~ && rm -rf build' }).waitFor();
+  step('cd to the session worktree is hidden in tool steps; any other cd stays visible');
+
+  const card = page.getByRole('region', { name: 'Changed files' });
+  await card.getByText('1 changed file this turn').waitFor({ timeout: 15000 });
+  await card.getByRole('button', { name: /notes\.md/ }).click();
+  await card.getByText('hello').first().waitFor();
+  step('changed-files card lists notes.md and expands its diff');
+
+  await composer.fill('Now one more file: src/*.ts and 2*3*4\n>= 5 fails\n\n- p\n\n- q');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByText('Second turn done.').waitFor({ timeout: 30000 });
+  await card.getByRole('button', { name: /second\.md/ }).waitFor({ timeout: 15000 });
+  await card.getByText('1 changed file this turn').waitFor();
+  assert.equal(await card.getByRole('button', { name: /notes\.md/ }).count(), 0, 'the card shows only what the last turn changed');
+  const second = page.locator('.user-message .markdown').last();
+  assert.equal(await second.locator('em, blockquote').count(), 0, 'globs and >= are plain text');
+  assert.equal(await second.locator('ul').count(), 1, 'a blank line between items keeps one list');
+  assert.equal(await second.locator('ul > li').count(), 2);
+  step('changed-files card after a second turn shows only that turn\'s file; globs and >= stay plain, a loose list stays one list');
+
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);
+    await sleep(200);
+    await page.screenshot({ path: join(shots, `chat-render-${theme}.png`) });
+  }
+} catch (err) {
+  failed = true;
+  console.error(err);
+} finally {
+  await browser.close();
+  procs.forEach((p) => p.kill());
+}
+process.exit(failed ? 1 : 0);
