@@ -92,18 +92,19 @@ try {
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByText('Render check').first().click();
   const composer = page.getByRole('textbox', { name: 'Message' });
+  const put = async (text) => { await composer.press('Meta+a'); await composer.press('Backspace'); if (text) await composer.fill(text); };
 
-  await composer.fill('- one');
+  await put('- one');
   await composer.press('Shift+Enter');
   assert.equal(await composer.getAttribute('data-value'), '- one\n- ');
   await composer.type('two');
   await composer.press('Shift+Enter');
   await composer.press('Shift+Enter');
   assert.equal(await composer.getAttribute('data-value'), '- one\n- two\n', 'Shift+Enter on an empty item removes the marker');
-  await composer.fill('1. a');
+  await put('1. a');
   await composer.press('Shift+Enter');
   assert.equal(await composer.getAttribute('data-value'), '1. a\n2. ');
-  await composer.fill('use foo here');
+  await put('use foo here');
   await composer.press('Home');
   for (let i = 0; i < 4; i++) await composer.press('ArrowRight');
   for (let i = 0; i < 3; i++) await composer.press('Shift+ArrowRight');
@@ -111,7 +112,7 @@ try {
   assert.equal(await composer.getAttribute('data-value'), 'use `foo` here');
   await composer.press('Meta+z');
   assert.equal(await composer.getAttribute('data-value'), 'use foo here', 'undo reverts the wrap');
-  await composer.fill('- one\n- two\n1. a\n`code` and **bold**\n```\nfence\n```');
+  await put('- one\n- two\n1. a\n`code` and **bold**\n```\nfence\n```');
   const live = page.locator('.composer-editor');
   assert.deepEqual(await live.locator('.cm-marker').allInnerTexts(), ['•', '•', '1.'], 'list markers render as bullets and numbers while typing');
   assert.equal(await live.locator('.cm-code').innerText(), '`code`');
@@ -119,10 +120,10 @@ try {
   assert.equal(await live.locator('.cm-fence').count(), 3);
   await page.screenshot({ path: join(shots, 'chat-composer-live.png'), clip: { x: 300, y: 560, width: 1000, height: 340 } });
   step('composer renders bullets, numbers, inline code, bold and fences live while typing');
-  await composer.fill('');
+  await put('');
   step('composer: Shift+Enter continues bullets and numbers, removes an empty marker; backtick wraps a selection and undo works');
 
-  await composer.fill('Please write notes\n- a\n- b\n\n`x` and *y*');
+  await put('Please write notes\n- a\n- b\n\n`x` and *y*');
   await page.getByRole('button', { name: 'Send message' }).click();
   const agent = page.locator('.agent-message .markdown').last();
   await agent.locator('ol > li > ul > li', { hasText: 'nested a' }).waitFor({ timeout: 30000 });
@@ -152,7 +153,7 @@ try {
   await card.getByText('hello').first().waitFor();
   step('changed-files card lists notes.md and expands its diff');
 
-  await composer.fill('Now one more file: src/*.ts and 2*3*4\n>= 5 fails\n\n- p\n\n- q');
+  await put('Now one more file: src/*.ts and 2*3*4\n>= 5 fails\n\n- p\n\n- q');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Second turn done.').waitFor({ timeout: 30000 });
   await card.getByRole('button', { name: /second\.md/ }).waitFor({ timeout: 15000 });
@@ -163,6 +164,22 @@ try {
   assert.equal(await second.locator('ul').count(), 1, 'a blank line between items keeps one list');
   assert.equal(await second.locator('ul > li').count(), 2);
   step('changed-files card after a second turn shows only that turn\'s file; globs and >= stay plain, a loose list stays one list');
+
+  await put('sent with ctrl enter');
+  await composer.press('Control+Enter');
+  await page.locator('.user-message', { hasText: 'sent with ctrl enter' }).waitFor({ timeout: 15000 });
+  step('Ctrl+Enter sends from the composer');
+
+  await page.evaluate(() => document.documentElement.classList.add('mac-app', 'mac-fullscreen'));
+  const sidebarToggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  for (const pinned of [true, false]) {
+    await page.evaluate((value) => { if (document.querySelector('.studio-rail-zone').dataset.pinned !== String(value)) document.querySelector('.studio-rail-grip').click(); }, pinned);
+    await sleep(300);
+    const box = await sidebarToggle.boundingBox();
+    assert(box && box.x >= 0 && box.x < 160, `fullscreen sidebar toggle stays on screen with the rail ${pinned ? 'pinned' : 'hidden'} (x=${box?.x})`);
+  }
+  await page.evaluate(() => { if (document.querySelector('.studio-rail-zone').dataset.pinned !== 'true') document.querySelector('.studio-rail-grip').click(); document.documentElement.classList.remove('mac-app', 'mac-fullscreen'); });
+  step('fullscreen header keeps the sidebar toggle on screen with the rail pinned or hidden');
 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => { localStorage.setItem('legos.theme', value); document.documentElement.classList.toggle('dark', value === 'dark'); }, theme);

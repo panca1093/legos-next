@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands';
-import { Compartment, EditorState, Prec, RangeSetBuilder, type Range } from '@codemirror/state';
+import { Compartment, EditorState, Prec, RangeSetBuilder, Transaction, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
@@ -7,6 +7,7 @@ export type ComposerHandle = { focus: () => void; focusEnd: () => void };
 
 const LIST_LINE = /^(\s*)(?:([-*+])|(\d+)([.)]))\s+(.*)$/;
 const LIST_PREFIX = /^(\s*)([-*+]|\d+[.)])\s+/;
+const FENCE = /^\s*```[^`]*$/;
 const INLINE = /`[^`\n]+`|\*\*[^*\n]+\*\*/g;
 
 function listEdit(key: string, shift: boolean, value: string, start: number, end: number) {
@@ -43,7 +44,7 @@ function decorate(state: EditorState) {
   let fenced = false;
   for (let n = 1; n <= state.doc.lines; n++) {
     const line = state.doc.line(n);
-    const fence = line.text.trimStart().startsWith('```');
+    const fence = FENCE.test(line.text);
     if (fence || fenced) {
       all.add(line.from, line.from, Decoration.line({ class: 'cm-fence' }));
       if (fence) fenced = !fenced;
@@ -116,11 +117,14 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
           hint.current.of(placeholder(latest.current.placeholder)),
           EditorView.contentAttributes.of({ 'aria-label': latest.current.label }),
           EditorView.contentAttributes.compute(['doc'], (state) => ({ 'data-value': state.doc.toString() })),
-          EditorState.transactionFilter.of((tr) => tr.docChanged && tr.newDoc.length > latest.current.maxLength ? [] : tr),
+          EditorState.transactionFilter.of((tr) => tr.docChanged && tr.newDoc.length > latest.current.maxLength
+            ? [tr, { changes: { from: latest.current.maxLength, to: tr.newDoc.length }, sequential: true }]
+            : tr),
           markdownLook,
           Prec.highest(keymap.of([
             { key: 'Enter', run: () => { latest.current.onEnter(false); return true; } },
             { key: 'Mod-Enter', run: () => { latest.current.onEnter(true); return true; } },
+            { key: 'Ctrl-Enter', run: () => { latest.current.onEnter(true); return true; } },
             { key: 'Shift-Enter', run: (target) => {
               const { from, to } = target.state.selection.main;
               const edit = listEdit('Enter', true, target.state.doc.toString(), from, to);
@@ -150,7 +154,7 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
   useEffect(() => {
     const editor = view.current;
     if (editor && editor.state.doc.toString() !== props.value) {
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: props.value }, selection: { anchor: props.value.length } });
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: props.value }, selection: { anchor: props.value.length }, annotations: Transaction.addToHistory.of(false) });
     }
   }, [props.value]);
 

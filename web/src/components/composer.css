@@ -312,6 +312,6 @@
 .composer-editor .cm-line { padding: 0; }
 .composer-editor .cm-placeholder { color: var(--muted); }
 .composer-editor .cm-marker { display: inline-block; color: var(--ink-2); text-indent: 0; }
-.composer-editor .cm-code { padding: 0 var(--space-1); border-radius: var(--ds-radius-radius-sm); background: var(--surface-3); color: var(--accent); font-family: var(--font-mono); font-size: 0.9em; }
+.composer-editor .cm-code { padding: 0 var(--space-1); border-radius: var(--ds-radius-radius-sm); background: var(--surface-3); color: var(--accent); font-family: var(--font-mono); font-size: var(--type-mono-size); }
 .composer-editor .cm-bold { font-weight: 600; }
-.composer-editor .cm-fence { background: var(--surface-3); font-family: var(--font-mono); font-size: 0.9em; }
+.composer-editor .cm-fence { background: var(--surface-3); font-family: var(--font-mono); font-size: var(--type-mono-size); }
