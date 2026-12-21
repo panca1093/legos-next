@@ -127,7 +127,15 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
               edits[i].insert = edits[i].insert.slice(0, edits[i].insert.length - cut);
               overflow -= cut;
             }
-            return [{ changes: edits, userEvent: tr.annotation(Transaction.userEvent) ?? 'input' }];
+            const changes = tr.startState.changes(edits);
+            return [{
+              changes,
+              selection: tr.startState.selection.map(changes, 1),
+              effects: tr.effects,
+              scrollIntoView: tr.scrollIntoView,
+              userEvent: tr.annotation(Transaction.userEvent) ?? 'input',
+              annotations: tr.annotation(Transaction.addToHistory) === false ? Transaction.addToHistory.of(false) : undefined,
+            }];
           }),
           markdownLook,
           Prec.highest(keymap.of([
@@ -145,6 +153,7 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
               const { from, to } = target.state.selection.main;
               const edit = listEdit('`', false, target.state.doc.toString(), from, to);
               if (!edit) return false;
+              if (target.state.doc.length - (to - from) + edit.text.length > latest.current.maxLength) return true;
               target.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.text }, selection: { anchor: edit.select[0], head: edit.select[1] }, userEvent: 'input' });
               return true;
             } },

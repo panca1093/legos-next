@@ -171,6 +171,11 @@ try {
   let full = await composer.getAttribute('data-value');
   assert.equal(full.length, 20_000, 'a paste over the limit is cut to the limit');
   assert.equal(full.slice(-2), 'xa', 'the cut takes the end of the pasted text, not existing text');
+  await composer.press('Backspace');
+  full = await composer.getAttribute('data-value');
+  assert.equal(full.length, 19_999, 'the cursor sits after the cut paste, so Backspace removes the pasted character');
+  assert.equal(full.slice(-1), 'x');
+  await page.keyboard.insertText('a');
   await composer.press('Home');
   await page.keyboard.type('Z');
   full = await composer.getAttribute('data-value');
