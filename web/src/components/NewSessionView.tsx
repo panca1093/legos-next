@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Code2, FolderPlus } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
 import { Button, ComposerMenu, Icon } from 'virtual:legos-design-system';
@@ -10,9 +10,9 @@ import { sessionTab, type Tree } from './WorkspaceSidebar';
 
 type Mode = 'new' | 'direct';
 
-export function NewSessionView({ api, trees, agents, engines, target, visible, onAddSpace, onClose, onCreated }: {
+export function NewSessionView({ api, trees, agents, engines, target, visible, onTerminalTarget, onAddSpace, onClose, onCreated }: {
   api: Client; trees: Tree[]; agents: Schema['Agent'][]; engines: Schema['Engine'][]; target: SessionTarget; visible: boolean; onAddSpace: () => void;
-  onClose: () => void; onCreated: (tab: Tab) => void;
+  onTerminalTarget: (selection: SessionTarget) => void; onClose: () => void; onCreated: (tab: Tab) => void;
 }) {
   const [spaceId, setSpaceId] = useState(target.spaceId);
   const [sourceId, setSourceId] = useState(target.sourceId || (target.agentId ? '' : trees.find(({ space }) => space?.id === target.spaceId)?.repos[0]?.source?.id) || '');
@@ -36,14 +36,25 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const lead = leads.find((agent) => agent.id === leadId)?.id || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id || leads[0]?.id || '';
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
-  const pinned = worktreeId ? repos.find(({ source }) => source?.id === sourceId)?.worktrees?.find((item) => item.id === worktreeId) : undefined;
+  const repository = repos.find(({ source }) => source?.id === sourceId);
+  const repo = repository?.source;
+  const repoWorktrees = repository?.worktrees || [];
+  const pinned = worktreeId ? repoWorktrees.find((item) => item.id === worktreeId) : undefined;
   const pinnedGone = !!worktreeId && !pinned;
   const apiMode = pinned ? 'reuse' : mode === 'new' ? 'branch'
     : selectedBranch?.worktree_id ? 'reuse'
       : selectedBranch?.name && selectedBranch.name === catalog?.current_branch ? 'checkout'
         : 'existing';
   const submitDisabled = saving || (!created && (!lead || pinnedGone || (!!sourceId && !pinned && (!catalog || !selectedBranch || (mode === 'direct' && Boolean(selectedBranch?.checked_out_elsewhere))))));
-  const repoWorktreeIds = (repos.find(({ source }) => source?.id === sourceId)?.worktrees || []).map((wt) => wt.id).join(',');
+  const directBranch = mode === 'direct' ? branch : !catalog && sourceId === target.sourceId ? target.branch : undefined;
+  const terminalWorktreeId = worktreeId || (directBranch
+    ? selectedBranch?.worktree_id || repoWorktrees.find((item) => item.branch === directBranch)?.id
+    : undefined);
+  useLayoutEffect(() => {
+    if (visible) onTerminalTarget({ spaceId, sourceId, worktreeId: terminalWorktreeId });
+  }, [visible, onTerminalTarget, spaceId, sourceId, terminalWorktreeId]);
+
+  const repoWorktreeIds = repoWorktrees.map((wt) => wt.id).join(',');
   const spaceOptions = trees.flatMap(({ space }) => {
     if (!space?.id || (target.agentId && !space.agent_ids?.includes(target.agentId))) return [];
     return [{ id: space.id, label: space.name || '' }];
@@ -137,7 +148,6 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   }
 
   const locked = saving || !!created;
-  const repo = repos.find(({ source }) => source?.id === sourceId)?.source;
   const spaceName = tree?.space?.name || '';
   const modes = [
     { id: 'new' as const, label: 'New worktree', note: 'Fresh isolated branch', disabled: false },

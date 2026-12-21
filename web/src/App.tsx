@@ -329,7 +329,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [back, setBack] = useState<string[]>([]);
   const [forward, setForward] = useState<string[]>([]);
   const tab = tabs.find((item) => item.key === active);
-  const sessionTarget = tab?.kind === 'new' ? tab.target : undefined;
+  const [draftTarget, setDraftTarget] = useState<SessionTarget>();
+  const sessionTarget = tab?.kind === 'new' ? draftTarget : undefined;
   const terminalOpen = tabs.some(({ key }) => key === terminalTab.key) && terminalAvailable;
   const fullTerminal = tab?.kind === 'terminal' && terminalAvailable;
   if (active && active !== terminalTab.key) lastNonTerminal.current = active;
@@ -408,8 +409,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       }
       return;
     }
-    if (!terminalOpen && sessionTarget?.worktreeId && !preferredTerminal) return;
-    if (!terminalOpen) setTerminalEntryTarget(preferredTerminal);
+    if (!terminalOpen && draftTargetId && !preferredTerminal) return;
+    if (!terminalOpen || !terminalEntryTarget) setTerminalEntryTarget(preferredTerminal);
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
@@ -1071,8 +1072,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   ];
   const terminalScope = sessionTarget?.spaceId || activeSession?.space_id || activeTabScope || tabScope;
   const scopedTerminalTargets = terminalScope === 'direct' ? terminalTargets : terminalTargets.filter(({ spaceId }) => spaceId === terminalScope);
-  const preferredTerminal = sessionTarget?.worktreeId
-    ? scopedTerminalTargets.find(({ id }) => id === sessionTarget.worktreeId)
+  const draftTargetId = sessionTarget?.worktreeId || sessionTarget?.sourceId;
+  const preferredTerminal = draftTargetId
+    ? scopedTerminalTargets.find(({ id }) => id === draftTargetId)
     : scopedTerminalTargets.find(({ id }) => id === worktree?.id) || scopedTerminalTargets[0];
 
   const explorerEntry = worktrees.find((entry) => entry.worktree.id === worktree?.id);
@@ -1408,7 +1410,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           <WorkbenchBar
             sidebarTitle={activity && !phone ? 'Activity' : 'Legos Studio'}
             onNewSession={() => {
-              if (sessionTarget) return;
+              if (tab?.kind === 'new') return;
               if (!activeSpaceId) { setSpaceModal({}); return; }
               const checkout = worktrees.find(entry => entry.worktree.id === activeCheckout?.id);
               openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
@@ -1432,7 +1434,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
               {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
-                visible={view === 'sessions' && tab?.key === item.key} target={item.target} onAddSpace={() => setSpaceModal({})}
+                visible={view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
@@ -1450,7 +1452,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
-                  <TerminalWorkspace api={api} targets={terminalTargets} scopedTargets={scopedTerminalTargets} preferred={terminalEntryTarget || preferredTerminal}
+                  <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget}
                     visible={view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}

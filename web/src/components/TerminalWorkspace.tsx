@@ -46,8 +46,8 @@ const whole = { x: 0, y: 0, w: 100, h: 100 };
 const newPane = (target: TerminalTarget): Leaf => ({ id: crypto.randomUUID(), target });
 const position = ({ x, y, w, h }: Bounds): CSSProperties => ({ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
 
-export function TerminalWorkspace({ api, targets, scopedTargets, preferred, visible, dark }: {
-  api: Client; targets: TerminalTarget[]; scopedTargets: TerminalTarget[]; preferred?: TerminalTarget; visible: boolean;
+export function TerminalWorkspace({ api, targets, preferred, visible, dark }: {
+  api: Client; targets: TerminalTarget[]; preferred?: TerminalTarget; visible: boolean;
   dark: boolean;
 }) {
   const [initial] = useState(() => preferred ? newPane(preferred) : null);
@@ -91,7 +91,7 @@ export function TerminalWorkspace({ api, targets, scopedTargets, preferred, visi
   return <div aria-label="Terminal workspace" className="terminal-workspace">
     <div className="terminal-grid" ref={frame}>
       {!layout && <div className="terminal-empty">
-        {preferred || scopedTargets[0] ? <button className="secondary-button" type="button" onClick={() => start(preferred || scopedTargets[0])}>
+        {preferred ? <button className="secondary-button" type="button" onClick={() => start(preferred)}>
           <Plus size={14} aria-hidden /> New terminal
         </button> : <p>Add a repository or folder to open a terminal.</p>}
       </div>}

@@ -157,23 +157,64 @@ precmd() {
   await newTab.click();
   assert.equal(await newTerminal.isDisabled(), true, 'an empty space cannot use another space’s terminal target');
   assert.deepEqual((await api('/terminals')).items, []);
-  const launches = {};
-  for (const entry of ['shortcut', 'status bar', 'pinned draft']) {
-    if (entry !== 'pinned draft') await ownerPage.getByRole('button', { name: 'Implement health checks', exact: true }).click();
-    if (entry === 'shortcut') await ownerPage.keyboard.press('Meta+j');
-    else if (entry === 'status bar') await toggle(ownerPage).click();
-    else {
-      await ownerPage.getByRole('button', { name: 'New session on session/healthz in payments-api' }).click();
-      await newTab.click();
-      await newTerminal.click();
-    }
-    await eventually(async () => (await api('/terminals')).items.length === 1, entry);
-    launches[entry] = (await api('/terminals')).items[0].worktree_id;
+  const healthSession = ownerPage.getByRole('button', { name: 'Implement health checks', exact: true });
+  const pinnedDraft = ownerPage.getByRole('button', { name: 'New session on session/healthz in payments-api' });
+  const scope = ownerPage.getByRole('group', { name: 'Session scope' });
+  async function choose(field, name) {
+    await scope.getByRole('button', { name: field, exact: true }).click();
+    await ownerPage.getByRole('menuitemradio', { name }).click();
+  }
+  async function readLaunch() {
+    await eventually(async () => (await api('/terminals')).items.length === 1, 'one fresh terminal');
+    const [terminal] = (await api('/terminals')).items;
     await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
     await eventually(async () => (await api('/terminals')).items.length === 0, 'terminal closed');
+    return terminal.worktree_id;
   }
-  assert.deepEqual(launches, { shortcut: second.worktree_id, 'status bar': second.worktree_id, 'pinned draft': second.worktree_id });
+  await healthSession.click();
+  await ownerPage.keyboard.press('Meta+j');
+  assert.equal(await readLaunch(), second.worktree_id, 'shortcut');
+  await healthSession.click();
+  await toggle(ownerPage).click();
+  assert.equal(await readLaunch(), second.worktree_id, 'status bar');
+  await pinnedDraft.click();
+  await newTab.click();
+  await newTerminal.click();
+  assert.equal(await readLaunch(), second.worktree_id, 'pinned draft');
   step('⌘J, status bar and pinned draft + menu launch the selected worktree');
+
+  await healthSession.click();
+  await newTab.click();
+  await ownerPage.getByLabel('Open a tab').getByRole('button', { name: 'New session', exact: true }).click();
+  await scope.getByRole('button', { name: 'Branch', exact: true }).waitFor();
+  assert.match(await scope.innerText(), /session\/healthz/);
+  await ownerPage.keyboard.press('Meta+j');
+  const fromTab = await readLaunch();
+
+  await pinnedDraft.click();
+  await choose('Repository', /payments-api/);
+  await choose('Worktree mode', /On branch/);
+  await choose('Branch', /^main/);
+  await newTab.click();
+  await newTerminal.click();
+  const switchedBranch = await readLaunch();
+
+  await pinnedDraft.click();
+  await ownerPage.locator('.tab[data-active=true]').getByRole('button', { name: /Close New session/ }).click();
+  await pinnedDraft.click();
+  await ownerPage.getByText('Continue in the selected session/healthz worktree.').waitFor();
+  await choose('Space', 'Empty Space');
+  await newTab.click();
+  const emptyDisabled = await newTerminal.isDisabled();
+  await newTab.click();
+  assert.deepEqual({ fromTab, switchedBranch, emptyDisabled },
+    { fromTab: second.worktree_id, switchedBranch: first.worktree_id, emptyDisabled: true });
+  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.getByText('Add a repository or folder to open a terminal.').waitFor();
+  assert.equal(await ownerPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0);
+  assert.deepEqual((await api('/terminals')).items, []);
+  await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+  step('fresh terminals follow the tab draft branch, branch changes and switching to an empty space');
   await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
   await newTab.click();
   await newTerminal.click();
