@@ -22,7 +22,7 @@
   align-items: stretch;
 }
 
-.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) > textarea {
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) > :is(textarea, .composer-editor) {
   width: 100%;
 }
 
@@ -293,3 +293,25 @@
 .new-session-foot small {
   font-size: inherit;
 }
+
+.studio-composer .composer-editor {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+
+.composer-editor .cm-editor { max-height: min(30dvh, calc(var(--space-8) * 8)); background: transparent; }
+.composer-editor .cm-editor.cm-focused { outline: none; }
+.composer-editor .cm-scroller { overflow: auto; font-family: inherit; line-height: inherit; scrollbar-width: none; }
+.composer-editor .cm-scroller::-webkit-scrollbar { display: none; }
+.composer-editor .cm-content { padding: 0 var(--space-1); caret-color: var(--ink); }
+.composer-editor .cm-line { padding: 0; }
+.composer-editor .cm-placeholder { color: var(--muted); }
+.composer-editor .cm-marker { display: inline-block; color: var(--ink-2); text-indent: 0; }
+.composer-editor .cm-code { padding: 0 var(--space-1); border-radius: var(--ds-radius-radius-sm); background: var(--surface-3); color: var(--accent); font-family: var(--font-mono); font-size: var(--type-mono-size); }
+.composer-editor .cm-bold { font-weight: 600; }
+.composer-editor .cm-fence { background: var(--surface-3); font-family: var(--font-mono); font-size: var(--type-mono-size); }

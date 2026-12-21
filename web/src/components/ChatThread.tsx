@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
 import { Button, ChatCorner, Icon, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
-import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type Attachment, type FileSelection } from './ComposerAttachments';
+import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
+import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
@@ -38,24 +39,6 @@ function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory
 }
 
 type Part = Message['parts'][number];
-
-const LIST_LINE = /^(\s*)(?:([-*+])|(\d+)([.)]))\s+(.*)$/;
-
-function composerEdit(key: string, shift: boolean, value: string, start: number, end: number) {
-  if (key === '`' && start !== end) {
-    const selected = value.slice(start, end);
-    const wrap = selected.includes('\n') ? ['```\n', '\n```'] : ['`', '`'];
-    return { from: start, to: end, text: wrap[0] + selected + wrap[1], select: [start + wrap[0].length, end + wrap[0].length] };
-  }
-  if (key !== 'Enter' || !shift || start !== end) return undefined;
-  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-  const item = LIST_LINE.exec(value.slice(lineStart, start));
-  if (!item) return undefined;
-  if (!item[5]) return { from: lineStart, to: end, text: '', select: [lineStart, lineStart] };
-  const marker = item[2] || `${Number(item[3]) + 1}${item[4]}`;
-  const text = `\n${item[1]}${marker} `;
-  return { from: start, to: end, text, select: [start + text.length, start + text.length] };
-}
 
 const stripCd = (command: string) => command.replace(/^cd (?:\/[\w.-]+)*\/worktrees\/wt_[A-Z0-9]+\s*(?:;|&&)\s*/, '');
 
@@ -227,7 +210,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [sideQuestion, setSideQuestion] = useState<SideQuestionState | null>(null);
-  const composerRef = useGrowingComposer(draft);
+  const composerRef = useRef<ComposerHandle>(null);
   const threadRef = useRef<HTMLElement>(null);
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const sideQuestionInputRef = useRef<HTMLInputElement>(null);
@@ -491,10 +474,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                     const prefix = `Revise "${target.title || target.id}": `;
                     setDraft((prev) => (!prev.trim() || /^Revise ".*":\s*$/.test(prev) ? prefix : prev));
                     requestAnimationFrame(() => {
-                      const el = composerRef.current;
-                      if (!el) return;
-                      el.focus();
-                      el.setSelectionRange(el.value.length, el.value.length);
+                      composerRef.current?.focusEnd();
                     });
                   }} />;
                 }
@@ -650,32 +630,9 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
               </ul>
             )}
             <AttachmentList files={files} disabled={sending} onChange={updateFiles} />
-            <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
+            <ComposerEditor ref={composerRef} value={draft} onChange={setDraft} label="Message" maxLength={20_000}
               placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
-              rows={1} maxLength={20_000} onKeyDown={(event) => {
-                const area = event.currentTarget;
-                const edit = event.nativeEvent.isComposing ? undefined : composerEdit(event.key, event.shiftKey, area.value, area.selectionStart, area.selectionEnd);
-                if (edit) {
-                  event.preventDefault();
-                  area.setSelectionRange(edit.from, edit.to);
-                  const applied = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete');
-                  if (applied) area.setSelectionRange(edit.select[0], edit.select[1]);
-                  else {
-                    setDraft(area.value.slice(0, edit.from) + edit.text + area.value.slice(edit.to));
-                    requestAnimationFrame(() => area.setSelectionRange(edit.select[0], edit.select[1]));
-                  }
-                  return;
-                }
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
-                    event.preventDefault();
-                    void send('interrupt');
-                    return;
-                  }
-                  event.preventDefault();
-                  void send();
-                }
-              }} />
+              onEnter={(modified) => void send(modified && busy && canQueue ? 'interrupt' : undefined)} />
             {fileError && <p role="alert" className="form-error">{fileError}</p>}
             <div className="lx-composer-bar composer-toolbar">
               <AttachmentPicker files={files} disabled={sending} onChange={updateFiles} onError={setFileError} />

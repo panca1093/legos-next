@@ -13,8 +13,17 @@
   align-items: center;
   gap: var(--space-2);
   padding-block: var(--space-3);
-  border-right: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--surface-2);
+}
+
+.workbench-body .studio-rail::after {
+  content: '';
+  position: absolute;
+  top: var(--header-height);
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
 }
 
 .workbench-body .studio-rail .icon-button {
@@ -124,7 +133,6 @@
 
 .studio-tab-dock {
   align-items: center;
-  border-bottom: 1px solid var(--line);
 }
 
 .studio-tab-dock .header-cluster {
