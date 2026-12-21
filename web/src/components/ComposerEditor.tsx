@@ -117,9 +117,18 @@ export const ComposerEditor = forwardRef<ComposerHandle, {
           hint.current.of(placeholder(latest.current.placeholder)),
           EditorView.contentAttributes.of({ 'aria-label': latest.current.label }),
           EditorView.contentAttributes.compute(['doc'], (state) => ({ 'data-value': state.doc.toString() })),
-          EditorState.transactionFilter.of((tr) => tr.docChanged && tr.newDoc.length > latest.current.maxLength
-            ? [tr, { changes: { from: latest.current.maxLength, to: tr.newDoc.length }, sequential: true }]
-            : tr),
+          EditorState.transactionFilter.of((tr) => {
+            let overflow = tr.docChanged ? tr.newDoc.length - latest.current.maxLength : 0;
+            if (overflow <= 0) return tr;
+            const edits: { from: number; to: number; insert: string }[] = [];
+            tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => edits.push({ from, to, insert: inserted.toString() }));
+            for (let i = edits.length - 1; i >= 0 && overflow > 0; i--) {
+              const cut = Math.min(overflow, edits[i].insert.length);
+              edits[i].insert = edits[i].insert.slice(0, edits[i].insert.length - cut);
+              overflow -= cut;
+            }
+            return [{ changes: edits, userEvent: tr.annotation(Transaction.userEvent) ?? 'input' }];
+          }),
           markdownLook,
           Prec.highest(keymap.of([
             { key: 'Enter', run: () => { latest.current.onEnter(false); return true; } },

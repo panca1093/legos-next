@@ -165,6 +165,19 @@ try {
   assert.equal(await second.locator('ul > li').count(), 2);
   step('changed-files card after a second turn shows only that turn\'s file; globs and >= stay plain, a loose list stays one list');
 
+  await put('x'.repeat(19_999));
+  await composer.press('End');
+  await page.keyboard.insertText('abc');
+  let full = await composer.getAttribute('data-value');
+  assert.equal(full.length, 20_000, 'a paste over the limit is cut to the limit');
+  assert.equal(full.slice(-2), 'xa', 'the cut takes the end of the pasted text, not existing text');
+  await composer.press('Home');
+  await page.keyboard.type('Z');
+  full = await composer.getAttribute('data-value');
+  assert.equal(full.length, 20_000, 'typing at the limit adds nothing');
+  assert.equal(full.slice(0, 3), 'xxx', 'typing at the limit does not delete the tail either');
+  step('composer cuts a paste to 20,000 characters without dropping existing text');
+
   await put('sent with ctrl enter');
   await composer.press('Control+Enter');
   await page.locator('.user-message', { hasText: 'sent with ctrl enter' }).waitFor({ timeout: 15000 });
@@ -175,6 +188,8 @@ try {
   for (const pinned of [true, false]) {
     await page.evaluate((value) => { if (document.querySelector('.studio-rail-zone').dataset.pinned !== String(value)) document.querySelector('.studio-rail-grip').click(); }, pinned);
     await sleep(300);
+    const title = await page.locator('.sidebar-cluster > :first-child > span').first().boundingBox();
+    assert(title && title.x >= 0 && title.x < 24, `fullscreen title sits in the window corner with the rail ${pinned ? 'pinned' : 'hidden'} (x=${title?.x})`);
     const box = await sidebarToggle.boundingBox();
     assert(box && box.x >= 0 && box.x < 160, `fullscreen sidebar toggle stays on screen with the rail ${pinned ? 'pinned' : 'hidden'} (x=${box?.x})`);
   }
