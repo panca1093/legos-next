@@ -165,11 +165,11 @@ try {
     await page.getByLabel('Server address').fill(n1.origin);
     await page.getByLabel('Code character 1').fill(n1.code);
     await page.getByRole('button', { name: /^Pair/ }).click();
-    await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
-    await page.getByRole('textbox', { name: /^Name/ }).fill('Codex');
-    await page.getByRole('button', { name: /^Codex/ }).click();
+    await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+    await page.getByRole('textbox', { name: /^Agent name/ }).fill('Codex');
+    await page.getByLabel('Harness').selectOption({ label: 'Codex' });
     const started = performance.now();
-    await page.getByRole('button', { name: /Start together/ }).click();
+    await page.getByRole('button', { name: /^Start with / }).click();
     const intro = page.getByText(/I'm your first teammate/);
     await intro.waitFor({ timeout: 10000 });
     const introMs = Math.round(performance.now() - started);
@@ -180,7 +180,7 @@ try {
     n1.agentId = (await n1.items('/agents'))[0].id;
 
     await check('N1 intro, name question appear after Start with zero prompts and zero usage', async () => {
-      console.log(`  intro visible ${introMs} ms after Start together (includes agent creation + app render)`);
+      console.log(`  intro visible ${introMs} ms after Start (includes agent creation + app render)`);
       assert.equal(n1.prompted(), 0, 'prompt log must be empty');
       assert.equal(await n1.runs(), 0, 'no run/usage rows');
       assert.deepEqual(await cardsOf(n1), ['home_intro', 'home_name']);
@@ -232,8 +232,8 @@ try {
     const tourDialog = () => page.locator('[role=dialog][aria-modal=true]');
     const tourTitles = ['The rail', 'The sidebar', 'Needs you', 'The composer'];
     await check('tour: Next walks rail, sidebar, Needs you, composer, then Done restores the prior view', async () => {
-      await page.getByRole('button', { name: 'Board · all goals' }).click();
-      const viewBefore = await page.locator('nav[aria-label="Primary navigation"] [aria-current="page"]').getAttribute('aria-label');
+      await page.getByRole('button', { name: 'Work Items' }).click();
+      await page.getByRole('main', { name: 'Board' }).waitFor();
       await page.getByRole('button', { name: 'Sessions & code' }).click();
       await page.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Show me around/ }).click();
       const prompts = n1.prompted();
@@ -248,7 +248,6 @@ try {
       assert.equal(n1.prompted(), prompts, 'tour makes no prompt call');
       assert.equal(await n1.runs(), 0);
       assert.equal(await page.locator('nav[aria-label="Primary navigation"] [aria-current="page"]').getAttribute('aria-label'), 'Sessions & code');
-      assert.ok(viewBefore); // visited Board first, tour started from Sessions
     });
     await check('tour: Skip, Escape and keyboard (Tab stays inside, Enter advances) all close it and restore navigation', async () => {
       const start = async () => { await page.getByRole('group', { name: 'Where to start' }).getByRole('button', { name: /Show me around/ }).click(); await tourDialog().waitFor(); };
@@ -733,29 +732,35 @@ try {
         // Draft goals are sessionless (they run in the space's goals chat), so the destination is the goal's space.
         const space = (await n2.items('/spaces')).find((x) => x.id === goal.space_id);
         assert.equal(goal.session_id ?? null, null);
-        await p2.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
-        await p2.locator('.lx-landing', { hasText: space.name }).waitFor();
-        const branchChip = p2.getByRole('button', { name: /^(Base branch|Branch)$/ });
+        const landing = p2.getByRole('heading', { name: /What.s next for|What are we working on\?/ });
+        await landing.waitFor();
+        const scope = p2.getByRole('group', { name: 'Session scope' });
+        const spaceChip = scope.getByRole('button', { name: 'Space', exact: true });
+        assert.equal(await spaceChip.innerText(), space.name, `${title}: the goal's space is selected`);
+        const branchChip = scope.getByRole('button', { name: /^(Base branch|Branch)$/ });
         if (goal.candidate?.branch) {
           assert.ok((await branchChip.innerText()).includes(goal.candidate.branch), `${title}: the goal's branch is selected`);
           if (goal.candidate.worktree_id) assert.match(await p2.getByRole('button', { name: 'Worktree mode' }).innerText(), /On branch/);
         } else if (await branchChip.count()) assert.match(await branchChip.innerText(), /main/, `${title}: starts from main`);
         assert.equal(await p2.locator('section.chat-thread').isHidden(), true, `left the home chat for ${title}`);
         await shotBoth(p2, `g5-19-go-to-studio-${i}`);
-        if (/look into/.test(await p2.getByRole('heading', { name: /What should we look into in/ }).innerText().catch(() => ''))) await shotBoth(p2, 'g5-24-landing-space');
+        if (await landing.innerText() === 'What are we working on?') await shotBoth(p2, 'g5-24-landing-space');
         await p2.reload();
         await p2.getByRole('region', { name: 'Your work' }).waitFor();
       }
     });
 
     await check('Your work Plan something new / New task choose an entry mode without a prompt call', async () => {
+      await p2.reload();
+      const work = p2.getByRole('region', { name: 'Your work' });
+      await work.waitFor();
       const prompts = n2.prompted();
-      await p2.getByRole('region', { name: 'Your work' }).getByRole('button', { name: 'Plan something new' }).click();
+      await work.getByRole('button', { name: 'Plan something new' }).click();
       await p2.getByText("What do you want to orchestrate? I'll break it into goals.").last().waitFor();
       assert.equal((await n2.api('/home')).mode, 'plan');
       assert.equal(n2.prompted(), prompts);
       await p2.reload();
-      await p2.getByRole('region', { name: 'Your work' }).getByRole('button', { name: 'New task' }).click();
+      await work.getByRole('button', { name: 'New task' }).click();
       await replies(p2).filter({ hasText: 'Brainstorm first' }).waitFor({ timeout: 15000 });
       const labels = await replyLabels(p2);
       assert.ok(labels.includes('Brainstorm first') && labels.length >= 2 && labels.length <= 4, `brainstorm stays reachable with accepted goals: ${labels}`);
@@ -817,19 +822,24 @@ try {
   await check('new-thread landing for an agent, a repo and a space renders on desktop and fits a phone in light and dark', async () => {
     const landings = async (page, tag, phone) => {
       const seen = new Set();
+      const tree = page.getByRole('complementary', { name: 'Workspace tree' });
+      const newChat = tree.getByRole('button', { name: /^New chat with / }).first();
+      const scopedSessions = tree.getByRole('button', { name: /^New session in / });
+      if (phone) await page.getByRole('tab', { name: /Home Chat/ }).waitFor();
       const sidebar = async () => {
         const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
-        if (phone && (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await tree.waitFor();
       };
       await sidebar();
-      await page.getByRole('button', { name: /^New chat with / }).first().waitFor();
-      await page.getByRole('button', { name: /^New session in / }).first().waitFor();
-      const count = (await page.getByRole('button', { name: /^New session in / }).count()) + 1;
+      await newChat.waitFor();
+      await scopedSessions.first().waitFor();
+      const count = (await scopedSessions.count()) + 1;
       for (let index = 0; index < count; index++) {
         await sidebar();
-        if (index === 0) await page.getByRole('button', { name: /^New chat with / }).first().click();
-        else await page.getByRole('button', { name: /^New session in / }).nth(index - 1).click();
-        const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for|What should we look into in/ });
+        if (index === 0) await newChat.click();
+        else await scopedSessions.nth(index - 1).click();
+        const heading = page.getByRole('heading', { name: /What are we working on\?|What.s next for/ });
         await heading.waitFor();
         const kind = /working on/.test(await heading.innerText()) ? 'agent' : /next for/.test(await heading.innerText()) ? 'repo' : 'space';
         if (seen.has(kind)) continue;
@@ -851,8 +861,9 @@ try {
     const dialogOpen = async (page) => { await page.getByRole('button', { name: 'Add space or repository' }).click(); await page.getByRole('dialog').waitFor(); };
     await dialogOpen(p6);
     await shotBoth(p6, 'g5-25-dialog-new-space');
-    await p6.getByRole('dialog').getByRole('button', { name: 'Add Repo to Space' }).click();
-    await p6.getByLabel('Target space').waitFor();
+    const dialog = p6.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Add repository instead' }).click();
+    await dialog.getByRole('combobox', { name: 'Space', exact: true }).waitFor();
     await shotBoth(p6, 'g5-25-dialog-add-repo');
     await p6.keyboard.press('Escape');
     const phone = await open(n6, { width: 390, height: 844 });

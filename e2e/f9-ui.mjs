@@ -97,10 +97,10 @@ try {
   await pageA.getByLabel('Server address').fill(`http://127.0.0.1:${portA}`);
   await pageA.getByLabel('Code character 1').fill(codeA);
   await pageA.getByRole('button', { name: /^Pair/ }).click();
-  await pageA.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
-  await pageA.getByRole('button', { name: /^Codex/ }).waitFor();
-  assert.ok(await pageA.getByRole('button', { name: /Start together/ }).isDisabled());
-  pass('fresh install offers engine preparation and blocks Start before selection');
+  await pageA.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+  await pageA.getByLabel('Harness').locator('option', { hasText: 'Codex' }).waitFor({ state: 'attached' });
+  assert.ok(await pageA.getByRole('button', { name: /^Start with / }).isDisabled());
+  pass('fresh install offers the Codex harness and blocks Start until the engine is signed in');
   await ctxA.close();
   daemonA.kill();
 
@@ -159,9 +159,9 @@ try {
   await page.getByLabel('Code character 1').fill(codeB);
   await page.getByRole('button', { name: /^Pair/ }).click();
 
-  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
-  await page.getByRole('button', { name: /^Codex/ }).click();
-  await page.getByRole('button', { name: /Start together/ }).click();
+  await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
+  await page.getByLabel('Harness').selectOption({ label: 'Codex' });
+  await page.getByRole('button', { name: /^Start with / }).click();
   await page.getByLabel('Direct agents').getByText('Rhea').waitFor();
   await shotBoth(page, 'f9-standing-chat');
   const elapsedSec = ((performance.now() - t0) / 1000).toFixed(2);

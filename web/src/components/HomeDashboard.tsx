@@ -15,6 +15,8 @@ type Activity = Schema['ActivityRow'];
 type Detail = { label: string; search?: string; source?: 'activity'; run?: Run; activity?: Activity };
 export type HistoryTarget = Detail;
 
+const ACTIVITY_PAGE_SIZE = 50;
+const ACTIVITY_SOURCE_LIMIT = 200;
 const CAP_PRESETS = [250, 500, 800, 1200];
 const ranges = [{ value: '7d', label: '7 days' }, { value: '24h', label: '24 hours' }, { value: '1h', label: '1 hour' }] as const;
 type Range = typeof ranges[number]['value'];
@@ -96,7 +98,8 @@ function useHomeData(api: Client, refresh: number, range: Range) {
         get<Summary>(`/metrics/summary?range=${range}`),
         get<{ items?: AgentMetrics }>(`/metrics/agents?range=${range}`),
         get<ThroughputSnapshot>(`/metrics/throughput?range=${range}&bucket=${range === '7d' ? 'day' : 'hour'}`),
-        get<Page<Run>>('/runs'), get<Page<Activity>>('/activity?latest=true'),
+        get<Page<Run>>(`/runs?limit=${ACTIVITY_SOURCE_LIMIT}`),
+        get<Page<Activity>>(`/activity?latest=true&limit=${ACTIVITY_SOURCE_LIMIT}`),
         optional<Schema['Packet']>('/packets'), optional<Schema['McpServer']>('/mcp-servers'), optional<Schema['SkillVersion']>('/skills'),
       ]).then(([settings, spaces, summary, metrics, throughput, runs, activity, packets, servers, skills]) => {
         if (!live) return;
@@ -140,6 +143,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
   const [chart, setChart] = useState<'issues_done' | 'tokens'>('issues_done');
   const [chartIndex, setChartIndex] = useState<number>();
   const [dock, setDock] = useState<'mcp' | 'skills'>('mcp');
+  const [activityPage, setActivityPage] = useState(0);
   const [search, setSearch] = useState('');
   const [activityFilter, setActivityFilter] = useState('All');
   const [sort, setSort] = useState<{ key: Sort; ascending: boolean }>({ key: 'issues', ascending: false });
@@ -199,6 +203,13 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
     && (activityFilter === 'All' || row.status === activityFilter)
     && `${row.code} ${row.title} ${row.owner} ${data?.spaces.find((item) => item.id === row.space)?.name || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
+  const lastActivityPage = Math.max(0, Math.ceil(matches.length / ACTIVITY_PAGE_SIZE) - 1);
+  const page = Math.min(activityPage, lastActivityPage);
+  const pageStart = page * ACTIVITY_PAGE_SIZE;
+  const visibleActivities = matches.slice(pageStart, pageStart + ACTIVITY_PAGE_SIZE);
+  useEffect(() => { setActivityPage(0); }, [search, activityFilter, spaceFilter]);
+  useEffect(() => { setActivityPage((current) => Math.min(current, lastActivityPage)); }, [lastActivityPage]);
+
   const metrics = data?.metrics.slice().sort((a, b) => {
     const order = sort.key === 'name' ? (a.name || '').localeCompare(b.name || '') : (a[sort.key] || 0) - (b[sort.key] || 0);
     return sort.ascending ? order : -order;
@@ -210,12 +221,12 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
     <div className="home-content">
       <header className="home-header">
         <div className="home-header-title">
-          <h1>Home</h1>
-          <p className="home-subtitle">Universal control plane for distributed workflows — build alongside autonomous agents.</p>
+          <h1>Agent Dashboard</h1>
+          <p className="home-subtitle">Monitor your agents, workspaces and recent activity.</p>
         </div>
         <div className="home-actions">
-          <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add space</Button>
-          <Button size="md" variant="primary" icon="plus" className="home-new-session" onClick={() => onNewSession()}>New session</Button>
+          <Button size="md" icon="plus" onClick={() => onAddSpace()}>Add workspace</Button>
+          <Button size="md" variant="primary" icon="plus" onClick={() => onNewSession()}>New session</Button>
         </div>
       </header>
       {(error || saveError) && <p role="alert" className="form-error">{error || saveError}</p>}
@@ -454,7 +465,7 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
                 <th scope="col" className="home-align-end">Cost</th><th scope="col">Status</th><th scope="col" className="home-align-end">Time</th></tr></thead>
               <tbody>
                 {matches.length === 0 && <tr><td className="home-empty" colSpan={6}>No matching agent activities.</td></tr>}
-                {matches.map((row) => <tr key={row.id}>
+                {visibleActivities.map((row) => <tr key={row.id}>
                   <td className="home-numbers home-muted">{row.code || '—'}</td>
                   <td><button type="button" className="home-plain" onClick={() => onHistory(row.detail)}>{row.title}</button>
                     {row.space && <div className="home-activity-space home-muted"><Icon name="folder" size={13} />
@@ -470,6 +481,13 @@ export function HomeDashboard({ api, refresh, agents, allAgents, engines, trees,
               </tbody>
             </table>
           </div>
+          {lastActivityPage > 0 && <footer className="home-section-heading home-pagination" aria-label="Activity pagination">
+            <span className="home-muted" aria-live="polite">{pageStart + 1}–{pageStart + visibleActivities.length} of {matches.length}</span>
+            <div className="home-actions">
+              <Button variant="quiet" size="sm" disabled={page === 0} onClick={() => setActivityPage(page - 1)}>Previous page</Button>
+              <Button variant="quiet" size="sm" disabled={page === lastActivityPage} onClick={() => setActivityPage(page + 1)}>Next page</Button>
+            </div>
+          </footer>}
         </section>
       </>}
     </div>

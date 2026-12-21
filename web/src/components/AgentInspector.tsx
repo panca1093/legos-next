@@ -155,7 +155,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
   const recentRuns = runs?.filter((run) => !activeRuns.includes(run)) ?? [];
   const q = query.trim().toLowerCase();
   const modelPage = tab === 'model' && !archived;
-  const settingsSection = { profile: 'Profile', model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
+  const settingsSection = { profile: 'Your agent', model: 'Harness and model', soul: 'Soul', instructions: 'Instructions',
     memory: 'Memory', skills: 'Skills', 'agent-tools': 'Tools' }[tab as 'profile' | 'model' | 'soul' | 'instructions' | 'memory' | 'skills' | 'agent-tools'];
   const inSettings = tab === 'settings' || Boolean(settingsSection);
   const identity = tab === 'soul' ? 'SOUL.md' : tab === 'instructions' ? 'AGENTS.md' : undefined;
@@ -169,7 +169,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
     {header && createPortal(<div role="tablist" aria-label="Agent inspector" className="flex items-center gap-1">
       {TABS.map(({ id: key, label, icon }) => <button key={key} type="button" role="tab" aria-selected={tab === key || (key === 'home' && inSettings)}
         onClick={() => setTab(key)} aria-label={label} title={label} className="flex shrink-0 items-center gap-1 rounded-ds-sm px-1 py-1 text-body-sm text-[var(--ink-muted)] hover:text-[var(--ink)] aria-selected:bg-[var(--surface-hover)] aria-selected:text-[var(--ink)]">
-        <Icon name={icon} size={14} /><span className="agent-tab-title">{label}</span>
+        <Icon name={icon} size={16} />
         {key === 'home' && needsCount > 0 && <span className="rounded-full bg-[var(--warn-tint)] px-1 text-[var(--warn)]">{needsCount}</span>}
       </button>)}
     </div>, header)}

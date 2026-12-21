@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, FolderOpen, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, ChatCorner, ComposerChip, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
+import { Button, ChatCorner, Icon, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
+import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type Attachment, type FileSelection } from './ComposerAttachments';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
 import type { Schema } from '../lib/client';
@@ -9,7 +10,7 @@ import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
 import { HandoffCard } from './HandoffCard';
-import { DraftCard, HomeEntriesCard, HomeNameCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
+import { DraftCard, HomeEntriesCard, HomeNameCard, HomeSetupCard, HomeWorkCard, homeReplies, type HomeContext } from './HomeCards';
 import { Markdown } from './Markdown';
 
 function MemoryReceipt({ memory, onOpen }: { memory: NonNullable<Message['memory']>; onOpen?: (scopeKey: string, noteId: string) => void }) {
@@ -138,7 +139,6 @@ export function PermissionCard({ value, agents = [], onAnswer }: {
   </ApprovalCard>;
 }
 
-type Attachment = NonNullable<Schema['ChatInput']['attachments']>[number];
 type Quote = NonNullable<Schema['ChatInput']['quotes']>[number];
 type Delivery = Schema['ChatInput']['delivery'];
 type SendOptions = { delivery?: Delivery; quotes?: Quote[] };
@@ -152,7 +152,6 @@ type SideQuestionState = {
   loading: boolean;
   error: string;
 };
-type Selection = { name: string; kind: 'file' | 'folder'; files: { path: string; file: File }[] };
 
 function messagePreview(message: Message) {
   const text = message.parts
@@ -165,20 +164,12 @@ function messagePreview(message: Message) {
   return attachment?.name || 'Queued message';
 }
 
-function read(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}
-
 type Props = {
   archived?: boolean;
   label: string;
   kind: Tab['kind'];
   lead?: Schema['Agent'];
+  spaceName?: string;
   repo?: string;
   branch?: string;
   messages: Message[];
@@ -202,47 +193,22 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => saveChatPrefs(prefs), [prefs]);
   const [sending, setSending] = useState(false);
-  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
-  const [files, setFiles] = useState<Selection[]>([]);
+  const [files, setFiles] = useState<FileSelection[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [fileError, setFileError] = useState('');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [sideQuestion, setSideQuestion] = useState<SideQuestionState | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-  const fitComposer = useCallback(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    // A hidden tab measures 0; keep the natural one-row height instead of pinning 0px.
-    if (el.scrollHeight) el.style.height = `${el.scrollHeight}px`;
-  }, []);
-  useLayoutEffect(fitComposer, [draft, fitComposer]);
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    // Text rewraps when the width changes (window, panels, a hidden tab shown again).
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth === width) return;
-      width = el.clientWidth;
-      fitComposer();
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [fitComposer]);
+  const composerRef = useGrowingComposer(draft);
   const threadRef = useRef<HTMLElement>(null);
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const sideQuestionInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { folderInput.current?.setAttribute('webkitdirectory', ''); }, []);
   const request = useRef<{ signature: string; key: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -356,22 +322,7 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [attachQuote, onSideQuestion, openSideQuestion, readSelection, selection, sideQuestion]);
 
-  function addFiles(input: HTMLInputElement, folder: boolean) {
-    const picked = Array.from(input.files || []);
-    input.value = '';
-    if (!picked.length) return;
-    const added: Selection[] = folder ? [{
-      name: picked[0].webkitRelativePath.split('/')[0],
-      kind: 'folder',
-      files: picked.map((file) => ({ path: file.webkitRelativePath.split('/').slice(1).join('/'), file })),
-    }] : picked.map((file) => ({ name: file.name, kind: 'file', files: [{ path: file.name, file }] }));
-    const next = [...files, ...added];
-    const all = next.flatMap((item) => item.files);
-    if (next.length > 6 || all.length > 128 || all.reduce((total, entry) => total + entry.file.size, 0) > 8 * 1024 * 1024) {
-      setFileError('Attach up to six selections, 128 files and 8 MiB total');
-      return;
-    }
-    setFileError('');
+  function updateFiles(next: FileSelection[]) {
     request.current = null;
     setFiles(next);
   }
@@ -384,17 +335,15 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
     const delivery: Delivery | undefined = canQueue && busy ? (explicitDelivery ?? 'queue') : undefined;
     const signature = JSON.stringify({ text, delivery: delivery ?? null, quotes: cited });
     if (request.current?.signature !== signature) request.current = { signature, key: crypto.randomUUID() };
+    const key = request.current.key;
     setSending(true);
     try {
       setFileError('');
-      const encoded = await Promise.all(picked.map(async (selection) => ({
-        name: selection.name, kind: selection.kind,
-        files: await Promise.all(selection.files.map(async ({ path, file }) => ({ path, data: await read(file) }))),
-      })));
+      const encoded = await encodeAttachments(picked);
       const options: SendOptions | undefined = delivery || cited.length
         ? { ...(delivery ? { delivery } : {}), ...(cited.length ? { quotes: cited } : {}) }
         : undefined;
-      if (await onSend(text, request.current.key, encoded, options)) {
+      if (await onSend(text, key, encoded, options)) {
         if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
@@ -529,6 +478,7 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
                 }
                 if (home && part.type === 'card' && part.card) {
                   const id = `${message.id}:${index}`;
+                  if (part.card === 'home_intro') return <HomeSetupCard key={id} api={home.api} agentId={home.home.agent_id} onApps={home.onApps} />;
                   if (part.card === 'home_name') return latestHomeCard.get('home_name') === id
                     ? <HomeNameCard key={id} home={home.home} onName={home.onName} /> : null;
                   if (part.card === 'home_entries') return latestHomeCard.get('home_entries') === id && home.home.state === 'entries' && home.home.mode === 'none'
@@ -655,19 +605,7 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
           </div>
         )}
         {replies.length > 0 && <QuickReplies options={replies} />}
-        <form className="lx-composer lx-composer-grow" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-          <div className="lx-composer-ctx">
-            {kind === 'agent' && lead ? (
-              <ComposerChip icon="chat" label={`Direct · ${lead.name}`} />
-            ) : repo ? (
-              <>
-                <ComposerChip icon="repo" label={repo} />
-                {branch && <ComposerChip icon="branch" label={branch} />}
-              </>
-            ) : (
-              <ComposerChip icon="folder" label="No worktree" />
-            )}
-          </div>
+        <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           <div className="lx-composer-card">
             {quotes.length > 0 && (
               <ul className="quote-chips" aria-label="Attached quotes">
@@ -688,8 +626,9 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
                 ))}
               </ul>
             )}
+            <AttachmentList files={files} disabled={sending} onChange={updateFiles} />
             <textarea ref={composerRef} data-ds-raw="multiline composer needing onKeyDown" value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Message"
-              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : 'Ask anything, @ to mention agents, / for commands'}
+              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
               rows={1} maxLength={20_000} onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   if ((event.metaKey || event.ctrlKey) && busy && canQueue) {
@@ -702,48 +641,42 @@ export function ChatThread({ archived, label, kind, lead, repo, branch, messages
                 }
               }} />
             {fileError && <p role="alert" className="form-error">{fileError}</p>}
-            {files.length > 0 && <ul className="flex flex-wrap gap-2">
-              {files.map((file, index) => <li className="flex items-center gap-2" key={`${index}:${file.name}`}>
-                <span>{file.name}</span><button type="button" className="icon-button" aria-label={`Remove ${file.name}`} disabled={sending}
-                  onClick={() => { setFiles(files.filter((_, i) => i !== index)); request.current = null; }}><X size={13} aria-hidden /></button>
-              </li>)}
-            </ul>}
             <div className="lx-composer-bar composer-toolbar">
-              <input type="file" multiple hidden ref={fileInput} onChange={(event) => addFiles(event.currentTarget, false)} />
-              <input type="file" multiple hidden ref={folderInput} onChange={(event) => addFiles(event.currentTarget, true)} />
-              <button type="button" className="icon-button attachment-toggle" aria-label="Attachments" aria-expanded={attachmentsOpen}
-                disabled={sending} onClick={() => setAttachmentsOpen(!attachmentsOpen)}>
-                <Paperclip size={14} aria-hidden /><span className="font-mono">{files.length}</span>
-              </button>
-              {attachmentsOpen && <div className="attachment-menu" onKeyDown={(event) => {
-                if (event.key === 'Escape') setAttachmentsOpen(false);
-              }}>
-                <button type="button" className="account-action" onClick={() => { fileInput.current?.click(); setAttachmentsOpen(false); }}>
-                  <Paperclip size={14} aria-hidden />Attach files
+              <AttachmentPicker files={files} disabled={sending} onChange={updateFiles} onError={setFileError} />
+              <div className="composer-actions">
+                {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
+                {busy && canQueue && (
+                  <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
+                    Interrupt <Kbd>⌘↵</Kbd>
+                  </Button>
+                )}
+                <button
+                  type="submit"
+                  className="lx-send"
+                  aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
+                  title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
+                  disabled={sending || (!draft.trim() && !files.length)}
+                >
+                  <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
                 </button>
-                <button type="button" className="account-action" onClick={() => { folderInput.current?.click(); setAttachmentsOpen(false); }}>
-                  <FolderOpen size={14} aria-hidden />Attach a folder
-                </button>
-              </div>}
-              {engineControl && <div className="composer-engine">{lead && <AgentIcon agent={lead} size="xs" showTooltip={false} />}{engineControl}</div>}
-              <span className="flex-1" />
-              {accessControl}
-              {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
-              {busy && canQueue && (
-                <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
-                  Interrupt <Kbd>⌘↵</Kbd>
-                </Button>
-              )}
-              <button
-                type="submit"
-                className="lx-send"
-                aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
-                title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
-                disabled={sending || (!draft.trim() && !files.length)}
-              >
-                <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
-              </button>
+              </div>
             </div>
+          </div>
+          <div className="composer-meta composer-meta-chat">
+            <div className="composer-scope">
+              {lead && <span className="composer-agent" title={lead.name}>
+                <AgentIcon agent={lead} size="sm" showTooltip={false} /><span>{lead.name}</span>
+              </span>}
+              {lead && <Icon name="chevronRight" size={12} />}
+              <span className="composer-path" title={kind === 'agent' ? 'Direct chat' : [spaceName, repo || 'No worktree', branch].filter(Boolean).join(' · ')}>
+                {kind === 'agent' ? <><Icon name="chat" size={14} />Direct chat</> : <>
+                  {spaceName && <><Icon name="spaces" size={13} /><span>{spaceName}</span><Icon name="chevronRight" size={12} /></>}
+                  <Icon name={repo ? 'repo' : 'folder'} size={14} /><span>{repo || 'No worktree'}</span>
+                  {branch && <><Icon name="branch" size={14} /><span className="composer-branch">{branch}</span></>}
+                </>}
+              </span>
+            </div>
+            <div className="composer-pickers">{engineControl}{accessControl}</div>
           </div>
         </form>
       </div>

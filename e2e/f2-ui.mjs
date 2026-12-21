@@ -61,6 +61,7 @@ precmd() {
   git('init', '-b', 'main');
   git('add', '.');
   git('commit', '-m', 'Add health handler and tests');
+  git('branch', 'unmounted');
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const code = execFileSync(studio, ['init', '--port', String(port)], { env, encoding: 'utf8' })
@@ -88,6 +89,7 @@ precmd() {
   assert.deepEqual(pair.device.permissions, ['terminal']);
   assert.deepEqual(guest.device.permissions, []);
   const space = (await api('/spaces', 'POST', { name: 'Payments' }, 201)).id;
+  await api('/spaces', 'POST', { name: 'Empty Space' }, 201);
   const lead = (await api('/agents', 'POST', {
     name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space],
   }, 201)).id;
@@ -150,8 +152,97 @@ precmd() {
   await openGuest.waitFor();
   await guestPage.keyboard.press('Meta+j');
   assert.equal(await guestPage.getByRole('region', { name: /Terminal in/ }).count(), 0);
-  await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
+  const newTab = ownerPage.getByRole('button', { name: 'New tab', exact: true });
+  const newTerminal = ownerPage.getByRole('button', { name: 'Terminal session', exact: true });
+  await ownerPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await newTab.click();
+  assert.equal(await newTerminal.isDisabled(), true, 'an empty space cannot use another space’s terminal target');
+  assert.deepEqual((await api('/terminals')).items, []);
+  const healthSession = ownerPage.getByRole('button', { name: 'Implement health checks', exact: true });
+  const pinnedDraft = ownerPage.getByRole('button', { name: 'New session on session/healthz in payments-api' });
+  const scope = ownerPage.getByRole('group', { name: 'Session scope' });
+  async function choose(field, name) {
+    await scope.getByRole('button', { name: field, exact: true }).click();
+    await ownerPage.getByRole('menuitemradio', { name }).click();
+  }
+  async function readLaunch() {
+    await eventually(async () => (await api('/terminals')).items.length === 1, 'one fresh terminal');
+    const [terminal] = (await api('/terminals')).items;
+    await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+    await eventually(async () => (await api('/terminals')).items.length === 0, 'terminal closed');
+    return terminal.worktree_id;
+  }
+  await healthSession.click();
   await ownerPage.keyboard.press('Meta+j');
+  assert.equal(await readLaunch(), second.worktree_id, 'shortcut');
+  await healthSession.click();
+  await toggle(ownerPage).click();
+  assert.equal(await readLaunch(), second.worktree_id, 'status bar');
+  await pinnedDraft.click();
+  await newTab.click();
+  await newTerminal.click();
+  assert.equal(await readLaunch(), second.worktree_id, 'pinned draft');
+  step('⌘J, status bar and pinned draft + menu launch the selected worktree');
+
+  await healthSession.click();
+  await newTab.click();
+  await ownerPage.getByLabel('Open a tab').getByRole('button', { name: 'New session', exact: true }).click();
+  await scope.getByRole('button', { name: 'Branch', exact: true }).waitFor();
+  assert.match(await scope.innerText(), /session\/healthz/);
+  await ownerPage.keyboard.press('Meta+j');
+  const fromTab = await readLaunch();
+
+  await pinnedDraft.click();
+  await choose('Repository', /payments-api/);
+  await choose('Worktree mode', /On branch/);
+  await choose('Branch', /^main/);
+  await newTab.click();
+  await newTerminal.click();
+  const switchedBranch = await readLaunch();
+
+  await pinnedDraft.click();
+  await choose('Branch', /^unmounted/);
+  await newTab.click();
+  const unmountedDisabled = await newTerminal.isDisabled();
+  await newTab.click();
+
+  await healthSession.click();
+  await ownerPage.keyboard.press('Meta+j');
+  await eventually(async () => (await api('/terminals')).items[0]?.worktree_id === second.worktree_id, 'health shell');
+  await ownerPage.getByRole('button', { name: 'Close pane' }).click();
+  await eventually(async () => (await api('/terminals')).items.length === 0, 'last pane closed');
+  await ownerPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.getByRole('tab', { name: 'Terminal', selected: true }).waitFor();
+  const restart = ownerPage.getByRole('button', { name: 'New terminal', exact: true });
+  assert.deepEqual({ unmountedDisabled, staleRestart: await restart.count() }, { unmountedDisabled: true, staleRestart: 0 });
+  await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+  await pinnedDraft.click();
+  await ownerPage.keyboard.press('Meta+j');
+  await toggle(ownerPage).click();
+  assert.equal(await ownerPage.getByRole('tab', { name: 'Terminal' }).count(), 0);
+  assert.deepEqual((await api('/terminals')).items, []);
+  step('no stale restart after closing the last pane and no shell on an unchecked-out branch');
+
+  await pinnedDraft.click();
+  await ownerPage.locator('.tab[data-active=true]').getByRole('button', { name: /Close New session/ }).click();
+  await pinnedDraft.click();
+  await ownerPage.getByText('Continue in the selected session/healthz worktree.').waitFor();
+  await choose('Space', 'Empty Space');
+  await newTab.click();
+  const emptyDisabled = await newTerminal.isDisabled();
+  await newTab.click();
+  assert.deepEqual({ fromTab, switchedBranch, emptyDisabled },
+    { fromTab: second.worktree_id, switchedBranch: first.worktree_id, emptyDisabled: true });
+  await ownerPage.keyboard.press('Meta+j');
+  await ownerPage.getByText('Add a repository or folder to open a terminal.').waitFor();
+  assert.equal(await ownerPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0);
+  assert.deepEqual((await api('/terminals')).items, []);
+  await ownerPage.getByRole('button', { name: 'Close Terminal', exact: true }).click();
+  step('fresh terminals follow the tab draft branch, branch changes and switching to an empty space');
+  await ownerPage.getByRole('button', { name: 'Add health-check endpoint', exact: false }).click();
+  await newTab.click();
+  await newTerminal.click();
   const pane = (page, branch) => page.getByRole('region', { name: `Terminal in payments-api · ${branch}`, exact: true });
   const original = pane(ownerPage, 'main');
   const screen = (target) => target.locator('.xterm-rows');
@@ -165,11 +256,15 @@ precmd() {
   await original.waitFor();
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   await eventually(async () => (await api('/terminals')).items.length === 1, 'one terminal');
-  const originalId = (await api('/terminals')).items[0].id;
+  const launched = (await api('/terminals')).items[0];
+  assert.equal(launched.space_id, space);
+  assert.equal(launched.worktree_id, first.worktree_id);
+  const originalId = launched.id;
+  step('the + menu requires a terminal target in the current space and opens its session worktree');
   await command(ownerPage, original, 'git status --short --branch', '## main');
   await toggle(ownerPage).click();
   assert.equal(await tab.getAttribute('aria-selected'), 'false');
-  await toggle(ownerPage).click();
+  await ownerPage.keyboard.press('Meta+j');
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   assert.equal((await api('/terminals')).items[0].id, originalId);
   assert.equal(await screen(original).getByText('## main').count(), 1);
@@ -199,7 +294,7 @@ precmd() {
   assert.equal(await original.isVisible(), false);
   await candidate.getByRole('button', { name: 'Restore pane' }).click();
   await original.waitFor();
-  step('⌘J opens the full Terminal tab, toggling preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
+  step('⌘J restores the full Terminal tab, toggling preserves its PTY, and a split has two worktree IDs and resizes the real PTY');
 
   const marker = `private-pty-${randomUUID()}`;
   await command(ownerPage, candidate, `printf '%s%s\\n' '${marker.slice(0, 15)}' '${marker.slice(15)}'`, marker);
@@ -246,7 +341,8 @@ precmd() {
   async function theme(page, mode) {
     if (await page.evaluate(() => document.documentElement.classList.contains('dark')) !== (mode === 'dark')) {
       await account(page).click();
-      await page.getByRole('button', { name: mode === 'dark' ? 'Dark theme' : 'Light theme', exact: true }).click();
+      const menu = page === ownerPage ? page.locator('.account-menu') : page;
+      await menu.getByRole('button', { name: mode === 'dark' ? 'Dark theme' : 'Light theme', exact: true }).click();
       await page.waitForFunction((mode) => document.documentElement.classList.contains('dark') === (mode === 'dark'), mode);
     }
     await page.evaluate(() => document.fonts.ready);
@@ -285,6 +381,12 @@ precmd() {
   await toggle(ownerPage).waitFor({ state: 'hidden' });
   await api('/node/settings', 'PATCH', { terminal: { enabled: true } });
   await toggle(ownerPage).waitFor();
+  assert.deepEqual((await api('/terminals')).items, []);
+  const emptyPage = await studioPage(pair);
+  await emptyPage.getByRole('button', { name: 'New session in Empty Space' }).click();
+  await emptyPage.keyboard.press('Meta+j');
+  await emptyPage.getByText('Add a repository or folder to open a terminal.').waitFor();
+  assert.equal(await emptyPage.getByRole('button', { name: 'New terminal', exact: true }).count(), 0, '⌘J in an empty space must not offer another space’s repo');
   assert.deepEqual((await api('/terminals')).items, []);
   assert.deepEqual(errors, []);
   step('closing a pane ends its shell; Settings revokes the guest and hides its toggle, then disabling the node closes all remaining terminals');

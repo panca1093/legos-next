@@ -1,3 +1,27 @@
+import vercel from '@lobehub/icons-static-svg/icons/vercel.svg';
+import cloudflare from '@lobehub/icons-static-svg/icons/cloudflare-color.svg';
+import figma from '@lobehub/icons-static-svg/icons/figma-color.svg';
+import notion from '@lobehub/icons-static-svg/icons/notion.svg';
+import github from '@lobehub/icons-static-svg/icons/github.svg';
+import zapier from '@lobehub/icons-static-svg/icons/zapier-color.svg';
+import google from '@lobehub/icons-static-svg/icons/google-color.svg';
+import supabase from 'simple-icons/icons/supabase.svg';
+import neon from 'simple-icons/icons/neon.svg';
+import netlify from 'simple-icons/icons/netlify.svg';
+import gitlab from 'simple-icons/icons/gitlab.svg';
+import sentry from 'simple-icons/icons/sentry.svg';
+import datadog from 'simple-icons/icons/datadog.svg';
+import posthog from 'simple-icons/icons/posthog.svg';
+import discord from 'simple-icons/icons/discord.svg';
+import atlassian from 'simple-icons/icons/atlassian.svg';
+import clickup from 'simple-icons/icons/clickup.svg';
+import airtable from 'simple-icons/icons/airtable.svg';
+import todoist from 'simple-icons/icons/todoist.svg';
+import stripe from 'simple-icons/icons/stripe.svg';
+import intercom from 'simple-icons/icons/intercom.svg';
+import hubspot from 'simple-icons/icons/hubspot.svg';
+import linear from 'simple-icons/icons/linear.svg';
+import { GranolaDark, GranolaLight, Slack } from '@ridemountainpig/svgl-react';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
 import { CATALOG, CONNECTOR_CATEGORIES, COMPOSIO_APPS, allApps, useConnectors, type CatalogApp } from '../data/connectors';
@@ -5,11 +29,22 @@ import type { AgentProfile } from '../types/studio';
 import { ConnectorSteps } from './ConnectorSteps';
 import { BTN, FOCUS } from './OnboardingV3';
 
-/** Generic initial tile: no third-party brand images in the repo. */
+/** Provider icon when the icon set has one, else the initial. */
+const ICONS: Record<string, string> = {
+  vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
+  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear,
+};
+
+// simple-icons and the lobehub mono marks are black; dark mode inverts them.
+const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear]);
+
 export function AppTile({ name }: { name: string }) {
+  const icon = ICONS[name.toLowerCase()];
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
-      {name[0]}
+      {name.toLowerCase() === 'slack' ? <Slack className="h-5 w-5" />
+        : name.toLowerCase() === 'granola' ? <><GranolaLight className="h-5 w-5 dark:hidden" /><GranolaDark className="hidden h-5 w-5 dark:block" /></>
+        : icon ? <img src={icon} alt="" className={`h-5 w-5 ${MONO.has(icon) ? 'dark:invert' : ''}`} /> : name[0]}
     </span>
   );
 }

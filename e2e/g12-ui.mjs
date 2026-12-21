@@ -87,6 +87,8 @@ try {
 
   // Agent drawer Tools: same catalog, allow this agent only
   await page.reload();
+  await button('Account menu').click();
+  await button('Settings, MCP & skills').click();
   await button('Org chart & A2A').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button('Open Rhea').click();

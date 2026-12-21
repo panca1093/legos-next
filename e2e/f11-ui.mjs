@@ -135,7 +135,7 @@ try {
   await phone.locator('.nav-rail, nav').first().waitFor();
   const ptoken = await storedToken(phone);
   assert.ok(ptoken);
-  assert.equal(await phone.getByText('Meet your teammate').count(), 0);
+  assert.equal(await phone.getByText('Meet your first agent').count(), 0);
   await shotBoth(phone, 'phone-home');
   pass('approved phone opened the configured workspace without repeating onboarding');
 
@@ -161,7 +161,7 @@ try {
   await phone.getByRole('button', { name: /items? need you|need you/ }).first().waitFor({ timeout: 20000 }).catch(() => undefined);
   const needsButton = phone.getByRole('button', { name: /items? need you/ }).or(phone.getByRole('button', { name: /Needs/ }));
   await needsButton.first().click();
-  await phone.getByRole('heading', { name: 'Needs you & goals' }).waitFor();
+  await phone.getByRole('heading', { name: 'Needs you', level: 2 }).waitFor();
   await phone.locator('.inspector-approval summary', { hasText: 'phone task' }).click();
   await phone.getByText(/Allow Codex to .*\?/).first().waitFor();
   await shotBoth(phone, 'phone-permission');

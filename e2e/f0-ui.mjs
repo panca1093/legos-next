@@ -44,7 +44,7 @@ const init = execFileSync(studio, ['init', '--port', String(daemonPort)], { env,
 const code = init.match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
 const procs = [
   spawn(studio, ['serve'], { env, stdio: 'ignore' }),
-  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
+  spawn(join(root, 'web/node_modules/.bin/vite'), ['--port', String(webPort), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { cwd: join(root, 'web'), stdio: 'ignore' }),
 ];
 const cleanup = () => procs.forEach((p) => p.kill());
 process.on('exit', cleanup);
@@ -88,7 +88,7 @@ try {
   await page.reload();
   await page.getByRole('button', { name: 'Sessions & code' }).click();
   await page.getByRole('button', { name: 'New session', exact: true }).click();
-  await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
+  await page.getByRole('heading', { name: /What.s next for/ }).waitFor();
   const mode = page.getByRole('button', { name: 'Worktree mode' });
   await mode.waitFor();
   await mode.click();
@@ -99,6 +99,9 @@ try {
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /main/);
   await sleep(300);
   await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout.png') });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await page.screenshot({ path: join(shots, 'f0-ui-new-session-checkout-dark.png') });
+  await page.evaluate(() => document.documentElement.classList.remove('dark'));
   await mode.click();
   await page.getByRole('menuitemradio', { name: /New worktree/ }).click();
   await page.getByLabel('First message').fill('run the session command');
@@ -142,6 +145,48 @@ try {
   git('branch', '-d', 'branch-from-git');
   await externalBranch.waitFor({ state: 'hidden', timeout: 12_000 });
   step('external Git branch changes update the open sidebar without reloading');
+
+  await tree.getByRole('button', { name: 'New session', exact: true }).click();
+  const attachments = page.getByRole('button', { name: 'Attachments' });
+  await attachments.click();
+  await page.getByRole('button', { name: 'Attach files', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await attachments.getAttribute('aria-expanded'), 'false');
+  const file = page.locator('form.studio-composer input[type=file]').first();
+  await file.setInputFiles({ name: 'oversize.txt', mimeType: 'text/plain', buffer: Buffer.alloc(8 * 1024 * 1024 + 1) });
+  await page.getByText('Attach up to six selections, 128 files and 8 MiB total').waitFor();
+  await file.setInputFiles({ name: 'first-turn.txt', mimeType: 'text/plain', buffer: Buffer.from('first attachment') });
+  await page.getByRole('list', { name: 'Attached files' }).getByText('first-turn.txt').waitFor();
+  const create = [];
+  const turns = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/spaces\/[^/]+\/sessions$/.test(request.url())) create.push(request.url());
+  });
+  await page.route('**/sessions/*/messages', async route => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.continue();
+    turns.push({ url: request.url(), key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+    if (turns.length === 1) {
+      const upstream = await route.fetch();
+      assert.equal(upstream.ok(), true, `HTTP ${upstream.status()}: ${await upstream.text()}`);
+      return route.fulfill({ status: 502, contentType: 'application/json', body: '{"message":"First turn response lost"}' });
+    }
+    return route.continue();
+  });
+  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await page.getByRole('button', { name: 'Retry message' }).waitFor();
+  await page.getByRole('list', { name: 'Attached files' }).getByText('first-turn.txt').waitFor();
+  await page.getByRole('button', { name: 'Retry message' }).click();
+  await page.locator('.user-message').getByText('first-turn.txt', { exact: false }).waitFor();
+  assert.equal(create.length, 1);
+  assert.equal(turns.length, 2);
+  assert.ok(turns[0].key);
+  assert.equal(turns[0].body.text, undefined);
+  assert.equal(turns[0].body.attachments[0].name, 'first-turn.txt');
+  assert.deepEqual(turns[0], turns[1]);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
+  await page.screenshot({ path: join(shots, 'composer-attachment-retry.png') });
+  step('first-turn attachment limit, picker Escape, attachment-only send, and same-session idempotent retry');
 } catch (error) {
   failed = true;
   console.error(error);

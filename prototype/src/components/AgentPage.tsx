@@ -42,6 +42,7 @@ export function AgentPage({
   mcpServers,
   onBack,
   onEdit,
+  onSave,
   onOpenSettings,
   initialTarget,
 }: {
@@ -51,6 +52,7 @@ export function AgentPage({
   mcpServers: McpServer[];
   onBack: () => void;
   onEdit: () => void;
+  onSave: (patch: Partial<AgentProfile>) => void;
   onOpenSettings: (tab: SettingsTab) => void;
 }) {
   const [tab, setTab] = useState<PanelTab>(
@@ -132,7 +134,7 @@ export function AgentPage({
                   </button>
                   {agent.name} / <span className="font-medium text-[var(--ink)]">Settings</span>
                 </nav>
-                <AgentSettings agent={agent} onOpen={open} />
+                <AgentSettings agent={agent} onOpen={open} onSave={onSave} />
               </>
             ) : null}
 

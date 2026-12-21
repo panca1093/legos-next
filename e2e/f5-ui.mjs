@@ -329,7 +329,7 @@ try {
   await statusBar.getByRole('button', { name: /VPS Staging/ }).waitFor();
 
   await page.reload();
-  await page.getByRole('heading', { name: 'Meet your teammate' }).waitFor();
+  await page.getByRole('heading', { name: 'Meet your first agent' }).waitFor();
   const setupBar = page.getByRole('contentinfo', { name: 'Status bar' });
   await setupBar.getByRole('button', { name: /VPS Staging/ }).click();
   await hostDialog.waitFor();

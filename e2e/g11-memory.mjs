@@ -74,6 +74,7 @@ async function openSession(session) {
   if (await inspector.getAttribute('aria-expanded') === 'false') await inspector.click();
 }
 async function openFiles() {
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await button(page, 'Org chart & A2A').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button(page, 'Open ' + name).click();
@@ -144,7 +145,7 @@ try {
   await checkRetry(() => button(agentPanel, 'memory/').click(), agentPanel, 'agent', lead.id);
   await checkSource(agentPanel, privateTitle);
   await openSession(recall);
-  await button(page, 'Needs you & goals').click();
+  await button(page, 'Explorer').click();
   await checkRetry(() => button(page, 'Space memory').click(), workspace, 'space', space.id);
   await checkSource(workspace, sharedTitle);
   console.log('PASS AF-12 delayed loading, failed read, retry, saved counts and source navigation in Workspace inspector and direct-chat Agent Files');
@@ -158,7 +159,7 @@ try {
     await release.promise;
     await route.fulfill({ response, headers: { ...response.headers(), 'x-verify-legos-stale': '1' } });
   }, { times: 1 });
-  await button(page, 'Needs you & goals').click();
+  await button(page, 'Explorer').click();
   await button(page, 'Space memory').click();
   try {
     await captured.promise;

@@ -1,0 +1,295 @@
+.studio-composer .composer-toolbar {
+  display: contents;
+}
+
+.studio-composer .composer-attachments {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.studio-composer .composer-actions {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) > textarea {
+  width: 100%;
+}
+
+.studio-composer .lx-composer-card:has(> :is(.composer-files, .quote-chips, .form-error)) .composer-toolbar {
+  display: flex;
+  justify-content: space-between;
+}
+
+.composer-files,
+.composer-meta,
+.composer-scope,
+.composer-pickers,
+.composer-agent,
+.composer-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.composer-meta,
+.composer-scope,
+.composer-files {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.composer-meta {
+  justify-content: space-between;
+  margin-top: var(--space-1);
+}
+
+.composer-pickers {
+  min-width: 0;
+  margin-left: auto;
+}
+
+.composer-agent,
+.composer-file {
+  min-width: 0;
+  padding-inline: var(--space-2);
+  font-size: var(--type-body-sm-size);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.composer-files {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.composer-file {
+  padding-block: var(--space-1);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.studio-composer .composer-meta :is(.lx-chip, .engine-picker-trigger, .access-trigger) {
+  min-height: calc(var(--space-6) + var(--space-1));
+}
+
+.studio-composer .composer-meta :is(.engine-picker-popover, .access-menu) {
+  right: 0;
+  left: auto;
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.studio-composer .composer-meta .engine-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-sm-size);
+  font-weight: 500;
+}
+
+.studio-composer .composer-meta .engine-picker-trigger > svg:first-child { color: var(--accent); }
+
+.studio-composer .composer-meta .access-trigger {
+  justify-content: center;
+  width: var(--control-md);
+  padding: 0;
+}
+
+.composer-meta-chat .composer-scope {
+  flex: 1 1 calc(var(--control-md) * 4);
+  flex-wrap: nowrap;
+}
+
+.composer-meta-chat .composer-agent {
+  flex: 0 1 auto;
+  max-width: 30%;
+  padding-inline: var(--space-1);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.composer-path {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--type-body-sm-size);
+  white-space: nowrap;
+}
+
+.composer-path > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.composer-path > span,
+.composer-meta-chat .composer-agent > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-path > .composer-branch {
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-sm-size);
+}
+
+.new-session-launch {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(var(--chat-measure) - var(--space-6) * 2);
+  min-width: 0;
+  margin: auto;
+}
+
+.new-session-head {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.new-session-eyebrow {
+  color: var(--accent);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+  font-weight: 600;
+}
+
+.new-session-title {
+  color: var(--ink);
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-line);
+  font-weight: var(--type-display-weight);
+  letter-spacing: -.035em;
+}
+
+.new-session-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.new-session-scope .lx-chip,
+.new-session-pinned {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--ds-radius-radius-sm);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+  font-weight: 400;
+}
+
+.new-session-scope .lx-chip:hover:not(:disabled),
+.new-session-scope .lx-chip[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.new-session-scope .lx-chip:hover:not(:disabled) svg,
+.new-session-scope .lx-chip[aria-expanded="true"] svg {
+  color: var(--accent);
+}
+
+.new-session-scope .lx-chip-label {
+  max-width: 20ch;
+}
+
+.new-session-branch {
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-sm-size);
+  line-height: var(--type-mono-sm-line);
+}
+
+.new-session-pinned svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.new-session-sub {
+  color: var(--muted);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+}
+
+.new-session-agent-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.new-session-add-repo {
+  color: var(--muted);
+}
+
+.new-session-add-repo:hover {
+  color: var(--ink);
+}
+
+.new-session-engine,
+.new-session-access {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-md);
+  padding: 0 var(--space-2);
+  color: var(--ink-2);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+}
+
+.new-session-engine svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.new-session-access {
+  color: var(--muted);
+}
+
+.new-session-error,
+.new-session-retry {
+  margin-top: var(--space-3);
+}
+
+.new-session-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+
+.new-session-foot small {
+  font-size: inherit;
+}

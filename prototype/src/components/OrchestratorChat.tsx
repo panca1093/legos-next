@@ -31,6 +31,7 @@ type Status = 'open' | 'revising' | 'accepted' | 'revised' | 'declined';
 type Entry =
   | { id: number; kind: 'agent'; text: ReactNode }
   | { id: number; kind: 'user'; text: string }
+  | { id: number; kind: 'setup' }
   | { id: number; kind: 'name'; status: Status }
   | { id: number; kind: 'choices'; status: Status; taskOpen: boolean }
   | { id: number; kind: 'proposal'; p: Proposal; plan?: Plan; status: Status; repo: string }
@@ -84,7 +85,7 @@ const e = (x: NewEntry) => ({ ...x, id: nextId++ }) as Entry;
 /** Builds the transcript a deep-linked state starts from. */
 function seed(start: ChatState, agent: string): Entry[] {
   const intro = [e({ kind: 'agent', text: INTRO(agent) }), e({ kind: 'agent', text: ASK_NAME })];
-  if (start === 'greeting') return [...intro, e({ kind: 'name', status: 'open' })];
+  if (start === 'greeting') return [intro[0], e({ kind: 'setup' }), intro[1], e({ kind: 'name', status: 'open' })];
   if (start === 'returning') return [e({ kind: 'agent', text: `Welcome back, ${SIGNED_IN_NAME}. One goal needs you.` }), e({ kind: 'work' })];
   const named = [...intro, e({ kind: 'name', status: 'accepted' }), e({ kind: 'user', text: SIGNED_IN_NAME }), e({ kind: 'agent', text: greet(SIGNED_IN_NAME) })];
   if (start === 'task') return [...named, e({ kind: 'choices', status: 'open', taskOpen: true })];
@@ -349,6 +350,7 @@ export function OrchestratorChat({ start, client, name, meta, onExit }: { start:
                   </div>
                 );
               }
+              if (x.kind === 'setup') return <Indent key={x.id}><SetupCard meta={meta} /></Indent>;
               if (x.kind === 'name') {
                 return x.status === 'open' ? (
                   <Indent key={x.id}>
@@ -446,6 +448,22 @@ function Said({ name, children }: { name: string; children: ReactNode }) {
         </div>
         <div className="text-body text-[var(--ink-2)]">{children}</div>
       </div>
+    </div>
+  );
+}
+
+function SetupCard({ meta }: { meta: string }) {
+  const [engine, model] = meta.split(' · ');
+  const line = 'flex items-center gap-2 text-body-sm text-[var(--ink-2)]';
+  return (
+    <div className="space-y-3">
+      <span className="inline-flex items-center gap-2 rounded-ds-pill border border-[var(--line)] px-3 py-1 text-label text-[var(--ok)]"><Check className="h-3.5 w-3.5" /> Setup complete</span>
+      <h2 className="text-heading text-[var(--ink)]">Your setup</h2>
+      <ul className="space-y-2">
+        <li className={line}><Sparkles className="h-4 w-4 text-[var(--accent)]" /><span><b className="font-semibold text-[var(--ink)]">{engine}</b> is ready with {model}.</span></li>
+        <li className={line}><Compass className="h-4 w-4 text-[var(--accent)]" /><span>No apps connected yet. <button type="button" className={BTN.link}>Connect an app</button></span></li>
+        <li className={line}><Shield className="h-4 w-4 text-[var(--accent)]" /><span>I'll ask before using an app. Drafts stay here for your review.</span></li>
+      </ul>
     </div>
   );
 }

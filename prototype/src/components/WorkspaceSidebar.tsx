@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
+  Columns3,
+  LayoutDashboard,
+  MessageSquareText,
   ChevronDown,
   ChevronRight,
   FolderGit2,
@@ -48,6 +50,9 @@ interface WorkspaceSidebarProps {
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
   onOpenSearch: () => void;
+  page?: 'home' | 'board';
+  onDashboard?: () => void;
+  onBoard?: () => void;
 }
 
 export function WorkspaceSidebar({
@@ -65,12 +70,17 @@ export function WorkspaceSidebar({
   needs,
   needsSessionIds,
   onOpenSearch,
+  page,
+  onDashboard,
+  onBoard,
 }: WorkspaceSidebarProps) {
   const [collapsedSpaces, setCollapsedSpaces] = useState<Record<string, boolean>>({});
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
-  // Orca-style branch/worktree card expansion: collapsed shows compact icon-only agent summary strip,
-  // expanded shows full conversation list under that branch or worktree.
-  const [expandedBranches, setExpandedBranches] = useState<Record<string, boolean>>({});
+  const [agentsCollapsed, setAgentsCollapsed] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const filter = filterText.trim().toLocaleLowerCase();
+  const matches = (...texts: (string | undefined)[]) => texts.some((text) => text?.toLocaleLowerCase().includes(filter));
+  const [foldedBranches, setFoldedBranches] = useState<Record<string, boolean>>({});
 
   const toggleSpace = (id: string) =>
     setCollapsedSpaces((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -79,7 +89,7 @@ export function WorkspaceSidebar({
     setCollapsedRepos((prev) => ({ ...prev, [id]: !prev[id] }));
 
   const toggleBranch = (key: string) =>
-    setExpandedBranches((prev) => ({ ...prev, [key]: !prev[key] }));
+    setFoldedBranches((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const agentById = (id: string) => agents.find((a) => a.id === id) || agents[0];
   const needsApproval = healthzState.approval === 'pending';
@@ -87,7 +97,7 @@ export function WorkspaceSidebar({
 
   const isSessionRunning = (s: SessionRecord) => sessionRunning(s, typingAgentId, needsApproval);
 
-  const renderSessionRow = (s: SessionRecord, compact = false) => {
+  const renderSessionRow = (s: SessionRecord) => {
     const ag = agentById(s.leadAgentId);
     const eng = ENGINES[ag.engine];
     const active = activeTab === s.id;
@@ -100,26 +110,23 @@ export function WorkspaceSidebar({
         type="button"
         onClick={() => onOpenSession(s.id)}
         title={`${s.title} · ${ag.name} (${eng.name})`}
-        className={`group flex w-full items-center gap-2 rounded-ds-md px-2 py-2 text-left text-body-sm transition-colors ${
+        className={`group flex w-full items-center gap-2 min-h-control-md rounded-ds-sm px-2 py-1 text-left text-body-sm transition-colors ${
           active
             ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
             : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
         }`}
       >
+        <MessageSquareText size={13} aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{s.title}</span>
         {waiting ? (
           <AlertCircle aria-label="Needs you" className="h-3 w-3 shrink-0 text-[var(--warn)]" />
         ) : running ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+          <Loader2 aria-label="Running" className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
         ) : (
-          <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--ok)] opacity-80" />
-        )}
-        <AgentIcon agent={ag} size="xs" />
-        <span className="min-w-0 flex-1 truncate">{s.title}</span>
-        {!compact ? (
-          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-            {s.createdAt}
+          <span className="shrink-0 text-label text-[var(--ink-muted)] tabular-nums">
+            {s.messages.length ? `${s.messages.length} msgs` : 'New'}
           </span>
-        ) : null}
+        )}
       </button>
     );
   };
@@ -141,175 +148,27 @@ export function WorkspaceSidebar({
   }) => {
     const brKey = `${repoId}::${branch}`;
     const hasActiveSession = branchSessions.some((s) => s.id === activeTab);
-    const isExpanded = !!expandedBranches[brKey];
-    const hasRunning = branchSessions.some(isSessionRunning);
-    const hasNeeds = branchSessions.some(sessionNeeds);
-    const isHealthzBr = branch === 'job/kai-healthz';
-    const latestTime = branchSessions[0]?.createdAt || '';
-    const useGroupedCard = branchSessions.length >= 2 || (!isDefault && branchSessions.length > 0);
-
-    // Single-chat default branch (Orca style: branch row + 1 compact chat row underneath)
-    if (!useGroupedCard) {
-      return (
-        <div key={branch} className="space-y-1 px-1">
-          <div className="group flex items-center gap-2 rounded-ds-sm px-2 py-1 text-label text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
-            <GitBranch className="h-3 w-3 shrink-0" />
-            <span className="truncate font-mono">{branch}</span>
-            {isDefault ? (
-              <Home
-                className="h-3 w-3 shrink-0 opacity-60"
-                aria-label="Default branch"
-              />
-            ) : null}
-            <button
-              type="button"
-              onClick={() =>
-                onNewSession({
-                  spaceId,
-                  repoName,
-                  branch,
-                  attachExisting: true,
-                })
-              }
-              title={`New chat on ${repoName} (${branch})`}
-              aria-label={`New chat on ${branch}`}
-              className="ml-auto rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
-          {branchSessions.length > 0 ? (
-            <div className="space-y-1 pl-1">
-              {branchSessions.map((s) => renderSessionRow(s))}
-            </div>
-          ) : null}
-        </div>
-      );
-    }
+    const isExpanded = !foldedBranches[brKey] || !!filter;
+    const hasSessions = branchSessions.length > 0;
+    const begin = () => onNewSession({ spaceId, repoName, branch, attachExisting: true });
 
     return (
-      <div
-        key={branch}
-        className={`rounded-ds-md border transition-colors ${
-          hasActiveSession
-            ? 'border-[var(--border-strong)] bg-[var(--surface-subtle)]'
-            : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]/60'
-        }`}
-      >
-        {/* Branch / Worktree Header */}
-        <div className="group flex items-center gap-2 px-2 py-2">
-          <button
-            type="button"
-            onClick={() => toggleBranch(brKey)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          >
-            {hasNeeds ? (
-              <AlertCircle aria-label="Needs you" className="h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
-            ) : hasRunning ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
-            ) : (
-              <GitBranch
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  isDefault ? 'text-[var(--ink-muted)]' : 'text-[var(--accent)]'
-                }`}
-              />
-            )}
-            <span className="min-w-0 truncate font-mono text-mono-sm font-medium text-[var(--ink)]">
-              {branch}
-            </span>
-            {isDefault ? (
-              <Home
-                className="h-3 w-3 shrink-0 text-[var(--ink-muted)] opacity-70"
-                aria-label="Default branch"
-              />
-            ) : null}
+      <div key={branch} className={`rounded-ds-md border ${hasSessions ? 'border-[var(--border-subtle)] bg-[var(--surface)]' : 'border-transparent'}`}>
+        <div className="group flex min-h-control-md items-center gap-1 px-2">
+          <button type="button" aria-expanded={hasSessions ? isExpanded : undefined} title={branch}
+            onClick={hasSessions ? () => toggleBranch(brKey) : begin}
+            className={`flex min-h-control-md min-w-0 flex-1 items-center gap-2 text-left font-mono text-mono-sm ${hasActiveSession ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'}`}>
+            {isDefault && <Home size={12} aria-label="Default branch" />}
+            <GitBranch size={13} aria-hidden />
+            <span className="truncate">{branch}</span>
+            {!isExpanded && <span className="ml-auto text-[var(--ink-muted)]" aria-label={`${branchSessions.length} open`}>{branchSessions.length}</span>}
           </button>
-          {isHealthzBr && healthzState.merged ? (
-            <span className="shrink-0 text-label font-medium text-[var(--ok)]">
-              Merged
-            </span>
-          ) : latestTime ? (
-            <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-              {latestTime}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            onClick={() =>
-              onNewSession({
-                spaceId,
-                repoName,
-                branch,
-                attachExisting: true,
-              })
-            }
-            title={`New chat on ${branch}`}
-            aria-label={`New chat on ${branch}`}
-            className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
-          >
-            <Plus className="h-3 w-3" />
+          <button type="button" onClick={begin} title={`New chat on ${repoName} (${branch})`} aria-label={`New chat on ${branch}`}
+            className="rounded-ds-xs p-1 text-[var(--ink-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+            <Plus size={13} aria-hidden />
           </button>
         </div>
-
-        {/* Collapsed Orca Icon-Only Agent Summary Strip OR Expanded Chat List */}
-        {!isExpanded ? (
-          <button
-            type="button"
-            onClick={() => toggleBranch(brKey)}
-            title={`Show ${branchSessions.length} chats in ${branch}`}
-            className="mx-2 mb-2 flex w-[calc(100%-1rem)] items-center justify-between gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-left transition-colors hover:border-[var(--border-strong)]"
-          >
-            <div className="flex items-center gap-2 overflow-hidden">
-              {branchSessions.slice(0, 3).map((s) => {
-                const ag = agentById(s.leadAgentId);
-                const run = isSessionRunning(s);
-                const nd = sessionNeeds(s);
-                const isAct = activeTab === s.id;
-                return (
-                  <span
-                    key={s.id}
-                    className={`inline-flex items-center gap-1 rounded-ds-sm px-1 py-1 ${
-                      isAct
-                        ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/30'
-                        : 'bg-[var(--surface-subtle)]'
-                    }`}
-                    title={`${s.title} · ${ag.name}`}
-                  >
-                    {nd ? (
-                      <AlertCircle className="h-2.5 w-2.5 text-[var(--warn)]" />
-                    ) : run ? (
-                      <Loader2 className="h-2.5 w-2.5 animate-spin text-[var(--accent)]" />
-                    ) : (
-                      <CheckCircle2 className="h-2.5 w-2.5 text-[var(--ok)]" />
-                    )}
-                    <AgentIcon agent={ag} size="xs" showTooltip={false} />
-                  </span>
-                );
-              })}
-              {branchSessions.length > 3 ? (
-                <span className="font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-                  +{branchSessions.length - 3}
-                </span>
-              ) : null}
-            </div>
-            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
-          </button>
-        ) : (
-          <div className="space-y-1 px-2 pb-2">
-            <button
-              type="button"
-              onClick={() => toggleBranch(brKey)}
-              className="flex w-full items-center justify-between px-2 py-1 text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
-            >
-              <span className="tabular-nums">
-                {branchSessions.length}{' '}
-                {branchSessions.length === 1 ? 'agent' : 'agents'}
-              </span>
-              <ChevronDown className="h-3 w-3" />
-            </button>
-            {branchSessions.map((s) => renderSessionRow(s))}
-          </div>
-        )}
+        {isExpanded && hasSessions && <div className="px-1 pb-1 pl-3">{branchSessions.map(renderSessionRow)}</div>}
       </div>
     );
   };
@@ -321,50 +180,41 @@ export function WorkspaceSidebar({
       style={{ width }}
       className="flex h-full shrink-0 flex-col bg-[var(--surface-subtle)]"
     >
-      {/* Orca-clean Search & Quick Actions Header */}
-      <div className="flex flex-col gap-2 border-b border-[var(--border-subtle)] p-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            className="flex flex-1 items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-label text-[var(--ink-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-          >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="flex-1 text-left">Search</span>
-            <span className="font-mono text-mono-sm">⌘K</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNewSession()}
-            title="New session"
-            aria-label="New session"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-md bg-[var(--primary)] text-[var(--on-primary)] transition-colors hover:opacity-90 dark:bg-[var(--accent)] dark:text-[var(--on-accent)] dark:hover:bg-[var(--accent-bright)]"
-          >
-            <Plus className="h-4 w-4" strokeWidth={2.2} />
-          </button>
+      <div className="flex flex-col gap-1 px-3 pt-2">
+        <label className="flex min-h-control-md items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-2 text-body-sm text-[var(--ink-muted)] focus-within:border-[var(--accent)]">
+          <Search size={14} aria-hidden />
+          <input type="search" aria-label="Filter workspace" placeholder="Find agent, repo or session" value={filterText}
+            onChange={(event) => setFilterText(event.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-[var(--ink)] outline-none" />
+          <button type="button" onClick={onOpenSearch} aria-label="Search all" className="font-mono text-mono-sm">⌘K</button>
+        </label>
+        <button type="button" onClick={() => onNewSession()} aria-label="New session"
+          className="flex min-h-control-md items-center justify-center gap-2 rounded-ds-sm bg-[var(--accent)] text-label font-semibold text-[var(--on-accent)] hover:opacity-90">
+          <Plus size={14} aria-hidden /> New session
+        </button>
+        <div className="mt-1">
+          {onDashboard && <button type="button" onClick={onDashboard} aria-current={page === 'home' ? 'page' : undefined} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]"><LayoutDashboard size={16} aria-hidden />Agent Dashboard</button>}
+          {onBoard && <button type="button" onClick={onBoard} aria-current={page === 'board' ? 'page' : undefined} className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]"><Columns3 size={16} aria-hidden />Work Items</button>}
         </div>
       </div>
-
-      {/* Direct Agents + Spaces & Repos Tree */}
-      <div className="flex-1 overflow-y-auto px-3 py-3">
-        {/* Direct agents, listed straight away (no section heading) */}
-        <div className="mb-4 space-y-1 border-b border-[var(--border-subtle)] pb-3">
-          {agents.map((ag) => {
+      <div className="flex-1 overflow-y-auto px-2 py-3">
+        <div className="mb-2 space-y-1 border-b border-[var(--border-subtle)] pb-2">
+          <button type="button" onClick={() => setAgentsCollapsed(!agentsCollapsed)} aria-expanded={!agentsCollapsed || !!filter}
+            className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]">
+            {agentsCollapsed && !filter ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />} Agents
+          </button>
+          {(!agentsCollapsed || filter) && agents.filter((agent) => !filter || matches(agent.name, agent.role, 'Home chat')
+            || sessions.some((session) => session.spaceId === 'direct' && session.leadAgentId === agent.id && matches(session.title))).map((ag) => {
             const directChats = sessions.filter(
               (s) => s.spaceId === 'direct' && s.leadAgentId === ag.id
             );
             const primaryChat = directChats[0];
-            const isActive = directChats.some((c) => c.id === activeTab);
 
             return (
               <div key={ag.id} className="space-y-1">
                 <div
                   data-tour={ag.id === 'rhea' ? 'home-chat' : undefined}
-                  className={`group flex items-center gap-2 rounded-ds-md px-2 py-2 transition-colors ${
-                    isActive
-                      ? 'bg-[var(--accent-soft)]'
-                      : 'hover:bg-[var(--surface-hover)]'
-                  }`}
+                  className="group flex items-center gap-2 rounded-ds-md p-2 hover:bg-[var(--surface-hover)]"
                 >
                   <button
                     type="button"
@@ -373,23 +223,8 @@ export function WorkspaceSidebar({
                   >
                     <AgentIcon agent={ag} size="sm" showTooltip={false} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`truncate text-body-sm font-medium ${
-                            isActive ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
-                          }`}
-                        >
-                          {ag.name}
-                        </span>
-                        {primaryChat ? (
-                          <span className="shrink-0 font-mono text-mono-sm text-[var(--ink-muted)] tabular-nums">
-                            {primaryChat.createdAt}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="truncate text-label text-[var(--ink-muted)]">
-                        {primaryChat ? primaryChat.title : ag.role}
-                      </div>
+                      <div className="truncate text-body-sm font-medium text-[var(--ink)]">{ag.name}</div>
+                      <div className="truncate text-label text-[var(--ink-muted)]">{ag.role}</div>
                     </div>
                   </button>
                   <button
@@ -397,12 +232,17 @@ export function WorkspaceSidebar({
                     onClick={() => onOpenDirectAgent(ag.id, true)}
                     title={`New direct chat with ${ag.name}`}
                     aria-label={`New direct chat with ${ag.name}`}
-                    className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface)] hover:text-[var(--accent)] group-hover:opacity-100"
+                    className="rounded-ds-xs p-1 text-[var(--ink-muted)] pointer-fine:opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--surface)] hover:text-[var(--accent)] group-hover:opacity-100"
                   >
                     <Plus className="h-3 w-3" />
                   </button>
                 </div>
 
+                <button type="button" onClick={() => onOpenDirectAgent(ag.id)}
+                  aria-label={ag.name + ' Home chat'} aria-current={primaryChat?.id === activeTab ? 'page' : undefined}
+                  className="flex min-h-control-md w-full items-center gap-2 rounded-ds-sm px-6 text-body-sm hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-soft)] aria-[current=page]:text-[var(--accent)]">
+                  <Home size={13} aria-hidden />Home chat
+                </button>
                 {directChats.length > 1 ? (
                   <div className="space-y-1 pl-6">
                     {directChats.slice(1).map((c) => (
@@ -432,7 +272,7 @@ export function WorkspaceSidebar({
 
         <div className="mb-2 flex items-center justify-between px-2">
           <span className="text-label font-medium text-[var(--ink-muted)]">
-            Spaces & repos · {sessions.filter((s) => s.spaceId !== 'direct' && !s.inHistory).length}
+            Workspace
           </span>
           <button
             type="button"
@@ -446,14 +286,18 @@ export function WorkspaceSidebar({
         </div>
 
         {spaces.map((sp) => {
-          const collapsed = !!collapsedSpaces[sp.id];
+          const collapsed = !!collapsedSpaces[sp.id] && !filter;
+          const whole = !filter || matches(sp.name);
+          const live = sessions.filter((session) => session.spaceId === sp.id && !session.inHistory);
+          if (!whole && !sp.repos.some((repo) => matches(repo.name, repo.defaultBranch, ...repo.activeWorktrees))
+            && !live.some((session) => matches(session.title, session.branch))) return null;
           const looseSessions = sessions.filter(
-            (s) => s.spaceId === sp.id && !s.repoName && !s.inHistory
+            (s) => s.spaceId === sp.id && !s.repoName && !s.inHistory && (whole || matches(s.title))
           );
           const spaceNeeds = needs.filter((n) => n.spaceId === sp.id).length;
 
           return (
-            <div key={sp.id} className="mb-4">
+            <div key={sp.id} className="mb-1">
               {/* Space Row */}
               <div className="group flex items-center gap-1">
                 <button
@@ -494,19 +338,22 @@ export function WorkspaceSidebar({
                       ? `New session in ${sp.name}`
                       : `Add repo to ${sp.name}`
                   }
-                  className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
+                  className="rounded-ds-xs p-1 text-[var(--ink-muted)] pointer-fine:opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
 
               {!collapsed ? (
-                <div className="mt-2 space-y-3 pl-1">
+                <div className="space-y-1">
+                  {looseSessions.map(renderSessionRow)}
                   {sp.repos.map((rp) => {
-                    const repoCollapsed = !!collapsedRepos[rp.id];
+                    const repoCollapsed = !!collapsedRepos[rp.id] && !filter;
+                    const wholeRepo = whole || matches(rp.name);
                     const repoSessions = sessions.filter(
-                      (s) => s.spaceId === sp.id && s.repoName === rp.name && !s.inHistory
+                      (s) => s.spaceId === sp.id && s.repoName === rp.name && !s.inHistory && (wholeRepo || matches(s.title, s.branch))
                     );
+                    if (!wholeRepo && !matches(rp.defaultBranch, ...rp.activeWorktrees) && !repoSessions.length) return null;
                     const mainSessions = repoSessions.filter(
                       (s) => s.branch === rp.defaultBranch
                     );
@@ -522,7 +369,7 @@ export function WorkspaceSidebar({
                     );
 
                     return (
-                      <div key={rp.id} className="space-y-2">
+                      <div key={rp.id} className="space-y-1">
                         {/* Repo Header Row */}
                         <div className="group flex items-center gap-1">
                           <button
@@ -554,16 +401,16 @@ export function WorkspaceSidebar({
                             }
                             title={`New worktree session in ${rp.name}`}
                             aria-label={`New session in ${rp.name}`}
-                            className="rounded-ds-xs p-1 text-[var(--ink-muted)] opacity-0 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
+                            className="rounded-ds-xs p-1 text-[var(--ink-muted)] pointer-fine:opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] group-hover:opacity-100"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
                         </div>
 
                         {!repoCollapsed ? (
-                          <div className="space-y-2 pl-2">
+                          <div className="space-y-1">
                             {/* Worktree Branches */}
-                            {extraBranches.map((br) =>
+                            {extraBranches.filter((branch) => wholeRepo || matches(branch) || repoSessions.some((session) => session.branch === branch)).map((br) =>
                               renderBranchCard({
                                 spaceId: sp.id,
                                 repoId: rp.id,
@@ -577,7 +424,7 @@ export function WorkspaceSidebar({
                             )}
 
                             {/* Default Branch (main) — also collapses into Orca card when >=2 sessions */}
-                            {renderBranchCard({
+                            {(wholeRepo || matches(rp.defaultBranch) || mainSessions.length > 0) && renderBranchCard({
                               spaceId: sp.id,
                               repoId: rp.id,
                               repoName: rp.name,
@@ -607,12 +454,7 @@ export function WorkspaceSidebar({
                     );
                   })}
 
-                  {/* Research / Repo-less Space Chats */}
-                  {looseSessions.length > 0 ? (
-                    <div className="space-y-1 pl-1">
-                      {looseSessions.map((s) => renderSessionRow(s))}
-                    </div>
-                  ) : null}
+
                 </div>
               ) : null}
             </div>

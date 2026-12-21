@@ -134,7 +134,7 @@ export function ConnectorCatalog({ api, agents, agent, onChanged, onClose }: {
             {rows.map((a) => {
               const s = stateOf(a);
               return (
-                <li key={a.id} className="flex items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                <li key={a.id} className="home-card flex items-center gap-3">
                   <AppTile name={a.name} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-body font-medium text-[var(--ink)]">{a.name}{a.route === 'composio' ? <span className="ml-2 text-label font-normal text-[var(--ink-muted)]">Composio</span> : null}</div>

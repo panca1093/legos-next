@@ -16,7 +16,7 @@ export const DEFAULT_CHAT_PREFS: ChatPrefs = { textSize: 13, width: 'comfortable
 export const TEXT_SIZE_MIN = 11;
 export const TEXT_SIZE_MAX = 18;
 
-const WIDTH_PX: Record<ChatWidth, number | null> = { comfortable: 768, wide: 1024, full: null };
+const WIDTH: Record<ChatWidth, string | null> = { comfortable: '(var(--chat-measure) - var(--space-6) * 2)', wide: '1024px', full: null };
 const WIDTH_OPTIONS: { id: ChatWidth; label: string }[] = [
   { id: 'comfortable', label: 'Comfortable' },
   { id: 'wide', label: 'Wide' },
@@ -47,8 +47,8 @@ export function saveChatPrefs(prefs: ChatPrefs) {
 /** Style for the transcript and composer columns. Zoom keeps every card in proportion. */
 export function chatSurfaceStyle(prefs: ChatPrefs): CSSProperties {
   const zoom = prefs.textSize / DEFAULT_CHAT_PREFS.textSize;
-  const width = WIDTH_PX[prefs.width];
-  return { zoom, maxWidth: width ? width / zoom : undefined };
+  const width = WIDTH[prefs.width];
+  return { zoom, maxWidth: width ? `calc(${width} / ${zoom})` : undefined };
 }
 
 export function ChatCorner({ agents, extra, prefs, onChange }: { agents: { agent: AgentProfile; working: boolean }[]; extra?: ReactNode; prefs: ChatPrefs; onChange: (p: ChatPrefs) => void }) {

@@ -3,7 +3,7 @@ import type { Schema } from './client';
 import type { operations } from './schema';
 
 export type BranchList = operations['listLocalBranches']['responses'][200]['content']['application/json'];
-export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string; agentId?: string };
+export type SessionTarget = { spaceId: string; sourceId?: string; branch?: string; worktreeId?: string; agentId?: string };
 
 export const isStarterEngine = (engine: Schema['Engine']) => ['claude', 'codex', 'antigravity'].includes(engine.key || '');
 export const isCustomAgent = (agent: Schema['Agent']) => !agent.implicit_engine;
@@ -37,7 +37,7 @@ export type Tab =
   | CodeTab
   | { kind: 'identity'; id: string; key: string; label: string; file: 'SOUL.md' | 'AGENTS.md'; origin?: string }
   | { kind: 'terminal'; id: string; key: string; label: string }
-  | { kind: 'new'; id: 'new'; key: 'new'; label: string };
+  | { kind: 'new'; id: 'new'; key: string; label: string; target: SessionTarget };
 export function isConversationTab(tab?: Tab): tab is ConversationTab {
   return tab?.kind === 'agent' || tab?.kind === 'session';
 }
