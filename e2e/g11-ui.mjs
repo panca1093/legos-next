@@ -198,6 +198,7 @@ try {
   await eventually(async () => (await api(base + '/chat/access')).level === 'plan');
   assert.equal(await panel.getByRole('textbox', { name: 'Role' }).count(), 0);
   await api(base + '/chat/model', { model_id: 'large' });
+  await page.route('**/engines/eng_codex/login*', route => route.fulfill({ json: { signed_in: true, state: 'signed_in', account: 'verify@example.com' } }));
   await button('Edit profile', panel).click();
   await panel.getByLabel('Role', { exact: true }).fill('writer');
   const characterPicker = panel.getByRole('group', { name: 'Character' });
@@ -217,7 +218,6 @@ try {
   assert.equal((await api(base + '/chat/access')).level, 'plan');
   assert.equal((await api(base + '/chat/model')).current_model_id, 'large', 'a role-only save must not reset the model');
   assert.equal((await api(files + 'SOUL.md')).text, '# Drawer edit');
-
   await button('Preview role Soul', panel).click();
   await panel.locator('.markdown .md-heading').getByText('Writer', { exact: true }).waitFor();
   await shot('profile-soul');
@@ -235,6 +235,21 @@ try {
   await button('Back to settings', panel).click();
   const profileCard = button('Edit profile', panel);
   await profileCard.waitFor();
+  await button('Edit profile', panel).click();
+  const modelSelect = panel.getByLabel('Model', { exact: true });
+  await eventually(async () => modelSelect.isEnabled());
+  await modelSelect.selectOption('small');
+  const modelPost = page.waitForRequest(r => r.url().endsWith(base + '/chat/model') && r.method() === 'POST');
+  await button('Save changes', panel).click();
+  assert.equal((await modelPost).postDataJSON().model_id, 'small');
+  await panel.getByText('Profile saved', { exact: true }).waitFor();
+  await eventually(async () => (await api(base + '/chat/model')).current_model_id === 'small');
+  assert.equal((await api(base + '/chat/model')).current_model_id, 'small', 'a changed model is saved');
+  await page.unroute('**/engines/eng_codex/login*');
+  await button('Back to settings', panel).click();
+  await button('Edit profile', panel).waitFor();
+  console.log('PASS agent settings Model select saves the chosen model');
+
   const breadcrumb = panel.getByRole('navigation', { name: 'Breadcrumb' });
   assert(await breadcrumb.getByText(name, { exact: true }).evaluate(element => element.clientWidth >= element.scrollWidth));
   const typography = locator => locator.evaluate(element => {
