@@ -95,20 +95,31 @@ try {
 
   await composer.fill('- one');
   await composer.press('Shift+Enter');
-  assert.equal(await composer.inputValue(), '- one\n- ');
+  assert.equal(await composer.getAttribute('data-value'), '- one\n- ');
   await composer.type('two');
   await composer.press('Shift+Enter');
   await composer.press('Shift+Enter');
-  assert.equal(await composer.inputValue(), '- one\n- two\n', 'Shift+Enter on an empty item removes the marker');
+  assert.equal(await composer.getAttribute('data-value'), '- one\n- two\n', 'Shift+Enter on an empty item removes the marker');
   await composer.fill('1. a');
   await composer.press('Shift+Enter');
-  assert.equal(await composer.inputValue(), '1. a\n2. ');
+  assert.equal(await composer.getAttribute('data-value'), '1. a\n2. ');
   await composer.fill('use foo here');
-  await composer.evaluate((el) => { el.focus(); el.setSelectionRange(4, 7); });
+  await composer.press('Home');
+  for (let i = 0; i < 4; i++) await composer.press('ArrowRight');
+  for (let i = 0; i < 3; i++) await composer.press('Shift+ArrowRight');
   await page.keyboard.press('Backquote');
-  assert.equal(await composer.inputValue(), 'use `foo` here');
+  assert.equal(await composer.getAttribute('data-value'), 'use `foo` here');
   await composer.press('Meta+z');
-  assert.equal(await composer.inputValue(), 'use foo here', 'undo reverts the wrap');
+  assert.equal(await composer.getAttribute('data-value'), 'use foo here', 'undo reverts the wrap');
+  await composer.fill('- one\n- two\n1. a\n`code` and **bold**\n```\nfence\n```');
+  const live = page.locator('.composer-editor');
+  assert.deepEqual(await live.locator('.cm-marker').allInnerTexts(), ['•', '•', '1.'], 'list markers render as bullets and numbers while typing');
+  assert.equal(await live.locator('.cm-code').innerText(), '`code`');
+  assert.equal(await live.locator('.cm-bold').count(), 1);
+  assert.equal(await live.locator('.cm-fence').count(), 3);
+  await page.screenshot({ path: join(shots, 'chat-composer-live.png'), clip: { x: 300, y: 560, width: 1000, height: 340 } });
+  step('composer renders bullets, numbers, inline code, bold and fences live while typing');
+  await composer.fill('');
   step('composer: Shift+Enter continues bullets and numbers, removes an empty marker; backtick wraps a selection and undo works');
 
   await composer.fill('Please write notes\n- a\n- b\n\n`x` and *y*');

@@ -231,7 +231,7 @@ try {
   await sourceView.getByRole('button', { name: 'Copied', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), large);
   await sourceView.getByRole('button', { name: 'Back to session thread' }).click();
-  assert.equal(await sessionMessage.inputValue(), 'Unsent checkout draft');
+  assert.equal(await sessionMessage.getAttribute('data-value'), 'Unsent checkout draft');
   await page.getByRole('button', { name: 'Remove note.txt' }).waitFor();
   step('source tab preserves the originating session draft and attachment');
 
@@ -250,7 +250,7 @@ try {
   await largeDiff.getByText('paged-1300').waitFor();
   assert.equal(await largeDiff.locator('.lx-diff-line').count(), 102);
   await pagedView.getByRole('button', { name: 'Back to session thread' }).click();
-  assert.equal(await sessionMessage.inputValue(), 'Unsent checkout draft');
+  assert.equal(await sessionMessage.getAttribute('data-value'), 'Unsent checkout draft');
   await page.getByRole('button', { name: 'Close paged.txt' }).click();
   rmSync(join(repo, 'docs/paged.txt'));
   step('large diffs page through all rows with the design-system DiffView and escape Git text');
@@ -286,7 +286,7 @@ try {
   step('goal review opens the checked candidate diff, matches git diff byte-for-byte and ignores subsequent live edits');
   await diff.getByRole('button', { name: 'Back to session thread' }).click();
   await page.getByRole('button', { name: 'Close Diff', exact: true }).click();
-  assert.equal(await goalsMessage.inputValue(), 'Unsent session draft');
+  assert.equal(await goalsMessage.getAttribute('data-value'), 'Unsent session draft');
   step('candidate diff tab preserves the originating session draft');
   await workspace.getByRole('combobox', { name: 'Worktree' }).selectOption(goal.candidate.worktree_id);
   const handlers = workspace.getByRole('button', { name: 'handlers/' });
@@ -375,7 +375,7 @@ try {
   await health.getByRole('button', { name: 'Source', exact: true }).click();
   await askFix.click();
   await goalsMessage.waitFor();
-  assert.equal(await goalsMessage.inputValue(), 'Unsent session draft');
+  assert.equal(await goalsMessage.getAttribute('data-value'), 'Unsent session draft');
   assert((await api(`/goals/${goal.id}`)).issues.some(({ title }) => title === 'Fix review note'));
   step('the artifact review action requests the existing fix flow and returns to the originating draft');
   assert.deepEqual(errors, []);
