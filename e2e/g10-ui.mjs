@@ -154,6 +154,7 @@ try {
   await sidebar.getByRole('button', { name: 'Settings for Payments' }).click();
   const spaceDialog = page.getByRole('dialog', { name: 'Space settings' });
   await spaceDialog.getByRole('radio', { name: 'orange' }).click();
+  await shot('space-settings');
   await spaceDialog.getByRole('button', { name: 'Save' }).click();
   await spaceDialog.waitFor({ state: 'detached' });
   await sidebar.locator('.space-mark[data-emblem="orange"]').first().waitFor();
