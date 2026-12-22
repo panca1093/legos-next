@@ -216,32 +216,37 @@ try {
 
   // Skills
   await settingsSection(page, 'Skills').click();
-  await page.getByRole('button', { name: 'Install / create skill' }).click();
+  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
+  await page.getByRole('button', { name: 'Author a skill', exact: true }).click();
   await page.getByLabel('Skill name').fill('Terraform Plan Diff Checker');
   await page.getByLabel('Category').selectOption('Security');
-  await page.getByLabel('Trigger rule').fill('When infra/*.tf changes');
-  await page.getByLabel('Description').fill('Validates terraform plan diffs before execution.');
-  await page.getByRole('button', { name: 'Install skill' }).click();
+  await page.getByLabel('Trigger').fill('When infra/*.tf changes');
+  await page.getByLabel('Instructions').fill('Validates terraform plan diffs before execution.');
+  await page.getByLabel(/Executable content requires/).check();
+  await page.getByRole('button', { name: 'Create skill', exact: true }).click();
   await page.getByRole('heading', { name: 'Terraform Plan Diff Checker' }).waitFor();
 
   // Assign exec skill to Rhea and confirm exec
-  await page.getByRole('button', { name: 'Rhea', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm exec' }).waitFor();
-  await page.getByRole('button', { name: 'Confirm exec' }).click();
-  await page.getByText('Confirmed exec skill').waitFor();
+  const access = page.getByRole('group', { name: 'Rhea access', exact: true });
+  await access.getByRole('button', { name: 'Assign', exact: true }).click();
+  await access.getByRole('button', { name: 'Approve this version', exact: true }).click();
+  await access.getByText('Execution approved for this hash.').waitFor();
   const agentSkills = await api(`/agents/${agent.id}/skills`);
   assert.equal(agentSkills.items[0].confirmed, true);
   assert.equal(agentSkills.items[0].delivered, true);
   step('created exec skill, assigned to agent, and confirmed exec delivery');
 
+  await page.getByRole('button', { name: 'Back to skills', exact: true }).click();
+
   // Add a second (auto-run text) skill
-  await page.getByRole('button', { name: 'Install / create skill' }).click();
+  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
+  await page.getByRole('button', { name: 'Author a skill', exact: true }).click();
   await page.getByLabel('Skill name').fill('Go Test Coverage Guard');
   await page.getByLabel('Category').selectOption('Testing');
-  await page.getByLabel('Trigger rule').fill('On go test runs');
-  await page.getByLabel(/Require human approval/).uncheck();
-  await page.getByLabel('Description').fill('Checks coverage thresholds across packages.');
-  await page.getByRole('button', { name: 'Install skill' }).click();
+  await page.getByLabel('Trigger').fill('On go test runs');
+  await page.getByLabel(/Executable content requires/).uncheck();
+  await page.getByLabel('Instructions').fill('Checks coverage thresholds across packages.');
+  await page.getByRole('button', { name: 'Create skill', exact: true }).click();
   await page.getByRole('heading', { name: 'Go Test Coverage Guard' }).waitFor();
   await page.screenshot({ path: join(shots, 'f8-skills-light.png') });
 

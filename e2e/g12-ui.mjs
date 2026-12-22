@@ -153,6 +153,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button('Back to Apps & MCP').click();
   await button('Skills', sections).click();
+  await button('Add skill').click();
+  await button('Discover in harnesses').click();
   const confirmMove = async () => {
     const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
     await button('Confirm move', found).click();

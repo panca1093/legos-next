@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { exerciseSkillLibrary } from './skills-settings.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -499,6 +500,8 @@ try {
 
   await selectSection(page, 'Skills');
   await selectSection(proto, 'Skills');
+  await exerciseSkillLibrary({ page, api, temp, pass });
+  await namedButton(page, skill.name).click();
   const skillGroup = harnessGroup(page, skill.name);
   await changeHarness(skillGroup, 'Install in Claude');
   await waitStatus(skillGroup, 'Synced');
@@ -510,6 +513,7 @@ try {
   await waitStatus(skillGroup, 'Synced');
   assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
   await checkChipContrast(page);
+  await namedButton(page, 'Back to skills').click();
   await compare(comparison, proto, page, 'skills', 'light');
 
   for (const target of [page, proto]) {
@@ -518,6 +522,7 @@ try {
     await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
+  await namedButton(page, skill.name).click();
   await waitStatus(skillGroup, 'Synced');
   await checkChipContrast(page);
   await changeHarness(skillGroup, 'Remove from Claude');

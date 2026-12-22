@@ -2,7 +2,6 @@ import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPro
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
 import {
-  Check,
   Plug,
   Settings2,
   BookOpen,
@@ -11,8 +10,8 @@ import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type 
 import { AppTile } from './ConnectorSteps';
 import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
-import { FoundInHarnesses, ScopeEditor } from './CapabilitiesSettings';
-import { HarnessAssignments } from './HarnessAssignments';
+import { FoundInHarnesses } from './CapabilitiesSettings';
+import { SkillLibrary } from './SkillLibrary';
 import { UpdateRow, type AppUpdate } from './AppUpdate';
 import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
 
@@ -44,24 +43,6 @@ const APP_SECTIONS = ['Found in harnesses', 'Studio managed', 'Add app'] as cons
 type AppSection = (typeof APP_SECTIONS)[number];
 const APP_SECTION_KEY = 'legos.settings.apps.section';
 const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
-const SKILL_KINDS: Schema['HarnessFoundItem']['kind'][] = ['skill', 'plugin'];
-
-const SKILL_CATEGORIES = [
-  'Testing',
-  'Security',
-  'Git & PR',
-  'Observability',
-  'Docs',
-  'Database',
-] as const;
-
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
 export function SettingsView({
   onBack, openCatalog = false, initialServerId,
   onOrganization,
@@ -160,18 +141,6 @@ export function SettingsView({
   const [mcpDesc, setMcpDesc] = useState('');
   const [mcpAuthorization, setMcpAuthorization] = useState('');
 
-  // Skills
-  const [skills, setSkills] = useState<Schema['SkillVersion'][]>([]);
-  const [agentSkills, setAgentSkills] = useState<Record<string, Schema['AgentSkill'][]>>({});
-  const [addingSkill, setAddingSkill] = useState(false);
-  const [skillMode, setSkillMode] = useState<'create' | 'import'>('create');
-  const [skillName, setSkillName] = useState('');
-  const [skillCategory, setSkillCategory] = useState<string>('Testing');
-  const [skillTrigger, setSkillTrigger] = useState('');
-  const [skillDesc, setSkillDesc] = useState('');
-  const [skillApproval, setSkillApproval] = useState(true);
-  const [importPath, setImportPath] = useState('');
-
   const [gateway, setGateway] = useState<Schema['GatewayState']>();
   const gatewayRequest = useRef(0);
 
@@ -207,36 +176,18 @@ export function SettingsView({
 
   const loadAll = useCallback(async () => {
     try {
-      const [wsSnap, mcpSnap, skillSnap] = await Promise.all([
+      const [wsSnap, mcpSnap] = await Promise.all([
         api.request<Schema['WorkspaceSettings']>('/workspace/settings'),
         api.request<Page<Schema['McpServer']>>('/mcp-servers'),
-        api.request<Page<Schema['SkillVersion']>>('/skills'),
       ]);
       setLoaded(true);
       setWs(wsSnap.data);
       setWsEtag(wsSnap.etag);
       setMcpServers(mcpSnap.data.items || []);
-      setSkills(skillSnap.data.items || []);
-
-      const perAgent: Record<string, Schema['AgentSkill'][]> = {};
-      await Promise.all(
-        agents
-          .filter((a) => a.id)
-          .map(async (agent) => {
-            const id = agent.id!;
-            try {
-              const snap = await api.request<Page<Schema['AgentSkill']>>(`/agents/${id}/skills`);
-              perAgent[id] = snap.data.items || [];
-            } catch {
-              perAgent[id] = [];
-            }
-          })
-      );
-      setAgentSkills(perAgent);
     } catch (err) {
       setError(errorText(err));
     }
-  }, [api, agents]);
+  }, [api]);
 
   useEffect(() => {
     void loadAll();
@@ -306,115 +257,6 @@ export function SettingsView({
       if (data.transport === 'stdio' && !data.confirmed) {
         setNotice(`Added "${data.name}". Confirm its command before testing or starting.`);
       }
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleCreateSkill(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    setNotice('');
-    try {
-      if (skillMode === 'import') {
-        if (!importPath.trim()) return;
-        const { data } = await api.request<Schema['SkillVersion']>('/skills/import', 'POST', {
-          path: importPath.trim(),
-        });
-        setImportPath('');
-        setAddingSkill(false);
-        setNotice(`Imported skill "${data.name}".`);
-        await Promise.all([loadAll(), loadGateway()]);
-        return;
-      }
-      if (!skillName.trim()) return;
-      const slug = slugify(skillName.trim());
-      if (!slug) {
-        setError('Enter a skill name with letters or numbers.');
-        return;
-      }
-      const desc = skillDesc.trim() || 'Custom studio skill available across assigned agents.';
-      const trigger = skillTrigger.trim() || 'On agent invocation';
-      const files: Record<string, string> = {
-        'SKILL.md': [
-          '---',
-          `name: ${skillName.trim()}`,
-          `description: ${desc}`,
-          `category: ${skillCategory}`,
-          'version: 1.0.0',
-          `trigger: ${trigger}`,
-          '---',
-          '',
-          `# ${skillName.trim()}`,
-          '',
-          desc,
-        ].join('\n'),
-      };
-      if (skillApproval) {
-        files['scripts/run.sh'] = '#!/bin/sh\n# Skill execution entrypoint\n';
-      }
-      const { data } = await api.request<Schema['SkillVersion']>(`/skills/${slug}`, 'PUT', {
-        files,
-      });
-      setSkillName('');
-      setSkillTrigger('');
-      setSkillDesc('');
-      setAddingSkill(false);
-      setNotice(`Installed skill "${data.name}".`);
-      await Promise.all([loadAll(), loadGateway()]);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleToggleSkill(sk: Schema['SkillVersion']) {
-    if (!sk.slug) return;
-    setError('');
-    try {
-      const { data } = await api.request<Schema['SkillVersion']>(
-        `/skills/${sk.slug}`,
-        'PATCH',
-        { enabled: !sk.enabled }
-      );
-      setSkills((prev) => prev.map((item) => (item.slug === sk.slug ? data : item)));
-      await loadGateway();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleToggleSkillAgent(slug: string, agentId: string) {
-    setError('');
-    try {
-      const fresh = await api.request<Schema['Agent']>(`/agents/${agentId}`);
-      const current = fresh.data.skills || [];
-      const has = current.some((entry) => entry.split('@')[0] === slug);
-      const next = has
-        ? current.filter((entry) => entry.split('@')[0] !== slug)
-        : [...current, slug];
-      await api.request<Schema['Agent']>(
-        `/agents/${agentId}`,
-        'PATCH',
-        { skills: next },
-        fresh.etag ? { 'If-Match': fresh.etag } : undefined
-      );
-      await onAgentsChanged();
-      await loadAll();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleConfirmAgentSkill(slug: string, agentId: string, hash: string) {
-    setError('');
-    try {
-      await api.request<Schema['AgentSkill']>(
-        `/agents/${agentId}/skills/${slug}/confirm`,
-        'POST',
-        { hash }
-      );
-      setNotice(`Confirmed exec skill "${slug}" for agent.`);
-      await loadAll();
     } catch (err) {
       setError(errorText(err));
     }
@@ -797,243 +639,9 @@ export function SettingsView({
           </div>
         </Activity>}
 
-        {/* TAB 3: PLUGIN SKILLS */}
         {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
-          <div role="region" aria-label="Skills" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
-                  Plugin Skills Registry
-                </h2>
-                <p className="text-label text-[var(--muted)]">
-                  Reusable capability modules that survive engine swaps. Assign skills to specific agents below.
-                </p>
-              </div>
-              <Button variant="accent" icon="plus" onClick={() => setAddingSkill((v) => !v)}>Install / create skill</Button>
-            </div>
-            <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
-              importedSources={skills.flatMap((skill) => skill.provenance ? [skill.provenance.source_id] : [])} />
-
-            {addingSkill ? (
-              <form
-                onSubmit={(e) => void handleCreateSkill(e)}
-                className="home-card border-[var(--accent)] space-y-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-display text-body font-semibold text-[var(--ink)]">
-                    Install or author a plugin skill
-                  </div>
-                  <div className="flex items-center gap-1 rounded-ds-md bg-[var(--surface-2)] p-1 text-label">
-                    <button
-                      type="button"
-                      onClick={() => setSkillMode('create')}
-                      className={`rounded-ds-sm px-3 py-1 font-medium ${
-                        skillMode === 'create'
-                          ? 'bg-[var(--surface)] text-[var(--ink)]'
-                          : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      Create skill
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSkillMode('import')}
-                      className={`rounded-ds-sm px-3 py-1 font-medium ${
-                        skillMode === 'import'
-                          ? 'bg-[var(--surface)] text-[var(--ink)]'
-                          : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      Import folder
-                    </button>
-                  </div>
-                </div>
-
-                {skillMode === 'import' ? (
-                  <label className="block space-y-1">
-                    <span className="text-label text-[var(--muted)]">
-                      Absolute folder path containing SKILL.md
-                    </span>
-                    <input data-ds-raw="required"
-                      type="text"
-                      required
-                      value={importPath}
-                      onChange={(e) => setImportPath(e.target.value)}
-                      placeholder="/path/to/my-skill"
-                      className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                    />
-                  </label>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <label className="space-y-1 sm:col-span-2">
-                        <span className="text-label text-[var(--muted)]">Skill name</span>
-                        <input data-ds-raw="required"
-                          type="text"
-                          required
-                          value={skillName}
-                          onChange={(e) => setSkillName(e.target.value)}
-                          placeholder="e.g. Terraform Plan Diff Checker"
-                          className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-label text-[var(--muted)]">Category</span>
-                        <select
-                          value={skillCategory}
-                          onChange={(e) => setSkillCategory(e.target.value)}
-                          className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-label text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                        >
-                          {SKILL_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field label="Trigger rule" value={skillTrigger} onChange={(e) => setSkillTrigger(e.target.value)} placeholder="e.g. When infra/*.tf changes" />
-
-                      <label className="settings-toggle-row flex cursor-pointer items-center gap-2 pt-5 text-label text-[var(--ink)]">
-                        <input
-                          type="checkbox"
-                          checked={skillApproval}
-                          onChange={(e) => setSkillApproval(e.target.checked)}
-                          className="settings-checkbox"
-                        />
-                        Require human approval before execution (exec skill)
-                      </label>
-                    </div>
-
-                    <Field label="Description" value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="Instructions and invariants this skill enforces…" />
-                  </>
-                )}
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddingSkill(false)}
-                    className="rounded-ds-md px-3 py-2 text-label text-[var(--muted)] hover:text-[var(--ink)]"
-                  >
-                    Cancel
-                  </button>
-                  <Button variant="accent" type="submit">Install skill</Button>
-                </div>
-              </form>
-            ) : null}
-
-            {skills.length === 0 ? (
-              <div className="home-card text-label text-[var(--muted)]">
-                No plugin skills installed yet. Create a skill or import a SKILL.md folder above.
-              </div>
-            ) : null}
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {skills.map((sk) => {
-                const slug = sk.slug || '';
-                const assignedIds = sk.assigned_agent_ids || [];
-                const enabled = sk.enabled !== false;
-                return (
-                  <section
-                    key={slug}
-                    className="flex flex-col justify-between home-card"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="font-display text-body font-semibold text-[var(--ink)]">
-                            {sk.name}
-                          </h3>
-                          <div className="mt-1 text-label text-[var(--muted)]">
-                            {sk.category || 'General'} · v{sk.version || '1.0.0'} ·{' '}
-                            {sk.requires_approval ? 'Asks approval' : 'Auto-runs'}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleSkill(sk)}
-                          className={`rounded-ds-pill border px-3 py-1 text-label font-medium transition-colors whitespace-nowrap ${
-                            enabled
-                              ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
-                              : 'border-[var(--line-strong)] text-[var(--muted)]'
-                          }`}
-                        >
-                          {enabled ? 'Enabled' : 'Disabled'}
-                        </button>
-                      </div>
-
-                      <p className="text-label leading-5 text-[var(--ink-2)]">{sk.description}</p>
-
-                      <div className="text-label text-[var(--muted)]">
-                        Trigger:{' '}
-                        <span className="font-mono text-[var(--ink-2)]">
-                          {sk.trigger || 'On agent invocation'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-3">
-                      <div className="text-label text-[var(--muted)]">Assigned agents</div>
-                      <div className="flex flex-wrap gap-2">
-                        {agents.map((ag) => {
-                          const agId = ag.id || '';
-                          const assigned = assignedIds.includes(agId);
-                          const resolved = agentSkills[agId]?.find((item) => item.slug === slug);
-                          const needsConfirm =
-                            assigned && sk.trust === 'exec' && resolved && !resolved.confirmed;
-                          return (
-                            <div key={agId} className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleSkillAgent(slug, agId)}
-                                className={`flex items-center gap-1 rounded-ds-pill border px-2 py-1 text-label transition-colors ${
-                                  assigned
-                                    ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--accent)]'
-                                    : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
-                                }`}
-                              >
-                                {assigned ? <Check className="h-3 w-3" aria-hidden /> : null}
-                                {ag.name}
-                              </button>
-                              {needsConfirm && resolved?.hash ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleConfirmAgentSkill(slug, agId, resolved.hash!)
-                                  }
-                                  className="rounded-ds-sm border border-[var(--warn)] bg-[var(--warn-tint)] px-2 py-1 text-label font-medium text-[var(--warn)] hover:opacity-90"
-                                >
-                                  Confirm exec
-                                </button>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    {slug && (
-                      <HarnessAssignments
-                        name={sk.name || slug}
-                        states={gateway?.skills[slug]}
-                        blockEnable={!enabled || sk.trust === 'exec'}
-                        onChange={(harness, enabled) => syncHarness(`/skills/${slug}`, harness, enabled)}
-                      />
-                    )}
-                    {slug && (
-                      <ScopeEditor
-                        scope={sk.scope}
-                        agents={agents}
-                        onScope={async (scope) => { await api.request(`/skills/${slug}`, 'PATCH', { scope }); capabilitiesChanged(); }}
-                      />
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          </div>
+          <SkillLibrary api={api} agents={agents} onAgentsChanged={onAgentsChanged}
+            revision={revision} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
         </Activity>}
       </div>
       </div>
