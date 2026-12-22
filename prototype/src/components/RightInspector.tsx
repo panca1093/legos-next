@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   FileCode2,
   Folder,
@@ -14,7 +15,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { ENGINES, HISTORY_ARCHIVES } from '../data/initialData';
+import { ENGINES, HISTORY_ARCHIVES, HISTORY_IMPORTED } from '../data/initialData';
 import { AgentIcon } from './AgentIcon';
 import { OverviewList } from './OverviewList';
 import type { OverviewItem } from '../lib/overview';
@@ -147,7 +148,8 @@ export function RightInspector({
       openable: false,
     }));
 
-    const combined = [...live, ...archives];
+    const imported = HISTORY_IMPORTED.map((i) => ({ ...i, spaceId: i.scope === 'space' ? here?.spaceId ?? '' : '', imported: true as const }));
+    const combined = [...live, ...archives, ...imported];
     const allowedScopes =
       historyScope === 'worktree'
         ? ['worktree']
@@ -884,6 +886,23 @@ export function RightInspector({
                 </button>
               )}
               {!foldedHistory[group.id] && group.items.map((h) => {
+                if ('imported' in h) {
+                  return (
+                    <div key={h.id} className="space-y-1 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3" aria-label={`Imported ${h.engine} session`}>
+                      <div className="flex items-center gap-2 text-label font-semibold text-[var(--ink)]">
+                        <span className="truncate">{h.title}</span>
+                        <span className="shrink-0 rounded-ds-pill border border-[var(--border-subtle)] px-2 text-label font-normal text-[var(--ink-muted)]">Imported</span>
+                        <Copy size={13} className="ml-auto shrink-0 text-[var(--ink-muted)]" aria-label="Copy resume command" />
+                      </div>
+                      <p className="truncate font-mono text-mono-sm text-[var(--ink-muted)]" title={h.where}>{h.where}</p>
+                      <p className="line-clamp-2 text-label leading-4 text-[var(--ink-muted)]">{h.excerpt}</p>
+                      <div className="flex items-center gap-2 pt-1 text-label text-[var(--ink-muted)] tabular-nums">
+                        <span>{h.engine === 'codex' ? 'Codex' : 'Claude'} · {h.msgs} msgs</span>
+                        <span className="ml-auto font-mono text-mono-sm">{h.ago}</span>
+                      </div>
+                    </div>
+                  );
+                }
                 const ag = agentById(h.agentId);
                 const eng = ENGINES[ag.engine];
                 const isActive = h.openable && activeTabId === h.id;

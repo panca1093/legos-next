@@ -1472,3 +1472,26 @@ export const HISTORY_ARCHIVES = [
     scope: 'space' as const,
   },
 ];
+
+export const HISTORY_IMPORTED = [
+  {
+    id: 'ext-invoice',
+    title: 'Rename the invoice exporter',
+    excerpt: 'Renamed it to InvoiceWriter across 4 files.',
+    engine: 'claude' as const,
+    msgs: 14,
+    ago: 'Dec 21, 5:00 PM',
+    where: '~/code/payments-api',
+    scope: 'space' as const,
+  },
+  {
+    id: 'ext-uploader',
+    title: 'Add retries to the uploader',
+    excerpt: 'Added exponential backoff.',
+    engine: 'codex' as const,
+    msgs: 8,
+    ago: 'Dec 20, 3:00 PM',
+    where: '~/code/scratch',
+    scope: 'all' as const,
+  },
+];

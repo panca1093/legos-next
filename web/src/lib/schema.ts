@@ -1265,7 +1265,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Sessions that Claude or Codex wrote to their own transcript folders and that Legos did not start. Metadata only (title, snippet, working folder, message count); message bodies are never returned. A session belongs to a space or worktree when its working folder is inside the source or worktree path. Sessions Legos started (same engine session id) are left out. */
+        /** @description Sessions that Claude or Codex wrote to their own transcript folders and that Legos did not start. Metadata only (title, snippet, working folder, message count); message bodies are never returned. A session belongs to a space or worktree when its working folder is inside the source or worktree path. Sessions Legos started (same engine session id) and sessions run in a `.legos` folder are left out. Only the owner's terminal-capable device may read it (403 otherwise), because titles and snippets can hold secrets. */
         get: operations["listExternalSessions"];
         put?: never;
         post?: never;
@@ -6997,6 +6997,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalSessionPage"];
                 };
             };
+            403: components["responses"]["Problem"];
         };
     };
     listGoals: {

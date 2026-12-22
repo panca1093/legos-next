@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use laravel::db::sqlx::{self, Connection};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::Daemon;
 use crate::http::{Error, Result, device::auth, json_response, page, query};
 use crate::store::{self, field};
 
@@ -17,6 +18,7 @@ const LINE_MAX: usize = 2 << 20;
 const RESCAN: Duration = Duration::from_secs(120);
 
 static SCANNING: AtomicBool = AtomicBool::new(false);
+static LAST_SCAN: AtomicI64 = AtomicI64::new(0);
 
 pub fn routes(route: &mut Router) {
     route.get("/history/external", list);
@@ -111,12 +113,22 @@ fn clip(text: &str, max: usize) -> String {
     cut
 }
 
-fn lines(reader: impl BufRead) -> impl Iterator<Item = Value> {
-    reader
-        .lines()
-        .map_while(std::result::Result::ok)
-        .filter(|line| line.len() <= LINE_MAX)
-        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+fn lines(mut reader: impl BufRead) -> impl Iterator<Item = Value> {
+    let mut buf = Vec::new();
+    std::iter::from_fn(move || {
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => return None,
+                Ok(_) if buf.len() > LINE_MAX => continue,
+                Ok(_) => {
+                    if let Ok(value) = serde_json::from_slice::<Value>(&buf) {
+                        return Some(value);
+                    }
+                }
+            }
+        }
+    })
 }
 
 fn claude_text(content: &Value) -> String {
@@ -267,6 +279,7 @@ pub async fn scan(claude: PathBuf, codex: PathBuf) -> Result<usize> {
         return Ok(0);
     }
     let result = scan_inner(claude, codex).await;
+    LAST_SCAN.store(chrono::Utc::now().timestamp(), Ordering::Release);
     SCANNING.store(false, Ordering::Release);
     result
 }
@@ -333,15 +346,25 @@ async fn scan_inner(claude: PathBuf, codex: PathBuf) -> Result<usize> {
     Ok(parsed)
 }
 
+fn roots() -> (PathBuf, PathBuf) {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    (home.join(".claude/projects"), home.join(".codex/sessions"))
+}
+
+fn spawn_scan() {
+    LAST_SCAN.store(chrono::Utc::now().timestamp(), Ordering::Release);
+    laravel::task::spawn(async {
+        let (claude, codex) = roots();
+        if let Err(error) = scan(claude, codex).await {
+            eprintln!("external history scan: {error}");
+        }
+    });
+}
+
 pub fn start() {
     laravel::task::spawn(async {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         loop {
-            if let Err(error) =
-                scan(home.join(".claude/projects"), home.join(".codex/sessions")).await
-            {
-                eprintln!("external history scan: {error}");
-            }
+            spawn_scan();
             tokio::time::sleep(RESCAN).await;
         }
     });
@@ -350,6 +373,11 @@ pub fn start() {
 fn normal(path: &str) -> PathBuf {
     let path = Path::new(path.trim_end_matches('/'));
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+// Sessions Legos ran itself (worktrees, scratch folders, other daemons' data dirs) live under a `.legos` folder.
+fn legos_owned(cwd: &Path, data: &Path) -> bool {
+    cwd.starts_with(data) || cwd.components().any(|part| part.as_os_str() == ".legos")
 }
 
 fn quote(text: &str) -> String {
@@ -365,8 +393,19 @@ fn owner<'a>(cwd: &Path, roots: &'a [(PathBuf, Value)]) -> Option<&'a Value> {
         .map(|(_, scope)| scope)
 }
 
-async fn list(req: Request) -> Result<Response> {
-    auth(req.headers()).await?;
+async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
+    let data = normal(&daemon.config.data.to_string_lossy());
+    let (_, terminal) = auth(req.headers()).await?;
+    if !terminal {
+        return Err(Error::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "forbidden",
+            "terminal_forbidden",
+        ));
+    }
+    if chrono::Utc::now().timestamp() - LAST_SCAN.load(Ordering::Acquire) > 10 {
+        spawn_scan();
+    }
     let (_, limit, _) = page(&req)?;
     let offset = query(&req, "cursor")
         .map_or(Ok(0), |cursor| cursor.parse::<usize>())
@@ -376,7 +415,11 @@ async fn list(req: Request) -> Result<Response> {
     let q = query(&req, "q").unwrap_or_default().to_lowercase();
     let mut db = store::connection().await?;
     let places: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT kind, id, parent, COALESCE(json_extract(data,'$.path'),'') FROM entities WHERE kind IN ('source','worktree')",
+        "SELECT e.kind, e.id, e.parent, COALESCE(json_extract(e.data,'$.path'),'') FROM entities e
+        WHERE (e.kind = 'source' AND json_extract(e.data,'$.kind') IN ('repo','folder')
+            AND NOT EXISTS (SELECT 1 FROM entities s WHERE s.id = e.parent AND json_extract(s.data,'$.archived') IS 1))
+        OR (e.kind = 'worktree' AND EXISTS (SELECT 1 FROM entities r JOIN entities s ON s.id = r.parent
+            WHERE r.id = e.parent AND json_extract(s.data,'$.archived') IS NOT 1))",
     )
     .fetch_all(&mut *db)
     .await?;
@@ -406,7 +449,6 @@ async fn list(req: Request) -> Result<Response> {
     let rows = sqlx::query(
         "SELECT id,engine,title,snippet,cwd,messages,created_at,updated_at FROM external_sessions
         WHERE id <> '' AND id NOT IN (SELECT native_id FROM engine_sessions)
-        AND (? = '' OR instr(lower(title || ' ' || snippet || ' ' || cwd), ?) > 0)
         ORDER BY updated_at DESC, path",
     )
     .bind(&q)
@@ -420,6 +462,20 @@ async fn list(req: Request) -> Result<Response> {
         let (id, engine, cwd): (String, String, String) =
             (row.get("id"), row.get("engine"), row.get("cwd"));
         let normalized = cwds.entry(cwd.clone()).or_insert_with(|| normal(&cwd));
+        if legos_owned(normalized, &data) {
+            continue;
+        }
+        let (title, snippet) = (
+            row.get::<String, _>("title"),
+            row.get::<String, _>("snippet"),
+        );
+        if !q.is_empty()
+            && !format!("{title} {snippet} {cwd}")
+                .to_lowercase()
+                .contains(&q)
+        {
+            continue;
+        }
         let scope = owner(normalized, &roots);
         let matches = |key: &str, want: &Option<String>| {
             want.as_deref()
@@ -434,8 +490,8 @@ async fn list(req: Request) -> Result<Response> {
             "claude --resume"
         };
         items.push(json!({
-            "id": id, "engine": engine, "title": row.get::<String, _>("title"),
-            "snippet": row.get::<String, _>("snippet"), "cwd": cwd,
+            "id": id, "engine": engine, "title": title,
+            "snippet": snippet, "cwd": cwd,
             "messages": row.get::<i64, _>("messages"),
             "created_at": row.get::<String, _>("created_at"), "updated_at": row.get::<String, _>("updated_at"),
             "space_id": scope.map(|s| s["space_id"].clone()), "worktree_id": scope.map(|s| s["worktree_id"].clone()),

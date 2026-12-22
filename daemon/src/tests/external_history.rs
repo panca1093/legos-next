@@ -117,6 +117,23 @@ fn fixtures(root: &Path) {
         true,
     );
     write(
+        &root.join("claude/-tmp-legos/legos-1.jsonl"),
+        &[claude_line(
+            "user",
+            json!("Ran by Legos"),
+            "/home/u/.legos/worktrees/wt_1",
+            "2026-12-04T10:00:00.000Z",
+        )],
+        false,
+    );
+    let mut bad = fs::read(root.join("codex/2026/12/02/rollout-x.jsonl")).unwrap();
+    bad.splice(
+        0..0,
+        b"{\"type\":\"user\",\"x\":\"\xff\xfe\"}\n".iter().copied(),
+    );
+    fs::write(root.join("codex/2026/12/02/rollout-x.jsonl"), bad).unwrap();
+    std::os::unix::fs::symlink(root.join("codex"), root.join("codex/2026/12/loop")).unwrap();
+    write(
         &root.join("codex/2026/12/02/rollout-sub.jsonl"),
         &[
             json!({"type":"session_meta","payload":{"id":"x-2","cwd":"/tmp","parent_thread_id":"x-1","source":{"subagent":{}}}}),
@@ -154,9 +171,14 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
                 ("src_b", "source", "spc_b", "/tmp/ext-hist/other"),
                 ("wt_a", "worktree", "src_a", "/tmp/ext-hist/repo/wt-a"),
             ] {
-                store::add(&mut db, kind, parent, &json!({"id":id,"path":path}))
-                    .await
-                    .unwrap();
+                store::add(
+                    &mut db,
+                    kind,
+                    parent,
+                    &json!({"id":id,"path":path,"kind":"repo"}),
+                )
+                .await
+                .unwrap();
             }
         })
         .await;
@@ -164,7 +186,7 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         .app
         .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
         .await;
-    assert_eq!(first, 5, "nested subagent files are never opened");
+    assert_eq!(first, 6, "nested subagent files are never opened");
     let again = env
         .app
         .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
@@ -244,6 +266,45 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         deduped.len(),
         2,
         "a session Legos started is listed only in Legos"
+    );
+
+    assert_eq!(
+        external(&env, "?q=RETRY").await.len(),
+        1,
+        "search ignores case"
+    );
+    let code = env.call(Method::POST, "/pairing-codes", None, 201).await;
+    let pair = env
+        .call(
+            Method::POST,
+            "/pair",
+            Some(json!({"device_name":"Phone","platform":"ios","code":code["code"]})),
+            201,
+        )
+        .await;
+    let remote = env
+        .client
+        .get(format!("{}/history/external", env.base))
+        .bearer_auth(store::field(&pair, "token"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        remote.status().as_u16(),
+        403,
+        "only the owner's terminal-capable device reads transcripts"
+    );
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query("UPDATE entities SET data = json_set(data,'$.archived',json('true')) WHERE id = 'spc_a'")
+                .execute(&mut *db).await.unwrap();
+        })
+        .await;
+    assert_eq!(
+        external(&env, "?space_id=spc_a").await.len(),
+        0,
+        "archived spaces own no sessions"
     );
 
     fs::remove_file(codex.join("2026/12/02/rollout-x.jsonl")).unwrap();
