@@ -1258,6 +1258,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history/external": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Sessions that Claude or Codex wrote to their own transcript folders and that Legos did not start. Metadata only (title, snippet, working folder, message count); message bodies are never returned. A session belongs to a space or worktree when its working folder is inside the source or worktree path. Sessions Legos started (same engine session id) are left out. */
+        get: operations["listExternalSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{space_id}/goals": {
         parameters: {
             query?: never;
@@ -3264,6 +3281,30 @@ export interface components {
         SessionPage: {
             items?: components["schemas"]["SessionSummary"][];
             next_cursor?: string | null;
+        };
+        ExternalSession: {
+            /** @description The engine's own session id */
+            id: string;
+            /** @enum {string} */
+            engine: "claude" | "codex";
+            /** @description First user prompt */
+            title: string;
+            /** @description First assistant reply */
+            snippet?: string;
+            cwd: string;
+            messages?: number;
+            created_at?: string;
+            updated_at?: string;
+            space_id?: string | null;
+            worktree_id?: string | null;
+            /** @description Shell command that resumes the session in its folder */
+            resume_command: string;
+        };
+        ExternalSessionPage: {
+            items?: components["schemas"]["ExternalSession"][];
+            next_cursor?: string | null;
+            /** @description True while the first scan of the transcript folders is still running */
+            indexing?: boolean;
         };
         MessagePart: {
             /** @enum {string} */
@@ -6928,6 +6969,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPage"];
+                };
+            };
+        };
+    };
+    listExternalSessions: {
+        parameters: {
+            query?: {
+                space_id?: string;
+                worktree_id?: string;
+                q?: string;
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalSessionPage"];
                 };
             };
         };

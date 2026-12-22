@@ -1,0 +1,234 @@
+use std::fs;
+use std::path::Path;
+
+use axum::http::Method;
+use laravel::db::sqlx;
+use serde_json::{Value, json};
+
+use super::server;
+use crate::external_history::scan;
+use crate::store;
+
+fn write(path: &Path, lines: &[Value], junk: bool) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    if junk {
+        text.insert_str(0, "{not json\n\n");
+        text.push_str("{\"type\":\"user\",\"trunc");
+    }
+    fs::write(path, text).unwrap();
+}
+
+fn claude_line(role: &str, text: Value, cwd: &str, at: &str) -> Value {
+    json!({"type":role,"sessionId":"c-1","cwd":cwd,"timestamp":at,"message":{"role":role,"content":text}})
+}
+
+fn codex_message(role: &str, text: &str, at: &str) -> Value {
+    let kind = if role == "user" {
+        "input_text"
+    } else {
+        "output_text"
+    };
+    json!({"timestamp":at,"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":kind,"text":text}]}})
+}
+
+fn fixtures(root: &Path) {
+    let cwd = "/tmp/ext-hist/repo/wt-a";
+    write(
+        &root.join("claude/-tmp-ext-hist/c-1.jsonl"),
+        &[
+            json!({"type":"queue-operation","sessionId":"c-1"}),
+            claude_line(
+                "user",
+                json!("<command-name>/clear</command-name>"),
+                cwd,
+                "2026-12-01T10:00:00.000Z",
+            ),
+            claude_line(
+                "user",
+                json!("Fix   the\nlogin   bug"),
+                cwd,
+                "2026-12-01T10:00:01.000Z",
+            ),
+            claude_line(
+                "assistant",
+                json!([{"type":"thinking","thinking":"x"},{"type":"text","text":"Looking at auth.rs now"}]),
+                cwd,
+                "2026-12-01T10:00:05.000Z",
+            ),
+            claude_line(
+                "user",
+                json!([{"type":"tool_result","content":"SECRET=hunter2"}]),
+                cwd,
+                "2026-12-01T10:00:06.000Z",
+            ),
+        ],
+        true,
+    );
+    write(
+        &root.join("claude/-tmp-ext-hist/side.jsonl"),
+        &[
+            json!({"type":"user","isSidechain":true,"sessionId":"s","cwd":cwd,"message":{"content":"subagent"}}),
+        ],
+        false,
+    );
+    write(
+        &root.join("claude/-tmp-ext-hist/c-1/subagents/agent-1.jsonl"),
+        &[claude_line(
+            "user",
+            json!("nested subagent"),
+            cwd,
+            "2026-12-01T10:00:00.000Z",
+        )],
+        false,
+    );
+    write(
+        &root.join("codex/2026/12/02/rollout-x.jsonl"),
+        &[
+            json!({"timestamp":"2026-12-02T09:00:00.000Z","type":"session_meta","payload":{"id":"x-1","cwd":"/tmp/ext-hist/repo","timestamp":"2026-12-02T09:00:00.000Z"}}),
+            codex_message(
+                "user",
+                "# AGENTS.md instructions for /tmp",
+                "2026-12-02T09:00:01.000Z",
+            ),
+            codex_message("developer", "ignore me", "2026-12-02T09:00:01.000Z"),
+            codex_message(
+                "user",
+                "Add a retry to the uploader",
+                "2026-12-02T09:00:02.000Z",
+            ),
+            codex_message(
+                "assistant",
+                "Added retry with backoff.",
+                "2026-12-02T09:00:09.000Z",
+            ),
+        ],
+        true,
+    );
+    write(
+        &root.join("codex/2026/12/02/rollout-sub.jsonl"),
+        &[
+            json!({"type":"session_meta","payload":{"id":"x-2","cwd":"/tmp","parent_thread_id":"x-1","source":{"subagent":{}}}}),
+        ],
+        false,
+    );
+}
+
+async fn external(env: &super::Env, query: &str) -> Vec<Value> {
+    let list = env
+        .call(Method::GET, &format!("/history/external{query}"), None, 200)
+        .await;
+    list["items"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn indexes_claude_and_codex_transcripts_by_scope() {
+    let env = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    fixtures(dir.path());
+    let (claude, codex) = (dir.path().join("claude"), dir.path().join("codex"));
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            for stmt in [
+                "DELETE FROM external_sessions",
+                "DELETE FROM engine_sessions",
+            ] {
+                sqlx::query(stmt).execute(&mut *db).await.unwrap();
+            }
+            for (id, kind, parent, path) in [
+                ("spc_a", "space", "", ""),
+                ("spc_b", "space", "", ""),
+                ("src_a", "source", "spc_a", "/tmp/ext-hist/repo"),
+                ("src_b", "source", "spc_b", "/tmp/ext-hist/other"),
+                ("wt_a", "worktree", "src_a", "/tmp/ext-hist/repo/wt-a"),
+            ] {
+                store::add(&mut db, kind, parent, &json!({"id":id,"path":path}))
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+    let first = env
+        .app
+        .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
+        .await;
+    assert_eq!(first, 4, "nested subagent files are never opened");
+    let again = env
+        .app
+        .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
+        .await;
+    assert_eq!(again, 0, "unchanged files come from the cache");
+
+    let all = external(&env, "").await;
+    assert_eq!(
+        all.len(),
+        2,
+        "subagent and sidechain transcripts are skipped: {all:?}"
+    );
+    let claude_row = all.iter().find(|row| row["engine"] == "claude").unwrap();
+    assert_eq!(claude_row["id"], "c-1");
+    assert_eq!(claude_row["title"], "Fix the login bug");
+    assert_eq!(claude_row["snippet"], "Looking at auth.rs now");
+    assert_eq!(claude_row["messages"], 2);
+    assert_eq!(claude_row["worktree_id"], "wt_a");
+    assert_eq!(claude_row["space_id"], "spc_a");
+    assert_eq!(
+        claude_row["resume_command"],
+        "cd '/tmp/ext-hist/repo/wt-a' && claude --resume 'c-1'"
+    );
+    assert!(!claude_row.to_string().contains("hunter2"));
+    let codex_row = all.iter().find(|row| row["engine"] == "codex").unwrap();
+    assert_eq!(codex_row["title"], "Add a retry to the uploader");
+    assert_eq!(codex_row["messages"], 2);
+    assert_eq!(codex_row["worktree_id"], Value::Null);
+    assert_eq!(
+        codex_row["resume_command"],
+        "cd '/tmp/ext-hist/repo' && codex resume 'x-1'"
+    );
+
+    assert_eq!(external(&env, "?space_id=spc_a").await.len(), 2);
+    assert_eq!(external(&env, "?space_id=spc_b").await.len(), 0);
+    let tree = external(&env, "?worktree_id=wt_a").await;
+    assert_eq!((tree.len(), tree[0]["id"].clone()), (1, json!("c-1")));
+    assert_eq!(external(&env, "?q=retry").await.len(), 1);
+    let page = env
+        .call(Method::GET, "/history/external?limit=1", None, 200)
+        .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["next_cursor"], "1");
+
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            store::add(&mut db, "session", "spc_a", &json!({"id":"chat_1"})).await.unwrap();
+            store::add(&mut db, "agent", "", &json!({"id":"agt_1"})).await.unwrap();
+            sqlx::query("INSERT INTO engine_sessions (chat_id,agent_id,engine_key,native_id) VALUES ('chat_1','agt_1','claude','c-1')")
+                .execute(&mut *db).await.unwrap();
+        })
+        .await;
+    let deduped = external(&env, "").await;
+    assert_eq!(
+        deduped.len(),
+        1,
+        "a session Legos started is listed only in Legos"
+    );
+
+    fs::remove_file(codex.join("2026/12/02/rollout-x.jsonl")).unwrap();
+    env.app
+        .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
+        .await;
+    let count: i64 = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM external_sessions WHERE path LIKE '%rollout-x%'",
+            )
+            .fetch_one(&mut *db)
+            .await
+            .unwrap()
+        })
+        .await;
+    assert_eq!(count, 0, "deleted transcripts leave the cache");
+}

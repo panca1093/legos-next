@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import { Field, Segmented } from 'virtual:legos-design-system';
-import type { Schema } from '../lib/client';
+import { Button, Field, IconButton, Segmented, Tag } from 'virtual:legos-design-system';
+import { errorText, type Client, type Schema } from '../lib/client';
+import { usePreview } from '../lib/code';
 import { agentDisplayName } from '../lib/conversations';
 import { AgentIcon } from './AgentIcon';
+import { HarnessIcon } from './HarnessModelPicker';
 import type { Tree } from './WorkspaceSidebar';
 import './library.css';
 
@@ -12,7 +14,8 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSession, activeSpaceId, onOpen }: {
+export function SessionHistoryPanel({ api, sessions, trees, agents, engines, activeSession, activeSpaceId, onOpen }: {
+  api: Client;
   sessions: Schema['SessionSummary'][];
   trees: Tree[];
   agents: Schema['Agent'][];
@@ -34,6 +37,35 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
       || '';
   }
 
+  const params = new URLSearchParams({ limit: '200' });
+  if (scope === 'worktree' && activeSession?.worktree_id) params.set('worktree_id', activeSession.worktree_id);
+  if (scope === 'space' && activeSpaceId) params.set('space_id', activeSpaceId);
+  if (q) params.set('q', q);
+  const unscopable = (scope === 'worktree' && !activeSession?.worktree_id) || (scope === 'space' && !activeSpaceId);
+  const url = unscopable ? undefined : `/history/external?${params}`;
+  const [tick, setTick] = useState(0);
+  const [more, setMore] = useState<{ url: string; items: Schema['ExternalSession'][]; next?: string | null }>();
+  const [moreError, setMoreError] = useState('');
+  const first = usePreview<Schema['ExternalSessionPage']>(api, url, tick)?.data;
+  const extra = more?.url === url ? more : undefined;
+  const next = extra ? extra.next : first?.next_cursor;
+  const imported = [...new Map([...(first?.items ?? []), ...(extra?.items ?? [])].map((item) => [item.id, item])).values()];
+  useEffect(() => {
+    if (!first?.indexing) return;
+    const timer = window.setTimeout(() => setTick((n) => n + 1), 3000);
+    return () => window.clearTimeout(timer);
+  }, [first, tick]);
+  async function loadMore() {
+    if (!url || !next) return;
+    setMoreError('');
+    try {
+      const { data } = await api.request<Schema['ExternalSessionPage']>(`${url}&cursor=${next}`);
+      setMore({ url, items: [...(extra?.items ?? []), ...data.items], next: data.next_cursor });
+    } catch (error) {
+      setMoreError(errorText(error));
+    }
+  }
+
   const closed = sessions.filter((session) => session.in_history);
   const scoped = closed.filter((session) => {
     if (scope === 'worktree') {
@@ -49,16 +81,19 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
     return (session.title || '').toLowerCase().includes(q)
       || (session.snippet || '').toLowerCase().includes(q)
       || where.includes(q);
-  }).sort((a, b) => (b.last_message_at || b.updated_at || '').localeCompare(a.last_message_at || a.updated_at || ''));
+  });
+  const entries = [
+    ...scoped.map((session) => ({ at: session.last_message_at || session.updated_at || '', spaceId: session.space_id || '', session })),
+    ...imported.map((external) => ({ at: external.updated_at || '', spaceId: external.space_id || '', external })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
 
   const spaceNames = new Map(trees.map(({ space }) => [space?.id, space?.name] as const));
   const groups = scope === 'worktree'
-    ? [{ id: 'worktree', name: '', sessions: scoped }]
-    : scoped.reduce<{ id: string; name: string; sessions: typeof scoped }[]>((all, session) => {
-      const id = session.space_id || '';
-      const group = all.find((item) => item.id === id);
-      if (group) group.sessions.push(session);
-      else all.push({ id, name: spaceNames.get(id) || 'No space', sessions: [session] });
+    ? [{ id: 'worktree', name: '', entries }]
+    : entries.reduce<{ id: string; name: string; entries: typeof entries }[]>((all, entry) => {
+      const group = all.find((item) => item.id === entry.spaceId);
+      if (group) group.entries.push(entry);
+      else all.push({ id: entry.spaceId, name: spaceNames.get(entry.spaceId) || 'No space', entries: [entry] });
       return all;
     }, []);
 
@@ -71,9 +106,9 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
     <Field label="Search past sessions" className="home-search" icon="search" value={query} placeholder="Search past sessions…"
       onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)} />
     <p className="flex justify-between text-label tabular-nums text-[var(--muted)]">
-      <span>{scoped.length} {scoped.length === 1 ? 'session' : 'sessions'}</span><span>Latest first</span>
+      <span>{entries.length} {entries.length === 1 ? 'session' : 'sessions'}</span><span>Latest first</span>
     </p>
-    {scoped.length === 0 ? <p className="text-body-sm text-[var(--muted)]">No closed sessions in this scope.</p> : (
+    {entries.length === 0 ? <p className="text-body-sm text-[var(--muted)]">No closed sessions in this scope.</p> : (
       <div className="space-y-3">
         {groups.map((group) => <div key={group.id} className="space-y-2">
           {group.name && <button type="button" data-ds-raw="history group header" aria-expanded={!folded[group.id]}
@@ -81,9 +116,11 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
             className="flex w-full items-center gap-1 text-body-sm font-semibold text-[var(--ink)]">
             {folded[group.id] ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
             <span className="truncate">{group.name}</span>
-            <span className="ml-auto font-mono text-mono-sm font-normal tabular-nums text-[var(--muted)]">{group.sessions.length}</span>
+            <span className="ml-auto font-mono text-mono-sm font-normal tabular-nums text-[var(--muted)]">{group.entries.length}</span>
           </button>}
-          {!folded[group.id] && group.sessions.map((session) => {
+          {!folded[group.id] && group.entries.map((entry) => {
+          if ('external' in entry) return <ImportedRow key={entry.external.id} session={entry.external} />;
+          const { session } = entry;
           const agent = agents.find((item) => item.id === session.lead_agent_id);
           const agentName = agentDisplayName(agent, engines) || 'Agent';
           const engine = engines.find((item) => item.id === agent?.engine_id)?.name;
@@ -113,5 +150,31 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
         </div>)}
       </div>
     )}
+    {first?.indexing && <p className="text-label text-[var(--muted)]">Indexing Claude and Codex transcripts…</p>}
+    {next && <Button variant="quiet" size="sm" onClick={() => void loadMore()}>Load more imported sessions</Button>}
+    {moreError && <p className="text-label text-[var(--danger)]">{moreError}</p>}
+  </div>;
+}
+
+function ImportedRow({ session }: { session: Schema['ExternalSession'] }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    await navigator.clipboard.writeText(session.resume_command);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+  return <div className="space-y-1 rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-2" aria-label={`Imported ${session.engine} session`}>
+    <div className="flex items-center gap-2">
+      <HarnessIcon id={session.engine} />
+      <strong className="truncate text-body-sm font-semibold text-[var(--ink)]">{session.title}</strong>
+      <Tag>Imported</Tag>
+      <IconButton icon={copied ? 'check' : 'copy'} size="sm" className="ml-auto" label={copied ? 'Copied' : 'Copy resume command'} onClick={() => void copy()} />
+    </div>
+    <p className="truncate font-mono text-mono-sm text-[var(--muted)]" title={session.cwd}>{session.cwd}</p>
+    {session.snippet && <p className="line-clamp-2 text-label text-[var(--muted)]">{session.snippet}</p>}
+    <div className="flex items-center gap-2 pt-1 text-label tabular-nums text-[var(--muted)]">
+      <span className="truncate">{session.engine === 'codex' ? 'Codex' : 'Claude'} · {session.messages ?? 0} msgs</span>
+      <span className="ml-auto shrink-0 font-mono text-mono-sm">{formatTime(session.updated_at)}</span>
+    </div>
   </div>;
 }

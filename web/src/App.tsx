@@ -1476,7 +1476,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 <div className="inspector-content" hidden={showAgentInspector}>
                   {workspaceInspectorTab === 'history' ? (historyTarget
                     ? <HistoryPanel api={api} refresh={homeTick} target={historyTarget} />
-                    : <SessionHistoryPanel sessions={sessions} trees={trees} agents={agents} engines={engines}
+                    : <SessionHistoryPanel api={api} sessions={sessions} trees={trees} agents={agents} engines={engines}
                       activeSession={activeSession}
                       activeSpaceId={activeSession?.space_id || (tabScope !== 'direct' ? tabScope : undefined)}
                       onOpen={(session) => open(sessionTab(session))} />)

@@ -1134,6 +1134,20 @@ paths:
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SessionPage"}}}}
 
+  /history/external:
+    get:
+      tags: [sessions]
+      operationId: listExternalSessions
+      description: Sessions that Claude or Codex wrote to their own transcript folders and that Legos did not start. Metadata only (title, snippet, working folder, message count); message bodies are never returned. A session belongs to a space or worktree when its working folder is inside the source or worktree path. Sessions Legos started (same engine session id) are left out.
+      parameters:
+        - {name: space_id, in: query, schema: {type: string}}
+        - {name: worktree_id, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ExternalSessionPage"}}}}
+
   /spaces/{space_id}/goals:
     parameters: [{$ref: "#/components/parameters/SpaceId"}]
     get:
@@ -2668,6 +2682,27 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/SessionSummary"}}
         next_cursor: {type: [string, "null"]}
+    ExternalSession:
+      type: object
+      required: [id, engine, title, cwd, resume_command]
+      properties:
+        id: {type: string, description: "The engine's own session id"}
+        engine: {type: string, enum: [claude, codex]}
+        title: {type: string, description: First user prompt, truncated}
+        snippet: {type: string, description: First assistant reply, truncated}
+        cwd: {type: string}
+        messages: {type: integer}
+        created_at: {type: string}
+        updated_at: {type: string}
+        space_id: {type: [string, "null"]}
+        worktree_id: {type: [string, "null"]}
+        resume_command: {type: string, description: Shell command that resumes the session in its folder}
+    ExternalSessionPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/ExternalSession"}}
+        next_cursor: {type: [string, "null"]}
+        indexing: {type: boolean, description: True while the first scan of the transcript folders is still running}
     MessagePart:
       type: object
       required: [type]
