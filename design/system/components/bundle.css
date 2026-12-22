@@ -80,6 +80,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px #0000001f; }
 
 /* TypeTag */
+.lx-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
 .lx-type { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border-radius: var(--radius-xs); background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 11px; font-weight: 500; white-space: nowrap; }
 
 /* Kbd */

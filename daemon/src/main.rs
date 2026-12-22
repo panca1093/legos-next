@@ -13,6 +13,7 @@ mod connectors;
 mod draft;
 mod embed;
 mod exec;
+mod external_history;
 mod goal;
 mod harness;
 mod home;
@@ -112,6 +113,7 @@ fn api(route: &mut Router) {
     chat::routes(route);
     goal::routes(route);
     home::routes(route);
+    external_history::routes(route);
     draft::routes(route);
     model::routes(route);
     memory::routes(route);
@@ -327,6 +329,7 @@ async fn run() -> anyhow::Result<()> {
             app.scope(async || {
                 budget::start(daemon.clone().into());
                 observability::start(daemon.into());
+                external_history::start();
             })
             .await;
             app.scope(async || serve_embedder.start()).await;

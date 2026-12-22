@@ -1328,6 +1328,7 @@ impl SkillTestCtx {
         peer.session(&self.engine, cwd, true, json!([]), &dirs, None)
             .await
             .map_err(|e| Error::engine(e.to_string()))?;
+        crate::external_history::remember(&peer.native_id).await?;
 
         let prompt_text = format!(
             "Agent: {} ({})\n{}\nThis is a skill test in an empty scratch folder. Do not edit files or run commands.\n\n{}",

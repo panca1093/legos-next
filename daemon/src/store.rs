@@ -66,6 +66,10 @@ pub async fn migrate(config: &Config) -> Result<()> {
             9,
             include_str!("../database/migrations/0009_harness_ledger.sql"),
         ),
+        (
+            10,
+            include_str!("../database/migrations/0010_external_sessions.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",
