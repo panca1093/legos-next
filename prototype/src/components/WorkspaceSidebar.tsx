@@ -11,6 +11,7 @@ import {
   Home,
   Loader2,
   Plus,
+  Settings,
   Search,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
@@ -46,6 +47,7 @@ interface WorkspaceSidebarProps {
   onOpenDirectAgent: (agentId: string, forceNew?: boolean) => void;
   onNewSession: (target?: NewSessionTarget) => void;
   onOpenAddSpace: (spaceId?: string) => void;
+  onOpenSpaceSettings: (spaceId: string) => void;
   needs: OverviewItem[];
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
@@ -67,6 +69,7 @@ export function WorkspaceSidebar({
   onOpenDirectAgent,
   onNewSession,
   onOpenAddSpace,
+  onOpenSpaceSettings,
   needs,
   needsSessionIds,
   onOpenSearch,
@@ -320,6 +323,15 @@ export function WorkspaceSidebar({
                   {collapsed ? (
                     <ChevronRight className={`${spaceNeeds > 0 ? '' : 'ml-auto '}h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]`} />
                   ) : null}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenSpaceSettings(sp.id)}
+                  title={`Settings for ${sp.name}`}
+                  aria-label={`Settings for ${sp.name}`}
+                  className="rounded-ds-xs p-1 text-[var(--ink-muted)] pointer-fine:opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
+                >
+                  <Settings className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
