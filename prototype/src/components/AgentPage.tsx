@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
 import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES } from '../data/agentHome';
+import { AppTile } from './ConnectorCatalog';
 import { AgentIcon } from './AgentIcon';
 import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
 import type { AgentProfile, McpServer, SessionRecord, SettingsTab, WorkspaceSpace } from '../types/studio';
@@ -194,30 +195,50 @@ export function AgentPage({
           </>}
 
           {tab === 'tools' && <>
-            <button type="button" className="flex items-center gap-1 font-medium text-[var(--accent)] hover:underline" onClick={() => openSettings('tools')}>
-              Manage apps &amp; skills <ChevronRight size={14} aria-hidden />
-            </button>
-            <h3 className={heading}>Studio apps</h3>
-            {apps.map(({ server, result, scope }) => (
-              <div key={server.id} className="flex items-start gap-2 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="break-words font-medium">{server.name}</p>
-                  <p className={muted}>{scope}</p>
-                </div>
-                <span className={`max-w-[50%] text-right text-label ${server.status === 'error' ? 'text-[var(--err)]' : 'text-[var(--ink-secondary)]'}`}>
-                  {server.status === 'error' ? 'Connection failed' : result.replace(' via Studio', '')}
-                </span>
-              </div>
-            ))}
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] py-2">
+              <h3 className="font-semibold">Studio apps</h3>
+              <button type="button" className="flex items-center gap-1 rounded-ds-sm py-1 text-label font-medium text-[var(--accent)] hover:underline" onClick={() => openSettings('tools')}>
+                Manage apps &amp; skills <ChevronRight size={13} aria-hidden />
+              </button>
+            </div>
+            {apps.map(({ server, result, scope, granted, active }) => {
+              const available = active && server.status === 'connected' && granted.length > 0;
+              const status = server.status === 'error' ? 'Connection failed'
+                : server.enabled && server.status === 'paused' ? 'Untested' : result.replace(' via Studio', '');
+              return (
+                <details key={server.id} className="group">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-ds-sm py-2 hover:bg-[var(--surface-hover)] [&::-webkit-details-marker]:hidden">
+                    <AppTile name={server.name} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words font-medium">{server.name}</span>
+                      <span className={`block text-label ${available ? 'text-[var(--accent)]' : 'text-[var(--ink-secondary)]'}`}>
+                        {available && result === 'All tools via Studio' ? `${granted.length} ${granted.length === 1 ? 'tool' : 'tools'}` : status}
+                      </span>
+                    </span>
+                    <ChevronRight className="shrink-0 text-[var(--ink-muted)] group-open:rotate-90" size={14} aria-hidden />
+                  </summary>
+                  <div className={`mb-2 ml-4 space-y-1 border-l border-[var(--border-subtle)] pl-6 ${muted}`}>
+                    <p>{scope} · {server.transport.toUpperCase()}</p>
+                    {available && <ul>{granted.map((tool) => <li className="break-all font-mono text-mono-sm" key={tool}>{tool}</li>)}</ul>}
+                    <button type="button" className="py-1 font-medium text-[var(--accent)] hover:underline" onClick={() => onOpenSettings('mcp', { agentId: agent.id, capabilityId: server.id })}>
+                      Review in Studio
+                    </button>
+                  </div>
+                </details>
+              );
+            })}
             {!apps.length && <p className={muted}>No Studio connections</p>}
             <h3 className={heading}>Skills</h3>
             <button type="button" className={row} onClick={() => openSettings('skillFile')}>
-              <FileText size={15} aria-hidden /><span className="flex-1">review-checklist</span><span className={muted}>Agent folder</span><ChevronRight size={14} aria-hidden />
+              <FileText size={15} aria-hidden /><span className="min-w-0 flex-1 break-words">review-checklist</span><span className={muted}>Agent folder</span><ChevronRight size={14} aria-hidden />
             </button>
-            {agent.skills.length > 0 && <div className="flex items-start justify-between gap-2 py-2">
-              <span>{agent.skills.join(', ')}</span><span className={muted}>Shared</span>
-            </div>}
-            <p className={`mt-3 ${muted}`}>Native {ENGINES[agent.engine].name} access is unverified.</p>
+            {agent.skills.length > 0 && <>
+              <p className={`mt-2 mb-1 ${muted}`}>Shared with {agent.name}</p>
+              <ul className="flex flex-wrap gap-1">
+                {agent.skills.map((skill) => <li key={skill} className="rounded-ds-sm bg-[var(--surface-hover)] px-2 py-1 text-label">{skill}</li>)}
+              </ul>
+            </>}
+            <p className={`mt-4 border-t border-[var(--border-subtle)] pt-3 ${muted}`}>Native {ENGINES[agent.engine].name} access is unverified.</p>
           </>}
 
           {tab === 'files' && <>

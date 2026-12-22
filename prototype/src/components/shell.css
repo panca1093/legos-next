@@ -1,7 +1,11 @@
+.prototype-shell {
+  --prototype-rail-width: calc(var(--space-8) + var(--space-3));
+}
+
 .prototype-rail-zone {
   position: relative;
   z-index: 5;
-  width: calc(var(--space-8) + var(--space-5));
+  width: var(--prototype-rail-width);
   height: 100%;
   flex: none;
 }
@@ -47,44 +51,45 @@
 .prototype-rail-zone[data-pinned="false"] {
   position: absolute;
   left: 0;
-  width: var(--space-2);
+  width: var(--space-1);
 }
 
 .prototype-rail-zone[data-pinned="false"] .prototype-rail {
   visibility: hidden;
+  box-shadow: var(--shadow-pop);
 }
 
-.prototype-rail-zone[data-pinned="false"] .prototype-rail-grip {
-  left: 0;
-  transform: translateY(-50%);
-}
-
-.prototype-rail-zone[data-pinned="false"]:has(:focus-visible) {
-  width: calc(var(--space-8) + var(--space-5));
+.prototype-rail-zone:has(:focus-visible) {
+  width: var(--prototype-rail-width);
 }
 
 .prototype-rail-zone[data-pinned="false"]:has(:focus-visible) .prototype-rail {
   visibility: visible;
-  box-shadow: var(--shadow-pop);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .prototype-rail-zone[data-pinned="false"]:hover {
-    width: calc(var(--space-8) + var(--space-5));
+  .prototype-rail-grip {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .prototype-rail-zone:hover {
+    width: var(--prototype-rail-width);
   }
 
   .prototype-rail-zone[data-pinned="false"]:hover .prototype-rail {
     visibility: visible;
-    box-shadow: var(--shadow-pop);
-  }
-
-  .prototype-rail-zone[data-pinned="true"] .prototype-rail-grip {
-    opacity: 0;
   }
 
   .prototype-rail-zone:is(:hover, :has(:focus-visible)) .prototype-rail-grip {
-    left: 100%;
     opacity: 1;
-    transform: translate(-50%, -50%);
+    pointer-events: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .prototype-rail-zone[data-pinned="false"] .prototype-rail-grip {
+    left: 0;
+    transform: translateY(-50%);
   }
 }

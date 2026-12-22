@@ -1513,7 +1513,7 @@ export default function App() {
   return (
     <div className="h-screen w-screen text-[var(--ink)]">
       <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--surface)]">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="prototype-shell relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail
         view={view}
@@ -1524,8 +1524,6 @@ export default function App() {
           setSidebarOpen(true);
           setActivityOpen(true);
         }}
-        onTheme={() => setDark(d => !d)}
-        dark={dark}
         needsCount={needsCount}
         accountOpen={accountOpen}
         onToggleAccount={() => setAccountOpen((v) => !v)}
@@ -1534,7 +1532,7 @@ export default function App() {
       {/* Account Popover */}
       {accountOpen ? (
         <div
-          className="fixed bottom-12 left-[3.25rem] z-40 w-64 rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]"
+          className="fixed bottom-12 left-[var(--prototype-rail-width)] z-40 w-64 rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]"
           role="dialog"
           aria-label="Account profile"
         >

@@ -21,7 +21,7 @@ import stripe from 'simple-icons/icons/stripe.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
 import hubspot from 'simple-icons/icons/hubspot.svg';
 import linear from 'simple-icons/icons/linear.svg';
-import { GranolaDark, GranolaLight, Slack } from '@ridemountainpig/svgl-react';
+import { GranolaDark, GranolaLight, Grafana, Playwright, PostgreSQL, Slack } from '@ridemountainpig/svgl-react';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
 import { CATALOG, CONNECTOR_CATEGORIES, COMPOSIO_APPS, allApps, useConnectors, type CatalogApp } from '../data/connectors';
@@ -31,6 +31,7 @@ import { BTN, FOCUS } from './OnboardingV3';
 
 /** Provider icon when the icon set has one, else the initial. */
 const ICONS: Record<string, string> = {
+  'github mcp': github, 'linear issues': linear,
   vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
   supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear,
 };
@@ -43,6 +44,9 @@ export function AppTile({ name }: { name: string }) {
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
       {name.toLowerCase() === 'slack' ? <Slack className="h-5 w-5" />
+        : name.toLowerCase() === 'postgres read-only' ? <PostgreSQL className="h-5 w-5" />
+        : name.toLowerCase() === 'grafana telemetry' ? <Grafana className="h-5 w-5" />
+        : name.toLowerCase() === 'playwright browser' ? <Playwright className="h-5 w-5" />
         : name.toLowerCase() === 'granola' ? <><GranolaLight className="h-5 w-5 dark:hidden" /><GranolaDark className="hidden h-5 w-5 dark:block" /></>
         : icon ? <img src={icon} alt="" className={`h-5 w-5 ${MONO.has(icon) ? 'dark:invert' : ''}`} /> : name[0]}
     </span>

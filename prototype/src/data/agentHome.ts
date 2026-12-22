@@ -131,5 +131,5 @@ export function agentAppAccess(server: McpServer, agent: AgentProfile) {
     : server.signIn === 'needs_sign_in' ? 'Sign-in required'
     : server.installedIn?.includes(agent.engine) ? 'Shared proxy · individual tool restrictions may not apply'
     : !server.testedAt && !server.tools.length ? 'Tools not tested' : tools;
-  return { scope, result, active: applies && server.enabled };
+  return { scope, result, granted, active: applies && server.enabled };
 }
