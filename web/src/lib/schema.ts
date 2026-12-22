@@ -3303,7 +3303,7 @@ export interface components {
         ExternalSessionPage: {
             items?: components["schemas"]["ExternalSession"][];
             next_cursor?: string | null;
-            /** @description True while the first scan of the transcript folders is still running */
+            /** @description True while a scan of the transcript folders is running */
             indexing?: boolean;
         };
         MessagePart: {

@@ -5,7 +5,10 @@ use axum::http::Method;
 use laravel::db::sqlx;
 use serde_json::{Value, json};
 
-use super::server;
+use super::{
+    probe_proposal_engines, send_session_msg, server, set_fake_script, setup_proposal_session,
+    wait_for,
+};
 use crate::external_history::scan;
 use crate::store;
 
@@ -260,12 +263,14 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
             store::add(&mut db, "agent", "", &json!({"id":"agt_1"})).await.unwrap();
             sqlx::query("INSERT INTO engine_sessions (chat_id,agent_id,engine_key,native_id) VALUES ('chat_1','agt_1','claude','c-1')")
                 .execute(&mut *db).await.unwrap();
+            sqlx::query("INSERT INTO started_native_ids (native_id) VALUES ('other-stem')")
+                .execute(&mut *db).await.unwrap();
         })
         .await;
     let deduped = external(&env, "").await;
     assert_eq!(
         deduped.len(),
-        2,
+        1,
         "a session Legos started is listed only in Legos"
     );
 
@@ -325,4 +330,31 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         })
         .await;
     assert_eq!(count, 0, "deleted transcripts leave the cache");
+}
+
+#[tokio::test]
+async fn a_turn_remembers_its_native_session_id() {
+    let env = server().await;
+    let (_, _, _, session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({"Kai": [[{"text": "Done."}]]}));
+    probe_proposal_engines(&env).await;
+    send_session_msg(&env, &session_id, "native-1", "hello").await;
+    wait_for(
+        || async {
+            env.app
+                .scope(async || {
+                    let mut db = store::connection().await.unwrap();
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM engine_sessions JOIN started_native_ids USING (native_id)",
+                    )
+                    .fetch_one(&mut *db)
+                    .await
+                    .unwrap()
+                })
+                .await
+                > 0
+        },
+        "native id remembered",
+    )
+    .await;
 }

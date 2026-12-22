@@ -450,6 +450,7 @@ async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     let rows = sqlx::query(
         "SELECT id,engine,title,snippet,cwd,messages,created_at,updated_at FROM external_sessions
         WHERE id <> '' AND id NOT IN (SELECT native_id FROM engine_sessions)
+        AND id NOT IN (SELECT native_id FROM started_native_ids)
         ORDER BY updated_at DESC, path",
     )
     .fetch_all(&mut *db)

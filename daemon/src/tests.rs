@@ -369,10 +369,15 @@ impl Env {
                 ))
                 .execute(&mut *db)
                 .await;
+                // One transaction: a late write from an earlier test's turn must not land between deletes.
+                let mut tx = laravel::db::sqlx::Connection::begin_with(&mut *db, "BEGIN IMMEDIATE")
+                    .await
+                    .expect("clean tx");
                 for stmt in [
                     "DELETE FROM attachments",
                     "DELETE FROM messages",
                     "DELETE FROM engine_sessions",
+                    "DELETE FROM started_native_ids",
                     "DELETE FROM engine_probes",
                     "DELETE FROM idempotency",
                     "DELETE FROM events",
@@ -385,10 +390,11 @@ impl Env {
                     "DELETE FROM entities",
                 ] {
                     sqlx::query(stmt)
-                        .execute(&mut *db)
+                        .execute(&mut *tx)
                         .await
                         .expect("clean table");
                 }
+                tx.commit().await.expect("clean commit");
             })
             .await;
     }

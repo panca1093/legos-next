@@ -2703,7 +2703,7 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/ExternalSession"}}
         next_cursor: {type: [string, "null"]}
-        indexing: {type: boolean, description: "True while the first scan of the transcript folders is still running"}
+        indexing: {type: boolean, description: "True while a scan of the transcript folders is running"}
     MessagePart:
       type: object
       required: [type]
