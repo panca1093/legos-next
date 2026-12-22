@@ -43,8 +43,12 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
   const [hiddenSpaces, setHiddenSpaces] = useState<string[]>([]);
   const [branchNames, setBranchNames] = useState<Record<string, string[]>>({});
   const [editingSpace, setEditingSpace] = useState<(Schema['Space'] & { id: string }) | null>(null);
-  function rememberBranches(sourceId: string, names: string[]) {
-    setBranchNames((previous) => (previous[sourceId]?.join('\n') === names.join('\n') ? previous : { ...previous, [sourceId]: names }));
+  // null is a failed fetch: keep what is known, and stop treating the repo as unknown.
+  function rememberBranches(sourceId: string, names: string[] | null) {
+    setBranchNames((previous) => {
+      const next = names ?? previous[sourceId] ?? [];
+      return previous[sourceId]?.join('\n') === next.join('\n') ? previous : { ...previous, [sourceId]: next };
+    });
   }
 
   useEffect(() => {
@@ -200,7 +204,7 @@ function sameBranchCatalog(a?: BranchList, b?: BranchList) {
 
 function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, active, needs, visible, hideEmpty, onNew, onRefresh, onBranches, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; hideEmpty: boolean;
-  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; onBranches: (sourceId: string, names: string[]) => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; onBranches: (sourceId: string, names: string[] | null) => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -240,7 +244,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
         setCatalog((previous) => (sameBranchCatalog(previous, data) ? previous : data));
         onBranches(sourceId, (data.items || []).map(({ name }) => name));
         setError('');
-      }).catch((error) => { if (running) setError(errorText(error)); }).finally(() => { pending = false; });
+      }).catch((error) => { if (running) { setError(errorText(error)); onBranches(sourceId, null); } }).finally(() => { pending = false; });
     }
     refresh();
     const timer = window.setInterval(refresh, 5_000);

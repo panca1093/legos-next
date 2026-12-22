@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
-import { emblems, spaceInitials } from './AddSpaceModal';
+import { Button, Icon, IconButton } from 'virtual:legos-design-system';
+import { SpaceIdentityFields, spaceInitials } from './AddSpaceModal';
 import { errorText, type Client, type Schema } from '../lib/client';
 import './library.css';
 
@@ -43,22 +43,8 @@ export function SpaceSettingsDialog({ api, space, onClose, onSaved }: {
         <IconButton icon="x" label="Close" onClick={() => { if (!saving) onClose(); }} />
       </header>
       <div className="workspace-dialog-fields">
-        <fieldset className="space-title-row">
-          <span className="space-mark space-emblem-preview" data-emblem={color} aria-hidden>{space.icon || spaceInitials(name)}</span>
-          <Field label="Space name" value={name} maxLength={64}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value)} />
-        </fieldset>
-        <fieldset className="space-color-row">
-          <span className="dialog-label">Color</span>
-          <div className="emblem-swatches" role="radiogroup" aria-label="Color">
-            {emblems.map((item) => <button data-ds-raw="color swatch" key={item} type="button" role="radio" aria-checked={color === item} aria-label={item}
-              data-emblem={item} onClick={() => setColor(item)}>
-              {color === item && <Icon name="check" size={12} stroke={2.6} />}
-            </button>)}
-          </div>
-        </fieldset>
-        <Field label="Description (optional)" value={description} maxLength={280}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value)} />
+        <SpaceIdentityFields badge={space.icon || spaceInitials(name)} name={name} onName={setName}
+          color={color} onColor={setColor} description={description} onDescription={setDescription} />
       </div>
       <footer className="workspace-dialog-footer">
         {error ? <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p> : <span />}

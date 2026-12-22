@@ -45,7 +45,7 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
   </div>;
 }
 
-export const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
+const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
 
 type RepoSourceMode = 'local' | 'clone' | 'create';
 
@@ -105,6 +105,38 @@ function RepositoryFolderDialog({ api, start, onPick, onClose }: {
       </footer>
     </div>
   </dialog>;
+}
+
+export function SpaceIdentityFields({ disabled, badge, name, onName, color, onColor, description, onDescription }: {
+  disabled?: boolean;
+  badge: string;
+  name: string;
+  onName: (name: string) => void;
+  color: (typeof emblems)[number];
+  onColor: (color: (typeof emblems)[number]) => void;
+  description: string;
+  onDescription: (description: string) => void;
+}) {
+  return <>
+    <fieldset className="space-title-row" disabled={disabled}>
+      <span className="space-mark space-emblem-preview" data-emblem={color} aria-hidden>{badge}</span>
+      <Field label="Space name" value={name} maxLength={64} placeholder="e.g. Studio launch"
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) => onName(event.target.value)} />
+    </fieldset>
+    <fieldset className="space-color-row" disabled={disabled}>
+      <span className="dialog-label">Color</span>
+      <div className="emblem-swatches" role="radiogroup" aria-label="Color">
+        {emblems.map((item) => <button data-ds-raw="color swatch" key={item} type="button" role="radio" aria-checked={color === item} aria-label={item}
+          data-emblem={item} onClick={() => onColor(item)}>
+          {color === item && <Icon name="check" size={12} stroke={2.6} />}
+        </button>)}
+      </div>
+    </fieldset>
+    <fieldset disabled={disabled}>
+      <Field label="Description (optional)" value={description} maxLength={280} placeholder="Website and launch checklist"
+        onChange={(event: React.ChangeEvent<HTMLInputElement>) => onDescription(event.target.value)} />
+    </fieldset>
+  </>;
 }
 
 export function AddSpaceModal({ api, trees, agents, defaultSpaceId, chooseFolder, onClose, onSaved }: {
@@ -232,24 +264,8 @@ export function AddSpaceModal({ api, trees, agents, defaultSpaceId, chooseFolder
       </header>
       <div className="workspace-dialog-fields">
         {mode === 'space' ? <>
-          <fieldset className="space-title-row" disabled={locked}>
-            <span className="space-mark space-emblem-preview" data-emblem={color} aria-hidden>{spaceInitials(spaceName)}</span>
-            <Field label="Space name" value={spaceName} maxLength={64} placeholder="e.g. Studio launch"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSpaceName(event.target.value)} />
-          </fieldset>
-          <fieldset className="space-color-row" disabled={locked}>
-            <span className="dialog-label">Color</span>
-            <div className="emblem-swatches" role="radiogroup" aria-label="Color">
-              {emblems.map((name) => <button data-ds-raw="color swatch" key={name} type="button" role="radio" aria-checked={color === name} aria-label={name}
-                data-emblem={name} onClick={() => setColor(name)}>
-                {color === name && <Icon name="check" size={12} stroke={2.6} />}
-              </button>)}
-            </div>
-          </fieldset>
-          <fieldset disabled={locked}>
-            <Field label="Description (optional)" value={description} maxLength={280} placeholder="Website and launch checklist"
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDescription(event.target.value)} />
-          </fieldset>
+          <SpaceIdentityFields disabled={locked} badge={spaceInitials(spaceName)} name={spaceName} onName={setSpaceName}
+            color={color} onColor={setColor} description={description} onDescription={setDescription} />
           {!created && agents.length > 0 && <div className="space-agents-row">
             <span className="dialog-label">{agents.length === 1 ? 'Assigned agent' : 'Assigned agents'}</span>
             <div className="dialog-chips" role="group" aria-label="Assigned agents">

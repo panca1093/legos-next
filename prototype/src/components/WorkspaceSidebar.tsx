@@ -398,9 +398,9 @@ export function WorkspaceSidebar({
                             <span className="truncate font-mono text-mono">
                               {rp.name}
                             </span>
-                            <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
+                            {repoCollapsed && <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
                               {repoSessions.length}
-                            </span>
+                            </span>}
                           </button>
                           <button
                             type="button"

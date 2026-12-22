@@ -167,7 +167,7 @@ export function RightInspector({
   }, [activeTabId, healthzState, historyQuery, historyScope, sessions]);
 
   const historyGroups = useMemo(() => {
-    if (historyScope === 'worktree') return [{ id: '', name: '', items: historyItems }];
+    if (historyScope === 'worktree') return [{ id: 'worktree', name: '', items: historyItems }];
     return historyItems.reduce<{ id: string; name: string; items: typeof historyItems }[]>((all, item) => {
       const group = all.find(({ id }) => id === item.spaceId);
       if (group) group.items.push(item);

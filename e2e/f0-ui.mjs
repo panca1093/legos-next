@@ -139,7 +139,9 @@ try {
 
   const tree = page.getByRole('complementary', { name: 'Workspace tree' });
   git('branch', 'branch-from-git');
-  const refreshed = page.waitForResponse((response) => /\/sources\/[^/]+\/branches/.test(response.url()) && response.ok());
+  // A poll that started before the branch existed must not count.
+  const refreshed = page.waitForResponse(async (response) => /\/sources\/[^/]+\/branches/.test(response.url()) && response.ok()
+    && (await response.text()).includes('branch-from-git'));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await refreshed;
   await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('branch-from-git');

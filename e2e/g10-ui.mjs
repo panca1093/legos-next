@@ -346,6 +346,8 @@ try {
   await page.getByRole('button', { name: 'Session history' }).click();
   const historyRegion = page.getByRole('complementary', { name: 'Workspace inspector' });
   await historyRegion.getByRole('button', { name: /Webhooks/ }).waitFor();
+  const dismiss = page.getByRole('button', { name: 'Dismiss error' });
+  if (await dismiss.count()) await dismiss.click();
   await shot('history');
   const groupHeader = historyRegion.getByRole('button', { name: /^Payments\s*1$/ });
   await groupHeader.waitFor();

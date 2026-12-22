@@ -53,7 +53,7 @@ export function SessionHistoryPanel({ sessions, trees, agents, engines, activeSe
 
   const spaceNames = new Map(trees.map(({ space }) => [space?.id, space?.name] as const));
   const groups = scope === 'worktree'
-    ? [{ id: '', name: '', sessions: scoped }]
+    ? [{ id: 'worktree', name: '', sessions: scoped }]
     : scoped.reduce<{ id: string; name: string; sessions: typeof scoped }[]>((all, session) => {
       const id = session.space_id || '';
       const group = all.find((item) => item.id === id);
