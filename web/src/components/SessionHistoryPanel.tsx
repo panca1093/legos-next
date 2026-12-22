@@ -172,7 +172,7 @@ function ImportedRow({ session }: { session: Schema['ExternalSession'] }) {
       <HarnessIcon id={session.engine} />
       <strong className="truncate text-body-sm font-semibold text-[var(--ink)]">{session.title}</strong>
       <Tag>Imported</Tag>
-      <IconButton icon={state === 'Copied' ? 'check' : 'copy'} size="sm" className="ml-auto" label={state || 'Copy resume command'} onClick={() => void copy()} />
+      <IconButton icon={state === 'Copied' ? 'check' : state ? 'x' : 'copy'} size="sm" className="ml-auto" label={state || 'Copy resume command'} onClick={() => void copy()} />
     </div>
     <p className="truncate font-mono text-mono-sm text-[var(--muted)]" title={session.cwd}>{session.cwd}</p>
     {session.snippet && <p className="line-clamp-2 text-label text-[var(--muted)]">{session.snippet}</p>}
