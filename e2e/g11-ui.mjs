@@ -61,7 +61,7 @@ const file = page.locator('section[aria-label="SOUL.md"]');
 const settings = () => button(name + ' settings', panel).click();
 const open = async (archived = false) => {
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await button('Org chart & A2A').click();
+  await button('View organization').click();
   await roster(archived ? 'Archived' : /^Agent roster/);
   await button('Open ' + name).click();
   await panel.waitFor();
@@ -296,7 +296,7 @@ try {
   await shot('model');
   await button('Back to settings', panel).click();
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await button('Org chart & A2A').click();
+  await button('View organization').click();
   await roster(/^Agent roster/);
   const card = page.locator('section').filter({ has: button('Open ' + name) });
   await button('Edit', card).click();

@@ -295,14 +295,30 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const section = query.get('section');
     return section === 'mcp' || section === 'skills' ? section : 'general';
   });
-  const [settingsEntry, setSettingsEntry] = useState<{ openCatalog?: boolean; initialServerId?: string } | undefined>(() => {
+  const [settingsEntry, setSettingsEntry] = useState<{ openCatalog?: boolean; initialServerId?: string; returnToOrganization?: boolean } | undefined>(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get('view') !== 'settings') return undefined;
     const app = query.get('app');
     return app === 'add' ? { openCatalog: true } : { initialServerId: app || undefined };
   });
   const settingsTrigger = useRef<HTMLElement | null>(null);
+  const [organizationCaller, setOrganizationCaller] = useState<{ view: typeof view; trigger: HTMLElement | null }>();
   const settingsOpen = Boolean(settingsEntry);
+
+  function viewOrganization() {
+    const trigger = settingsTrigger.current;
+    navigateRail('agents');
+    setOrganizationCaller({ view, trigger });
+  }
+
+  function backToSettings() {
+    if (!organizationCaller) return;
+    setView(organizationCaller.view);
+    setOrganizationCaller(undefined);
+    settingsTrigger.current = organizationCaller.trigger;
+    setSettingsTab('general');
+    setSettingsEntry({ returnToOrganization: true });
+  }
 
   useLayoutEffect(() => {
     if (settingsOpen || !settingsTrigger.current) return;
@@ -323,6 +339,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       return;
     }
     settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
     setSettingsEntry(undefined);
     setProfile(undefined);
     if (!phone) {
@@ -454,6 +471,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
     if (!terminalOpen && terminalBlocked) return;
     settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
     setSettingsEntry(undefined);
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
@@ -990,6 +1008,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
   const openNeeds = () => {
     settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
     setSettingsEntry(undefined);
     if (phone || (view !== 'home' && view !== 'board')) setView('sessions');
     if (phone) {
@@ -1381,6 +1400,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         </div>}
         {view === 'agents' && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <AgentsView
+            onBackToSettings={organizationCaller ? backToSettings : undefined}
             api={api}
             agents={agents.filter(isVisibleAgent)}
             engines={engines}
@@ -1427,7 +1447,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             onBack={() => setSettingsEntry(undefined)}
             openCatalog={settingsEntry.openCatalog}
             initialServerId={settingsEntry.initialServerId}
-            onOrganization={() => navigateRail('agents')}
+            returnToOrganization={settingsEntry.returnToOrganization}
+            onOrganization={viewOrganization}
+            daemonConnection={connection}
             api={api}
             daemonOrigin={node.origin}
             update={update}

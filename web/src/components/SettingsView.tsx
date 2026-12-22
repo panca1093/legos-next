@@ -1,6 +1,6 @@
-import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
+import { type usePendingPairRequests } from './PairRequestPrompt';
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
+import { Button, Field, IconButton } from 'virtual:legos-design-system';
 import {
   Plug,
   Settings2,
@@ -12,20 +12,20 @@ import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
 import { FoundInHarnesses } from './CapabilitiesSettings';
 import { SkillLibrary } from './SkillLibrary';
-import { UpdateRow, type AppUpdate } from './AppUpdate';
-import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
+import type { AppUpdate } from './AppUpdate';
+import { GeneralSettings } from './GeneralSettings';
 
 export type SettingsTab = 'general' | 'mcp' | 'skills';
-
-type ApprovalPolicy = AccessLevel;
 
 interface SettingsViewProps {
   onBack: () => void;
   openCatalog?: boolean;
   initialServerId?: string;
+  returnToOrganization?: boolean;
   onOrganization?: () => void;
   api: Client;
   daemonOrigin: string;
+  daemonConnection?: 'connecting' | 'connected' | 'offline';
   update: AppUpdate;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
@@ -45,9 +45,10 @@ const APP_SECTION_KEY = 'legos.settings.apps.section';
 const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
 export function SettingsView({
   onBack, openCatalog = false, initialServerId,
-  onOrganization,
+  returnToOrganization, onOrganization,
   api,
   daemonOrigin,
+  daemonConnection,
   update,
   activeTab,
   onChangeTab,
@@ -59,39 +60,6 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [savingTerminal, setSavingTerminal] = useState(false);
-
-  const [devices, setDevices] = useState<Schema['Device'][]>([]);
-  const loadDevices = useCallback(() => api.request<{ items?: Schema['Device'][] }>('/devices')
-    .then(({ data }) => setDevices(data.items || [])).catch(() => undefined), [api]);
-  useEffect(() => { void loadDevices(); }, [loadDevices, revision]);
-
-  async function revokeDevice(id: string) {
-    setError('');
-    try {
-      await api.request(`/devices/${id}`, 'DELETE');
-      await loadDevices();
-      if (terminalSettings) await onTerminalChanged();
-    } catch (reason) {
-      setError(errorText(reason));
-    }
-  }
-
-  async function updateTerminal(enabled: boolean, device?: string) {
-    setSavingTerminal(true);
-    setError('');
-    try {
-      if (device) await api.request(`/devices/${device}/permissions`, 'PUT', { terminal: enabled });
-      else await api.request('/node/settings', 'PATCH', { terminal: { enabled } });
-      await onTerminalChanged();
-    } catch (error) {
-      setError(errorText(error));
-    } finally {
-      setSavingTerminal(false);
-    }
-  }
-
-
   // Workspace settings
   const [ws, setWs] = useState<Schema['WorkspaceSettings']>({
     default_policy: 'accept-edits',
@@ -225,8 +193,11 @@ export function SettingsView({
       );
       setWs(snap.data);
       setWsEtag(snap.etag);
+      return true;
     } catch (err) {
       setError(errorText(err));
+      void loadAll();
+      return false;
     }
   }
 
@@ -296,7 +267,7 @@ export function SettingsView({
       <div className="mx-auto max-w-[844px] space-y-4 px-4 py-5 md:p-8">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-title font-semibold">{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
-          {activeTab === 'general' && onOrganization && <Button variant="quiet" onClick={onOrganization}>Org chart &amp; A2A</Button>}
+          {activeTab === 'general' && <p className="basis-full text-body-sm text-[var(--ink-muted)]">Set workspace defaults and manage this node.</p>}
         </header>
         {!loaded && !error && <p role="status" className="text-body-sm text-[var(--ink-secondary)]">Loading settings…</p>}
         {!loaded && error && <Button variant="quiet" onClick={() => { setError(''); void loadAll(); }}>Retry settings</Button>}
@@ -323,121 +294,16 @@ export function SettingsView({
 
         {/* TAB 1: GENERAL & GUARDRAILS */}
         {loaded && activeTab === 'general' ? (
-          <div role="region" aria-label="General" className="space-y-5">
-            <UpdateRow u={update} />
-            {terminalSettings && <section className="terminal-settings" aria-label="Terminal permissions">
-              <h2>Terminal</h2>
-              <label className="terminal-setting-row">
-                <span>Enable terminals on this node</span>
-                <input type="checkbox" className="settings-checkbox" checked={terminalSettings.enabled}
-                  disabled={savingTerminal || (!terminalSettings.enabled && (!terminalSettings.canGrant || terminalSettings.remote))}
-                  onChange={(event) => void updateTerminal(event.target.checked)} />
-              </label>
-              {terminalSettings.remote && !terminalSettings.enabled && <p>Enable terminals from the node CLI.</p>}
-              {terminalSettings.devices.filter((device) => device.id && !device.revoked_at).map((device) =>
-                <label key={device.id} className="terminal-setting-row">
-                  <span>{device.name}{device.id === terminalSettings.currentDeviceId ? ' (this device)' : ''}</span>
-                  <input type="checkbox" className="settings-checkbox" aria-label={`Terminal permission for ${device.name}`}
-                    checked={device.permissions?.includes('terminal') || false} disabled={savingTerminal || !terminalSettings.canGrant}
-                    onChange={(event) => void updateTerminal(event.target.checked, device.id)} />
-                </label>)}
-            </section>}
-
-            <section className="terminal-settings" aria-label="Devices">
-              <h2>Devices</h2>
-              {terminalSettings?.canGrant && <PairRequestPrompt api={api} items={pairRequests.items}
-                onResolved={(id) => { pairRequests.remove(id); void loadDevices(); }} onFailed={() => void pairRequests.reload()} />}
-              {devices.filter((device) => device.id && !device.revoked_at).map((device) =>
-                <div key={device.id} className="terminal-setting-row">
-                  <span>{device.name}{device.id === terminalSettings?.currentDeviceId ? ' (this device)' : ''}{device.platform ? ` · ${device.platform}` : ''}</span>
-                  <button type="button" className="ghost-button" aria-label={`Revoke ${device.name}`}
-                    onClick={() => void revokeDevice(device.id!)}>Revoke</button>
-                </div>)}
-            </section>
-
-            <section className="home-card space-y-5">
-              <div>
-                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
-                  Default access level
-                </h2>
-                <p className="text-label text-[var(--muted)]">
-                  Chats that do not set their own level use this. A goal runs at the level of the chat it was started from. Engines that cannot enforce read-only mode still ask before each change.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Segmented
-                  label="Default access level"
-                  options={ACCESS_LEVELS.map(({ id, label, icon }) => ({ value: id, label, icon }))}
-                  value={ws.default_policy}
-                  onChange={(value) => void patchWorkspace({ default_policy: value as ApprovalPolicy })}
-                />
-                <p className="access-note" data-level={ws.default_policy}>
-                  {ws.default_policy === 'full-access' && <Icon name="alert" size={13} />}
-                  {ACCESS_LEVELS.find((item) => item.id === ws.default_policy)?.desc}
-                </p>
-              </div>
-
-              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
-                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-4">
-                  <div>
-                    <div className="text-body font-medium text-[var(--ink)]">
-                      Auto-save space memory
-                    </div>
-                    <div className="text-label text-[var(--muted)]">
-                      Agents record recurring engineering conventions once a goal completes
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(ws.auto_memory)}
-                    onChange={(e) => void patchWorkspace({ auto_memory: e.target.checked })}
-                    className="settings-checkbox"
-                  />
-                </label>
-
-                <label className="settings-toggle-row flex cursor-pointer items-center justify-between py-4">
-                  <div>
-                    <div className="text-body font-medium text-[var(--ink)]">
-                      Clean up git worktrees after PR
-                    </div>
-                    <div className="text-label text-[var(--muted)]">
-                      Prune candidate checkouts automatically once a pull request is opened
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(ws.auto_clean_worktrees)}
-                    onChange={(e) =>
-                      void patchWorkspace({ auto_clean_worktrees: e.target.checked })
-                    }
-                    className="settings-checkbox"
-                  />
-                </label>
-
-                <div className="flex items-center justify-between py-4">
-                  <div>
-                    <div className="text-body font-medium text-[var(--ink)]">Studio theme</div>
-                    <div className="text-label text-[var(--muted)]">
-                      Currently using {dark ? 'Dark' : 'Light'} mode
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onToggleDark}
-                    className="rounded-ds-md border border-[var(--line-strong)] px-4 py-2 text-label font-medium text-[var(--ink)] hover:bg-[var(--surface-3)]"
-                  >
-                    Switch to {dark ? 'Light' : 'Dark'}
-                  </button>
-                </div>
-              </div>
-            </section>
-
+          <GeneralSettings api={api} daemonOrigin={daemonOrigin} daemonConnection={daemonConnection}
+            update={update} dark={dark} onToggleDark={onToggleDark} onOrganization={onOrganization} returnToOrganization={returnToOrganization}
+            policy={ws.default_policy} onPolicyChange={(default_policy) => patchWorkspace({ default_policy })}
+            terminalSettings={terminalSettings} onTerminalChanged={onTerminalChanged} pairRequests={pairRequests}
+            limits={
             <section className="home-card space-y-4">
               <h2 className="font-display text-body font-semibold text-[var(--ink)]">
-                Hard-Stop Budgets &amp; Daemon Runtime
+                Hard-Stop Budgets
               </h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label className="space-y-1">
                   <span className="text-label font-medium text-[var(--muted)]">
                     Monthly spend hard-stop (USD)
@@ -485,18 +351,10 @@ export function SettingsView({
                   />
                 </label>
 
-                <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--muted)]">Daemon endpoint</span>
-                  <input data-ds-raw="readOnly"
-                    type="text"
-                    readOnly
-                    value={daemonOrigin}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--muted)] focus:outline-none"
-                  />
-                </label>
               </div>
             </section>
-          </div>
+            }
+          />
         ) : null}
 
         {/* TAB 2: MCP CONNECTIONS */}

@@ -27,6 +27,7 @@ type Skill = Schema['SkillVersion'];
 type MemoryNote = Schema['MemoryNote'];
 
 interface AgentsViewProps {
+  onBackToSettings?: () => void;
   api: Client;
   agents: Agent[];
   engines: Engine[];
@@ -146,6 +147,7 @@ function toDraft(ag: Agent, fallbackEngine: string): DraftAgent {
 }
 
 export function AgentsView({
+  onBackToSettings,
   api,
   agents,
   engines,
@@ -727,6 +729,7 @@ export function AgentsView({
   return (
     <main className="home-dashboard relative flex-1 overflow-y-auto bg-[var(--canvas)] px-6 py-5">
       <div className="home-content">
+        {onBackToSettings && <Button variant="ghost" icon="arrowLeft" onClick={onBackToSettings}>Back to Settings</Button>}
         <header className="home-header">
           <div className="home-header-title">
             <h1>Org chart &amp; structured A2A</h1>

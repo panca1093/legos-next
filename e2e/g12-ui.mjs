@@ -248,7 +248,7 @@ try {
   await page.reload();
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
-  await button('Org chart & A2A').click();
+  await button('View organization').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button('Open Rhea').click();
   const panel = page.getByLabel('Rhea inspector', { exact: true });
