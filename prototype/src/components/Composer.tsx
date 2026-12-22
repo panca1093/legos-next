@@ -107,8 +107,8 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
           ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="xs" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
           : 'Pick an agent'} />
       {open ? (
-        <div className={`${MENU} left-0 w-64 ${down ? 'top-full mt-2' : 'bottom-full mb-2'}`}>
-          <label className="mb-1 flex border-b border-[var(--line)] px-3 py-1">
+        <div className={`absolute left-0 z-30 w-60 rounded-ds-lg bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)] ${down ? 'top-full mt-2' : 'bottom-full mb-2'}`}>
+          <label className="mb-1 flex rounded-ds-sm bg-[var(--surface-2)] px-2 py-1">
             <input data-ds-raw="combobox search" type="text" role="combobox" aria-label="Search agents" aria-expanded aria-controls={listId}
               aria-activedescendant={shown.length ? `${listId}${at}` : undefined} autoFocus value={query} placeholder="Change agent…"
               className="min-w-0 flex-1 bg-transparent py-1 text-body-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
@@ -128,7 +128,7 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
             {inside.map(row)}
             {spaceName && !query && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
             {outside.length ? <>
-              <div className={`${heading} mt-1 border-t border-[var(--line)] pt-2`}>Add to {spaceName}</div>
+              <div className={`${heading} mt-1 pt-2`}>Add to {spaceName}</div>
               {outside.map(row)}
             </> : null}
             {query && !shown.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agent matches</p> : null}
@@ -241,7 +241,7 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
     <div data-tour="composer" className={studio ? undefined : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"}>
       {!studio && context ? <div className="flex flex-wrap items-center gap-1 px-1 pb-2">{context}</div> : null}
       <div className={studio
-        ? "grid grid-cols-[var(--control-md)_minmax(0,1fr)_auto] items-center gap-1 rounded-ds-lg border border-[color-mix(in_srgb,var(--line-strong)_52%,var(--line))] bg-[var(--surface)] p-2 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"
+        ? "grid grid-cols-[var(--control-md)_minmax(0,1fr)_auto] items-center gap-1 rounded-ds-lg border border-[color-mix(in_srgb,var(--line-strong)_52%,var(--line))] bg-[var(--surface)] p-2 shadow-[var(--shadow-pop)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"
         : "rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] px-2 pb-2 pt-3 shadow-[var(--shadow-frame)] focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]"}>
         {studio && <div>{attach}</div>}
         <label className={studio ? "flex min-w-0 flex-1 self-center" : undefined}>

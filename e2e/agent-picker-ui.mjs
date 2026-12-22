@@ -129,9 +129,9 @@ try {
   const effort = page.getByRole('button', { name: 'Effort', exact: true }).filter({ visible: true });
   const levels = page.getByRole('group', { name: 'Effort' });
   await effort.click();
-  await levels.getByRole('button', { name: 'high' }).click({ timeout: 15000 });
+  await levels.getByRole('button', { name: 'High' }).click({ timeout: 15000 });
   await levels.waitFor({ state: 'hidden' });
-  await effort.filter({ hasText: 'high' }).waitFor();
+  await effort.filter({ hasText: 'High' }).waitFor();
   step('effort opens sideways into the engine levels and closes on a pick');
 
   await page.getByRole('button', { name: 'Start empty session' }).click();
@@ -141,7 +141,7 @@ try {
 
   await page.getByText('Research · no worktree').waitFor();
   await effort.click();
-  await levels.getByRole('button', { name: 'high', pressed: true }).waitFor({ timeout: 15000 });
+  await levels.getByRole('button', { name: 'High', pressed: true }).waitFor({ timeout: 15000 });
   await shot('effort');
   await page.keyboard.press('Escape');
   step('the session keeps the effort picked before it started');

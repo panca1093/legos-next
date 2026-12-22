@@ -378,7 +378,7 @@
     var label = current ? h("span", { className: "lx-agent-label" }, current.avatar, h("span", { className: "lx-menu-name" }, current.name)) : "Pick an agent";
     return h("div", { ref: ref, className: "lx-menu-root", onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
       h(ComposerChip, { label: label, ariaLabel: "Agent", expanded: open, onClick: toggle }),
-      open && h("div", { className: cx("lx-menu", down && "lx-menu-down") },
+      open && h("div", { className: cx("lx-menu", "lx-menu-agent", down && "lx-menu-down") },
         h("label", { className: "lx-menu-search" },
           h("input", { role: "combobox", "aria-label": "Search agents", "aria-expanded": true, "aria-controls": listId, "aria-activedescendant": shown.length ? listId + at : undefined,
             autoFocus: true, value: query, placeholder: "Change agent…", onChange: function (e) { setQuery(e.target.value); setActive(0); }, onKeyDown: move })),
@@ -397,7 +397,8 @@
     var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
     var options = p.options && EFFORTS.map(function (id) { return p.options.filter(function (o) { return o.id.toLowerCase() === id; })[0]; }).filter(Boolean);
     var current = p.options && p.options.filter(function (o) { return o.id === p.value; })[0];
-    var label = current ? current.name || current.id : "Effort";
+    function title(o) { var s = o.name || o.id; return s.charAt(0).toUpperCase() + s.slice(1); }
+    var label = current ? title(current) : "Effort";
     R.useEffect(function () {
       if (!open) return;
       function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
@@ -413,7 +414,7 @@
           options && options.length
             ? options.map(function (o) {
               return h("button", { key: o.id, type: "button", "aria-pressed": o.id === p.value, disabled: p.disabled, autoFocus: o.id === p.value,
-                onClick: function () { close(); if (o.id !== p.value) p.onChange(o.id); } }, o.name || o.id);
+                onClick: function () { close(); if (o.id !== p.value) p.onChange(o.id); } }, title(o));
             })
             : h("span", { role: "status" }, p.note || (options ? "No effort levels" : "Loading…"))));
   }
