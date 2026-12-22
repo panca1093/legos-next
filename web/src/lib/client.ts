@@ -276,3 +276,21 @@ export function openAuthorization(url: string) {
   if (isTauri()) void openUrl(url);
   else window.open(url, '_blank', 'noopener');
 }
+
+export function scopeGrantsAgent(scope: Schema['CapabilityScope'] | undefined, agent: Pick<Schema['Agent'], 'id' | 'engine_id'>) {
+  const override = agent.id && scope?.agents?.[agent.id];
+  if (override) return override === 'include';
+  return !scope || scope.harnesses === 'all' || scope.harnesses.some((id) => id === agent.engine_id?.replace(/^eng_/, ''));
+}
+
+export function connectionHealth(server: Schema['McpServer']) {
+  if (server.transport === 'stdio' && !server.confirmed) return 'Unconfirmed';
+  if (!server.enabled) return 'Paused';
+  if (server.sign_in === 'sign_in_again') return 'Sign in again';
+  if (server.sign_in === 'needs_sign_in') return 'Sign in required';
+  if (server.sign_in === 'waiting') return 'Waiting for sign-in';
+  if (server.sign_in === 'unreachable') return 'Sign-in unavailable';
+  if (server.sign_in === 'unsupported') return 'Sign-in unsupported';
+  if (server.status === 'error') return 'Test failed';
+  return server.latency_ms == null ? 'Untested' : `Connected · ${server.latency_ms} ms`;
+}

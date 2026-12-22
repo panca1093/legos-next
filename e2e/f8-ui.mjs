@@ -50,6 +50,7 @@ chmodSync(stdioScript, 0o755);
 // Mock Streamable HTTP MCP server enforcing notifications/initialized
 const mockMcpPort = await freePort();
 let mockHttpInitialized = false;
+let emptyInventory = true;
 const mockMcp = createHttpServer((req, res) => {
   let body = '';
   req.on('data', (chunk) => { body += chunk; });
@@ -66,7 +67,7 @@ const mockMcp = createHttpServer((req, res) => {
       if (!mockHttpInitialized) {
         res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32002, message: 'notifications/initialized required' } }));
       } else {
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: [{ name: 'query_metrics' }, { name: 'list_alerts' }] } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: { tools: emptyInventory ? [] : [{ name: 'query_metrics' }, { name: 'list_alerts' }] } }));
       }
     } else {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: {} }));
@@ -176,7 +177,7 @@ try {
   await page.getByText('Unconfirmed').waitFor();
   await page.getByText('Confirmation required before starting local command').waitFor();
   assert.equal(existsSync(sentinel), false, 'unconfirmed stdio server must never execute');
-  const testBtn = page.getByRole('button', { name: 'Test', exact: true }).first();
+  const testBtn = page.getByRole('button', { name: 'Test connection', exact: true }).first();
   assert.equal(await testBtn.isDisabled(), true, 'Test button must be disabled before confirm');
   step('unconfirmed stdio server shows confirmation banner, disables Test, and never starts');
 
@@ -191,19 +192,27 @@ try {
   await managed.waitFor();
   await page.getByText('Grafana Telemetry').waitFor();
 
-  // Screenshot MCP tab showing unconfirmed stdio banner + SSE server in light mode
+  // Screenshot MCP tab showing HTTP connection in light mode
   await page.screenshot({ path: join(shots, 'f8-mcp-light.png') });
 
   // Now confirm stdio server and test both servers
+  await page.getByRole('button', { name: 'Back to Apps & MCP' }).click();
+  await page.getByRole('button', { name: 'Review Local Filesystem' }).click();
+  await page.getByRole('button', { name: 'Review command' }).click();
   await page.getByRole('button', { name: 'Confirm command' }).click();
   await page.getByText('Confirmed stdio command').waitFor();
-  const testBtns = page.getByRole('button', { name: 'Test', exact: true });
+  const testBtns = page.getByRole('button', { name: 'Test connection', exact: true });
   await testBtns.nth(0).click();
   await page.getByText('ping_stdio').waitFor();
   assert.equal(existsSync(sentinel), true, 'confirmed stdio server should execute on Test');
-  await testBtns.nth(1).click();
+  await page.getByRole('button', { name: 'Back to Apps & MCP' }).click();
+  await page.getByRole('button', { name: 'Review Grafana Telemetry' }).click();
+  await testBtns.first().click();
+  await page.getByText('No tools returned').waitFor();
+  emptyInventory = false;
+  await testBtns.first().click();
   await page.getByText('query_metrics').waitFor();
-  step('confirmed stdio server and SSE server probed and discovered tools');
+  step('confirmed stdio and HTTP probes distinguish empty and populated tool inventories');
 
   // Skills
   await settingsSection(page, 'Skills').click();

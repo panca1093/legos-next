@@ -188,14 +188,48 @@ try {
   await catalog.getByLabel('Search apps').fill('Context7');
   await catalog.getByText('Context7', { exact: true }).waitFor();
   await button('Add', catalog).click();
+  await catalog.getByText(/No agents are granted access by default/).waitFor();
   await button('Skip for now', catalog).click();
   await catalog.waitFor({ state: 'detached' });
   const server = await context7();
   assert(server, 'Context7 server created');
   assert.deepEqual(allowed(server), []);
+  assert.deepEqual(server.scope.harnesses, []);
   pass('CP-11 Settings add creates a server allowed to no agent');
   assert.equal(sha(claudeJson), before);
   pass('CP-4 harness file byte-identical after discovery and add');
+
+  await button('Add MCP server').click();
+  await page.getByText(/Initial Studio scope: all harnesses/).waitFor();
+  await page.getByLabel('Server name').fill('Probe fixture');
+  await page.getByLabel('Endpoint URL').fill('http://127.0.0.1:9/mcp');
+  await button('Connect server').click();
+  const detail = page.getByRole('region', { name: 'Connection', exact: true });
+  await detail.getByText('Untested').waitFor();
+  const manual = (await servers()).find((s) => s.name === 'Probe fixture');
+  assert.equal(manual.scope.harnesses, 'all');
+  let mutations = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/mcp-servers/' + manual.id) && request.method() !== 'GET') mutations++;
+  });
+  for (const name of ['Pause', 'Remove connection']) {
+    await button(name, detail).click();
+    await detail.getByText(/Agents in scope/).waitFor();
+    await button('Cancel', detail).click();
+  }
+  assert.equal(mutations, 0);
+  await button('Test connection', detail).click();
+  await detail.getByText('Test failed', { exact: true }).waitFor();
+  await shot('g13-probe-failed');
+  await button('Pause', detail).click();
+  await button('Confirm change', detail).click();
+  await button('Resume', detail).waitFor();
+  assert(await button('Test connection', detail).isDisabled());
+  await button('Remove connection', detail).click();
+  await button('Confirm removal', detail).click();
+  await detail.waitFor({ state: 'detached' });
+  assert(!(await servers()).some((s) => s.id === manual.id));
+  pass('G13 manual default, cancellation, failed probe, pause and removal');
 
   // Agent drawer Tools: same catalog, allow this agent only
   await page.reload();

@@ -2,14 +2,14 @@ import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPro
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
 import {
-  AlertTriangle,
   Check,
   Plug,
   Settings2,
   BookOpen,
-  Trash2,
 } from 'lucide-react';
-import { Client, errorText, openAuthorization, patchMcpServer, type Page, type Schema } from '../lib/client';
+import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type Schema } from '../lib/client';
+import { AppTile } from './ConnectorSteps';
+import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
 import { FoundInHarnesses, ScopeEditor } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
@@ -123,8 +123,13 @@ export function SettingsView({
 
   // MCP servers
   const [mcpServers, setMcpServers] = useState<Schema['McpServer'][]>([]);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [testErrors, setTestErrors] = useState<Record<string, string>>({});
+  const [serverId, setServerId] = useState(initialServerId);
+  const selected = mcpServers.find((server) => server.id === serverId);
+  function openServer(id?: string) {
+    setCatalogOpen(false);
+    chooseAppSection('Studio managed');
+    setServerId(id);
+  }
   const [addingMcp, setAddingMcp] = useState(false);
   const [appSection, setAppSection] = useState<AppSection>(() => {
     if (openCatalog) return 'Add app';
@@ -133,25 +138,19 @@ export function SettingsView({
   });
   const [foundCount, setFoundCount] = useState<number>();
   function chooseAppSection(next: AppSection) {
+    setServerId(undefined);
     setAppSection(next);
     sessionStorage.setItem(APP_SECTION_KEY, next);
     setNotice('');
     setError('');
   }
   const [catalogOpen, setCatalogOpen] = useState(openCatalog);
-  const targetServer = useRef<HTMLDivElement>(null);
   const scroll = useRef<Partial<Record<SettingsTab, number>>>({});
   const content = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = scroll.current[activeTab] ?? 0;
   }, [activeTab]);
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    if (loaded && initialServerId && targetServer.current) {
-      targetServer.current.focus();
-      targetServer.current.scrollIntoView({ block: 'nearest' });
-    }
-  }, [loaded, initialServerId]);
   const [foundRefresh, setFoundRefresh] = useState(0);
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http' | 'sse'>('http');
@@ -261,28 +260,6 @@ export function SettingsView({
     return () => window.removeEventListener('focus', loadAll);
   }, [activeTab, loadAll]);
 
-  async function handleSignIn(srv: Schema['McpServer']) {
-    setError('');
-    try {
-      const { data } = await api.request<Schema['McpSignInStart']>(`/mcp-servers/${srv.id}/sign-in`, 'POST');
-      openAuthorization(data.authorization_url);
-      setNotice(`Finish signing in to ${srv.name} in your browser, then return here.`);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleSignOut(srv: Schema['McpServer']) {
-    setError('');
-    try {
-      const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${srv.id}/sign-in`, 'DELETE');
-      setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
-      capabilitiesChanged();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
   async function patchWorkspace(patch: Partial<Schema['WorkspaceSettings']>) {
     setError('');
     try {
@@ -321,7 +298,7 @@ export function SettingsView({
           : {}),
       });
       setMcpServers((prev) => [...prev, data]);
-      chooseAppSection('Studio managed');
+      openServer(data.id);
       setMcpName('');
       setMcpEndpoint('');
       setMcpDesc('');
@@ -331,83 +308,6 @@ export function SettingsView({
       if (data.transport === 'stdio' && !data.confirmed) {
         setNotice(`Added "${data.name}". Confirm its command before testing or starting.`);
       }
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleConfirmMcp(srv: Schema['McpServer']) {
-    if (!srv.id || !srv.endpoint) return;
-    setError('');
-    setNotice('');
-    try {
-      const fresh = await api.request<Schema['McpServer']>(`/mcp-servers/${srv.id}`);
-      const { data } = await api.request<Schema['McpServer']>(
-        `/mcp-servers/${srv.id}/confirm`,
-        'POST',
-        { endpoint: srv.endpoint, transport: srv.transport },
-        fresh.etag ? { 'If-Match': fresh.etag } : undefined
-      );
-      setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
-      setNotice(`Confirmed stdio command for "${data.name}".`);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleTestMcp(srv: Schema['McpServer']) {
-    if (!srv.id) return;
-    setTestingId(srv.id);
-    setError('');
-    setTestErrors((prev) => {
-      const next = { ...prev };
-      delete next[srv.id!];
-      return next;
-    });
-    try {
-      const { data } = await api.request<{
-        ok?: boolean;
-        status?: Schema['McpServer']['status'];
-        latency_ms?: number;
-        tools?: string[];
-        error?: string;
-      }>(`/mcp-servers/${srv.id}/test`, 'POST');
-      if (!data.ok && data.error) {
-        setTestErrors((prev) => ({ ...prev, [srv.id!]: data.error! }));
-      }
-      await Promise.all([loadAll(), loadGateway()]);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setTestingId(null);
-    }
-  }
-
-  async function handleToggleMcp(srv: Schema['McpServer']) {
-    if (!srv.id) return;
-    setError('');
-    try {
-      const fresh = await api.request<Schema['McpServer']>(`/mcp-servers/${srv.id}`);
-      const { data } = await api.request<Schema['McpServer']>(
-        `/mcp-servers/${srv.id}`,
-        'PATCH',
-        { enabled: !srv.enabled },
-        fresh.etag ? { 'If-Match': fresh.etag } : undefined
-      );
-      setMcpServers((prev) => prev.map((m) => (m.id === srv.id ? data : m)));
-      await loadGateway();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function handleDeleteMcp(srv: Schema['McpServer']) {
-    if (!srv.id) return;
-    setError('');
-    try {
-      await api.request(`/mcp-servers/${srv.id}`, 'DELETE');
-      setMcpServers((prev) => prev.filter((m) => m.id !== srv.id));
-      await loadGateway();
     } catch (err) {
       setError(errorText(err));
     }
@@ -560,7 +460,7 @@ export function SettingsView({
         </header>
         {!loaded && !error && <p role="status" className="text-body-sm text-[var(--ink-secondary)]">Loading settings…</p>}
         {!loaded && error && <Button variant="quiet" onClick={() => { setError(''); void loadAll(); }}>Retry settings</Button>}
-        {loaded && initialServerId && activeTab === 'mcp' && !mcpServers.some((server) => server.id === initialServerId) &&
+        {loaded && serverId && activeTab === 'mcp' && !selected &&
           <p role="status">This connection is unavailable.</p>}
         {error ? (
           <div
@@ -783,7 +683,7 @@ export function SettingsView({
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
               <Button variant="quiet" onClick={() => { setAddingMcp((v) => !v); setMcpAuthorization(''); }}>Add MCP server</Button>
             </div>}
-            {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onClose={() => { setCatalogOpen(false); if (openCatalog) onBack(); }} /> : null}
+            {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onManage={openServer} onClose={() => { setCatalogOpen(false); if (openCatalog) onBack(); }} /> : null}
             {appSection === 'Add app' && addingMcp ? (
               <form
                 onSubmit={(e) => void handleCreateMcp(e)}
@@ -792,6 +692,7 @@ export function SettingsView({
                 <div className="font-display text-body font-semibold text-[var(--ink)]">
                   Register new MCP connection
                 </div>
+                <p className="text-body-sm text-[var(--ink-secondary)]">Initial Studio scope: all harnesses. Review a local command before testing or installing it.</p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label className="space-y-1 sm:col-span-2">
                     <span className="text-label text-[var(--muted)]">Server name</span>
@@ -878,166 +779,22 @@ export function SettingsView({
               </form>
             ) : null}
 
-            <div className="space-y-3" hidden={appSection !== 'Studio managed'}>
-              {mcpServers.length === 0 ? (
-                <div className="home-card text-label text-[var(--muted)]">
-                  No Studio apps yet. Copy a connection from a harness or choose Add app.
-                </div>
-              ) : null}
-              {mcpServers.map((srv) => {
-                const isTesting = testingId === srv.id;
-                const unconfirmed = srv.transport === 'stdio' && !srv.confirmed;
-                const probeErr = srv.id ? testErrors[srv.id] : undefined;
-                return (
-                  <div
-                    key={srv.id}
-                    ref={initialServerId && srv.id === initialServerId ? targetServer : undefined}
-                    tabIndex={-1}
-                    className="home-card focus:outline-2 focus:outline-[var(--accent)]"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="font-display text-body font-semibold text-[var(--ink)]">
-                            {srv.name}
-                          </span>
-                          <span className="font-mono text-[length:var(--type-mono-sm-size)] uppercase text-[var(--muted)]">
-                            {srv.transport}
-                          </span>
-                          <span aria-hidden="true" className="text-[var(--line-strong)]">
-                            ·
-                          </span>
-                          <span
-                            className={`text-label font-medium ${
-                              unconfirmed
-                                ? 'text-[var(--warn)]'
-                                : !srv.enabled
-                                  ? 'text-[var(--muted)]'
-                                  : srv.status === 'connected'
-                                    ? 'text-[var(--ok)]'
-                                    : 'text-[var(--danger)]'
-                            }`}
-                          >
-                            {unconfirmed
-                              ? 'Unconfirmed'
-                              : !srv.enabled
-                                ? 'Paused'
-                                : srv.status === 'connected'
-                                  ? typeof srv.latency_ms === 'number'
-                                    ? `Connected · ${srv.latency_ms} ms`
-                                    : 'Connected'
-                                  : 'Connection error'}
-                          </span>
-                        </div>
-                        {srv.description ? (
-                          <p className="text-label text-[var(--ink-2)]">{srv.description}</p>
-                        ) : null}
-                        <div className="pt-1 font-mono text-[length:var(--type-label-size)] text-[var(--muted)] truncate">
-                          {srv.endpoint}
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {srv.sign_in === 'signed_in' ? (
-                          <Button size="sm" onClick={() => void handleSignOut(srv)}>Sign out</Button>
-                        ) : srv.sign_in === 'needs_sign_in' || srv.sign_in === 'sign_in_again' ? (
-                          <Button size="sm" variant="accent" onClick={() => void handleSignIn(srv)}>{srv.sign_in === 'sign_in_again' ? 'Sign in again' : 'Sign in'}</Button>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          icon={isTesting ? 'spinner' : 'refresh'}
-                          onClick={() => void handleTestMcp(srv)}
-                          disabled={isTesting || unconfirmed}
-                          title={
-                            unconfirmed
-                              ? 'Confirm this stdio command before testing'
-                              : `Test ${srv.name}`
-                          }
-                        >
-                          Test
-                        </Button>
-
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleMcp(srv)}
-                          className={`rounded-ds-pill border px-3 py-2 text-label font-medium transition-colors whitespace-nowrap ${
-                            srv.enabled
-                              ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]'
-                              : 'border-[var(--line-strong)] text-[var(--muted)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {srv.enabled ? 'Enabled' : 'Disabled'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteMcp(srv)}
-                          aria-label={`Remove ${srv.name}`}
-                          title={`Remove ${srv.name}`}
-                          className="rounded-ds-md p-2 text-[var(--muted)] hover:bg-[var(--danger-tint)] hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden />
-                        </button>
-                      </div>
+            {appSection === 'Studio managed' && (selected ?
+              <ConnectionDetails key={selected.id} api={api} server={selected} agents={agents}
+                states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
+              : <ul className="space-y-2">
+                {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}
+                {mcpServers.map((server) => (
+                  <li key={server.id} className="flex flex-wrap items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                    <AppTile name={server.name || ''} />
+                    <div className="min-w-0 flex-1">
+                      <strong className="block break-all text-body font-semibold">{server.name}</strong>
+                      <span className="text-body-sm text-[var(--ink-secondary)]">{server.transport?.toUpperCase()} · {connectionHealth(server)} · {agents.filter((agent) => scopeGrantsAgent(server.scope, agent)).length} agents in scope</span>
                     </div>
-
-                    {unconfirmed ? (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-ds-md border border-[var(--warn)] bg-[var(--warn-tint)] px-4 py-3">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 text-label font-medium text-[var(--warn)]">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                            <span>Confirmation required before starting local command</span>
-                          </div>
-                          <div className="font-mono text-[length:var(--type-mono-sm-size)] text-[var(--ink)] break-all">
-                            {srv.endpoint}
-                          </div>
-                        </div>
-                        <Button variant="accent" size="sm" onClick={() => void handleConfirmMcp(srv)}>
-                          Confirm command
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    {probeErr ? (
-                      <div className="mt-2 font-mono text-[length:var(--type-mono-sm-size)] text-[var(--danger)]">
-                        {probeErr}
-                      </div>
-                    ) : null}
-
-                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--line)] pt-3 text-[length:var(--type-label-size)] text-[var(--muted)]">
-                      <span className="font-medium text-[var(--ink-2)]">Exposed tools:</span>
-                      {srv.tools && srv.tools.length > 0 ? (
-                        srv.tools.map((tool) => (
-                          <span key={tool} className="font-mono text-[var(--muted)]">
-                            {tool}
-                          </span>
-                        ))
-                      ) : (
-                        <span>None discovered yet</span>
-                      )}
-                    </div>
-                    {srv.id && (
-                      <HarnessAssignments
-                        name={srv.name || srv.id}
-                        states={gateway?.servers[srv.id]}
-                        blockEnable={unconfirmed}
-                        onChange={(harness, enabled) => syncHarness(`/mcp-servers/${srv.id}`, harness, enabled)}
-                      />
-                    )}
-                    {srv.id && (
-                      <ScopeEditor
-                        scope={srv.scope}
-                        agents={agents}
-                        tools={srv.tools}
-                        toolsAllowed={srv.tools_allowed}
-                        onScope={async (scope) => { await patchMcpServer(api, srv.id!, { scope }); capabilitiesChanged(); }}
-                        onTools={async (agentId, next) => { await patchMcpServer(api, srv.id!, { tools_allowed: { ...srv.tools_allowed, [agentId]: next } }); capabilitiesChanged(); }}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    <Button variant="quiet" size="sm" onClick={() => openServer(server.id)}>Review<span className="sr-only"> {server.name}</span></Button>
+                  </li>
+                ))}
+              </ul>)}
           </div>
         </Activity>}
 

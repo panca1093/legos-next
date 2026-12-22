@@ -22,10 +22,10 @@ import intercom from 'simple-icons/icons/intercom.svg';
 import hubspot from 'simple-icons/icons/hubspot.svg';
 import linear from 'simple-icons/icons/linear.svg';
 import { GranolaDark, GranolaLight, Slack } from '@ridemountainpig/svgl-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
-import { errorText, openAuthorization, setAgentAccess, setAgentTools, type Client, type Schema } from '../lib/client';
+import { ApiError, errorText, openAuthorization, patchMcpServer, type Client, type Schema } from '../lib/client';
 
 type Entry = Schema['ConnectorCatalogEntry'];
 type Step = 'sign-in' | 'agents' | 'tools';
@@ -65,50 +65,76 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
   const needsSignIn = entry.sign_in !== 'none' && entry.state !== 'connected';
   const [step, setStep] = useState<Step>(needsSignIn ? 'sign-in' : 'agents');
   const [waiting, setWaiting] = useState(false);
+  const [signInExpires, setSignInExpires] = useState<number>();
+  const [expired, setExpired] = useState(entry.state === 'sign_in_again');
   const [variable, setVariable] = useState(entry.url_variable?.default ?? '');
   const [key, setKey] = useState('');
   const [pasted, setPasted] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [server, setServer] = useState<Schema['McpServer']>();
-  const [picked, setPicked] = useState<string[]>(agent ? [agent.id!] : []);
+  const [serverRetry, setServerRetry] = useState(0);
+  const [picked, setPicked] = useState<string[]>(agent?.id ? [agent.id] : []);
   const [tools, setTools] = useState<string[]>();
   const signingIn = entry.route === 'composio' ? false : waiting && serverId;
 
+  const notifyChanged = useEffectEvent(onChanged);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, [step]);
+
   useEffect(() => {
     if (!serverId) return;
+    let stale = false;
     api.request<Schema['McpServer']>(`/mcp-servers/${serverId}`).then(({ data }) => {
-      setServer(data);
-      setTools((current) => current ?? data.tools);
-      if (!agent) setPicked(Object.entries(data.scope?.agents ?? {}).filter(([, v]) => v === 'include').map(([id]) => id));
-    }).catch((reason) => setError(errorText(reason)));
-  }, [api, serverId, agent, step]);
+      if (!stale) setServer(data);
+    }).catch((reason) => { if (!stale) setError(errorText(reason)); });
+    return () => { stale = true; };
+  }, [api, serverId, serverRetry]);
 
   useEffect(() => {
     if (!signingIn) return;
-    const timer = window.setInterval(() => {
-      api.request<Schema['McpServer']>(`/mcp-servers/${serverId}`).then(({ data }) => {
-        if (data.sign_in === 'signed_in') { setWaiting(false); setStep('agents'); onChanged(); }
-      }).catch(() => undefined);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [api, signingIn, serverId, onChanged]);
+    let timer: number;
+    let active = true;
+    const poll = async () => {
+      if (signInExpires && Date.now() >= signInExpires) {
+        setWaiting(false);
+        setExpired(true);
+        setPasted('');
+        setError('Sign-in expired. Start sign-in again.');
+        return;
+      }
+      try {
+        const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${signingIn}`);
+        if (!active) return;
+        if (data.sign_in === 'signed_in') {
+          setServer(data);
+          setWaiting(false);
+          setPasted('');
+          setError('');
+          setStep('agents');
+          notifyChanged();
+          return;
+        }
+      } catch (reason) {
+        if (active) setError(errorText(reason));
+      }
+      if (active) timer = window.setTimeout(() => void poll(), 2000);
+    };
+    timer = window.setTimeout(() => void poll(), 2000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [api, signingIn, signInExpires]);
 
-  async function ensureServer(authorization?: string) {
+  async function ensureServer() {
     if (serverId) return serverId;
-    const { data } = await api.request<Schema['McpServer']>('/mcp-servers', 'POST', {
-      name: entry.name,
-      transport: 'http',
-      endpoint: entry.url ?? '',
-      description: entry.line,
-      catalog_id: entry.route === 'custom' ? undefined : entry.id,
-      url_variable: entry.url_variable ? variable.trim() : undefined,
-      allow_agent: agent?.id,
-      ...(authorization ? { authorization } : {}),
-    });
+    const payload: Schema['McpServerInput'] = entry.route === 'custom'
+      ? { name: entry.name, transport: 'http', endpoint: entry.url, scope: { harnesses: [], agents: {} } }
+      : { catalog_id: entry.id, url_variable: entry.url_variable ? variable.trim() : undefined };
+    const { data } = await api.request<Schema['McpServer']>('/mcp-servers', 'POST', payload);
+    if (!data.id) throw new Error('Studio did not return a connection ID.');
     setServerId(data.id);
+    setServer(data);
     onChanged();
-    return data.id!;
+    return data.id;
   }
 
   async function run(action: () => Promise<void>) {
@@ -119,7 +145,7 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
 
   const startSignIn = () => run(async () => {
     if (entry.route === 'composio') {
-      const { data } = await api.request<{ url: string }>(`/composio/apps/${entry.id.replace(/^composio:/, '')}/connect`, 'POST');
+      const { data } = await api.request<{ url: string }>(`/composio/apps/${encodeURIComponent(entry.id.replace(/^composio:/, ''))}/connect`, 'POST');
       openAuthorization(data.url);
       setWaiting(true);
       return;
@@ -127,6 +153,8 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
     const id = await ensureServer();
     const { data } = await api.request<Schema['McpSignInStart']>(`/mcp-servers/${id}/sign-in`, 'POST');
     openAuthorization(data.authorization_url);
+    setSignInExpires(data.expires_at ? Date.parse(data.expires_at) : undefined);
+    setPasted('');
     setWaiting(true);
   });
 
@@ -135,43 +163,81 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
     setPasted('');
     setWaiting(false);
     setStep('agents');
+    setServerRetry((value) => value + 1);
     onChanged();
   });
 
   const saveKey = () => run(async () => {
-    await ensureServer(key.trim());
+    const id = await ensureServer();
+    const { data } = await patchMcpServer(api, id, { authorization: key.trim() });
+    setServer(data);
+    onChanged();
     setKey('');
     setStep('agents');
   });
 
   const finish = () => run(async () => {
     const id = await ensureServer();
-    let current = (await api.request<Schema['McpServer']>(`/mcp-servers/${id}`)).data;
-    const now = Object.entries(current.scope?.agents ?? {}).filter(([, v]) => v === 'include').map(([a]) => a);
-    for (const a of agents.map((x) => x.id!)) {
-      if (picked.includes(a) !== now.includes(a)) current = (await setAgentAccess(api, current, a, picked.includes(a))).data;
+    const { data, etag } = await api.request<Schema['McpServer']>(`/mcp-servers/${id}`);
+    const scope = data.scope ?? { harnesses: 'all', agents: {} };
+    const overrides = { ...scope.agents };
+    const policy = { ...data.tools_allowed };
+    const patch: Schema['McpServerInput'] = {};
+    for (const agentId of picked) {
+      if (overrides[agentId] !== 'include') {
+        overrides[agentId] = 'include';
+        patch.scope = { ...scope, agents: overrides };
+      }
+      if (tools !== undefined) {
+        policy[agentId] = tools.length === data.tools?.length && data.tools.every((tool) => tools.includes(tool)) ? 'all' : tools;
+        patch.tools_allowed = policy;
+      }
     }
-    if (tools && current.tools?.length && tools.length < current.tools.length) {
-      for (const a of picked) current = (await setAgentTools(api, current, a, tools)).data;
+    if (Object.keys(patch).length) {
+      try {
+        await api.request(`/mcp-servers/${id}`, 'PATCH', patch, etag ? { 'If-Match': etag } : undefined);
+      } catch (reason) {
+        if (reason instanceof ApiError && [409, 412].includes(reason.status)) {
+          setServerRetry((value) => value + 1);
+          throw new Error('This connection changed. Review the current access before retrying.');
+        }
+        throw reason;
+      }
     }
     onChanged();
     onDone();
   });
 
-  const listed = agent ? [agent] : agents;
+  const listed = (agent ? [agent] : agents).filter((item) => item.id && !item.archived);
+  const accessPreview = agent?.id
+    ? alreadyGranted(agent.id) ? `${agent.name} already has access`
+      : picked.includes(agent.id) ? `${agent.name} is selected. Confirm the grant after setup.` : 'No new agent grant selected.'
+    : entry.server_id ? 'Existing grants stay in place.' : 'No agents are granted access by default';
+  function alreadyGranted(id: string) {
+    return server ? server.scope?.agents[id] === 'include' : agent?.id === id && entry.allowed;
+  }
+  const currentTools = agent?.id ? server?.tools_allowed?.[agent.id] : undefined;
+  const toolChoices = tools ?? (Array.isArray(currentTools) ? currentTools : server?.tools ?? []);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
         <AppTile name={entry.name} />
         <div>
-          <h3 className="text-heading font-semibold text-[var(--ink)]">{entry.name}</h3>
-          <p className="text-label text-[var(--ink-muted)]">{entry.line}</p>
+          <h3 ref={heading} tabIndex={-1} className="text-heading font-semibold text-[var(--ink)]">{entry.name}</h3>
+          <p className="break-words text-body-sm text-[var(--ink-muted)]">{entry.line}</p>
         </div>
+      </div>
+
+      <div className="rounded-ds-md border border-[var(--border-subtle)] p-3 text-body-sm text-[var(--ink-secondary)]">
+        <p className="font-medium">{entry.server_id ? 'Studio access' : 'Initial access'}</p>
+        <p>{accessPreview}</p>
+        {entry.route === 'custom' ? <p className="break-all text-mono-sm">{entry.url}</p> : null}
+        {entry.route === 'composio' ? <p>Grants apply to the shared Composio connection. Studio cannot verify sign-in for each app.</p> : null}
       </div>
 
       {step === 'sign-in' ? (
         <div className="space-y-3">
-          {entry.url_variable ? (
+          {entry.url_variable && !serverId ? (
             <Field label={entry.url_variable.label} value={variable} placeholder={entry.url_variable.placeholder} mono
               onChange={(event) => setVariable(event.currentTarget.value)} />
           ) : null}
@@ -180,19 +246,23 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
               <p className="text-body text-[var(--ink)]">Sign in to {entry.name} once for Studio. Your browser opens {entry.name}'s page and returns here. Agents never see the token.</p>
               {waiting ? (
                 <div role="status" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 text-label text-[var(--ink-secondary)]">
-                  <p>Waiting for {entry.name} in your browser… On a remote machine, paste the address you land on.</p>
+                  <p>Waiting for {entry.name} in your browser… {entry.route !== 'composio' ? 'On a remote machine, paste the address you land on.' : 'Return after completing sign-in.'}</p>
                   {entry.route === 'composio' ? (
                     <Button variant="quiet" size="sm" onClick={() => { setWaiting(false); setStep('agents'); onChanged(); }}>I have signed in</Button>
                   ) : (
                     <div className="flex items-end gap-2">
-                      <div className="min-w-0 flex-1"><Field label="Callback address" value={pasted} mono placeholder="http://127.0.0.1:…/oauth/callback?code=…" onChange={(event) => setPasted(event.currentTarget.value)} /></div>
+                      <label className="min-w-0 flex-1 space-y-1">
+                        <span className="text-label font-medium text-[var(--ink-secondary)]">Callback address</span>
+                        <input data-ds-raw="secret" type="password" autoComplete="off" value={pasted} onChange={(event) => setPasted(event.currentTarget.value)}
+                          className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-mono" />
+                      </label>
                       <Button variant="quiet" size="sm" disabled={!pasted.trim() || busy} onClick={() => void finishPasted()}>Finish sign-in</Button>
                     </div>
                   )}
                 </div>
               ) : null}
-              <Button variant="accent" disabled={busy || (!!entry.url_variable && !variable.trim())} onClick={() => void startSignIn()}>
-                <ExternalLink className="h-4 w-4" aria-hidden /> {entry.state === 'sign_in_again' ? 'Sign in again' : `Sign in with ${entry.name}`}
+              <Button variant="accent" disabled={busy || waiting || (!!entry.url_variable && !serverId && !variable.trim())} onClick={() => void startSignIn()}>
+                <ExternalLink className="h-4 w-4" aria-hidden /> {expired ? 'Sign in again' : `Sign in with ${entry.name}`}
               </Button>
             </>
           ) : (
@@ -217,7 +287,7 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
           {listed.map((a) => (
             <label key={a.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2">
               <span className="text-body text-[var(--ink)]">{a.name}</span>
-              <input data-ds-raw="checkbox" type="checkbox" checked={picked.includes(a.id!)} onChange={() => setPicked(toggle(picked, a.id!))} className="h-4 w-4 accent-[var(--accent-bright)]" />
+              <input data-ds-raw="checkbox" type="checkbox" checked={alreadyGranted(a.id!) || picked.includes(a.id!)} disabled={alreadyGranted(a.id!) || busy} onChange={() => setPicked(toggle(picked, a.id!))} className="h-4 w-4 accent-[var(--accent-bright)]" />
             </label>
           ))}
         </fieldset>
@@ -229,8 +299,8 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
           {server?.tools?.length ? (
             <div className="flex flex-wrap gap-2">
               {server.tools.map((t) => (
-                <button data-ds-raw="toggle chip" key={t} type="button" aria-pressed={tools?.includes(t)} onClick={() => setTools(toggle(tools ?? [], t))}
-                  className={`rounded-ds-md border px-2 py-1 text-mono-sm ${tools?.includes(t) ? 'border-[var(--accent)] bg-[var(--surface-hover)] text-[var(--ink)]' : 'border-[var(--border-subtle)] text-[var(--ink-muted)]'}`}>
+                <button data-ds-raw="toggle chip" key={t} type="button" aria-pressed={toolChoices.includes(t)} onClick={() => setTools(toggle(toolChoices, t))}
+                  className={`rounded-ds-md border px-2 py-1 text-mono-sm ${toolChoices.includes(t) ? 'border-[var(--accent)] bg-[var(--surface-hover)] text-[var(--ink)]' : 'border-[var(--border-subtle)] text-[var(--ink-muted)]'}`}>
                   {t}
                 </button>
               ))}
@@ -240,13 +310,17 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
       ) : null}
 
       {error ? <p role="alert" className="text-label text-[var(--danger)]">{error}</p> : null}
+      {step === 'agents' && serverId && !server ? error
+        ? <Button variant="quiet" onClick={() => { setError(''); setServerRetry((value) => value + 1); }}>Retry loading access</Button>
+        : <p role="status" className="text-label text-[var(--ink-muted)]">Loading access…</p>
+        : null}
 
       <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" onClick={onBack}>Back to apps</Button>
+        <Button variant="ghost" disabled={busy} onClick={onBack}>Back to apps</Button>
         {step === 'agents' ? (
           <div className="flex gap-2">
-            {picked.length ? <Button variant="quiet" onClick={() => setStep('tools')}>Choose tools</Button> : null}
-            <Button variant="accent" icon="check" disabled={busy} onClick={() => void finish()}>{agent ? `Allow ${agent.name}` : picked.length ? 'Done' : 'Skip for now'}</Button>
+            {picked.length && server?.tools?.length ? <Button variant="quiet" disabled={busy} onClick={() => setStep('tools')}>Choose tools</Button> : null}
+            <Button variant="accent" icon="check" disabled={busy || (serverId && !server)} onClick={() => void finish()}>{agent ? picked.length && !alreadyGranted(agent.id!) ? `Allow ${agent.name}` : 'Done' : picked.length ? 'Done' : 'Skip for now'}</Button>
           </div>
         ) : null}
         {step === 'tools' ? <Button variant="accent" onClick={() => setStep('agents')}>Done</Button> : null}
