@@ -1278,3 +1278,47 @@ async fn g6_needs_repo_follows_the_space_and_a_different_repo_conflicts() {
         (409, Some("draft_declined"))
     );
 }
+
+#[tokio::test]
+async fn picking_a_lead_outside_the_space_adds_it() {
+    let env = server().await;
+    let id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Research"})),
+            201,
+        )
+        .await;
+    let (agent_id, space_id) = (id.as_str(), space["id"].as_str().unwrap());
+    let sessions = format!("/spaces/{space_id}/sessions");
+    let session = env
+        .call(
+            Method::POST,
+            &sessions,
+            Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    assert_eq!(session["participants"], json!([agent_id]));
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id]));
+    assert_eq!(space["lead_agent_id"], agent_id);
+    let linked = items(&env, "/agents").await;
+    assert!(
+        linked
+            .iter()
+            .any(|a| a["id"] == agent_id && a["space_ids"] == json!([space_id]))
+    );
+
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode": "none", "lead_agent_id": "agt_missing"})),
+        422,
+    )
+    .await;
+}

@@ -100,15 +100,11 @@ async fn get(daemon: Inject<Daemon>, Params(id): Params<String>, req: Request) -
 
 fn lead(space: &Value, explicit: Option<&str>) -> Result<String> {
     let lead = explicit.unwrap_or_else(|| field(space, "lead_agent_id"));
-    if lead.is_empty()
-        || !space["agent_ids"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id == lead))
-    {
+    if lead.is_empty() {
         return Err(Error::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "outside_space",
-            "Pick a lead agent from this space",
+            "Pick a lead agent",
         ));
     }
     Ok(lead.into())
@@ -143,7 +139,8 @@ async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Resul
     } else {
         let mut db = store::connection().await?;
         let (space, _) = workspace::get_space(&mut db, space_id).await?;
-        lead(&space, input["lead_agent_id"].as_str())?;
+        workspace::ensure_can_lead(&mut db, &lead(&space, input["lead_agent_id"].as_str())?)
+            .await?;
         let source_id = required(input, "source_id", 64)?;
         Some(repository(&mut db, space_id, source_id).await?)
     };
@@ -347,10 +344,12 @@ async fn commit_session(
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (space, _) = workspace::get_space(&mut tx, id).await?;
+    let (mut space, _) = workspace::get_space(&mut tx, id).await?;
+    let lead_agent_id = lead(&space, input["lead_agent_id"].as_str())?;
+    workspace::join_space(&mut tx, &mut space, &lead_agent_id).await?;
     let title = field(input, "title").trim();
     let mode = field(input, "mode");
-    let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead(&space,input["lead_agent_id"].as_str())?,
+    let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead_agent_id,
         "worktree_id":null,"participants":space["agent_ids"],"goal_id":null,"updated_at":store::now(),
         "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty(),"in_history":false});
     if let (Some(source), Some(prepared)) = (source, prepared) {
@@ -425,7 +424,7 @@ async fn update(
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let (mut data, _) = store::get(&mut tx, "session", &id).await?;
     let space_id = field(&data, "space_id").to_owned();
-    let (space, _) = workspace::get_space(&mut tx, &space_id).await?;
+    let (mut space, _) = workspace::get_space(&mut tx, &space_id).await?;
     let mut bump_updated = false;
     if let Some(agent) = input["lead_agent_id"].as_str() {
         if daemon.turns.busy(&id) {
@@ -433,7 +432,9 @@ async fn update(
                 "Stop the current turn before changing the lead",
             ));
         }
-        data["lead_agent_id"] = json!(lead(&space, Some(agent))?);
+        let agent = lead(&space, Some(agent))?;
+        workspace::join_space(&mut tx, &mut space, &agent).await?;
+        data["lead_agent_id"] = json!(agent);
         bump_updated = true;
     }
     if input.get("title").is_some() {

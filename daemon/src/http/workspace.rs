@@ -925,6 +925,39 @@ async fn find_lead(
     Ok(first)
 }
 
+/// Picking a lead from outside the space adds it to the space.
+pub(crate) async fn join_space(
+    db: &mut SqliteConnection,
+    space: &mut Value,
+    agent: &str,
+) -> Result<()> {
+    let previous = space.clone();
+    let ids = space["agent_ids"]
+        .as_array_mut()
+        .ok_or_else(Error::internal)?;
+    if ids.iter().any(|id| id == agent) {
+        return Ok(());
+    }
+    ensure_can_lead(db, agent).await?;
+    ids.push(json!(agent));
+    space["lead_agent_id"] = find_lead(db, space, space["lead_agent_id"].as_str()).await?;
+    store::save(db, space).await?;
+    link_space(db, space, &previous).await?;
+    hub::emit(db, "node", "space.updated", space).await?;
+    Ok(())
+}
+
+pub(crate) async fn ensure_can_lead(db: &mut SqliteConnection, agent: &str) -> Result<()> {
+    match store::get(db, "agent", agent).await {
+        Ok((agent, _)) if agent["can_lead"] == true => Ok(()),
+        _ => Err(Error::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "outside_space",
+            "Pick an agent that can lead",
+        )),
+    }
+}
+
 pub async fn get_space(db: &mut SqliteConnection, id: &str) -> Result<(Value, i64)> {
     let value = store::get(db, "space", id).await?;
     if value.0["archived"] == true {
