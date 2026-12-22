@@ -108,10 +108,19 @@ try {
   await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
   await page.getByText('Codex will be added to Research.').waitFor();
   await trigger.click();
-  const menu = page.getByRole('menu', { name: 'Agent' });
+  const menu = page.getByRole('dialog', { name: 'Agent' });
   await menu.getByText('Add to Research').waitFor();
   await menu.getByText('No agents yet').waitFor();
   await shot('new-session');
+  const search = menu.getByRole('combobox', { name: 'Search agents' });
+  await search.fill('nobody');
+  await menu.getByText('No agent matches').waitFor();
+  await search.fill('cod');
+  await search.press('Enter');
+  await menu.waitFor({ state: 'hidden' });
+  await trigger.filter({ hasText: 'Codex' }).waitFor();
+  await trigger.click();
+  step('typing filters the agents and Enter picks one');
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
   step('a space with no agents still offers every agent, and says it will be added');
@@ -123,7 +132,7 @@ try {
 
   await page.getByText('Research · no worktree').waitFor();
   await trigger.click();
-  await menu.getByRole('menuitemradio', { name: /Codex/ }).waitFor();
+  await menu.getByRole('option', { name: /Codex/ }).waitFor();
   assert.equal(await menu.getByRole('button', { name: /Hand off|settings/i }).count(), 0);
   assert.equal(await page.getByRole('listbox', { name: 'Ready engines' }).count(), 0);
   await shot('chat');

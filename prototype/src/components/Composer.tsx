@@ -1,6 +1,6 @@
 import { ArrowUp, Check, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useId, useState } from 'react';
 import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
 import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
 import { AgentIcon } from './AgentIcon';
@@ -68,48 +68,77 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
 }) {
   const { open, setOpen, rootRef } = useMenu();
   const [models, setModels] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const listId = useId();
   const current = agents.find((agent) => agent.id === value);
   const model = current ? models[current.id] || HARNESS_MODELS[current.engine][0] : '';
-  const inside = spaceName ? agents.filter((agent) => agent.spaces.includes(spaceName)) : agents;
-  const outside = agents.filter((agent) => !inside.includes(agent));
+  const member = (agent: AgentProfile) => !spaceName || agent.spaces.includes(spaceName);
+  const ordered = [...agents.filter(member), ...agents.filter((agent) => !member(agent))];
+  const shown = ordered.filter((agent) => `${agent.name} ${agent.role} ${ENGINES[agent.engine].name}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const inside = shown.filter(member);
+  const outside = shown.filter((agent) => !member(agent));
+  const at = Math.min(active, shown.length - 1);
   const heading = 'px-3 py-1 text-label font-medium text-[var(--muted)]';
-  const row = (agent: AgentProfile) => (
-    <button key={agent.id} type="button" role="menuitemradio" aria-checked={agent.id === value} className={MENU_ITEM}
-      onClick={() => { onChange(agent.id); setOpen(false); }}>
-      <AgentIcon agent={agent} size="sm" showTooltip={false} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{agent.name}</span>
-        <span className="block truncate text-label text-[var(--muted)]">{agent.role} · {ENGINES[agent.engine].name}</span>
-      </span>
-      {agent.id === value ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden /> : null}
-    </button>
-  );
+  const pick = (id: string) => { onChange(id); setOpen(false); };
+  const row = (agent: AgentProfile) => {
+    const i = shown.indexOf(agent);
+    return (
+      <div key={agent.id} id={`${listId}${i}`} role="option" aria-selected={agent.id === value} className={`${MENU_ITEM} ${i === at ? 'bg-[var(--surface-3)]' : ''}`}
+        onMouseMove={() => setActive(i)} onClick={() => pick(agent.id)}>
+        <AgentIcon agent={agent} size="sm" showTooltip={false} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{agent.name}</span>
+          <span className="block truncate text-label text-[var(--muted)]">{agent.role} · {ENGINES[agent.engine].name}</span>
+        </span>
+        {agent.id === value ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden /> : null}
+      </div>
+    );
+  };
   return (
     <div ref={rootRef} className="relative min-w-0">
-      <ComposerChip aria-haspopup="menu" aria-expanded={open} aria-label="Agent" onClick={() => setOpen((v) => !v)}
+      <ComposerChip aria-haspopup="dialog" aria-expanded={open} aria-label="Agent"
+        onClick={() => { setQuery(''); setActive(Math.max(0, ordered.findIndex((agent) => agent.id === value))); setOpen((v) => !v); }}
         label={current
           ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="sm" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
           : 'Pick an agent'}
         detail={current ? `· ${model}` : undefined} />
       {open ? (
-        <div role="menu" aria-label="Agent" className={`${MENU} bottom-full left-0 mb-2 w-64`}>
-          <div className="overflow-y-auto" style={{ maxHeight: 'calc(var(--space-8) * 8)' }}>
-            {spaceName ? <div className={heading}>In this space</div> : null}
+        <div role="dialog" aria-label="Agent" className={`${MENU} bottom-full left-0 mb-2 w-80`}>
+          <input data-ds-raw="combobox search" type="text" role="combobox" aria-label="Search agents" aria-expanded aria-controls={listId}
+            aria-activedescendant={shown.length ? `${listId}${at}` : undefined} autoFocus value={query} placeholder="Search agents…"
+            className="mb-1 w-full border-b border-[var(--line)] bg-transparent px-3 py-2 text-body-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
+            onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (shown.length) setActive((at + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length);
+              } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (shown[at]) pick(shown[at].id);
+              }
+            }} />
+          <div id={listId} role="listbox" aria-label="Agents" className="overflow-y-auto" style={{ maxHeight: 'calc(var(--space-8) * 8)' }}>
+            {spaceName && !query ? <div className={heading}>In this space</div> : null}
             {inside.map(row)}
-            {spaceName && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
+            {spaceName && !query && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
             {outside.length ? <>
               <div className={`${heading} mt-1 border-t border-[var(--line)] pt-2`}>Add to {spaceName}</div>
               {outside.map(row)}
             </> : null}
+            {query && !shown.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agent matches</p> : null}
           </div>
-          {current ? <label className="mt-1 flex items-center justify-between gap-2 border-t border-[var(--line)] px-3 pb-1 pt-2 text-body-sm text-[var(--muted)]">
+          {current ? <div className="mt-1 flex flex-col items-start gap-1 border-t border-[var(--line)] px-3 pb-1 pt-2 text-body-sm text-[var(--muted)]">
             Model
-            <select value={model} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
-              onChange={(e) => setModels((all) => ({ ...all, [current.id]: e.target.value }))}
-              className={`min-w-0 rounded-ds-sm border border-[var(--line)] bg-[var(--surface-2)] px-2 py-1 text-body-sm text-[var(--ink)] ${FOCUS}`}>
-              {HARNESS_MODELS[current.engine].map((name) => <option key={name}>{name}</option>)}
-            </select>
-          </label> : null}
+            <div role="group" aria-label="Model" className="flex max-w-full flex-wrap gap-1 rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] p-1">
+              {HARNESS_MODELS[current.engine].map((name) => (
+                <button key={name} type="button" aria-pressed={name === model} onClick={() => setModels((all) => ({ ...all, [current.id]: name }))}
+                  className={`rounded-ds-sm px-3 py-1 text-label font-medium ${FOCUS} ${name === model ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'}`}>
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div> : null}
         </div>
       ) : null}
     </div>

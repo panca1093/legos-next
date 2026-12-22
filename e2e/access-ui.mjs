@@ -207,7 +207,7 @@ try {
 
   // 5. Plan is disabled when the engine cannot enforce read-only mode.
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
-  await page.getByRole('menu', { name: 'Agent' }).getByRole('menuitemradio', { name: /Antigravity/ }).click();
+  await page.getByRole('dialog', { name: 'Agent' }).getByRole('option', { name: /Antigravity/ }).click();
   await page.getByRole('button', { name: 'Agent', exact: true }).filter({ hasText: 'Antigravity' }).waitFor({ timeout: 15000 });
   await trigger.click();
   await menu.waitFor();

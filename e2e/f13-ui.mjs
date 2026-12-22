@@ -153,21 +153,21 @@ try {
   const trigger = page.getByRole('button', { name: 'Agent', exact: true });
   await trigger.waitFor({ timeout: 15000 });
   await trigger.click();
-  const popover = page.getByRole('menu', { name: 'Agent' });
+  const popover = page.getByRole('dialog', { name: 'Agent' });
   await popover.waitFor();
   await popover.getByText('asks before every change').waitFor();
-  await popover.getByRole('menuitemradio', { name: /Codex/ }).click();
+  await popover.getByRole('option', { name: /Codex/ }).click();
   await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
   await trigger.click();
-  const modelSelect = popover.locator('select');
-  await modelSelect.waitFor({ timeout: 15000 });
-  await modelSelect.selectOption('codex-pro');
+  const pro = popover.getByRole('group', { name: 'Model' }).getByRole('button', { name: 'Codex Pro' });
+  await pro.click({ timeout: 15000 });
+  await popover.getByRole('button', { name: 'Codex Pro', pressed: true }).waitFor({ timeout: 15000 });
   await shot('picker');
   assert.equal(await popover.getByRole('button', { name: /Hand off/ }).count(), 0);
   step('agent picker shows the agents, the ask-mode note on agy, and the models of the current agent');
 
   // 2. Switch to the Claude agent (reports no models -> shows Default only).
-  await popover.getByRole('menuitemradio', { name: /Claude Code/ }).click();
+  await popover.getByRole('option', { name: /Claude Code/ }).click();
   await trigger.filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
   await trigger.click();
   await popover.getByRole('status').filter({ hasText: 'Default' }).waitFor({ timeout: 15000 });

@@ -11,5 +11,5 @@ The Studio composer keeps attachment, message and send controls in a single grow
 - Context shows only what is attached to this conversation. Access is the chat's level (Plan, Accept edits, Full access) or its guardrail.
 - One composer for every chat: the orchestrator's home chat, agent chats and session chats.
 - Slots take React nodes as well as config: `context`, `model` and `access` can be `ComposerMenu` (a chip that opens a menu of options: `options`, `value`, `onChange`) or a disabled `ComposerChip`. Extra props: `disabled`, `maxLength`, `autoFocus`, `ariaLabel`, `sendLabel`.
-- `AgentPicker` is the one place to say who does the work: a chip with the agent and its model that opens the agents and a model line. Pass `spaceName` before a session exists: agents marked `outside` are listed apart and join the space when it starts. It has no engine list, handoff or settings rows.
+- `AgentPicker` is the one place to say who does the work: a chip with the agent and its model that opens a combobox (type to filter, arrows and Enter to pick) and a segmented control for the model. Pass `spaceName` before a session exists: agents marked `outside` are listed apart and join the space when it starts. It has no engine list, handoff or settings rows.
 - `WorkContext` shows where the work runs (repository and branch) as quiet text beside the agent. It is not a control.
