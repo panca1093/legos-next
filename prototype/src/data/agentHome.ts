@@ -21,21 +21,6 @@ export const HARNESS_EFFORTS: Record<EngineId, string[]> = {
 export const EFFORTS = ['Low', 'Med', 'High', 'XHigh', 'Max'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-export interface AgentRoutine {
-  id: string;
-  title: string;
-  schedule: string;
-  space: string;
-  on: boolean;
-}
-
-export const AGENT_ROUTINES: Record<string, AgentRoutine[]> = {
-  rhea: [
-    { id: 'r1', title: 'Morning PR digest', schedule: 'Weekdays 08:00', space: 'Payments platform', on: true },
-    { id: 'r2', title: 'Flaky test report', schedule: 'Mondays 09:00', space: 'Payments platform', on: false },
-  ],
-};
-
 export interface AgentNeed {
   id: string;
   kind: 'approval' | 'question' | 'blocked';
@@ -45,8 +30,8 @@ export interface AgentNeed {
 
 export const AGENT_NEEDS: Record<string, AgentNeed[]> = {
   rhea: [
-    { id: 'n1', kind: 'approval', title: 'Run `npm test` in payments-api', detail: 'Approval · Healthz goal' },
-    { id: 'n2', kind: 'blocked', title: 'Goal paused at its token limit', detail: '86k of 80k · Continue adds 80k' },
+    { id: 'n1', kind: 'approval', title: 'Approve npm test', detail: 'payments-api · Healthz goal' },
+    { id: 'n2', kind: 'blocked', title: 'Token limit reached', detail: '86k of 80k · Resume adds 80k' },
   ],
 };
 

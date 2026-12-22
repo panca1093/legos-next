@@ -23,7 +23,16 @@ export interface EngineInfo {
 /** Which lineup character draws the agent (design/agent-lineup). */
 export type FigureOutfit = 'mechanic' | 'planner' | 'flyer' | 'maker';
 
+export interface AgentRoutine {
+  id: string;
+  title: string;
+  schedule: string;
+  space: string;
+  on: boolean;
+}
+
 export interface AgentProfile {
+  routines?: AgentRoutine[];
   id: string;
   name: string;
   role: string;

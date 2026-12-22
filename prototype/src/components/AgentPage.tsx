@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Brain, ChevronRight, Clock, Search,
+  Brain, ChevronRight, Search,
   FileText,
   FolderOpen,
   House,
@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES, AGENT_ROUTINES } from '../data/agentHome';
+import { agentAppAccess, AGENT_NEEDS, AGENT_NOTES } from '../data/agentHome';
 import { AgentIcon } from './AgentIcon';
 import { AgentSettings, type AgentLifecycleAction, type AgentSettingsTarget, type AgentStudioTarget } from './AgentSettings';
 import type { AgentProfile, McpServer, SessionRecord, SettingsTab, WorkspaceSpace } from '../types/studio';
@@ -87,9 +87,7 @@ export function AgentPage({
     .sort((a, b) => Number(b.direct) - Number(a.direct));
   const apps = mcpServers.map((server) => ({ server, ...agentAppAccess(server, agent) }));
   const needs = AGENT_NEEDS[agent.id] ?? [];
-  const routines = AGENT_ROUTINES[agent.id] ?? [];
-  const soulLine = (files['SOUL.md'].split('\n').find((l) => l && !l.startsWith('#')) ?? '').slice(0, 90);
-
+  const routines = agent.routines ?? [];
   const openSettings = (next: AgentSettingsTarget = 'overview') => {
     setTarget(next);
     setSettings(true);
@@ -117,10 +115,10 @@ export function AgentPage({
 
         <div key={tab} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 text-body-sm text-[var(--ink)]">
           <div className="flex items-center gap-2 py-3">
-            <AgentIcon agent={agent} size={tab === 'home' ? 'md' : 'sm'} />
+            <AgentIcon agent={agent} size="sm" />
             <div className="min-w-0 flex-1">
-              <h2 className="truncate text-body font-semibold">{tab === 'home' ? agent.name : AGENT_TABS.find((item) => item.id === tab)?.label}</h2>
-              <p className={muted}>{tab === 'home' ? agent.role : agent.name} · {ENGINES[agent.engine].name}</p>
+              <h2 className="truncate text-body font-semibold">{AGENT_TABS.find((item) => item.id === tab)?.label}</h2>
+              <p className={muted}>{agent.name} · {ENGINES[agent.engine].name}</p>
             </div>
             <button type="button" onClick={() => openSettings(tab === 'tools' ? 'tools' : 'overview')} aria-label={`${agent.name} settings`} title={`${agent.name} settings`}
               className="rounded-ds-sm p-2 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]">
@@ -129,29 +127,48 @@ export function AgentPage({
           </div>
 
           {tab === 'home' && <>
-            <p className="pb-3 text-[var(--ink-secondary)]">{soulLine}</p>
             <button type="button" className={row} onClick={() => setTab('tools')}>
               <Plug size={15} aria-hidden />
               <span className="flex-1">{apps.filter((app) => app.active).length} apps enabled · {agent.skills.length} shared skills</span>
               <ChevronRight size={14} aria-hidden />
             </button>
-            <h3 className={heading}>Needs you</h3>
-            {needs.map((n) => (
-              <div key={n.id} className="flex items-start gap-2 py-2">
-                {n.kind === 'approval' ? <ShieldAlert size={16} className="shrink-0 text-[var(--warn)]" aria-hidden /> : <AlertTriangle size={16} className="shrink-0 text-[var(--warn)]" aria-hidden />}
-                <div><p className="font-medium">{n.title.replaceAll('`', '')}</p><p className={muted}>{n.detail}</p></div>
-              </div>
-            ))}
-            {!needs.length && <p className={muted}>Nothing needs you</p>}
-            <h3 className={heading}>Routines</h3>
-            {routines.map((r) => (
-              <div key={r.id} className="flex items-center gap-2 py-2">
-                <Clock size={14} className="shrink-0 text-[var(--ink-muted)]" aria-hidden />
-                <span className="flex-1">{r.title}</span>
-                <span className={muted}>{r.on ? r.schedule : 'Off'}</span>
-              </div>
-            ))}
-            {!routines.length && <p className={muted}>No routines scheduled</p>}
+            <section aria-label="Needs you">
+              <h3 className={`flex items-center gap-2 ${heading}`}>
+                Needs you
+                {needs.length > 0 && <span className="rounded-ds-pill bg-[var(--warn-soft)] px-2 text-label text-[var(--warn)]">{needs.length}</span>}
+              </h3>
+              {needs.map((need) => (
+                <div key={need.id} className="flex items-start gap-3 py-2">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-ds-md bg-[var(--warn-soft)] text-[var(--warn)]">
+                    {need.kind === 'approval' ? <ShieldAlert size={16} aria-hidden /> : <AlertTriangle size={16} aria-hidden />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-medium">{need.title}</p>
+                    <p className={muted}>{need.detail}</p>
+                  </div>
+                </div>
+              ))}
+              {!needs.length && <p className={muted}>Nothing needs you</p>}
+            </section>
+            <section aria-label="Routines">
+              <h3 className={`flex items-center justify-between gap-2 ${heading}`}>
+                Routines
+                {routines.length > 0 && <span className={`font-normal ${muted}`}>Asia/Jakarta</span>}
+              </h3>
+              {routines.map((routine) => (
+                <div key={routine.id} className="flex items-center gap-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">{routine.title}</p>
+                    <p className={muted}>{routine.schedule}</p>
+                  </div>
+                  <span className={`flex items-center gap-1 rounded-ds-pill px-2 py-1 text-label font-medium ${routine.on ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--surface-hover)] text-[var(--ink-secondary)]'}`}>
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />
+                    {routine.on ? 'On' : 'Off'}
+                  </span>
+                </div>
+              ))}
+              {!routines.length && <p className={muted}>No routines scheduled</p>}
+            </section>
           </>}
 
           {tab === 'chats' && <>

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { X, Pin, BookOpen, Brain, Plug, UserRound } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { agentAppAccess, AGENT_FILES, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
+import { agentAppAccess, AGENT_FILES, AGENT_NOTES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
 import { HarnessModelPicker, type HarnessChoice } from './HarnessModelPicker';
 import { AgentIcon } from './AgentIcon';
 import { CharacterCarousel } from './AgentFigure';
@@ -72,7 +72,7 @@ export function AgentSettings({
   const [access, setAccess] = useState<(typeof ACCESS)[number]>('Accept edits');
   const [lifecycle, setLifecycle] = useState<AgentLifecycleAction>();
   const [saveFailed, setSaveFailed] = useState(false);
-  const [routines, setRoutines] = useState(AGENT_ROUTINES[agent.id] ?? []);
+  const routines = agent.routines ?? [];
   const [chatKind, setChatKind] = useState('Home chat');
   const saved = files[file];
   const draft = drafts[file] ?? saved;
@@ -181,7 +181,7 @@ export function AgentSettings({
                       <Row key={routine.id} label={routine.title} detail={`${routine.schedule} · Asia/Jakarta`}>
                         <details className="space-y-1 text-body-sm"><summary className={BUTTON_FOCUS}>{routine.on ? 'On' : 'Off'}</summary>
                           <div className="font-mono text-mono-sm">{routine.id === 'r1' ? '0 8 * * 1-5' : '0 9 * * 1'}</div>
-                          <label className="flex items-center gap-2"><input disabled={archived} type="checkbox" checked={routine.on} onChange={(event) => setRoutines(routines.map((item) => item.id === routine.id ? { ...item, on: event.target.checked } : item))} /> Enable routine</label>
+                          <label className="flex items-center gap-2"><input disabled={archived} type="checkbox" checked={routine.on} onChange={(event) => onSave({ routines: routines.map((item) => item.id === routine.id ? { ...item, on: event.target.checked } : item) })} /> Enable routine</label>
                         </details>
                       </Row>
                     )) : <Row label="Schedule" detail="No routines yet" />}
