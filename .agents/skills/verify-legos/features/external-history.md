@@ -5,7 +5,7 @@ The History panel also lists sessions that Claude and Codex wrote to their own t
 ## Sub-features
 
 - `HX-1` `GET /api/v1/history/external` returns only metadata (no message bodies, no tool output), skips subagent and sidechain transcripts, tolerates malformed lines, leaves out sessions whose engine session id Legos started, and filters by `space_id` / `worktree_id` using the transcript's `cwd` inside a source or worktree path.
-- `HX-2` Session history, scope **All**, lists imported rows with agent icon and an `Imported` badge next to Legos' own closed sessions.
+- `HX-2` Session history, scope **All**, lists imported rows with agent icon and an `Imported` badge next to Legos' own closed sessions, grouped per space with a count (`Payments 1`; a session outside every space is under `No space 1`).
 - `HX-3` Scope **Space** keeps only imported sessions whose cwd is inside that space's repos or worktrees.
 - `HX-4` **Copy resume command** copies `cd '<cwd>' && claude --resume '<id>'` or `... codex resume '<id>'`.
 - `HX-5` A paired device without terminal access gets `403` from `GET /history/external`; sessions run in a `.legos` folder or the daemon data dir are never listed.

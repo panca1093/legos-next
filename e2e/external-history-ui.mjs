@@ -95,6 +95,8 @@ try {
   assert.equal(await imported.count(), 2);
   await panel.getByText('Rename the invoice exporter').waitFor();
   await panel.getByText('Imported').first().waitFor();
+  await panel.getByRole('button', { name: /^Payments\s*1$/ }).waitFor();
+  await panel.getByRole('button', { name: /^No space\s*1$/ }).waitFor();
   await shot('all');
 
   pass('HX-2 All scope lists both imported sessions with an Imported badge');

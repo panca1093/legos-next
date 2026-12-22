@@ -151,24 +151,28 @@ export function SessionHistoryPanel({ api, sessions, trees, agents, engines, act
       </div>
     )}
     {first?.indexing && <p className="text-label text-[var(--muted)]">Indexing Claude and Codex transcripts…</p>}
-    {next && <Button variant="quiet" size="sm" onClick={() => void loadMore()}>Load more imported sessions</Button>}
+    {next && !first?.indexing && <Button variant="quiet" size="sm" onClick={() => void loadMore()}>Load more imported sessions</Button>}
     {moreError && <p className="text-label text-[var(--danger)]">{moreError}</p>}
   </div>;
 }
 
 function ImportedRow({ session }: { session: Schema['ExternalSession'] }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<'' | 'Copied' | 'Copy failed'>('');
   async function copy() {
-    await navigator.clipboard.writeText(session.resume_command);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(session.resume_command);
+      setState('Copied');
+    } catch {
+      setState('Copy failed');
+    }
+    window.setTimeout(() => setState(''), 1500);
   }
   return <div className="space-y-1 rounded-ds-md border border-[var(--line)] bg-[var(--surface)] p-2" aria-label={`Imported ${session.engine} session`}>
     <div className="flex items-center gap-2">
       <HarnessIcon id={session.engine} />
       <strong className="truncate text-body-sm font-semibold text-[var(--ink)]">{session.title}</strong>
       <Tag>Imported</Tag>
-      <IconButton icon={copied ? 'check' : 'copy'} size="sm" className="ml-auto" label={copied ? 'Copied' : 'Copy resume command'} onClick={() => void copy()} />
+      <IconButton icon={state === 'Copied' ? 'check' : 'copy'} size="sm" className="ml-auto" label={state || 'Copy resume command'} onClick={() => void copy()} />
     </div>
     <p className="truncate font-mono text-mono-sm text-[var(--muted)]" title={session.cwd}>{session.cwd}</p>
     {session.snippet && <p className="line-clamp-2 text-label text-[var(--muted)]">{session.snippet}</p>}

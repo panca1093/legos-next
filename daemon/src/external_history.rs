@@ -173,7 +173,8 @@ fn parse_codex(reader: impl BufRead, stem: &str, mtime: i64) -> Option<Meta> {
     for line in lines(reader) {
         let payload = &line["payload"];
         match line["type"].as_str() {
-            Some("session_meta") => {
+            // A fork repeats its parent's meta after its own; only the first one names this session.
+            Some("session_meta") if draft.id.is_empty() => {
                 if !payload["parent_thread_id"].is_null()
                     || payload["source"]["subagent"].is_object()
                 {
@@ -451,8 +452,6 @@ async fn list(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
         WHERE id <> '' AND id NOT IN (SELECT native_id FROM engine_sessions)
         ORDER BY updated_at DESC, path",
     )
-    .bind(&q)
-    .bind(&q)
     .fetch_all(&mut *db)
     .await?;
     let mut cwds: HashMap<String, PathBuf> = HashMap::new();

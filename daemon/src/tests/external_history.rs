@@ -97,6 +97,7 @@ fn fixtures(root: &Path) {
         &root.join("codex/2026/12/02/rollout-x.jsonl"),
         &[
             json!({"timestamp":"2026-12-02T09:00:00.000Z","type":"session_meta","payload":{"id":"x-1","cwd":"/tmp/ext-hist/repo","timestamp":"2026-12-02T09:00:00.000Z"}}),
+            json!({"type":"session_meta","payload":{"id":"x-parent","cwd":"/tmp"}}),
             codex_message(
                 "user",
                 "# AGENTS.md instructions for /tmp",
