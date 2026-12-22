@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { AgentPicker } from 'virtual:legos-design-system';
+import { AgentPicker, EffortPicker } from 'virtual:legos-design-system';
 import { AgentIcon } from './AgentIcon';
-import { errorText, type Schema } from '../lib/client';
+import { errorText, type Client, type Schema } from '../lib/client';
 import { agentDisplayName, isVisibleAgent } from '../lib/conversations';
 
 /** Teammates, plus whoever is already in the space or chat; engine agents only when there is no one else. */
@@ -37,5 +37,32 @@ export function ChatAgentPicker({ agents, engines, value, spaceName, spaceAgentI
       }))}
       onChange={(id) => void pick(id)} />
     {error && <p role="alert" className="form-error">{error}</p>}
+  </>;
+}
+
+/** Levels come from the engine, which is only asked once the control is opened. */
+export function ChatEffortPicker({ api, modelPath, value, disabled, onPick }: {
+  api: Client; modelPath: string; disabled?: boolean;
+  /** Given before a session exists: the choice is held by the caller instead of saved. */
+  value?: string; onPick?: (effortId: string) => void;
+}) {
+  const [models, setModels] = useState<Schema['ChatModels']>();
+  const [error, setError] = useState('');
+
+  async function request(effortId?: string) {
+    setError('');
+    try {
+      const { data } = await api.request<Schema['ChatModels']>(modelPath, effortId ? 'POST' : 'GET', effortId ? { effort_id: effortId } : undefined);
+      setModels(data);
+    } catch (failure) { setError(errorText(failure)); }
+  }
+
+  return <>
+    <EffortPicker disabled={disabled} note={error || undefined}
+      options={models && (models.efforts || []).flatMap((item) => item.id ? [{ id: item.id, name: item.name || item.id }] : [])}
+      value={value || models?.current_effort_id}
+      onOpen={() => void request()}
+      onChange={(id) => { if (onPick) onPick(id); else void request(id); }} />
+    {error && models && <p role="alert" className="form-error">{error}</p>}
   </>;
 }

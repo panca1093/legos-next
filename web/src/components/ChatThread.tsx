@@ -184,6 +184,7 @@ type Props = {
   busy: boolean;
   accessControl?: React.ReactNode;
   agentControl?: React.ReactNode;
+  effortControl?: React.ReactNode;
   changes?: React.ReactNode;
   home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
@@ -198,7 +199,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -662,7 +663,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                 {repo ? [repo, branch].filter(Boolean).join(' / ') : [spaceName, 'no worktree'].filter(Boolean).join(' · ')}
               </WorkContext>}
             </div>
-            <div className="composer-pickers">{accessControl}</div>
+            <div className="composer-pickers">{effortControl}{accessControl}</div>
           </div>
         </form>
       </div>

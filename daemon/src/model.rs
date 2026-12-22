@@ -20,7 +20,7 @@ pub struct Models {
     items: Vec<Value>,
     effort_config: String,
     effort: String,
-    efforts: Vec<Value>,
+    pub(crate) efforts: Vec<Value>,
 }
 
 fn collect(options: &Value, key: &str, items: &mut Vec<Value>) {
@@ -180,6 +180,9 @@ pub(crate) async fn save_selection(
 ) -> Result<()> {
     let (mut data, _) = store::get(db, chat.kind.name(), chat.id()).await?;
     data["model"] = json!({"id":wanted,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
+    if let Some(data) = data.as_object_mut() {
+        data.remove("effort");
+    }
     if let Some(effort) = reply["current_effort_id"]
         .as_str()
         .filter(|v| !v.is_empty())
@@ -204,7 +207,8 @@ async fn model(
     } else {
         Value::Null
     };
-    let wanted = if select {
+    // An effort may be picked on its own, so that it does not pin the chat to a model.
+    let wanted = if select && (body.get("model_id").is_some() || body.get("effort_id").is_none()) {
         Some(http::required(&body, "model_id", 256)?)
     } else {
         None
@@ -238,6 +242,14 @@ async fn model(
     if let Some(wanted) = wanted {
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         save_selection(&mut tx, &chat, &agent, wanted, &reply).await?;
+        tx.commit().await?;
+        hub::notify(&daemon);
+    } else if let Some(effort) = effort {
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        let (mut data, _) = store::get(&mut tx, chat.kind.name(), chat.id()).await?;
+        data["effort"] = json!({"id":effort,"engine_id":agent["engine_id"],"agent_id":agent["id"]});
+        store::save(&mut tx, &data).await?;
+        hub::emit(&mut tx, &chat.topic(), "chat.model_changed", &reply).await?;
         tx.commit().await?;
         hub::notify(&daemon);
     }

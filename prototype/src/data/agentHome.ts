@@ -9,6 +9,15 @@ export const HARNESS_MODELS: Record<EngineId, string[]> = {
   antigravity: ['Gemini 4 (High)', 'Gemini 4 (Medium)'],
 };
 
+/** The levels each engine's default model offers; the composer shows no others. */
+export const HARNESS_EFFORTS: Record<EngineId, string[]> = {
+  claude: ['Low', 'Medium', 'High', 'Max'],
+  codex: ['Low', 'Medium', 'High'],
+  gemini: ['Low', 'High'],
+  pi: [],
+  antigravity: [],
+};
+
 export const EFFORTS = ['Low', 'Med', 'High', 'XHigh', 'Max'] as const;
 export type Effort = (typeof EFFORTS)[number];
 

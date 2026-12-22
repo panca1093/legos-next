@@ -1369,9 +1369,24 @@ async fn a_session_runs_the_model_from_the_agent_settings() {
     )
     .await;
     let changed = env.call(Method::GET, &path, None, 200).await;
+    let effort = env
+        .call(Method::POST, &path, Some(json!({"effort_id": "high"})), 200)
+        .await;
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "large"})),
+        200,
+    )
+    .await;
+    env.daemon.peers.clear();
+    let kept = env.call(Method::GET, &path, None, 200).await;
     unsafe {
         std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE");
     }
+    assert_eq!(effort["current_effort_id"], "high");
+    assert_eq!(kept["current_effort_id"], "high", "{kept}");
+    assert_eq!(kept["current_model_id"], "large", "an effort pins no model");
     assert_eq!(first["current_model_id"], "large");
     assert_eq!(
         changed["current_model_id"], "small",

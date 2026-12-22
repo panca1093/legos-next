@@ -15,7 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Composer, ComposerChip, QuickReplies, AgentPicker, WorkContext } from './Composer';
+import { Composer, ComposerChip, QuickReplies, AgentPicker, EffortPicker, WorkContext } from './Composer';
 import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
@@ -1328,6 +1328,7 @@ export function ChatThread({
           ) : null}
 
           <Composer
+            model={<EffortPicker engine={agentById(session.leadAgentId).engine} />}
             studio
             autoGrow
             value={draft}

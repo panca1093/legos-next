@@ -32,6 +32,7 @@ const env = {
   HOME: join(dir, 'home'),
   PATH: `${join(dir, 'bin')}:/usr/bin:/bin`,
   LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'),
+  LEGOS_FAKE_MODELS_CODEX_ACP: JSON.stringify([{ id: 'codex-fast', name: 'Codex Fast' }]),
 };
 
 const daemonPort = await freePort();
@@ -125,12 +126,25 @@ try {
   await menu.waitFor({ state: 'hidden' });
   step('a space with no agents still offers every agent, and says it will be added');
 
+  const effort = page.getByRole('button', { name: 'Effort', exact: true }).filter({ visible: true });
+  const levels = page.getByRole('group', { name: 'Effort' });
+  await effort.click();
+  await levels.getByRole('button', { name: 'high' }).click({ timeout: 15000 });
+  await levels.waitFor({ state: 'hidden' });
+  await effort.filter({ hasText: 'high' }).waitFor();
+  step('effort opens sideways into the engine levels and closes on a pick');
+
   await page.getByRole('button', { name: 'Start empty session' }).click();
   await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 15000 });
   assert.deepEqual((await api(`/spaces/${empty}`)).agent_ids, [codex.id]);
   step('starting the session adds the agent to the space');
 
   await page.getByText('Research · no worktree').waitFor();
+  await effort.click();
+  await levels.getByRole('button', { name: 'high', pressed: true }).waitFor({ timeout: 15000 });
+  await shot('effort');
+  await page.keyboard.press('Escape');
+  step('the session keeps the effort picked before it started');
   await trigger.click();
   await menu.getByRole('option', { name: /Codex/ }).waitFor();
   assert.equal(await menu.getByRole('button', { name: /Hand off|settings/i }).count(), 0);

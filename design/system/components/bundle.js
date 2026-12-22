@@ -377,11 +377,11 @@
     }
     var label = current ? h("span", { className: "lx-agent-label" }, current.avatar, h("span", { className: "lx-menu-name" }, current.name)) : "Pick an agent";
     return h("div", { ref: ref, className: "lx-menu-root", onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
-      h(ComposerChip, { label: label, menu: true, ariaLabel: "Agent", expanded: open, onClick: toggle }),
+      h(ComposerChip, { label: label, ariaLabel: "Agent", expanded: open, onClick: toggle }),
       open && h("div", { className: cx("lx-menu", down && "lx-menu-down") },
-        h("label", { className: "lx-menu-search" }, h(Icon, { name: "search", size: 14 }),
+        h("label", { className: "lx-menu-search" },
           h("input", { role: "combobox", "aria-label": "Search agents", "aria-expanded": true, "aria-controls": listId, "aria-activedescendant": shown.length ? listId + at : undefined,
-            autoFocus: true, value: query, placeholder: "Search agents…", onChange: function (e) { setQuery(e.target.value); setActive(0); }, onKeyDown: move })),
+            autoFocus: true, value: query, placeholder: "Change agent…", onChange: function (e) { setQuery(e.target.value); setActive(0); }, onKeyDown: move })),
         h("div", { id: listId, role: "listbox", "aria-label": "Agents", className: "lx-menu-list" },
           p.spaceName && !query && h("div", { className: "lx-menu-head" }, "In this space"),
           inside.map(row),
@@ -389,6 +389,33 @@
           outside.length > 0 && h("div", { className: "lx-menu-head lx-menu-split" }, "Add to " + p.spaceName),
           outside.map(row),
           query && !shown.length && h("p", { className: "lx-menu-empty" }, "No agent matches"))));
+  }
+
+  /* Effort: one quiet word that opens sideways into the levels, and closes again on a pick. */
+  var EFFORTS = ["low", "medium", "high", "max", "ultra"];
+  function EffortPicker(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
+    var options = p.options && EFFORTS.map(function (id) { return p.options.filter(function (o) { return o.id.toLowerCase() === id; })[0]; }).filter(Boolean);
+    var current = p.options && p.options.filter(function (o) { return o.id === p.value; })[0];
+    var label = current ? current.name || current.id : "Effort";
+    R.useEffect(function () {
+      if (!open) return;
+      function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+      document.addEventListener("mousedown", away);
+      return function () { document.removeEventListener("mousedown", away); };
+    }, [open]);
+    function close() { setOpen(false); setTimeout(function () { var chip = ref.current && ref.current.querySelector("button"); if (chip) chip.focus(); }); }
+    return h("div", { ref: ref, className: "lx-effort", onKeyDown: function (e) { if (open && e.key === "Escape") close(); },
+      onBlur: function (e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
+      !open
+        ? h(ComposerChip, { label: label, ariaLabel: "Effort", expanded: false, disabled: p.disabled, onClick: function () { if (p.onOpen) p.onOpen(); setOpen(true); } })
+        : h("div", { className: "lx-effort-options", role: "group", "aria-label": "Effort" },
+          options && options.length
+            ? options.map(function (o) {
+              return h("button", { key: o.id, type: "button", "aria-pressed": o.id === p.value, disabled: p.disabled, autoFocus: o.id === p.value,
+                onClick: function () { close(); if (o.id !== p.value) p.onChange(o.id); } }, o.name || o.id);
+            })
+            : h("span", { role: "status" }, p.note || (options ? "No effort levels" : "Loading…"))));
   }
 
   /* Where the work runs: text, not a control. */
@@ -466,5 +493,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
 })();

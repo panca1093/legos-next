@@ -29,6 +29,7 @@ declare module 'virtual:legos-design-system' {
   export const Composer: Component<import('../../design/system/components').ComposerProps>;
   export const ComposerChip: Component<import('../../design/system/components').ComposerChipProps>;
   export const AgentPicker: Component<import('../../design/system/components').AgentPickerProps>;
+  export const EffortPicker: Component<import('../../design/system/components').EffortPickerProps>;
   export const WorkContext: Component<import('../../design/system/components').WorkContextProps>;
   export const ComposerMenu: Component<import('../../design/system/components').ComposerMenuProps>;
   export const GoalCard: Component<import('../../design/system/components').GoalCardProps>;

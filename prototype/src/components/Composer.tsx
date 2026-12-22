@@ -1,11 +1,12 @@
-import { ArrowUp, Check, ChevronDown, Search } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useId, useState } from 'react';
 import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
 import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
 import { AgentIcon } from './AgentIcon';
 import { ENGINES } from '../data/initialData';
-import { HARNESS_MODELS } from '../data/agentHome';
+import type { EngineId } from '../types/studio';
+import { HARNESS_EFFORTS } from '../data/agentHome';
 import type { AgentProfile } from '../types/studio';
 
 // A function, not a const: OnboardingV3 imports this file through OrchestratorChat, so FOCUS is not ready at load.
@@ -101,16 +102,15 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
   };
   return (
     <div ref={rootRef} className="relative min-w-0" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-      <ComposerChip aria-label="Agent" aria-expanded={open} onClick={toggle}
+      <ComposerChip chevron={false} aria-label="Agent" aria-expanded={open} onClick={toggle}
         label={current
           ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="xs" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
           : 'Pick an agent'} />
       {open ? (
         <div className={`${MENU} left-0 w-64 ${down ? 'top-full mt-2' : 'bottom-full mb-2'}`}>
-          <label className="mb-1 flex items-center gap-2 rounded-ds-sm border border-[var(--border-strong)] px-3 py-1 text-[var(--muted)] focus-within:border-[var(--accent)]">
-            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <label className="mb-1 flex border-b border-[var(--line)] px-3 py-1">
             <input data-ds-raw="combobox search" type="text" role="combobox" aria-label="Search agents" aria-expanded aria-controls={listId}
-              aria-activedescendant={shown.length ? `${listId}${at}` : undefined} autoFocus value={query} placeholder="Search agents…"
+              aria-activedescendant={shown.length ? `${listId}${at}` : undefined} autoFocus value={query} placeholder="Change agent…"
               className="min-w-0 flex-1 bg-transparent py-1 text-body-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
               onChange={(e) => { setQuery(e.target.value); setActive(0); }}
               onKeyDown={(e) => {
@@ -139,10 +139,33 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
   );
 }
 
+/** One quiet word that opens sideways into the levels, and closes again on a pick. */
+export function EffortPicker({ engine }: { engine: EngineId }) {
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<Partial<Record<EngineId, string>>>({});
+  const levels = HARNESS_EFFORTS[engine];
+  const value = picked[engine] ?? 'Medium';
+  if (!levels.length) return null;
+  if (!open) return <ComposerChip chevron={false} aria-label="Effort" aria-expanded={false} onClick={() => setOpen(true)} label={levels.includes(value) ? value : 'Effort'} />;
+  return (
+    <div role="group" aria-label="Effort" className="flex animate-[effort-in_.18s_ease-out] flex-wrap items-center justify-end gap-1 motion-reduce:animate-none"
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+      {levels.map((level) => (
+        <button key={level} type="button" aria-pressed={level === value} autoFocus={level === value}
+          onClick={() => { setPicked((all) => ({ ...all, [engine]: level })); setOpen(false); }}
+          className={`rounded-ds-pill px-2 py-1 text-body-sm ${FOCUS} ${level === value ? 'bg-[var(--surface-3)] text-[var(--ink)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'}`}>
+          {level}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Where the work runs, as quiet text beside the agent: not a control, so it has no chip styling. */
 export function WorkContext({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
-    <span className="flex min-w-0 items-center gap-1 px-1 font-mono text-mono-sm text-[var(--muted)]">
+    <span className="flex min-w-0 items-center gap-1 px-1 text-body-sm text-[var(--muted)]">
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span className="truncate">{children}</span>
     </span>

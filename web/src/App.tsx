@@ -12,7 +12,7 @@ import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
 import { AccessPicker } from './components/AccessPicker';
-import { ChatAgentPicker } from './components/ChatAgentPicker';
+import { ChatAgentPicker, ChatEffortPicker } from './components/ChatAgentPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
 import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
 import { SessionHistoryPanel } from './components/SessionHistoryPanel';
@@ -1168,6 +1168,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   agentControl={conversation.kind === 'session' && <ChatAgentPicker key={conversation.key}
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
+                  effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
+                    modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
     ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>

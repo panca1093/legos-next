@@ -263,23 +263,30 @@ struct IdlePeer {
 /// The chat's own choice (a handoff or job sets one), else the model in the agent's settings.
 async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
     let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
-    if fits(&chat.data["model"]) {
-        return Ok(chat.data["model"].clone());
+    let mut model = if fits(&chat.data["model"]) {
+        chat.data["model"].clone()
+    } else {
+        let mut db = store::connection().await?;
+        let home = crate::chat::lookup(&mut db, crate::chat::Kind::Agent, agent).await?;
+        home.map(|data| data["model"].clone())
+            .filter(fits)
+            .unwrap_or(Value::Null)
+    };
+    if fits(&chat.data["effort"]) {
+        model["effort_id"] = chat.data["effort"]["id"].clone();
     }
-    let mut db = store::connection().await?;
-    let home = crate::chat::lookup(&mut db, crate::chat::Kind::Agent, agent).await?;
-    Ok(home
-        .map(|data| data["model"].clone())
-        .filter(fits)
-        .unwrap_or(Value::Null))
+    Ok(model)
 }
 
 async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
     if let Some(id) = model["id"].as_str() {
         crate::model::select(peer, id).await?;
-        if let Some(effort) = model["effort_id"].as_str() {
-            crate::model::select_effort(peer, effort).await?;
-        }
+    }
+    // A saved effort the current model does not offer is skipped rather than failing the turn.
+    if let Some(effort) = model["effort_id"].as_str()
+        && peer.models.efforts.iter().any(|v| v["id"] == effort)
+    {
+        crate::model::select_effort(peer, effort).await?;
     }
     Ok(())
 }
@@ -821,9 +828,9 @@ pub async fn configure_model(
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
         crate::model::select(&mut live.peer, wanted).await?;
-        if let Some(effort) = effort {
-            crate::model::select_effort(&mut live.peer, effort).await?;
-        }
+    }
+    if let Some(effort) = effort {
+        crate::model::select_effort(&mut live.peer, effort).await?;
     }
     let models = live.peer.models.response();
     keep_peer(&daemon, reservation, live);

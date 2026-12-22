@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FolderGit2, GitBranch, Layers, MessageSquare, Plus } from 'lucide-react';
-import { AgentPicker, Composer, ComposerMenu } from './Composer';
+import { AgentPicker, Composer, ComposerMenu, EffortPicker } from './Composer';
 import type { NewSessionTarget } from './WorkspaceSidebar';
 import type { AgentProfile, WorkspaceSpace } from '../types/studio';
 
@@ -100,6 +100,7 @@ export function NewSessionView({
         </header>
         <Composer studio autoGrow label="First message" sendLabel="Start session" placeholder="Describe the task or ask a question…"
           value={prompt} onChange={setPrompt} onSend={() => start(prompt.trim())}
+          model={lead ? <EffortPicker engine={lead.engine} /> : null}
           context={<>
             <AgentPicker agents={agents} value={leadAgentId} onChange={setLeadAgentId} spaceName={spaceName} />
             <button type="button" onClick={onOpenAddSpace}

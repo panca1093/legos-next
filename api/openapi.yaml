@@ -2305,7 +2305,7 @@ components:
       required: true
       content:
         application/json:
-          schema: {type: object, required: [model_id], properties: {model_id: {type: string}, effort_id: {type: string}}}
+          schema: {type: object, description: "model_id, effort_id or both. An effort alone does not pin the chat to a model; choosing a model clears it.", anyOf: [{required: [model_id]}, {required: [effort_id]}], properties: {model_id: {type: string}, effort_id: {type: string}}}
   schemas:
     EngineLoginKind: {type: string, enum: [browser_code, device_code, browser_only]}
     EngineLogin:

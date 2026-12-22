@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FolderPlus } from 'lucide-react';
-import { ChatAgentPicker, leadOptions } from './ChatAgentPicker';
+import { ChatAgentPicker, ChatEffortPicker, leadOptions } from './ChatAgentPicker';
 import { Button, ComposerMenu, Icon } from 'virtual:legos-design-system';
 import { AttachmentList, AttachmentPicker, encodeAttachments, useGrowingComposer, type FileSelection } from './ComposerAttachments';
 import { accessLabel } from '../lib/accessLevels';
@@ -21,6 +21,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const [mode, setMode] = useState<Mode>('new');
   const [branch, setBranch] = useState('');
   const [leadId, setLeadId] = useState(target.agentId || '');
+  const [effort, setEffort] = useState('');
   const [prompt, setPrompt] = useState('');
   const [created, setCreated] = useState<Tab>();
   const [saving, setSaving] = useState(false);
@@ -130,6 +131,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
         setCreated(tab);
+        if (effort) await api.request(`/sessions/${tab.id}/model`, 'POST', { effort_id: effort });
       }
       if (text || attachments.length) {
         if (sentPrompt.current?.text !== text || sentPrompt.current.files !== files) {
@@ -237,13 +239,15 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
             <div className="composer-scope">
               <ChatAgentPicker agents={agents} engines={engines} value={lead}
                 spaceName={spaceName} spaceAgentIds={members} disabled={locked}
-                onChange={setLeadId} />
+                onChange={(id) => { setLeadId(id); setEffort(''); }} />
               <button type="button" className="lx-chip new-session-add-repo" onClick={onAddSpace}>
                 <FolderPlus size={14} aria-hidden />
                 <span>Add repository</span>
               </button>
             </div>
             <div className="composer-pickers">
+              <ChatEffortPicker key={lead} api={api} modelPath={`/agents/${lead}/chat/model`} disabled={locked || !lead}
+                value={effort} onPick={setEffort} />
               <span className="new-session-access" role="img" title={accessTitle} aria-label={accessTitle}>
                 <Icon name="shield" size={14} />
               </span>
