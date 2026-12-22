@@ -1,11 +1,11 @@
 # Sessions and chat
 
-Users open a session in a space, exchange multi-turn messages with an ACP engine (reusing warm sessions with compact delta prompts), pick the agent and its model, and accept or decline cross-engine handoff offers.
+Users open a session in a space, exchange multi-turn messages with an ACP engine (reusing warm sessions with compact delta prompts), pick the agent, and accept or decline cross-engine handoff offers.
 
 ## Sub-features
 
 - `SES-1` Creating a session in `Payments` and sending two turns streams replies from `Rhea` and persists both turns in `/api/v1/sessions/{id}/messages`.
-- `SES-2` The composer's agent picker (`Agent` button; the button turns into an agent combobox; a segmented control for the model sits beside it) shows the ask-mode note on an `agy` agent, advertised models on Codex, and `Default` when no models are advertised; it has no engine list, handoff or settings rows.
+- `SES-2` The composer's agent picker (`Agent` button) opens a search field attached to a list of agents, each a small avatar and name. It has no model, engine, handoff or settings controls. The model set in the agent's settings applies to its sessions (`cargo test a_session_runs_the_model_from_the_agent_settings`).
 - `SES-10` Any agent can start a session: in a space without it, New session lists it under **Add to <space>**, says it will be added, and starting adds it to the space. Where the work runs shows as quiet text beside the picker; the header has no branch chip.
 - `SES-3` Declining a handoff offer creates nothing; accepting an MCP handoff runs one issue on the target engine and reports back.
 - `SES-4` Sending a message while a turn is running queues it (`delivery: "queue"`) in a visible **Queued** strip above the composer where it can be cancelled (`DELETE .../queue/{message_id}`), or interrupts and steers the active turn (`delivery: "interrupt"`, `⌘↵`).
@@ -28,7 +28,7 @@ Preconditions: `verify-env.mjs launch --run-id "$RUN_ID"` succeeded and `verify-
 
 - **Create session and send two turns (`SES-1`)**: read `daemon_url`, `token`, `space_id`, `agent_id`, and `evidence_dir` from `state.json`, `POST /api/v1/spaces/$space_id/sessions` with `{"title":"Verify chat","mode":"none","lead_agent_id":"$agent_id"}`, send two messages via `POST /api/v1/sessions/$session_id/messages` (passing a unique `Idempotency-Key` header per request), wait for both agent replies to reach `state: "completed"`, and save the `GET /api/v1/sessions/$session_id/messages` JSON response to `$evidence_dir/session-messages.json` → 4 messages persisted (2 user, 2 completed agent replies matching `turns.json`).
 - **Verify the agent picker and joining a space (`SES-10`)**: `node e2e/agent-picker-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/agent-picker"` -> exits `0` with 4 `PASS` lines and light/dark screenshots. Daemon side: `cargo test picking_a_lead_outside_the_space_adds_it`.
-- **Verify the agent/model picker and handoff (`SES-2`, `SES-3`)**: `node e2e/f13-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/f13"` → exits `0` with 4 `PASS` lines and light/dark screenshots.
+- **Verify the agent picker and handoff (`SES-2`, `SES-3`)**: `node e2e/f13-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine --shots "/tmp/legos-verify-evidence-$RUN_ID/f13"` → exits `0` with 4 `PASS` lines and light/dark screenshots.
 - **Verify queued messages, queue cancel, and interrupt (`SES-4`)**:
   1. Start a turn in a session (`POST /api/v1/sessions/$session_id/messages` with a slow/delayed turn in `fakeengine`).
   2. While `busy` (`state: "streaming"`), send two follow-up messages with `delivery: "queue"` (via composer `Enter` / `Queue message` button or `POST /api/v1/sessions/$session_id/messages` with `{"text":"Queued 1","delivery":"queue"}` and `{"text":"Queued 2","delivery":"queue"}`) → both return `202` with `queued: true` and `message.state: "queued"`, and appear in the **Queued** strip above the composer (`aria-label="Queued messages"`).

@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useId, useState } from 'react';
 import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
@@ -67,49 +67,51 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
   spaceName?: string;
 }) {
   const { open, setOpen, rootRef } = useMenu();
-  const [models, setModels] = useState<Record<string, string>>({});
+  const [down, setDown] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listId = useId();
   const current = agents.find((agent) => agent.id === value);
-  const model = current ? models[current.id] || HARNESS_MODELS[current.engine][0] : '';
   const member = (agent: AgentProfile) => !spaceName || agent.spaces.includes(spaceName);
   const ordered = [...agents.filter(member), ...agents.filter((agent) => !member(agent))];
-  const shown = ordered.filter((agent) => `${agent.name} ${agent.role} ${ENGINES[agent.engine].name}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = ordered.filter((agent) => agent.name.toLowerCase().includes(query.trim().toLowerCase()));
   const inside = shown.filter(member);
   const outside = shown.filter((agent) => !member(agent));
   const at = Math.min(active, shown.length - 1);
   const heading = 'px-3 py-1 text-label font-medium text-[var(--muted)]';
   const close = () => { setOpen(false); setTimeout(() => rootRef.current?.querySelector('button')?.focus()); };
   const pick = (id: string) => { onChange(id); close(); };
-  const show = () => { setQuery(''); setActive(Math.max(0, ordered.findIndex((agent) => agent.id === value))); setOpen(true); };
+  const toggle = () => {
+    if (open) return setOpen(false);
+    setQuery('');
+    setActive(Math.max(0, ordered.findIndex((agent) => agent.id === value)));
+    setDown(window.innerHeight - (rootRef.current?.getBoundingClientRect().bottom ?? 0) > 320);
+    setOpen(true);
+  };
   const row = (agent: AgentProfile) => {
     const i = shown.indexOf(agent);
     return (
       <div key={agent.id} id={`${listId}${i}`} role="option" aria-selected={agent.id === value} className={`${MENU_ITEM} ${i === at ? 'bg-[var(--surface-3)]' : ''}`}
-        onMouseMove={() => setActive(i)} onClick={() => pick(agent.id)}>
-        <AgentIcon agent={agent} size="sm" showTooltip={false} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{agent.name}</span>
-          <span className="block truncate text-label text-[var(--muted)]">{agent.role} · {ENGINES[agent.engine].name}</span>
-        </span>
+        onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => pick(agent.id)}>
+        <AgentIcon agent={agent} size="xs" showTooltip={false} />
+        <span className="min-w-0 flex-1 truncate">{agent.name}</span>
         {agent.id === value ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden /> : null}
       </div>
     );
   };
   return (
-    <>
-      <div ref={rootRef} className="relative min-w-0" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-        {!open ? (
-          <ComposerChip aria-label="Agent" aria-expanded={false} onClick={show}
-            label={current
-              ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="sm" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
-              : 'Pick an agent'} />
-        ) : (
-          <>
-            <input data-ds-raw="combobox chip" type="text" role="combobox" aria-label="Agent" aria-expanded aria-controls={listId}
+    <div ref={rootRef} className="relative min-w-0" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      <ComposerChip aria-label="Agent" aria-expanded={open} onClick={toggle}
+        label={current
+          ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="xs" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
+          : 'Pick an agent'} />
+      {open ? (
+        <div className={`${MENU} left-0 w-64 ${down ? 'top-full mt-2' : 'bottom-full mb-2'}`}>
+          <label className="mb-1 flex items-center gap-2 rounded-ds-sm border border-[var(--border-strong)] px-3 py-1 text-[var(--muted)] focus-within:border-[var(--accent)]">
+            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <input data-ds-raw="combobox search" type="text" role="combobox" aria-label="Search agents" aria-expanded aria-controls={listId}
               aria-activedescendant={shown.length ? `${listId}${at}` : undefined} autoFocus value={query} placeholder="Search agents…"
-              className="w-48 rounded-ds-sm bg-[var(--surface-2)] px-2 py-1 text-body-sm text-[var(--ink)] outline-none ring-1 ring-[var(--accent)] placeholder:text-[var(--muted)]"
+              className="min-w-0 flex-1 bg-transparent py-1 text-body-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)]"
               onChange={(e) => { setQuery(e.target.value); setActive(0); }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -120,32 +122,20 @@ export function AgentPicker({ agents, value, onChange, spaceName }: {
                   if (shown[at]) pick(shown[at].id);
                 } else if (e.key === 'Escape') close();
               }} />
-            <div className={`${MENU} bottom-full left-0 mb-2 w-80`} onMouseDown={(e) => e.preventDefault()}>
-              <div id={listId} role="listbox" aria-label="Agents" className="overflow-y-auto" style={{ maxHeight: 'calc(var(--space-8) * 8)' }}>
-                {spaceName && !query ? <div className={heading}>In this space</div> : null}
-                {inside.map(row)}
-                {spaceName && !query && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
-                {outside.length ? <>
-                  <div className={`${heading} mt-1 border-t border-[var(--line)] pt-2`}>Add to {spaceName}</div>
-                  {outside.map(row)}
-                </> : null}
-                {query && !shown.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agent matches</p> : null}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-      {current ? (
-        <div role="group" aria-label="Model" className="flex flex-wrap gap-1 rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] p-1">
-          {HARNESS_MODELS[current.engine].map((name) => (
-            <button key={name} type="button" aria-pressed={name === model} onClick={() => setModels((all) => ({ ...all, [current.id]: name }))}
-              className={`rounded-ds-sm px-3 py-1 text-label font-medium ${FOCUS} ${name === model ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'}`}>
-              {name}
-            </button>
-          ))}
+          </label>
+          <div id={listId} role="listbox" aria-label="Agents" className="overflow-y-auto" style={{ maxHeight: 'calc(var(--space-8) * 8)' }}>
+            {spaceName && !query ? <div className={heading}>In this space</div> : null}
+            {inside.map(row)}
+            {spaceName && !query && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
+            {outside.length ? <>
+              <div className={`${heading} mt-1 border-t border-[var(--line)] pt-2`}>Add to {spaceName}</div>
+              {outside.map(row)}
+            </> : null}
+            {query && !shown.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agent matches</p> : null}
+          </div>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 

@@ -1322,3 +1322,59 @@ async fn picking_a_lead_outside_the_space_adds_it() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_session_runs_the_model_from_the_agent_settings() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai":[[{"text":"ok"}]]}));
+    let id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Research"})),
+            201,
+        )
+        .await;
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]"#,
+        );
+    }
+    let config = format!("/agents/{id}/chat/model");
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "large"})),
+        200,
+    )
+    .await;
+    let sessions = format!("/spaces/{}/sessions", space["id"].as_str().unwrap());
+    let session = env
+        .call(
+            Method::POST,
+            &sessions,
+            Some(json!({"mode": "none", "lead_agent_id": id})),
+            201,
+        )
+        .await;
+    let path = format!("/sessions/{}/model", session["id"].as_str().unwrap());
+    let first = env.call(Method::GET, &path, None, 200).await;
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "small"})),
+        200,
+    )
+    .await;
+    let changed = env.call(Method::GET, &path, None, 200).await;
+    unsafe {
+        std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE");
+    }
+    assert_eq!(first["current_model_id"], "large");
+    assert_eq!(
+        changed["current_model_id"], "small",
+        "a warm engine follows"
+    );
+}

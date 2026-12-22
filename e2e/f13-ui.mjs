@@ -149,34 +149,25 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
 
-  // 1. Open the agent picker: the named agents, the ask-mode note on agy, and the model list.
+  // 1. Open the agent picker: the named agents, with no model or handoff controls.
   const trigger = page.getByRole('button', { name: 'Agent', exact: true });
   await trigger.waitFor({ timeout: 15000 });
   await trigger.click();
   const popover = page.getByRole('listbox', { name: 'Agents' });
   await popover.waitFor();
-  await popover.getByText('asks before every change').waitFor();
+  await popover.getByRole('option', { name: /Antigravity/ }).waitFor();
   await popover.getByRole('option', { name: /Codex/ }).click();
   await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
   await trigger.click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Load models' }).or(page.getByRole('group', { name: 'Model' })).first().waitFor({ timeout: 15000 });
-  const models = page.getByRole('group', { name: 'Model' });
-  const pro = models.getByRole('button', { name: 'Codex Pro' });
-  await pro.click({ timeout: 15000 });
-  await models.getByRole('button', { name: 'Codex Pro', pressed: true }).waitFor({ timeout: 15000 });
   await shot('picker');
-  await trigger.click();
   assert.equal(await popover.getByRole('button', { name: /Hand off/ }).count(), 0);
-  step('agent picker shows the agents, the ask-mode note on agy, and the models of the current agent');
+  assert.equal(await page.getByRole('group', { name: 'Model' }).count(), 0);
+  step('agent picker lists the agents and leaves the model to agent settings');
 
-  // 2. Switch to the Claude agent (reports no models -> shows Default only).
+  // 2. Switch to the Claude agent from the same list.
   await popover.getByRole('option', { name: /Claude Code/ }).click();
   await trigger.filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
-  await trigger.click();
-  await page.getByRole('status').filter({ hasText: 'Default' }).waitFor({ timeout: 15000 });
-  await page.keyboard.press('Escape');
-  step('an agent whose engine reports no models shows Default only');
+  step('picking another agent switches the chat to it');
 
   // 3. A handoff offer is declined from its card -> creates nothing.
   await api('/handoffs', 'POST', { chat_kind: 'agent', chat_id: claudeAgent.id, space_id: space, engine_id: 'eng_codex', title: 'Declined task', brief: 'Should not create an issue.' });

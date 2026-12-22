@@ -112,7 +112,7 @@ try {
   await menu.getByText('Add to Research').waitFor();
   await menu.getByText('No agents yet').waitFor();
   await shot('new-session');
-  const search = page.getByRole('combobox', { name: 'Agent' });
+  const search = page.getByRole('combobox', { name: 'Search agents' });
   await search.fill('nobody');
   await menu.getByText('No agent matches').waitFor();
   await search.fill('cod');

@@ -11,7 +11,7 @@ export interface AgentCharacterProps { src: string; anim?: string; size?: "sm"|"
 export interface AgentMarkProps { name: string; role?: Role; engine?: string; character?: Character; size?: "sm"|"md"|"lg"; active?: boolean; working?: boolean; iconOnly?: boolean }
 export interface ChatCornerProps { agents: AgentMarkProps[]; extra?: React.ReactNode; onSettings?: (() => void) | null }
 export interface FieldProps { label?: string; value?: string; defaultValue?: string; onChange?: (e: any) => void; placeholder?: string; hint?: string; error?: string; icon?: IconName; mono?: boolean; trailing?: React.ReactNode }
-export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string; disabled?: boolean }
+export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string }
 export interface TypeTagProps { type: "code"|"doc"|"research"|"decision"|"ops"|"data"; iconOnly?: boolean }
 export interface TagProps { children: React.ReactNode }
 export interface KbdProps { children: React.ReactNode }
@@ -24,7 +24,7 @@ export interface TimelineProps { items: { text: React.ReactNode; state?: RunStat
 export interface DiffViewProps { path: string; lines: { n?: number; t?: "+"|"-"; code?: string; html?: string; note?: { agent: string; role?: Role; text: string } }[] }
 export interface ComposerChipProps { label: React.ReactNode; icon?: IconName; detail?: string; menu?: boolean; title?: string; disabled?: boolean; ariaLabel?: string; expanded?: boolean; onClick?: () => void }
 export interface ComposerMenuProps { label: React.ReactNode; title: string; options: { id: string; label: string; note?: string; disabled?: boolean }[]; value: string; onChange: (id: string) => void; icon?: IconName; detail?: string; disabled?: boolean; align?: "left"|"right" }
-export interface AgentPickerProps { agents: { id: string; name: string; note?: string; avatar?: React.ReactNode; outside?: boolean }[]; value: string; onChange: (id: string) => void; spaceName?: string; models?: { id: string; name: string }[]; model?: string; onModel?: (id: string) => void; modelNote?: string; disabled?: boolean; onOpen?: () => void }
+export interface AgentPickerProps { agents: { id: string; name: string; avatar?: React.ReactNode; outside?: boolean }[]; value: string; onChange: (id: string) => void; spaceName?: string; disabled?: boolean }
 export interface WorkContextProps { icon?: IconName; title?: string; children: React.ReactNode }
 export interface UpdateCardProps { latest: string; phase?: "available"|"installing"|"restarting"|"failed"; progress?: number; floating?: boolean; onUpdate?: () => void; onSkip?: (() => void) | null }
 export interface NewThreadLandingProps { subject?: "agent"|"repo"|"space"; eyebrow?: React.ReactNode; title: React.ReactNode; sub?: React.ReactNode; avatar?: React.ReactNode; composer: React.ReactNode; starters?: { label: string; sample: string; icon?: IconName; onPick?: () => void }[]; footer?: React.ReactNode; className?: string; style?: React.CSSProperties }

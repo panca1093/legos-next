@@ -1172,10 +1172,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
-                  agentControl={<ChatAgentPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
-                    modelPath={conversation.kind === 'agent'
-                      ? `/agents/${conversation.id}/chat/model`
-                      : `/sessions/${conversation.id}/model`}
+                  agentControl={<ChatAgentPicker key={conversation.key}
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;

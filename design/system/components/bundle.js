@@ -152,7 +152,7 @@
     return h("div", { className: cx("lx-seg", p.className), role: "group", "aria-label": p.label },
       p.options.map(function (o) {
         var val = o.value || o, lab = o.label || o;
-        return h("button", { key: val, type: "button", "aria-pressed": p.value === val, disabled: p.disabled, onClick: function () { p.onChange && p.onChange(val); } }, o.icon && h(Icon, { name: o.icon, size: 13 }), lab);
+        return h("button", { key: val, type: "button", "aria-pressed": p.value === val, onClick: function () { p.onChange && p.onChange(val); } }, o.icon && h(Icon, { name: o.icon, size: 13 }), lab);
       }));
   }
 
@@ -333,17 +333,17 @@
     var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
     var qs = R.useState(""), query = qs[0], setQuery = qs[1];
     var ac = R.useState(0), active = ac[0], setActive = ac[1];
+    var dr = R.useState(false), down = dr[0], setDown = dr[1];
     var listId = R.useId();
+    function close() { setOpen(false); setTimeout(function () { var chip = ref.current && ref.current.querySelector("button"); if (chip) chip.focus(); }); }
     R.useEffect(function () {
       if (!open) return;
       function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
-      function key(e) { if (e.key === "Escape") close(); }
-      document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
-      return function () { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+      document.addEventListener("mousedown", away);
+      return function () { document.removeEventListener("mousedown", away); };
     }, [open]);
-    function close() { setOpen(false); setTimeout(function () { var chip = ref.current && ref.current.querySelector("button"); if (chip) chip.focus(); }); }
     var current = p.agents.filter(function (a) { return a.id === p.value; })[0];
-    var found = p.agents.filter(function (a) { return (a.name + " " + (a.note || "")).toLowerCase().indexOf(query.trim().toLowerCase()) >= 0; });
+    var found = p.agents.filter(function (a) { return a.name.toLowerCase().indexOf(query.trim().toLowerCase()) >= 0; });
     var inside = found.filter(function (a) { return !a.outside; }), outside = found.filter(function (a) { return a.outside; });
     var shown = inside.concat(outside), at = Math.min(active, shown.length - 1);
     function pick(a) { close(); if (a.id !== p.value) p.onChange(a.id); }
@@ -354,7 +354,7 @@
       } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (shown[at] && !p.disabled) pick(shown[at]);
-      }
+      } else if (e.key === "Escape") close();
     }
     R.useEffect(function () {
       var el = open && document.getElementById(listId + at);
@@ -363,30 +363,32 @@
     function row(a) {
       var i = shown.indexOf(a);
       return h("div", { key: a.id, id: listId + i, role: "option", "aria-selected": p.value === a.id, "aria-disabled": p.disabled || undefined, "data-active": i === at || undefined, className: "lx-menu-item",
-        onMouseMove: function () { setActive(i); }, onClick: function () { if (!p.disabled) pick(a); } },
+        onMouseDown: function (e) { e.preventDefault(); }, onMouseMove: function () { setActive(i); }, onClick: function () { if (!p.disabled) pick(a); } },
         a.avatar,
-        h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, a.name), a.note && h("span", { className: "lx-menu-note" }, a.note)),
+        h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, a.name)),
         p.value === a.id && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
     }
+    function toggle() {
+      if (open) return setOpen(false);
+      var ordered = p.agents.filter(function (a) { return !a.outside; }).concat(p.agents.filter(function (a) { return a.outside; }));
+      setQuery(""); setActive(Math.max(0, ordered.indexOf(current)));
+      setDown(window.innerHeight - ref.current.getBoundingClientRect().bottom > 320);
+      setOpen(true);
+    }
     var label = current ? h("span", { className: "lx-agent-label" }, current.avatar, h("span", { className: "lx-menu-name" }, current.name)) : "Pick an agent";
-    var ordered = p.agents.filter(function (a) { return !a.outside; }).concat(p.agents.filter(function (a) { return a.outside; }));
-    function show() { setQuery(""); setActive(Math.max(0, ordered.indexOf(current))); if (p.onOpen) p.onOpen(); setOpen(true); }
-    return h(R.Fragment, null,
-      h("div", { ref: ref, className: "lx-menu-root", onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
-        !open ? h(ComposerChip, { label: label, menu: true, ariaLabel: "Agent", expanded: false, onClick: show })
-          : h("input", { className: "lx-chip lx-chip-input", role: "combobox", "aria-label": "Agent", "aria-expanded": true, "aria-controls": listId, "aria-activedescendant": shown.length ? listId + at : undefined,
-            autoFocus: true, value: query, placeholder: "Search agents…", onChange: function (e) { setQuery(e.target.value); setActive(0); }, onKeyDown: move }),
-        open && h("div", { className: "lx-menu lx-menu-agent", onMouseDown: function (e) { e.preventDefault(); } },
-          h("div", { id: listId, role: "listbox", "aria-label": "Agents", className: "lx-menu-list" },
-            p.spaceName && !query && h("div", { className: "lx-menu-head" }, "In this space"),
-            inside.map(row),
-            p.spaceName && !query && !inside.length && h("p", { className: "lx-menu-empty" }, "No agents yet"),
-            outside.length > 0 && h("div", { className: "lx-menu-head lx-menu-split" }, "Add to " + p.spaceName),
-            outside.map(row),
-            query && !shown.length && h("p", { className: "lx-menu-empty" }, "No agent matches")))),
-      current && (p.models && p.models.length
-        ? h(Segmented, { className: "lx-seg-model", label: "Model", value: p.model, disabled: p.disabled, onChange: p.onModel, options: p.models.map(function (m) { return { value: m.id, label: m.name }; }) })
-        : h(ComposerChip, { label: h("span", { role: "status" }, p.modelNote || "Model"), ariaLabel: "Load models", disabled: p.disabled, onClick: p.onOpen })));
+    return h("div", { ref: ref, className: "lx-menu-root", onBlur: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
+      h(ComposerChip, { label: label, menu: true, ariaLabel: "Agent", expanded: open, onClick: toggle }),
+      open && h("div", { className: cx("lx-menu", down && "lx-menu-down") },
+        h("label", { className: "lx-menu-search" }, h(Icon, { name: "search", size: 14 }),
+          h("input", { role: "combobox", "aria-label": "Search agents", "aria-expanded": true, "aria-controls": listId, "aria-activedescendant": shown.length ? listId + at : undefined,
+            autoFocus: true, value: query, placeholder: "Search agents…", onChange: function (e) { setQuery(e.target.value); setActive(0); }, onKeyDown: move })),
+        h("div", { id: listId, role: "listbox", "aria-label": "Agents", className: "lx-menu-list" },
+          p.spaceName && !query && h("div", { className: "lx-menu-head" }, "In this space"),
+          inside.map(row),
+          p.spaceName && !query && !inside.length && h("p", { className: "lx-menu-empty" }, "No agents yet"),
+          outside.length > 0 && h("div", { className: "lx-menu-head lx-menu-split" }, "Add to " + p.spaceName),
+          outside.map(row),
+          query && !shown.length && h("p", { className: "lx-menu-empty" }, "No agent matches"))));
   }
 
   /* Where the work runs: text, not a control. */

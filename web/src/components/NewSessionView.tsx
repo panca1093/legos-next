@@ -21,7 +21,6 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const [mode, setMode] = useState<Mode>('new');
   const [branch, setBranch] = useState('');
   const [leadId, setLeadId] = useState(target.agentId || '');
-  const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
   const [created, setCreated] = useState<Tab>();
   const [saving, setSaving] = useState(false);
@@ -131,7 +130,6 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
         setCreated(tab);
-        if (model) await api.request(`/sessions/${tab.id}/model`, 'POST', { model_id: model });
       }
       if (text || attachments.length) {
         if (sentPrompt.current?.text !== text || sentPrompt.current.files !== files) {
@@ -191,7 +189,6 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
                 if (nextSpaceId === spaceId) return;
                 setSpaceId(nextSpaceId);
                 setLeadId(target.agentId || '');
-                setModel('');
                 const nextRepos = trees.find((item) => item.space?.id === nextSpaceId)?.repos || [];
                 switchSource(target.agentId ? '' : nextRepos[0]?.source?.id || '');
               }} />
@@ -238,9 +235,9 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
           </div>
           <div className="composer-meta">
             <div className="composer-scope">
-              <ChatAgentPicker key={lead} api={api} agents={agents} engines={engines} value={lead} modelPath={`/agents/${lead}/chat/model`}
-                spaceName={spaceName} spaceAgentIds={members} disabled={locked} model={model} onModel={setModel}
-                onChange={(id) => { setLeadId(id); setModel(''); }} />
+              <ChatAgentPicker agents={agents} engines={engines} value={lead}
+                spaceName={spaceName} spaceAgentIds={members} disabled={locked}
+                onChange={setLeadId} />
               <button type="button" className="lx-chip new-session-add-repo" onClick={onAddSpace}>
                 <FolderPlus size={14} aria-hidden />
                 <span>Add repository</span>
