@@ -7,6 +7,8 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 - MC-1 Settings › Apps & MCP opens the shared catalog (search, category chips, Add by URL) and adds an app to no agent.
 - MC-2 The agent inspector Tools tab opens the same catalog; adding there allows only that agent.
 - MC-3 Capabilities lists the allowed item for the agent's next session.
+- G13 Task 13 — From Tools → Manage apps & skills, open a specific app or assigned skill in Studio. Check the highlighted agent and grant, then return to the same resource. From Studio use View Rhea’s tools and verify the matching resource, grant, tool names and delivery reason. Excluding a copied app must retain its independent native warning. A failed scan shows unknown until Retry succeeds. Keep only one dialog open.
+- Run the G12 journey below with Home intro for the connection and catalog checks. Run G11 UI for direct chat, roster position and keyboard focus. Run F12 UI with the local Grafana fixture and no provider CLI for the selected tool and both assigned-skill journeys.
 - MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only, with Copy and per-source Move.
 - MC-5 Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
 - MC-6 Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).

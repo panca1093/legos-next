@@ -22,6 +22,9 @@ interface SettingsViewProps {
   onBack: () => void;
   openCatalog?: boolean;
   initialServerId?: string;
+  initialSkillSlug?: string;
+  initialAgentId?: string;
+  onViewAgent: (agent: Schema['Agent'], resource: Schema['ManagedCapabilityRef'], trigger: HTMLElement) => void;
   returnToOrganization?: boolean;
   onOrganization?: () => void;
   api: Client;
@@ -45,7 +48,7 @@ type AppSection = (typeof APP_SECTIONS)[number];
 const APP_SECTION_KEY = 'legos.settings.apps.section';
 const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
 export function SettingsView({
-  onBack, openCatalog = false, initialServerId,
+  onBack, openCatalog = false, initialServerId, initialSkillSlug, initialAgentId, onViewAgent,
   returnToOrganization, onOrganization,
   api,
   daemonOrigin,
@@ -418,7 +421,8 @@ export function SettingsView({
             ) : null}
 
             {appSection === 'Studio managed' && (selected ?
-              <ConnectionDetails key={selected.id} api={api} server={selected} agents={agents}
+              <ConnectionDetails key={selected.id} initialAgentId={initialServerId === selected.id ? initialAgentId : undefined}
+                onViewAgent={(agent, trigger) => onViewAgent(agent, { kind: 'server', id: selected.id! }, trigger)} api={api} server={selected} agents={agents}
                 nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : <ul className="space-y-2">
@@ -438,7 +442,8 @@ export function SettingsView({
         </Activity>}
 
         {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
-          <SkillLibrary api={api} agents={agents} onAgentsChanged={onAgentsChanged}
+          <SkillLibrary initialSkillSlug={initialSkillSlug} initialAgentId={initialAgentId}
+            onViewAgent={(agent, id, trigger) => onViewAgent(agent, { kind: 'skill', id }, trigger)} api={api} agents={agents} onAgentsChanged={onAgentsChanged}
             revision={revision} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
         </Activity>}
       </div>

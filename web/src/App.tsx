@@ -3,6 +3,8 @@ import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSqua
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { AgentApps } from './components/AgentApps';
+import { ConnectorCatalog } from './components/ConnectorCatalog';
 import { AgentInspector, AgentSettingsPanel } from './components/AgentInspector';
 import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
 import { AgentsView } from './components/AgentsView';
@@ -294,7 +296,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     const section = query.get('section');
     return section === 'mcp' || section === 'skills' ? section : 'general';
   });
-  const [settingsEntry, setSettingsEntry] = useState<{ openCatalog?: boolean; initialServerId?: string; returnToOrganization?: boolean } | undefined>(() => {
+  type Resource = Schema['ManagedCapabilityRef'];
+  type Panel = { agent: Schema['Agent']; target: AgentSettingsTarget; trigger?: HTMLElement; resource?: Resource };
+  const [settingsEntry, setSettingsEntry] = useState<{
+    openCatalog?: boolean; initialServerId?: string; returnToOrganization?: boolean;
+    initialSkillSlug?: string; initialAgentId?: string; caller?: Panel;
+  } | undefined>(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get('view') !== 'settings') return undefined;
     const app = query.get('app');
@@ -378,12 +385,34 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
   const [organizationAgent, setOrganizationAgent] = useState<Schema['Agent']>();
-  const [panel, setPanel] = useState<{ agent: Schema['Agent']; target: AgentSettingsTarget; trigger?: HTMLElement }>();
+  const [panel, setPanel] = useState<Panel>();
+  const [addingApp, setAddingApp] = useState(false);
   const panelAgent = panel && (agents.find(item => item.id === panel.agent.id) ?? panel.agent);
+
+  function manageResource(resource: Resource) {
+    if (!panel) return;
+    closePanel();
+    if (settingsOpen && panel.resource?.id === resource.id && panel.resource.kind === resource.kind) return;
+    setSettingsTab(resource.kind === 'server' ? 'mcp' : 'skills');
+    setSettingsEntry({
+      initialServerId: resource.kind === 'server' ? resource.id : undefined,
+      initialSkillSlug: resource.kind === 'skill' ? resource.id : undefined,
+      initialAgentId: panel.agent.id,
+      caller: settingsOpen ? settingsEntry?.caller : { ...panel, target: 'tools', resource },
+    });
+  }
+
+  const panelTrigger = useRef<HTMLElement | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (panel) panelTrigger.current = panel.trigger;
+    else {
+      panelTrigger.current?.focus({ preventScroll: true });
+      panelTrigger.current = undefined;
+    }
+  }, [panel]);
 
   function closePanel() {
     setPanel(undefined);
-    panel?.trigger?.focus({ preventScroll: true });
   }
 
   const [profile, setProfile] = useState<{ agent: Schema['Agent'] }>();
@@ -1443,8 +1472,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           />
         </div>}
         {settingsEntry && (
-          <SettingsView
-            onBack={() => setSettingsEntry(undefined)}
+          <SettingsView key={JSON.stringify([settingsEntry.initialServerId, settingsEntry.initialSkillSlug])}
+            initialAgentId={settingsEntry.initialAgentId} initialSkillSlug={settingsEntry.initialSkillSlug}
+            onViewAgent={(agent, resource, trigger) => setPanel({ agent, resource, target: 'tools', trigger })}
+            onBack={() => { setPanel(settingsEntry.caller); setSettingsEntry(undefined); }}
             openCatalog={settingsEntry.openCatalog}
             initialServerId={settingsEntry.initialServerId}
             returnToOrganization={settingsEntry.returnToOrganization}
@@ -1572,19 +1603,22 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       />
       {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}
     </div>
-    {panel && panelAgent && !settingsOpen && !budgetEditor && <AgentSettingsPanel key={panelAgent.id}
+    {addingApp && panelAgent && <ConnectorCatalog api={api} agents={agents} agent={panelAgent}
+      onChanged={() => setSettingsRevision(value => value + 1)} onClose={() => setAddingApp(false)} />}
+    {panel && panelAgent && !addingApp && !budgetEditor && <AgentSettingsPanel key={panelAgent.id}
       api={api} agent={panelAgent} agents={agents} engines={engines} spaces={spaces}
       refresh={homeTick} memoryRefresh={memoryTick} initialTarget={panel.target}
       archived={Boolean(panelAgent.archived)} protectedAgent={Boolean(panelAgent.implicit_engine || panelAgent.id === home?.agent_id)}
-      chatKind={panelAgent.id === home?.agent_id ? 'home' : 'agent_chat'}
       selectedMemoryNote={memoryLink?.scope === 'agent:' + panelAgent.id ? memoryLink.id : undefined}
       onReload={async () => { await loadWorkspace(); }}
       onTransition={async action => { await transition(panelAgent, action); closePanel(); }}
       onCloseSettings={closePanel} onError={setError}
-      onMemorySource={source => { closePanel(); showSource(source); }}
-      onOpenOrganization={() => { closePanel(); setView('agents'); setOrganizationAgent(panelAgent); }}
+      onMemorySource={source => { closePanel(); setSettingsEntry(undefined); showSource(source); }}
+      onOpenOrganization={() => { closePanel(); setSettingsEntry(undefined); setView('agents'); setOrganizationAgent(panelAgent); }}
       onOpenBudget={() => setBudgetEditor({ scope: 'agent', scope_id: panelAgent.id!, name: panelAgent.name! })}
-      onSettings={tab => { setPanel({ ...panel, target: 'tools' }); openSettings(tab); }} />}
+      appsAndSkills={<AgentApps api={api} agent={panelAgent} refresh={settingsRevision} resource={panel.resource}
+        chatKind={panelAgent.id === home?.agent_id ? 'home' : 'agent_chat'} onManage={manageResource}
+        onAdd={() => { setPanel({ ...panel, target: 'tools' }); setAddingApp(true); }} />} />}
     {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}

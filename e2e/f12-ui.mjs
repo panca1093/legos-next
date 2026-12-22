@@ -485,6 +485,15 @@ try {
   await policy.selectOption('some');
   await namedButton(page, 'Save tools').click();
   await page.getByText('1 selected tool via Studio', { exact: true }).waitFor();
+  await namedButton(page, 'View Rhea’s tools').click();
+  const agentTools = page.getByRole('dialog', { name: 'Rhea settings' });
+  const selectedApp = agentTools.getByRole('region', { name: grafana.name, exact: true });
+  await selectedApp.getByText(/1 selected tool via Studio/).waitFor();
+  await selectedApp.getByText('query_metrics', { exact: true }).waitFor();
+  await namedButton(agentTools, 'Manage Grafana Telemetry in Studio').click();
+  await agentTools.waitFor({ state: 'hidden' });
+  assert.equal(await policy.inputValue(), 'some');
+  pass('Rhea and Studio agree on the selected Grafana tool');
   assert.equal((await patch(() => policy.selectOption('all'))).tools_allowed[rhea.id], 'all');
   pass('explicit exclusion and restore default differ, with all, selected and zero tool grants');
   await namedButton(page, 'Harness sync').click();

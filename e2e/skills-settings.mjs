@@ -87,4 +87,50 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   await skills.getByRole('region', { name: 'Found in your harnesses' }).waitFor();
   await back();
   pass('Settings authored and imported skills, preserved exact-hash approval on restore, reviewed history and blocked invalid installs');
+  await exerciseAssignedSkillLinks({ page, api, pass });
+}
+
+async function exerciseAssignedSkillLinks({ page, api, pass }) {
+  const skillName = 'Version Fixture';
+  const skills = page.getByRole('region', { name: 'Skills', exact: true });
+  const settingsNav = page.getByRole('navigation', { name: 'Settings sections' });
+  const panel = page.getByRole('dialog', { name: 'Rhea settings', exact: true });
+  const appSkills = panel.getByRole('region', { name: 'Apps & skills', exact: true });
+  const skill = appSkills.getByRole('region', { name: skillName, exact: true });
+  const button = (name, within = page) => within.getByRole('button', { name, exact: true });
+  const viewTools = button('View Rhea’s tools', skills);
+  const manage = button(`Manage ${skillName} in Studio`, skill);
+  const heading = skills.getByRole('heading', { name: skillName, exact: true });
+  const grant = skills.getByRole('combobox', { name: 'Studio grant for Rhea', exact: true });
+  const waitFocused = (locator) => locator.and(page.locator(':focus')).waitFor();
+  const version = (await api('/skills/version-fixture')).latest.hash;
+
+  await button(skillName, skills).click();
+  await viewTools.click();
+  await skill.getByText(/Shared assignment/).waitFor();
+  await skill.getByText(version, { exact: true }).waitFor();
+  await waitFocused(manage);
+  await manage.click();
+  await panel.waitFor({ state: 'hidden' });
+  await heading.waitFor();
+  await waitFocused(viewTools);
+  pass('Studio → assigned skill in Rhea’s tools → Studio restores the same resource and agent row');
+
+  await button('General', settingsNav).click();
+  await button('View organization').click();
+  await page.getByRole('tab', { name: /^Agent roster/ }).click();
+  await button('Open Rhea').click();
+  const inspector = page.getByLabel('Rhea inspector', { exact: true });
+  await button('Rhea settings', inspector).click();
+  await button('Apps & skills', panel.getByRole('navigation', { name: 'Agent settings sections' })).click();
+  await manage.click();
+  await heading.waitFor();
+  await waitFocused(grant);
+  await button('Back from settings').click();
+  await waitFocused(manage);
+  await button('Close agent settings', panel).click();
+  await button('Settings', page.getByRole('navigation', { name: 'Primary navigation' })).click();
+  await button('Skills', settingsNav).click();
+  await button(skillName, skills).waitFor();
+  pass('Rhea’s assigned skill → Studio → Rhea restores the selected skill and keyboard focus');
 }

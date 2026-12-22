@@ -163,6 +163,8 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
             </li>)}</ul> : <p className={muted}>{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
         </section>
       </>}
+      {tab === 'tools' && <Button size="sm" variant="quiet" icon="plug"
+        onClick={(event?: MouseEvent<HTMLButtonElement>) => onOpenAgentSettings('tools', event?.currentTarget)}>Manage apps &amp; skills</Button>}
       {tab === 'tools' && <InspectorTools api={api} agent={agent} agents={agents} chatKind={chatKind}
         refresh={refresh} archived={archived} onSettings={onSettings} />}
       {tab === 'chats' && <section className="space-y-2">
@@ -278,14 +280,14 @@ function sectionFor(target: AgentSettingsTarget): Section {
 }
 
 export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refresh, memoryRefresh, protectedAgent, archived = false,
-  initialTarget = 'overview', chatKind = 'home', selectedMemoryNote, onMemorySource, onSettings, onOpenOrganization, onOpenBudget,
+  initialTarget = 'overview', selectedMemoryNote, onMemorySource, onOpenOrganization, onOpenBudget,
   appsAndSkills, spaceId, onReload, onTransition, onCloseSettings, onError }: AgentContext & AgentMemoryContext & {
   engines: Schema['Engine'][];
   protectedAgent: boolean;
   initialTarget?: AgentSettingsTarget;
   onOpenOrganization?: () => void;
   onOpenBudget?: () => void;
-  appsAndSkills?: ReactNode;
+  appsAndSkills: ReactNode;
   spaceId?: string;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
@@ -335,7 +337,7 @@ export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refres
 
   const sectionLabel = SECTIONS.find(item => item.id === section)?.label;
   return <dialog ref={dialog} aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}
-    className="fixed inset-0 m-auto max-h-[92dvh] w-[min(940px,calc(100%-var(--space-8)))] max-w-full overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)]">
+    className="fixed inset-0 m-auto max-h-[92dvh] w-[min(940px,calc(100%_-_var(--space-8)))]! max-w-full overflow-hidden rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)]">
     <div className="flex max-h-[91dvh] min-h-0 flex-col md:flex-row">
       <h2 id={title} className="sr-only">{agent.name} settings</h2>
       <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-2 md:w-[204px] md:flex-col md:border-b-0 md:border-r md:px-4 md:py-3">
@@ -390,8 +392,7 @@ export function AgentSettingsPanel({ api, agent, agents, engines, spaces, refres
             agents={agents} spaces={spaces} refresh={memoryRefresh} onError={onError} onSource={onMemorySource}
             selectedNoteId={memorySpace ? undefined : selectedMemoryNote} readOnly={archived} includeOutgoingReviews={false} />
         </section>}
-        {section === 'tools' && (appsAndSkills ?? <InspectorTools api={api} agent={agent} agents={agents} chatKind={chatKind}
-          refresh={refresh} archived={archived} onSettings={onSettings} />)}
+        {section === 'tools' && appsAndSkills}
       </div>
     </div>
   </dialog>;

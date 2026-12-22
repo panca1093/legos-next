@@ -225,7 +225,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   );
 }
 
-const DELIVERY: Record<Schema['AgentCapability']['delivery'], string> = {
+export const DELIVERY: Record<Schema['AgentCapability']['delivery'], string> = {
   gateway_http: 'Via Studio gateway', gateway_stdio: 'Via Studio gateway', session_skills: 'Session skills', harness_install: 'Harness installation',
   inherited: 'Inherited', builtin: 'Built in', omitted: 'Not delivered', uncertain: 'Uncertain',
 };
@@ -296,7 +296,12 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
 const SCOPE_HARNESSES = Object.keys(HARNESS_NAMES) as Schema['CapabilityHarness'][];
 const policyField = 'rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-1 text-body-sm text-[var(--ink)]';
 
-export function ScopeEditor({ scope, agents, tools, toolsAllowed, onScope, onTools, disabled, installStates }: {
+export type AgentLink = {
+  initialAgentId?: string;
+  onViewAgent: (agent: Schema['Agent'], trigger: HTMLElement) => void;
+};
+
+export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools, toolsAllowed, onScope, onTools, disabled, installStates }: AgentLink & {
   scope?: Schema['CapabilityScope'];
   agents: Schema['Agent'][];
   tools?: string[];
@@ -306,6 +311,10 @@ export function ScopeEditor({ scope, agents, tools, toolsAllowed, onScope, onToo
   disabled?: boolean;
   installStates?: Schema['HarnessState'][];
 }) {
+  const selectedRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (initialAgentId) requestAnimationFrame(() => selectedRow.current?.querySelector('select')?.focus());
+  }, [initialAgentId]);
   const [draft, setDraft] = useState<{ id: string; tools: string[] }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -355,10 +364,14 @@ export function ScopeEditor({ scope, agents, tools, toolsAllowed, onScope, onToo
           : !onTools ? 'Allowed in Studio' : mode === 'all' ? 'All tools via Studio'
             : mode === 'none' ? 'No tools via Studio' : `${selected!.length} selected ${selected!.length === 1 ? 'tool' : 'tools'} via Studio`;
         return (
-          <div key={id} className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+          <div key={id} ref={initialAgentId === id ? selectedRow : undefined}
+            className={initialAgentId === id ? 'space-y-2 rounded-ds-md bg-[var(--accent-tint)] p-3' : 'space-y-2 border-t border-[var(--border-subtle)] pt-3'}>
             {shared ? <p className="text-body-sm text-[var(--warn)]">{HARNESS_NAMES[harness]} shared proxy · {shared.status === 'synced' ? 'installation synced' : shared.enabled ? 'installation enabled' : 'cleanup pending'}</p> : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-body font-semibold">{agent.name}{HARNESS_NAMES[harness] ? ` · ${HARNESS_NAMES[harness]}` : ''}</span>
+              <Button size="sm" variant="quiet" onClick={(event?: React.MouseEvent<HTMLButtonElement>) => {
+                if (event) onViewAgent(agent, event.currentTarget);
+              }}>View {agent.name}’s tools</Button>
               <select className={policyField} aria-label={`Studio grant for ${agent.name}`} value={current.agents[id] ?? 'default'} onChange={(event) => {
                 const next = { ...current.agents };
                 const grant = event.target.value;

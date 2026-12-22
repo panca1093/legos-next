@@ -3,14 +3,14 @@ import { ArrowLeft } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { connectionHealth, errorText, openAuthorization, patchMcpServer, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
 import { AppTile } from './ConnectorSteps';
-import { HARNESS_NAMES, ScopeEditor } from './CapabilitiesSettings';
+import { HARNESS_NAMES, ScopeEditor, type AgentLink } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
 const sections = ['Connection', 'Agent access', 'Harness sync'] as const;
 type Review = 'Confirm command' | 'Save changes' | 'Confirm sign out' | 'Confirm change' | 'Confirm removal';
 type Server = Schema['McpServer'];
 
-export function ConnectionDetails({ api, server, agents, states, nativeSource, onChange, onBack, syncHarness }: {
+export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, agents, states, nativeSource, onChange, onBack, syncHarness }: AgentLink & {
   api: Client;
   server: Server;
   agents: Schema['Agent'][];
@@ -20,7 +20,7 @@ export function ConnectionDetails({ api, server, agents, states, nativeSource, o
   onBack: () => void;
   syncHarness: (resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) => Promise<void>;
 }) {
-  const [section, setSection] = useState<typeof sections[number]>('Connection');
+  const [section, setSection] = useState<typeof sections[number]>(initialAgentId ? 'Agent access' : 'Connection');
   const [review, setReview] = useState<Review>();
   const [draft, setDraft] = useState<{ name: string; endpoint: string }>();
   const [busy, setBusy] = useState(false);
@@ -124,7 +124,7 @@ export function ConnectionDetails({ api, server, agents, states, nativeSource, o
         </div>
       </>}
     </section>}
-    {id && section === 'Agent access' && <ScopeEditor disabled={!server.enabled} installStates={states} scope={server.scope} agents={agents} tools={server.tools} toolsAllowed={server.tools_allowed}
+    {id && section === 'Agent access' && <ScopeEditor initialAgentId={initialAgentId} onViewAgent={onViewAgent} disabled={!server.enabled} installStates={states} scope={server.scope} agents={agents} tools={server.tools} toolsAllowed={server.tools_allowed}
       onScope={async (scope) => { await patchMcpServer(api, id, { scope }, server); onChange(); }}
       onTools={async (agentId, next) => { await patchMcpServer(api, id, { tools_allowed: { ...server.tools_allowed, [agentId]: next } }, server); onChange(); }} />}
     {id && section === 'Harness sync' && <HarnessAssignments name={name || id} states={states} blockEnable={unconfirmed || !server.enabled} enableBlockedReason={unconfirmed ? 'Confirm the local command before installation.' : 'Resume the connection before installation.'}

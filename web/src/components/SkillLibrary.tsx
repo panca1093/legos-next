@@ -27,6 +27,9 @@ type AgentSkill = Schema['AgentSkill'];
 type AddMode = 'menu' | 'author' | 'folder' | 'discover';
 
 interface Props {
+  initialSkillSlug?: string;
+  initialAgentId?: string;
+  onViewAgent: (agent: Schema['Agent'], slug: string, trigger: HTMLElement) => void;
   api: Client;
   agents: Schema['Agent'][];
   onAgentsChanged: () => Promise<void>;
@@ -44,9 +47,9 @@ function trustLabel(skill: SkillVersion) {
   return skill.trust === 'exec' || skill.requires_approval ? 'Executable' : 'Text only';
 }
 
-export function SkillLibrary({ api, agents, onAgentsChanged, revision, gateway, loadGateway, syncHarness }: Props) {
+export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, api, agents, onAgentsChanged, revision, gateway, loadGateway, syncHarness }: Props) {
   const [library, setLibrary] = useState<{ skills: SkillVersion[]; agentSkills: Record<string, AgentSkill[]> }>();
-  const [selectedSlug, setSelectedSlug] = useState<string>();
+  const [selectedSlug, setSelectedSlug] = useState(initialSkillSlug);
   const [addMode, setAddMode] = useState<AddMode>();
   const [foundRefresh, setFoundRefresh] = useState(0);
   const [error, setError] = useState('');
@@ -148,7 +151,8 @@ export function SkillLibrary({ api, agents, onAgentsChanged, revision, gateway, 
   return <div role="region" aria-label="Skills" className="space-y-4 text-[var(--ink)]">
     {(addMode || selectedSlug) && <Button variant="ghost" icon="arrowLeft" onClick={back}>Back to skills</Button>}
     {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
-    {selected && library ? <SkillDetail key={selected.slug} skill={selected} heading={heading} agentSkills={library.agentSkills}
+    {selected && library ? <SkillDetail key={selected.slug} initialAgentId={initialSkillSlug === selected.slug ? initialAgentId : undefined}
+      onViewAgent={onViewAgent} skill={selected} heading={heading} agentSkills={library.agentSkills}
       {...{ api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged: load }} /> : addMode ? <>
       <h2 ref={heading} tabIndex={-1} className="text-title font-semibold">
         {{ menu: 'Add skill', author: 'Author a skill', folder: 'Import skill folder', discover: 'Discover in harnesses' }[addMode]}
@@ -237,7 +241,7 @@ export function SkillLibrary({ api, agents, onAgentsChanged, revision, gateway, 
 }
 
 function SkillDetail({
-  api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged, skill, heading, agentSkills,
+  initialAgentId, onViewAgent, api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged, skill, heading, agentSkills,
 }: Props & {
   skill: SkillVersion;
   heading: React.RefObject<HTMLHeadingElement | null>;
@@ -379,7 +383,7 @@ function SkillDetail({
         })}
         {!activeAgents.length && <p className={muted}>No agents available.</p>}
       </div>
-      <ScopeEditor scope={skill.scope} agents={agents} disabled={!enabled}
+      <ScopeEditor initialAgentId={initialAgentId} onViewAgent={(agent, trigger) => onViewAgent(agent, slug, trigger)} scope={skill.scope} agents={agents} disabled={!enabled}
         onScope={async (scope) => { await api.request(path, 'PATCH', { scope }); await onChanged(); }} />
     </section>
     <section className={section}>
