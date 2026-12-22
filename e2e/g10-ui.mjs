@@ -346,7 +346,10 @@ try {
   const historyRegion = page.getByRole('complementary', { name: 'Workspace inspector' });
   await historyRegion.getByRole('button', { name: /Webhooks/ }).waitFor();
   await shot('history');
-  await historyRegion.locator('button[aria-expanded="true"]').filter({ hasText: /\d+$/ }).first().waitFor();
+  const groupHeader = historyRegion.getByRole('button', { name: /^Payments\s*1$/ });
+  await groupHeader.waitFor();
+  assert.equal(await groupHeader.getAttribute('aria-expanded'), 'true');
+  await historyRegion.getByText('Latest first').waitFor();
   step('closed session moves off sidebar into Session history');
 
   // Reopen from Session history.

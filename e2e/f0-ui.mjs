@@ -139,7 +139,8 @@ try {
 
   const tree = page.getByRole('complementary', { name: 'Workspace tree' });
   git('branch', 'branch-from-git');
-  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('repo');
+  await sleep(6_000);
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('branch-from-git');
   const externalBranch = tree.getByText('branch-from-git', { exact: true }).first();
   await externalBranch.waitFor();
   git('branch', '-d', 'branch-from-git');

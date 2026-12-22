@@ -41,7 +41,11 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
   const [alphabetical, setAlphabetical] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [hiddenSpaces, setHiddenSpaces] = useState<string[]>([]);
+  const [branchNames, setBranchNames] = useState<Record<string, string[]>>({});
   const [editingSpace, setEditingSpace] = useState<(Schema['Space'] & { id: string }) | null>(null);
+  function rememberBranches(sourceId: string, names: string[]) {
+    setBranchNames((previous) => (previous[sourceId]?.join('\n') === names.join('\n') ? previous : { ...previous, [sourceId]: names }));
+  }
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -145,6 +149,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
         const loose = (loose_sessions || []).filter(visibleSession);
         const sessions = loose.filter((session) => whole || matches(session.title));
         const visibleRepos = (repos || []).filter(({ source, worktrees }) => whole || matches(source?.name)
+          || (branchNames[source?.id || ''] || []).some((name) => matches(name))
           || worktrees?.some(({ branch, sessions }) => matches(branch || '') || (sessions || []).filter(visibleSession).some((session) => matches(session.title))));
         if (!whole && !sessions.length && !visibleRepos.length) return null;
         const open = !collapsed[id] || !!filter;
@@ -172,7 +177,8 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
             {sessions.map(sessionRow)}
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
               sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} visible={visible} hideEmpty={hideEmpty}
-              active={active} needs={needs} onNew={onNew} onRefresh={onRefresh} renderSession={sessionRow} />)}
+              active={active} needs={needs} onNew={onNew} onRefresh={onRefresh} renderSession={sessionRow}
+              onBranches={rememberBranches} />)}
           </div>}
         </section>;
       })}
@@ -192,9 +198,9 @@ function sameBranchCatalog(a?: BranchList, b?: BranchList) {
     && Boolean(item.checked_out_elsewhere) === Boolean(itemsB[index]?.checked_out_elsewhere));
 }
 
-function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, active, needs, visible, hideEmpty, onNew, onRefresh, renderSession }: {
+function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, active, needs, visible, hideEmpty, onNew, onRefresh, onBranches, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; hideEmpty: boolean;
-  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; onBranches: (sourceId: string, names: string[]) => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -232,6 +238,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
       api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
         if (!running) return;
         setCatalog((previous) => (sameBranchCatalog(previous, data) ? previous : data));
+        onBranches(sourceId, (data.items || []).map(({ name }) => name));
         setError('');
       }).catch((error) => { if (running) setError(errorText(error)); }).finally(() => { pending = false; });
     }

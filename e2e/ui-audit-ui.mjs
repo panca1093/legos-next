@@ -96,7 +96,7 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.locator('.markdown table').waitFor({ timeout: 60000 });
   assert.equal(await page.locator('.markdown th').count(), 3);
-  assert.equal(await page.locator('.markdown ol li').count(), 2);
+  assert.equal(await page.locator('.markdown ol > li').count(), 2);
   assert.equal(await page.locator('.markdown ol').first().getAttribute('start'), '1');
   assert.equal(await page.locator('.markdown pre').count(), 1);
   assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
@@ -106,7 +106,9 @@ try {
   step('agent reply renders a table, ordered and bullet lists, a code fence and bold');
 
   await shot('tree-collapsed');
-  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('fixture');
+  const longName = 'chore/LOAN-2599-uat-scale-and-wiki';
+  assert.equal(await page.getByRole('button', { name: longName, exact: true }).count(), 0, 'a branch without a worktree stays hidden without a filter');
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2599');
   const longBranch = page.getByRole('button', { name: 'chore/LOAN-2599-uat-scale-and-wiki', exact: true }).first();
   await longBranch.waitFor();
   assert.equal(await longBranch.getAttribute('title'), 'chore/LOAN-2599-uat-scale-and-wiki');
@@ -117,6 +119,7 @@ try {
   await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
   step('the tree lists worktree and default branches; other branches appear when filtered');
 
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2608');
   await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
   await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /feat\/LOAN-2608/);
@@ -177,6 +180,8 @@ try {
   assert.ok((made.agent_ids || []).length > 0, 'assigned agents were saved');
   assert.equal(made.description, 'Billing repos and runbooks');
   assert.equal(made.color, 'blue');
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
+  await page.locator('.space-mark[data-emblem="blue"]').first().waitFor({ timeout: 15_000 });
   assert.equal(await page.locator('.space-mark[data-emblem="blue"]').count(), 1, 'the sidebar mark uses the emblem color');
   const attached = (await api(`/spaces/${made.id}/sources`)).items;
   assert.equal(attached.length, 1, 'one repository attached');
