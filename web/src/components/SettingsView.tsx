@@ -1,12 +1,12 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Field, Icon, Segmented } from 'virtual:legos-design-system';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
   Check,
   Plug,
-  Shield,
-  Sparkles,
+  Settings2,
+  BookOpen,
   Trash2,
 } from 'lucide-react';
 import { Client, errorText, openAuthorization, patchMcpServer, type Page, type Schema } from '../lib/client';
@@ -21,6 +21,9 @@ export type SettingsTab = 'general' | 'mcp' | 'skills';
 type ApprovalPolicy = AccessLevel;
 
 interface SettingsViewProps {
+  onBack: () => void;
+  openCatalog?: boolean;
+  initialServerId?: string;
   onOrganization?: () => void;
   api: Client;
   daemonOrigin: string;
@@ -57,6 +60,7 @@ function slugify(name: string): string {
 }
 
 export function SettingsView({
+  onBack, openCatalog = false, initialServerId,
   onOrganization,
   api,
   daemonOrigin,
@@ -119,7 +123,20 @@ export function SettingsView({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testErrors, setTestErrors] = useState<Record<string, string>>({});
   const [addingMcp, setAddingMcp] = useState(false);
-  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(openCatalog);
+  const targetServer = useRef<HTMLDivElement>(null);
+  const scroll = useRef<Partial<Record<SettingsTab, number>>>({});
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = scroll.current[activeTab] ?? 0;
+  }, [activeTab]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (loaded && initialServerId && targetServer.current) {
+      targetServer.current.focus();
+      targetServer.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [loaded, initialServerId]);
   const [foundRefresh, setFoundRefresh] = useState(0);
   const [mcpName, setMcpName] = useState('');
   const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http' | 'sse'>('http');
@@ -183,6 +200,7 @@ export function SettingsView({
         api.request<Page<Schema['McpServer']>>('/mcp-servers'),
         api.request<Page<Schema['SkillVersion']>>('/skills'),
       ]);
+      setLoaded(true);
       setWs(wsSnap.data);
       setWsEtag(wsSnap.etag);
       setMcpServers(mcpSnap.data.items || []);
@@ -484,74 +502,46 @@ export function SettingsView({
     }
   }
 
-  const tabs: { id: SettingsTab; label: string; icon: typeof Shield; count?: number }[] = [
-    { id: 'general', label: 'General & Guardrails', icon: Shield },
-    {
-      id: 'mcp',
-      label: 'MCP Connections',
-      icon: Plug,
-      count: mcpServers.filter((m) => m.enabled).length,
-    },
-    {
-      id: 'skills',
-      label: 'Plugin Skills',
-      icon: Sparkles,
-      count: skills.filter((s) => s.enabled !== false).length,
-    },
-  ];
+  const tabs = [
+    { id: 'general', label: 'General', icon: Settings2 },
+    { id: 'mcp', label: 'Apps & MCP', icon: Plug },
+    { id: 'skills', label: 'Skills', icon: BookOpen },
+  ] as const;
 
   return (
-    <section
-      aria-label="Workspace settings"
-      className="flex-1 overflow-y-auto bg-[var(--canvas)] px-8 py-6"
-    >
-      <div className="mx-auto max-w-5xl space-y-6">
-        <header className="border-b border-[var(--line)] pb-5">
-          <h1 className="font-display text-display font-semibold tracking-tight text-[var(--ink)]">
-            Workspace settings
-          </h1>
-          {onOrganization && <button type="button" onClick={onOrganization}
-            className="mt-2 inline-flex items-center gap-2 text-body-sm font-medium text-[var(--accent)] hover:underline">
-            Org chart &amp; A2A
-          </button>}
-          <p className="mt-1 text-body text-[var(--ink-2)]">
-            Configure execution guardrails, Model Context Protocol (MCP) tool servers, and modular plugin skills.
-          </p>
-
-          <div
-            role="tablist"
-            aria-label="Settings sections"
-            className="lx-seg mt-5 inline-flex"
-          >
-            {tabs.map((t) => {
-              const Icon = t.icon;
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setNotice('');
-                    setError('');
-                    onChangeTab(t.id);
-                  }}
-                  className="flex items-center gap-2 whitespace-nowrap"
-                >
-                  <Icon className="h-3.5 w-3.5" aria-hidden />
-                  <span>{t.label}</span>
-                  {typeof t.count === 'number' ? (
-                    <span className="font-mono text-mono-sm opacity-80 tabular-nums">
-                      · {t.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+    <section aria-label="Workspace settings" className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)] md:flex-row">
+      <aside className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 md:w-[var(--sidebar-width)] md:border-r md:border-b-0 md:p-4">
+        <div className="mb-3 flex items-center gap-2 md:mb-6">
+          <IconButton icon="arrowLeft" label="Back from settings" onClick={onBack} />
+          <h1 className="text-title font-semibold">Settings</h1>
+        </div>
+        <div role="navigation" aria-label="Settings sections" className="flex flex-wrap gap-1 md:flex-col">
+          {tabs.map(({ id, label, icon: TabIcon }) => (
+            <button key={id} type="button" aria-current={activeTab === id ? 'page' : undefined}
+              data-ds-raw="Settings navigation destination"
+              onClick={() => {
+                if (id === activeTab) return;
+                scroll.current[activeTab] = content.current?.scrollTop ?? 0;
+                setNotice('');
+                if (loaded) setError('');
+                onChangeTab(id);
+              }}
+              className="flex items-center gap-3 rounded-ds-sm px-2 py-2 text-body-sm font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)] md:px-3 md:text-body">
+              <TabIcon size={16} className="hidden sm:block" aria-hidden />{label}
+            </button>
+          ))}
+        </div>
+      </aside>
+      <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-[844px] space-y-4 px-4 py-5 md:p-8">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-title font-semibold">{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
+          {activeTab === 'general' && onOrganization && <Button variant="quiet" onClick={onOrganization}>Org chart &amp; A2A</Button>}
         </header>
-
+        {!loaded && !error && <p role="status" className="text-body-sm text-[var(--ink-secondary)]">Loading settings…</p>}
+        {!loaded && error && <Button variant="quiet" onClick={() => { setError(''); void loadAll(); }}>Retry settings</Button>}
+        {loaded && initialServerId && activeTab === 'mcp' && !mcpServers.some((server) => server.id === initialServerId) &&
+          <p role="status">This connection is unavailable.</p>}
         {error ? (
           <div
             role="alert"
@@ -572,8 +562,8 @@ export function SettingsView({
         ) : null}
 
         {/* TAB 1: GENERAL & GUARDRAILS */}
-        {activeTab === 'general' ? (
-          <div role="tabpanel" aria-label="General & Guardrails" className="space-y-5">
+        {loaded && activeTab === 'general' ? (
+          <div role="region" aria-label="General" className="space-y-5">
             <UpdateRow u={update} />
             {terminalSettings && <section className="terminal-settings" aria-label="Terminal permissions">
               <h2>Terminal</h2>
@@ -750,8 +740,8 @@ export function SettingsView({
         ) : null}
 
         {/* TAB 2: MCP CONNECTIONS */}
-        {activeTab === 'mcp' ? (
-          <div role="tabpanel" aria-label="MCP Connections" className="space-y-4">
+        {loaded && activeTab === 'mcp' ? (
+          <div role="region" aria-label="Apps &amp; MCP" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">
@@ -774,7 +764,7 @@ export function SettingsView({
                 </Button>
               </div>
             </div>
-            {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onClose={() => setCatalogOpen(false)} /> : null}
+            {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onClose={() => { setCatalogOpen(false); if (openCatalog) onBack(); }} /> : null}
             <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={capabilitiesChanged} />
 
             {addingMcp ? (
@@ -884,7 +874,9 @@ export function SettingsView({
                 return (
                   <div
                     key={srv.id}
-                    className="home-card"
+                    ref={initialServerId && srv.id === initialServerId ? targetServer : undefined}
+                    tabIndex={-1}
+                    className="home-card focus:outline-2 focus:outline-[var(--accent)]"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1033,8 +1025,8 @@ export function SettingsView({
         ) : null}
 
         {/* TAB 3: PLUGIN SKILLS */}
-        {activeTab === 'skills' ? (
-          <div role="tabpanel" aria-label="Plugin Skills" className="space-y-4">
+        {loaded && activeTab === 'skills' ? (
+          <div role="region" aria-label="Skills" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-body font-semibold text-[var(--ink)]">
@@ -1269,6 +1261,7 @@ export function SettingsView({
             </div>
           </div>
         ) : null}
+      </div>
       </div>
     </section>
   );

@@ -151,6 +151,8 @@ async function launch() {
       space_ids: [state.space_id],
     });
     state.agent_id = lead.id;
+    // The probe writes the first chat message, which suppresses Home's intro card.
+    if (process.argv.includes('--home-intro')) await api('/home', 'GET');
     await api('/engines/eng_codex/test', 'POST', { agent_id: state.agent_id, space_id: state.space_id });
 
     writeFileSync(stateFile, JSON.stringify(state, null, 2));

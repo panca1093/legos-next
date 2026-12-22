@@ -4,7 +4,7 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 
 ## Sub-features
 
-- MC-1 Settings › MCP Connections opens the shared catalog (search, category chips, Add by URL) and adds an app to no agent.
+- MC-1 Settings › Apps & MCP opens the shared catalog (search, category chips, Add by URL) and adds an app to no agent.
 - MC-2 The agent inspector Tools tab opens the same catalog; adding there allows only that agent.
 - MC-3 Capabilities lists the allowed item for the agent's next session.
 - MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only, with Copy and per-source Move.
@@ -14,7 +14,7 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 
 ## How to get to it (user POV)
 
-Account menu → Settings, MCP & skills → MCP Connections (Add apps, Add MCP server, Found in your harnesses) or Plugin Skills. For an agent, open Account menu → Settings, MCP & skills → Org chart & A2A → Agent roster → Open → Tools → Add apps. The Edit panel and Settings drawer link back to Settings for definitions.
+Account menu → Settings, MCP & skills → Apps & MCP (Add apps, Add MCP server, Found in your harnesses) or Skills. For an agent, open Account menu → Settings, MCP & skills → Org chart & A2A → Agent roster → Open → Tools → Add apps. The Edit panel and Settings drawer link back to Settings for definitions.
 
 ## Driving it with verify-legos
 
@@ -22,11 +22,11 @@ Preconditions: build both binaries as in the feature index. Use Chrome. The harn
 
 ```sh
 export RUN_ID="g12-$(date +%s)"
-node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id "$RUN_ID"
+node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id "$RUN_ID" --home-intro
 node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id "$RUN_ID"
 ```
 
-- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID"`. Expect six `PASS` lines: the fake-HOME server and skill are listed with their source path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
+- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID" --home-intro`. Verify Home → Add apps → Close, both inspector links and rail Back preserve focus and the unsent chat draft. Then check that the fake-HOME server and skill are listed with their source path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
 - **MC-5** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::move`. Expect `move_retry_reuses_copy_and_stale_credentials_fail_verification`, `move_server_json_keeps_siblings_and_rejects_drift_foreign_and_conflicts`, `move_server_removes_only_the_selected_entry_and_survives_reopen`, `move_skill_rejects_conflicting_studio_skill_and_drift` and `move_skill_removes_only_that_directory_and_retries_after_failed_removal` to pass.
 - **MC-6** — run `cargo test --locked --manifest-path daemon/Cargo.toml mcp_oauth mcp_gateway composio g12`. Expect PKCE sign-in, refresh and revoke, allow-list filtering and audit, Composio, and sealed-secret checks to pass.
 - **MC-7** — Run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::` for path, key and concurrent edit checks. Run `node e2e/f12-ui.mjs --shots "${TMPDIR:-/tmp}/legos-verify-evidence-$RUN_ID"` after cleanup so its isolated Vite server can start. Expect both server and skill Re-sync to restore drift and preserve unrelated entries.

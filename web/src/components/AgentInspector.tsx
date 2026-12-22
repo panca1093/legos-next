@@ -2,7 +2,7 @@ import { CircleCheck, Clock, FileClock, ListChecks, MessageSquare, Plug } from '
 import { shortTime } from '../lib/conversations';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useId, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ChangeEvent, type MouseEvent, type ReactNode } from 'react';
 import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
 import { ApiError, errorText, setAgentAccess, type Client, type Page, type Schema } from '../lib/client';
 import { AgentCapabilityList } from './CapabilitiesSettings';
@@ -63,7 +63,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
   activeFile?: AgentFileName;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
-  onSettings?: (tab: 'mcp' | 'skills') => void;
+  onSettings?: (tab: 'mcp' | 'skills', trigger?: HTMLButtonElement) => void;
   onHomeChat?: () => void;
   onSession?: (session: Session) => void;
   onRun?: (run: Run) => void;
@@ -241,8 +241,8 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
         {capabilities?.length === 0 && !available.length && <p className={muted}>No capabilities reported.</p>}
         {toolsError && <Retry message={toolsError} onRetry={() => setToolsRetry((count) => count + 1)} />}
         {tab === 'tools' && <div className="flex flex-wrap justify-center gap-2 pt-3">
-          <Button variant="accent" size="sm" icon="plug" onClick={() => onSettings?.('mcp')}>MCP settings</Button>
-          <Button variant="quiet" size="sm" trailing="arrowRight" onClick={() => onSettings?.('skills')}>Skills settings</Button>
+          <Button variant="accent" size="sm" icon="plug" onClick={(event?: MouseEvent<HTMLButtonElement>) => onSettings?.('mcp', event?.currentTarget)}>MCP settings</Button>
+          <Button variant="quiet" size="sm" trailing="arrowRight" onClick={(event?: MouseEvent<HTMLButtonElement>) => onSettings?.('skills', event?.currentTarget)}>Skills settings</Button>
         </div>}
       </section>}
       {tab === 'chats' && <section className="space-y-2">

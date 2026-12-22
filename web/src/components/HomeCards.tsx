@@ -16,7 +16,7 @@ export type HomeContext = {
   onName: (name: string) => Promise<void>;
   onEntry: (entry: 'plan' | 'task' | 'brainstorm') => Promise<void>;
   onTour: () => void;
-  onApps?: () => void;
+  onApps?: (trigger: HTMLButtonElement) => void;
   onWork: () => void;
   onDraft: (draft: Draft, action: DraftAction, value?: string) => Promise<void>;
   chooseFolder?: () => Promise<string | null>;
@@ -60,7 +60,7 @@ export function HomeNameCard({ home, onName }: { home: Schema['Home']; onName: H
 
 const choice = 'group flex flex-col items-start gap-3 rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50';
 
-export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: string; onApps?: () => void }) {
+export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: string; onApps?: (trigger: HTMLButtonElement) => void }) {
   const [setup, setSetup] = useState<{ engine: string; model: string; apps: number } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -94,7 +94,7 @@ export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: 
     <h3 className="text-heading">Your setup</h3>
     <ul className="grid gap-2">
       <li className={line}><Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span><b className="font-semibold text-[var(--ink)]">{setup.engine}</b> is ready{setup.model ? ` with ${setup.model}` : ''}.</span></li>
-      <li className={line}><Unplug className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span>{setup.apps ? `${setup.apps} ${setup.apps === 1 ? 'app' : 'apps'} connected.` : <>No apps connected yet.{onApps && <> <button type="button" className="font-medium text-[var(--accent)] underline-offset-2 hover:underline" onClick={onApps}>Connect an app</button></>}</>}</span></li>
+      <li className={line}><Unplug className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span>{setup.apps ? `${setup.apps} ${setup.apps === 1 ? 'app' : 'apps'} connected.` : <>No apps connected yet.{onApps && <> <button type="button" className="font-medium text-[var(--accent)] underline-offset-2 hover:underline" onClick={(event) => onApps(event.currentTarget)}>Connect an app</button></>}</>}</span></li>
       <li className={line}><ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden /><span>I'll ask before using an app. Drafts stay here for your review.</span></li>
     </ul>
   </div>;

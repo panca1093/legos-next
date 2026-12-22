@@ -242,11 +242,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
   const packetSeqRef = useRef(0);
-  const [view, setView] = useState<View>(() => isPhone() ? 'home' : 'sessions');
+  const [view, setView] = useState<Exclude<View, 'settings'>>(() => isPhone() ? 'home' : 'sessions');
   const [home, setHome] = useState<Schema['Home']>();
   const [drafts, setDrafts] = useState<Schema['Draft'][]>([]);
   const [showWork, setShowWork] = useState(false);
-  const [tour, setTour] = useState<{ view: View; active: string; left: boolean; right: boolean }>();
+  const [tour, setTour] = useState<{ view: typeof view; active: string; left: boolean; right: boolean }>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
@@ -288,7 +288,49 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
   const [right, setRight] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('view') !== 'settings') return 'general';
+    if (query.has('app')) return 'mcp';
+    const section = query.get('section');
+    return section === 'mcp' || section === 'skills' ? section : 'general';
+  });
+  const [settingsEntry, setSettingsEntry] = useState<{ openCatalog?: boolean; initialServerId?: string } | undefined>(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('view') !== 'settings') return undefined;
+    const app = query.get('app');
+    return app === 'add' ? { openCatalog: true } : { initialServerId: app || undefined };
+  });
+  const settingsTrigger = useRef<HTMLElement | null>(null);
+  const settingsOpen = Boolean(settingsEntry);
+
+  useLayoutEffect(() => {
+    if (settingsOpen || !settingsTrigger.current) return;
+    settingsTrigger.current.focus({ preventScroll: true });
+    settingsTrigger.current = null;
+  }, [settingsOpen]);
+
+  function openSettings(tab: SettingsTab, trigger?: HTMLElement, openCatalog = false) {
+    if (settingsOpen) return;
+    settingsTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSettingsTab(tab);
+    setSettingsEntry({ openCatalog });
+  }
+
+  function navigateRail(next: View, trigger?: HTMLButtonElement) {
+    if (next === 'settings') {
+      openSettings(settingsTab, trigger);
+      return;
+    }
+    settingsTrigger.current = null;
+    setSettingsEntry(undefined);
+    setProfile(undefined);
+    if (!phone) {
+      setActivity(false);
+      if (next === 'sessions') setLeft(true);
+    }
+    setView(next);
+  }
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
   const terminalRequest = useRef(0);
   const refreshTerminal = useCallback(async () => {
@@ -401,7 +443,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
 
   function toggleTerminal() {
     if (!terminalAvailable) return;
-    if (view === 'sessions' && fullTerminal) {
+    if (!settingsOpen && view === 'sessions' && fullTerminal) {
       if (lastNonTerminal.current) {
         setActive(lastNonTerminal.current);
       } else {
@@ -411,6 +453,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       return;
     }
     if (!terminalOpen && terminalBlocked) return;
+    settingsTrigger.current = null;
+    setSettingsEntry(undefined);
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
@@ -945,6 +989,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
   const openNeeds = () => {
+    settingsTrigger.current = null;
+    setSettingsEntry(undefined);
     if (phone || (view !== 'home' && view !== 'board')) setView('sessions');
     if (phone) {
       setRight(true);
@@ -1006,7 +1052,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
-    ? { api, home, drafts, showWork, onApps: () => { setSettingsTab('mcp'); setView('settings'); }, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
+    ? { api, home, drafts, showWork, onApps: (trigger) => openSettings('mcp', trigger, true), onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
         chooseFolder: isTauri() && node.kind === 'local' ? chooseFolder : undefined, onRemote: remoteCheck }
     : undefined;
   const customAgents = agents.filter(isCustomAgent);
@@ -1204,7 +1250,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const isStudioPage = view === 'home' || view === 'board';
   const showPageLibrary = isStudioPage && !phone && left;
   const resizeSidebar = (value: number) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); };
-  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={view === 'sessions' ? conversation?.key ?? active : undefined} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
+  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={view === 'sessions' ? conversation?.key ?? active : undefined} width={width} needs={needsSessions} visible={!settingsOpen && (view === 'sessions' || showPageLibrary)}
                 page={isStudioPage ? view : undefined} onDashboard={() => setView('home')} onBoard={() => setView('board')}
                 onOpen={(next) => { setView('sessions'); open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
@@ -1281,15 +1327,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        {!phone && <NavRail view={view} onTheme={toggleTheme} dark={dark}
-          activityOpen={activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => {
-            setProfile(undefined);
-            setActivity(false);
-            if (next === 'sessions') setLeft(true);
-            setView(next);
-          }} onToggleAccount={() => setAccount(!account)} />}
+        {!phone && <NavRail view={settingsOpen ? 'settings' : view}
+          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account}
+          onChangeView={navigateRail} onToggleAccount={() => setAccount(!account)} />}
         {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
-          <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
+          <button className="account-action" type="button" onClick={(event) => {
+            const avatar = event.currentTarget.closest('.workbench-body')?.querySelector<HTMLButtonElement>('.account-avatar');
+            openSettings(settingsTab, avatar ?? undefined);
+            setAccount(false);
+          }}>
             <Settings size={15} aria-hidden />
             Settings, MCP &amp; skills
             {pair.items.length > 0 && <span className="nav-badge" aria-label={`${pair.items.length} pending device approval`}>{pair.items.length}</span>}
@@ -1309,8 +1355,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             Forget paired node
           </button>
         </div>}
-        {view !== 'sessions' && !isStudioPage && <div className="view-drag" data-tauri-drag-region />}
-        {showPageLibrary && <>
+        {(settingsOpen || (view !== 'sessions' && !isStudioPage)) && <div className="view-drag" data-tauri-drag-region />}
+        {showPageLibrary && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <div className="page-library">
             <header className="studio-page-bar">
               <span className="text-body font-semibold tracking-tight">{activity ? 'Activity' : 'Legos Studio'}</span>
@@ -1321,8 +1367,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           </div>
           <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
             defaultValue={defaultWidth('--sidebar-width')} label="Resize page sidebar" onChange={resizeSidebar} />
-        </>}
-        {isStudioPage && <div className="studio-page">
+        </div>}
+        {isStudioPage && <div className="studio-page" style={{ display: settingsOpen ? 'none' : undefined }}>
           <header className="studio-page-bar" data-tauri-drag-region>
             {!showPageLibrary && !phone && <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar"
               aria-expanded={false} title="Toggle sidebar (⌘B)" onClick={() => setLeft(true)}><PanelLeft size={14} aria-hidden /></button>}
@@ -1333,7 +1379,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
           : <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />}
         </div>}
-        {view === 'agents' ? (
+        {view === 'agents' && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <AgentsView
             api={api}
             agents={agents.filter(isVisibleAgent)}
@@ -1375,10 +1421,13 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               setPacketsCursor(data.next_cursor ?? null);
             }}
           />
-        )
-        : view === 'settings' ? (
+        </div>}
+        {settingsEntry && (
           <SettingsView
-            onOrganization={() => setView('agents')}
+            onBack={() => setSettingsEntry(undefined)}
+            openCatalog={settingsEntry.openCatalog}
+            initialServerId={settingsEntry.initialServerId}
+            onOrganization={() => navigateRail('agents')}
             api={api}
             daemonOrigin={node.origin}
             update={update}
@@ -1395,8 +1444,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             onTerminalChanged={refreshTerminal}
             pairRequests={pair}
           />
-        ) : null}
-        <div className="workbench-main" hidden={view !== 'sessions'}>
+        )}
+        <div className="workbench-main" hidden={settingsOpen || view !== 'sessions'}>
           <WorkbenchBar
             sidebarTitle={activity && !phone ? 'Activity' : 'Legos Studio'}
             onNewSession={() => {
@@ -1423,7 +1472,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
               {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
-                visible={view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
+                visible={!settingsOpen && view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
@@ -1442,7 +1491,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget}
-                    visible={view === 'sessions' && fullTerminal} dark={dark} />
+                    visible={!settingsOpen && view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}
             </div>
@@ -1478,7 +1527,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
                   activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
                   onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
-                  onSettings={next => { setSettingsTab(next); setView('settings'); }}
+                  onSettings={openSettings}
                   onOpenOrganization={() => setView('agents')} onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
                   onSession={session => open(sessionTab(session))}
                   onRun={run => showSource({ chat_id: run.session_id || '', chat_kind: run.session_id ? 'session' : 'agent',
@@ -1500,10 +1549,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         onAddNode={onAddNode}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
-        terminalOpen={fullTerminal && view === 'sessions'}
+        terminalOpen={!settingsOpen && fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
-      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => undefined} />}
+      {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}
     </div>
     {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}

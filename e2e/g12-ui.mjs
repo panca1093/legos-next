@@ -52,18 +52,62 @@ try {
   await page.addInitScript((v) => sessionStorage.setItem('legos.pairing', v), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
   await page.goto(state.web_url);
 
-  // CP-8/CP-11: Settings > MCP Connections
+  const rail = page.getByRole('navigation', { name: 'Primary navigation' });
+  const settings = button('Settings', rail);
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  const back = button('Back from settings');
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  await composer.click();
+  await page.keyboard.insertText('Unsent settings draft');
+  if (process.argv.includes('--home-intro')) {
+    const connect = button('Connect an app');
+    await connect.click();
+    const dialog = page.getByRole('dialog', { name: 'Add apps' });
+    await button('Close', dialog).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert(await connect.evaluate((el) => document.activeElement === el));
+    assert.equal(await composer.textContent(), 'Unsent settings draft');
+    pass('G13 Home opens Add apps and close restores focus and draft');
+  }
+  const filter = page.getByRole('searchbox', { name: 'Filter workspace' });
+  await filter.fill('Rhea');
+  const toggle = button('Toggle inspector');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  const tools = page.getByRole('tablist', { name: 'Agent inspector' }).getByRole('tab', { name: 'Tools' });
+  await tools.click();
+  for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
+    const caller = button(entry);
+    await caller.click();
+    assert.equal(await button(section, sections).getAttribute('aria-current'), 'page');
+    await back.click();
+    assert(await caller.evaluate((el) => document.activeElement === el));
+    assert.equal(await tools.getAttribute('aria-selected'), 'true');
+    assert.equal(await filter.inputValue(), 'Rhea');
+    assert.equal(await composer.textContent(), 'Unsent settings draft');
+  }
+  pass('G13 inspector destinations preserve the selected tab, focus, filter and draft');
+  await settings.click();
+  assert.equal(await sections.count(), 1, 'Settings provides persistent section navigation');
+  for (const label of ['General', 'Apps & MCP', 'Skills']) {
+    await button(label, sections).click();
+    assert.equal(await button(label, sections).getAttribute('aria-current'), 'page');
+  }
+  await button('Back from settings').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Settings');
+  pass('G13 rail navigation and return focus');
+
+  // CP-8/CP-11: Settings > Apps & MCP
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  await button('Apps & MCP', sections).click();
   const found = page.getByRole('region', { name: 'Found in your harnesses' });
   await found.getByRole('heading', { name: /harness-demo/ }).waitFor();
   await found.getByText(home, { exact: false }).first().waitFor();
   pass('CP-4/8 Found in your harnesses lists the fake-HOME server');
-  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await button('Skills', sections).click();
   await page.getByRole('region', { name: 'Found in your harnesses' }).getByRole('heading', { name: /Review Helper/ }).waitFor();
   pass('CP-4/8 Found in your harnesses lists the fake-HOME skill');
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  await button('Apps & MCP', sections).click();
 
   await button('Add apps').click();
   const catalog = page.getByRole('dialog', { name: 'Add apps' });
