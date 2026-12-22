@@ -280,6 +280,133 @@ try {
   assert(Math.abs((tabBox.y + tabBox.height / 2) - (addBox.y + addBox.height / 2)) <= 2);
   step('Opening an Activity session returns to chat and the New tab button aligns with the selected tab');
 
+  const workspaceSettings = '/workspace/settings';
+  const fixturePatch = async (body) => {
+    const { etag } = await request(workspaceSettings);
+    return request(workspaceSettings, { method: 'PATCH', headers: { 'if-match': etag }, body });
+  };
+  const { etag: nullVersion } = await fixturePatch({ monthly_spend_limit_usd: null, token_budget: null });
+  const loading = Promise.withResolvers();
+  const writes = [];
+  let settingsReads = 0;
+  let saveGate;
+  let failSave = false;
+  const settingsRoute = '**/api/v1/workspace/settings';
+  await page.route(settingsRoute, async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') {
+      if (settingsReads++ > 0) await loading.promise;
+      return route.continue();
+    }
+    if (req.method() !== 'PATCH') return route.continue();
+    writes.push({ version: req.headers()['if-match'], body: req.postDataJSON() });
+    await saveGate?.promise;
+    if (failSave) {
+      return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, json: { detail: 'Fixture write unavailable.' } });
+    }
+    return route.continue();
+  });
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const limits = page.getByRole('region', { name: 'Monthly limits' });
+  const usdLimit = limits.getByLabel('Monthly USD limit');
+  const tokenLimit = limits.getByLabel('Unpriced token limit');
+  const saveLimits = limits.getByRole('button', { name: 'Save limits' });
+  const cancelLimits = limits.getByRole('button', { name: 'Cancel limit edits' });
+  const saved = limits.getByText('Limits saved.', { exact: true });
+  await limits.getByText('Loading limits…', { exact: true }).waitFor();
+  assert.equal(await usdLimit.count(), 0);
+  assert.deepEqual(writes, []);
+  loading.resolve();
+  await usdLimit.waitFor();
+  assert.equal(await usdLimit.inputValue(), '');
+  assert.equal(await tokenLimit.inputValue(), '');
+  assert.equal(await limits.getByPlaceholder('No limit').count(), 2);
+  await limits.getByText(/USD spent: \$100\.00/).waitFor();
+  assert.equal(await saveLimits.isDisabled(), true);
+  await usdLimit.press('Tab');
+  await tokenLimit.press('Tab');
+  await usdLimit.fill('-1');
+  await tokenLimit.press('Tab');
+  assert.equal(await saveLimits.isDisabled(), true);
+  await limits.getByText(/non-negative USD amount/).waitFor();
+  await usdLimit.fill('150');
+  await tokenLimit.fill('1.5');
+  assert.equal(await saveLimits.isDisabled(), true);
+  await limits.getByText(/whole number of tokens/).waitFor();
+  await cancelLimits.click();
+  assert.equal(await usdLimit.inputValue(), '');
+  assert.equal(await tokenLimit.inputValue(), '');
+  assert.equal(await saveLimits.isDisabled(), true);
+  assert.deepEqual(writes, []);
+  step('Monthly limits issue zero PATCH requests while loading, inspecting nulls, tabbing, validating or cancelling');
+
+  saveGate = Promise.withResolvers();
+  await usdLimit.fill('0');
+  await tokenLimit.fill('0');
+  await limits.getByText(/A zero USD limit is already reached.*A zero token limit is already reached/).waitFor();
+  await saveLimits.click();
+  await waitFor(async () => writes.length, (count) => count === 1, 'zero limit write was not sent');
+  assert.deepEqual(writes[0], { body: { monthly_spend_limit_usd: 0, token_budget: 0 }, version: nullVersion });
+  assert.equal(await saved.count(), 0);
+  await limits.getByRole('button', { name: 'Saving…' }).waitFor();
+  saveGate.resolve();
+  await saved.waitFor();
+  saveGate = undefined;
+  const zero = await request(workspaceSettings);
+  assert.equal(zero.data.monthly_spend_limit_usd, 0);
+  assert.equal(zero.data.token_budget, 0);
+  assert.equal(await usdLimit.inputValue(), '0');
+  assert.equal(await tokenLimit.inputValue(), '0');
+
+  await usdLimit.fill('');
+  await saveLimits.click();
+  await saved.waitFor();
+  assert.deepEqual(writes[1], { body: { monthly_spend_limit_usd: null }, version: zero.etag });
+  const cleared = await request(workspaceSettings);
+  assert.equal(cleared.data.monthly_spend_limit_usd, null);
+  assert.equal(cleared.data.token_budget, 0);
+  step('Monthly limits wait for acknowledgment, send explicit zeros, and clear one limit with a null-only PATCH');
+
+  await usdLimit.fill('50');
+  await limits.getByText(/spend has already reached the draft USD limit/).waitFor();
+  failSave = true;
+  await saveLimits.click();
+  await limits.getByText('Fixture write unavailable.', { exact: true }).waitFor();
+  assert.equal(await usdLimit.inputValue(), '50');
+  assert.equal(await tokenLimit.inputValue(), '0');
+  assert.equal(await saved.count(), 0);
+  assert.deepEqual(writes[2], { body: { monthly_spend_limit_usd: 50 }, version: cleared.etag });
+
+  failSave = false;
+  const concurrent = await fixturePatch({ token_budget: 1200 });
+  const staleResponse = page.waitForResponse((res) =>
+    res.url().endsWith(workspaceSettings) && res.request().method() === 'PATCH' && res.status() === 412);
+  await saveLimits.click();
+  await staleResponse;
+  await limits.getByText('Current · USD No limit · Unpriced tokens 1200', { exact: true }).waitFor();
+  await limits.getByText('Your draft · USD 50 · Unpriced tokens 0', { exact: true }).waitFor();
+  assert.equal(await usdLimit.inputValue(), '50');
+  assert.equal(await tokenLimit.inputValue(), '0');
+  assert.equal(await saveLimits.isDisabled(), true);
+  assert.deepEqual(writes[3], { body: { monthly_spend_limit_usd: 50 }, version: cleared.etag });
+  await limits.scrollIntoViewIfNeeded();
+  await screenshots(page, 'ui', 'monthly-limits-conflict');
+
+  await limits.getByRole('button', { name: 'Keep my edits' }).click();
+  assert.equal(await usdLimit.inputValue(), '50');
+  assert.equal(await tokenLimit.inputValue(), '1200');
+  assert.equal(writes.length, 4);
+  await saveLimits.click();
+  await saved.waitFor();
+  assert.deepEqual(writes[4], { body: { monthly_spend_limit_usd: 50 }, version: concurrent.etag });
+  const retried = await request(workspaceSettings);
+  assert.equal(retried.data.monthly_spend_limit_usd, 50);
+  assert.equal(retried.data.token_budget, 1200);
+  assert.equal(writes.length, 5);
+  await page.unroute(settingsRoute);
+  step('Monthly limits retain the draft through 503 and 412, compare both fields, and retry with the latest version');
+
   if (prototype) {
     const reference = await context.newPage();
     await reference.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));

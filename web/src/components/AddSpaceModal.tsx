@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, IconButton } from 'virtual:legos-design-system';
-import { readUsdLimit } from './BudgetEditor';
+import { readUsdLimit } from '../lib/budgetLimits';
 import { attachRepository, errorText, type Client, type Schema } from '../lib/client';
 import type { Tree } from './WorkspaceSidebar';
 import './library.css';

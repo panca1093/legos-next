@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Field, IconButton } from 'virtual:legos-design-system';
 import { errorText, type Client, type Schema } from '../lib/client';
+import { readTokenLimit, readUsdLimit } from '../lib/budgetLimits';
 
 export type BudgetTarget = { scope: 'workspace' | 'space' | 'agent'; scope_id: string; name: string };
 export const workspaceBudget: BudgetTarget = { scope: 'workspace', scope_id: 'workspace', name: 'Workspace' };
@@ -8,16 +9,6 @@ export const workspaceBudget: BudgetTarget = { scope: 'workspace', scope_id: 'wo
 export function usd(value: number | string | null | undefined) {
   return value == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',
     maximumFractionDigits: Number(value) !== 0 && Math.abs(Number(value)) < 0.01 ? 6 : 2 }).format(Number(value));
-}
-
-export function readUsdLimit(input: string) {
-  const value = input.trim();
-  if (!value) return null;
-  const amount = Number(value);
-  if (!/^\d*\.?\d+$/.test(value) || !Number.isFinite(amount)) {
-    throw new Error('Enter a non-negative USD amount or leave the field blank.');
-  }
-  return amount;
 }
 
 export function BudgetEditor({ api, target, onClose, onSaved }: {
@@ -50,14 +41,10 @@ export function BudgetEditor({ api, target, onClose, onSaved }: {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!etag || saving) return;
-    const tokenLimit = tokens.trim() === '' ? null : Number(tokens);
-    if (workspace && tokenLimit !== null && (!/^\d+$/.test(tokens.trim()) || !Number.isSafeInteger(tokenLimit))) {
-      setError('Enter a whole number of tokens or leave the field blank.');
-      return;
-    }
     setSaving(true);
     setError('');
     try {
+      const tokenLimit = workspace ? readTokenLimit(tokens) : null;
       await api.request(path, 'PATCH', {
         [field]: readUsdLimit(cap),
         ...(workspace && { token_budget: tokenLimit }),

@@ -1,3 +1,4 @@
+import { MonthlyLimits } from './MonthlyLimits';
 import { type usePendingPairRequests } from './PairRequestPrompt';
 import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Field, IconButton } from 'virtual:legos-design-system';
@@ -61,13 +62,7 @@ export function SettingsView({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   // Workspace settings
-  const [ws, setWs] = useState<Schema['WorkspaceSettings']>({
-    default_policy: 'accept-edits',
-    auto_memory: true,
-    auto_clean_worktrees: true,
-    monthly_spend_limit_usd: 500,
-    token_budget: 80000,
-  });
+  const [ws, setWs] = useState<Schema['WorkspaceSettings']>({});
   const [wsEtag, setWsEtag] = useState<string | null>(null);
 
   // MCP servers
@@ -298,62 +293,7 @@ export function SettingsView({
             update={update} dark={dark} onToggleDark={onToggleDark} onOrganization={onOrganization} returnToOrganization={returnToOrganization}
             policy={ws.default_policy} onPolicyChange={(default_policy) => patchWorkspace({ default_policy })}
             terminalSettings={terminalSettings} onTerminalChanged={onTerminalChanged} pairRequests={pairRequests}
-            limits={
-            <section className="home-card space-y-4">
-              <h2 className="font-display text-body font-semibold text-[var(--ink)]">
-                Hard-Stop Budgets
-              </h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--muted)]">
-                    Monthly spend hard-stop (USD)
-                  </span>
-                  <input data-ds-raw="number"
-                    type="number"
-                    min={0}
-                    max={50000}
-                    step={25}
-                    value={Number(ws.monthly_spend_limit_usd ?? 500)}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setWs((prev) => ({ ...prev, monthly_spend_limit_usd: val }));
-                    }}
-                    onBlur={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 0) {
-                        void patchWorkspace({ monthly_spend_limit_usd: val });
-                      }
-                    }}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-label font-medium text-[var(--muted)]">
-                    Monthly token budget
-                  </span>
-                  <input data-ds-raw="number"
-                    type="number"
-                    min={0}
-                    step={10000}
-                    value={Number(ws.token_budget ?? 80000)}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setWs((prev) => ({ ...prev, token_budget: val }));
-                    }}
-                    onBlur={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 0) {
-                        void patchWorkspace({ token_budget: Math.trunc(val) });
-                      }
-                    }}
-                    className="w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 font-mono text-mono text-[var(--ink)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </label>
-
-              </div>
-            </section>
-            }
+            limits={<MonthlyLimits api={api} onSaved={() => void loadAll()} />}
           />
         ) : null}
 
