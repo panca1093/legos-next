@@ -139,11 +139,12 @@ try {
 
   const tree = page.getByRole('complementary', { name: 'Workspace tree' });
   git('branch', 'branch-from-git');
-  await tree.getByRole('button', { name: /^Hiding \d+ other branch(?:es)?$/ }).click({ timeout: 12_000 });
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('repo');
   const externalBranch = tree.getByText('branch-from-git', { exact: true }).first();
   await externalBranch.waitFor();
   git('branch', '-d', 'branch-from-git');
   await externalBranch.waitFor({ state: 'hidden', timeout: 12_000 });
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
   step('external Git branch changes update the open sidebar without reloading');
 
   await tree.getByRole('button', { name: 'New session', exact: true }).click();

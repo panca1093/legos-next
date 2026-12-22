@@ -105,11 +105,8 @@ try {
   await shot('markdown-reply');
   step('agent reply renders a table, ordered and bullet lists, a code fence and bold');
 
-  const other = page.getByRole('button', { name: /^Hiding \d+ other branch/ });
-  await other.waitFor();
-  assert.match(await other.innerText(), /Hiding 7 other branches/);
   await shot('tree-collapsed');
-  await other.click();
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('fixture');
   const longBranch = page.getByRole('button', { name: 'chore/LOAN-2599-uat-scale-and-wiki', exact: true }).first();
   await longBranch.waitFor();
   assert.equal(await longBranch.getAttribute('title'), 'chore/LOAN-2599-uat-scale-and-wiki');
@@ -117,7 +114,8 @@ try {
   assert.equal(await label.evaluate((el) => getComputedStyle(el).textOverflow), 'ellipsis');
   assert(await label.evaluate((el) => el.scrollWidth > el.clientWidth), 'long branch name is truncated with an ellipsis');
   await shot('tree-expanded');
-  step('the tree shows worktree and default branches, the rest behind "Hiding N other branches"');
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
+  step('the tree lists worktree and default branches; other branches appear when filtered');
 
   await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
   await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();

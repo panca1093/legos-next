@@ -195,7 +195,6 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [catalog, setCatalog] = useState<BranchList>();
   const [error, setError] = useState('');
-  const [allBranches, setAllBranches] = useState(false);
   const [removing, setRemoving] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -253,8 +252,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
     .map(({ name }) => ({ key: `branch:${name}`, branch: name, sessions: [], worktree: undefined }));
   const branches = [...worktrees, ...catalogRows];
   const pinned = (row: typeof branches[number]) => Boolean(row.worktree) || row.branch === repo.source?.base_branch || row.branch === catalog?.current_branch;
-  const hidden = catalogRows.filter((row) => !pinned(row));
-  const rows = branches.filter((row) => filter || ((!hideEmpty || row.sessions.length > 0) && (allBranches || pinned(row))));
+  const rows = branches.filter((row) => filter || ((!hideEmpty || row.sessions.length > 0) && pinned(row)));
   const count = worktrees.reduce((total, { sessions }) => total + sessions.length, 0);
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const wholeRepo = wholeSpace || matches(repo.source?.name);
@@ -311,9 +309,6 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
           {canFold && expanded && <div className="branch-sessions">{sessions.map(renderSession)}</div>}
         </div>;
       })}
-      {!filter && !hideEmpty && hidden.length > 0 && <button type="button" className="tree-row branch-more" aria-expanded={allBranches} onClick={() => setAllBranches(!allBranches)}>
-        {allBranches ? 'Hide other branches' : `Hiding ${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
-      </button>}
     </div>}
   </div>;
 }
