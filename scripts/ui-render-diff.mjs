@@ -120,7 +120,8 @@ const open = async (side, screen, theme) => {
   await page.goto(`http://127.0.0.1:${side === 'proto' ? protoPort : webPort}/${query}`);
   if (screen.nav === 'Org chart & A2A') await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   if (['Agent Dashboard', 'Work Items'].includes(screen.nav)) await page.getByRole('button', { name: 'Sessions & code', exact: true }).click();
-  if (screen.nav) await page.getByRole('button', { name: screen.nav, exact: true }).click({ timeout: 20000 });
+  const destination = side === 'proto' && screen.nav === 'Org chart & A2A' ? 'View organization' : screen.nav;
+  if (destination) await page.getByRole('button', { name: destination, exact: true }).click({ timeout: 20000 });
   else await page.getByRole('heading').first().waitFor({ timeout: 20000 });
   await sleep(600);
   const items = await page.evaluate(collect);
