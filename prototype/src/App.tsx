@@ -888,6 +888,10 @@ export default function App() {
         ],
       };
       setSessions((prev) => [newSession, ...prev]);
+      if (spaceObj) {
+        setAgents((prev) => prev.map((ag) => (ag.id === config.leadAgentId && !ag.spaces.includes(spaceObj.name)
+          ? { ...ag, spaces: [...ag.spaces, spaceObj.name] } : ag)));
+      }
       if (config.repoName && config.branch) {
         setSpaces((prev) =>
           prev.map((sp) =>
@@ -1364,6 +1368,10 @@ export default function App() {
                   onResetHealthz={resetHealthz}
                   onSendCustomMessage={handleSendCustomMessage}
                   onAcceptSlowGoal={handleAcceptSlowGoal}
+                  onChangeLead={(agentId) => {
+                    if (session.spaceId === 'direct') handleOpenDirectAgent(agentId);
+                    else setSessions((prev) => prev.map((x) => (x.id === session.id ? { ...x, leadAgentId: agentId } : x)));
+                  }}
                 />
               ) : null
     );

@@ -329,6 +329,49 @@
       })));
   }
 
+  function AgentPicker(p) {
+    var st = R.useState(false), open = st[0], setOpen = st[1], ref = R.useRef(null);
+    R.useEffect(function () {
+      if (!open) return;
+      function away(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+      function key(e) { if (e.key === "Escape") { setOpen(false); ref.current.querySelector("button").focus(); } }
+      document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
+      return function () { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+    }, [open]);
+    var current = p.agents.filter(function (a) { return a.id === p.value; })[0];
+    var inside = p.agents.filter(function (a) { return !a.outside; }), outside = p.agents.filter(function (a) { return a.outside; });
+    function row(a) {
+      return h("button", { key: a.id, type: "button", role: "menuitemradio", "aria-checked": p.value === a.id, disabled: p.disabled, className: "lx-menu-item",
+        onClick: function () { setOpen(false); if (a.id !== p.value) p.onChange(a.id); } },
+        a.avatar,
+        h("span", { className: "lx-menu-main" }, h("span", { className: "lx-menu-name" }, a.name), a.note && h("span", { className: "lx-menu-note" }, a.note)),
+        p.value === a.id && h(Icon, { name: "check", size: 14, className: "lx-menu-check" }));
+    }
+    var label = current ? h("span", { className: "lx-agent-label" }, current.avatar, h("span", { className: "lx-menu-name" }, current.name)) : "Pick an agent";
+    return h("div", { ref: ref, className: "lx-menu-root" },
+      h(ComposerChip, { label: label, detail: current && p.detail ? "· " + p.detail : undefined, menu: true, ariaLabel: "Agent", expanded: open,
+        onClick: function () { if (!open && p.onOpen) p.onOpen(); setOpen(!open); } }),
+      open && h("div", { role: "menu", "aria-label": "Agent", className: "lx-menu" },
+        h("div", { className: "lx-menu-list" },
+          p.spaceName && h("div", { className: "lx-menu-head" }, "In this space"),
+          inside.map(row),
+          p.spaceName && !inside.length && h("p", { className: "lx-menu-empty" }, "No agents yet"),
+          outside.length > 0 && h("div", { className: "lx-menu-head lx-menu-split" }, "Add to " + p.spaceName),
+          outside.map(row)),
+        current && h("label", { className: "lx-menu-field lx-menu-split" }, "Model",
+          p.models && p.models.length
+            ? h("select", { value: p.model || "", disabled: p.disabled, onChange: function (e) { p.onModel(e.target.value); } },
+              !p.model && h("option", { value: "" }, "Default"),
+              p.models.map(function (m) { return h("option", { key: m.id, value: m.id }, m.name); }))
+            : h("span", { role: "status" }, p.modelNote || "Default"))));
+  }
+
+  /* Where the work runs: text, not a control. */
+  function WorkContext(p) {
+    return h("span", { className: "lx-work-context", title: p.title },
+      p.icon && h(Icon, { name: p.icon, size: 14 }), h("span", null, p.children));
+  }
+
   function Composer(p) {
     var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
     R.useLayoutEffect(function () { var el = area.current; if ((p.autoGrow || p.studio) && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow, p.studio]);
@@ -398,5 +441,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
 })();

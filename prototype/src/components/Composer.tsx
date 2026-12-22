@@ -1,8 +1,12 @@
 import { ArrowUp, Check, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
 import { FOCUS, MENU, MENU_ITEM, useMenu } from './OnboardingV3';
+import { AgentIcon } from './AgentIcon';
+import { ENGINES } from '../data/initialData';
+import { HARNESS_MODELS } from '../data/agentHome';
+import type { AgentProfile } from '../types/studio';
 
 // A function, not a const: OnboardingV3 imports this file through OrchestratorChat, so FOCUS is not ready at load.
 const chip = () => `inline-flex h-control-sm min-w-0 max-w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
@@ -49,6 +53,76 @@ export function ComposerMenu<T extends string>({ icon, label, detail, title, opt
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The one place to say who does the work: chip "agent · model", card with the agents and that agent's model.
+ * With `spaceName`, agents outside the space are listed apart and join it when the session starts.
+ */
+export function AgentPicker({ agents, value, onChange, spaceName }: {
+  agents: AgentProfile[];
+  value: string;
+  onChange: (id: string) => void;
+  spaceName?: string;
+}) {
+  const { open, setOpen, rootRef } = useMenu();
+  const [models, setModels] = useState<Record<string, string>>({});
+  const current = agents.find((agent) => agent.id === value);
+  const model = current ? models[current.id] || HARNESS_MODELS[current.engine][0] : '';
+  const inside = spaceName ? agents.filter((agent) => agent.spaces.includes(spaceName)) : agents;
+  const outside = agents.filter((agent) => !inside.includes(agent));
+  const heading = 'px-3 py-1 text-label font-medium text-[var(--muted)]';
+  const row = (agent: AgentProfile) => (
+    <button key={agent.id} type="button" role="menuitemradio" aria-checked={agent.id === value} className={MENU_ITEM}
+      onClick={() => { onChange(agent.id); setOpen(false); }}>
+      <AgentIcon agent={agent} size="sm" showTooltip={false} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{agent.name}</span>
+        <span className="block truncate text-label text-[var(--muted)]">{agent.role} · {ENGINES[agent.engine].name}</span>
+      </span>
+      {agent.id === value ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden /> : null}
+    </button>
+  );
+  return (
+    <div ref={rootRef} className="relative min-w-0">
+      <ComposerChip aria-haspopup="menu" aria-expanded={open} aria-label="Agent" onClick={() => setOpen((v) => !v)}
+        label={current
+          ? <span className="flex items-center gap-1"><AgentIcon agent={current} size="sm" showTooltip={false} /><span className="font-medium text-[var(--ink)]">{current.name}</span></span>
+          : 'Pick an agent'}
+        detail={current ? `· ${model}` : undefined} />
+      {open ? (
+        <div role="menu" aria-label="Agent" className={`${MENU} bottom-full left-0 mb-2 w-64`}>
+          <div className="overflow-y-auto" style={{ maxHeight: 'calc(var(--space-8) * 8)' }}>
+            {spaceName ? <div className={heading}>In this space</div> : null}
+            {inside.map(row)}
+            {spaceName && !inside.length ? <p className="px-3 py-1 text-label text-[var(--muted)]">No agents yet</p> : null}
+            {outside.length ? <>
+              <div className={`${heading} mt-1 border-t border-[var(--line)] pt-2`}>Add to {spaceName}</div>
+              {outside.map(row)}
+            </> : null}
+          </div>
+          {current ? <label className="mt-1 flex items-center justify-between gap-2 border-t border-[var(--line)] px-3 pb-1 pt-2 text-body-sm text-[var(--muted)]">
+            Model
+            <select value={model} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
+              onChange={(e) => setModels((all) => ({ ...all, [current.id]: e.target.value }))}
+              className={`min-w-0 rounded-ds-sm border border-[var(--line)] bg-[var(--surface-2)] px-2 py-1 text-body-sm text-[var(--ink)] ${FOCUS}`}>
+              {HARNESS_MODELS[current.engine].map((name) => <option key={name}>{name}</option>)}
+            </select>
+          </label> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Where the work runs, as quiet text beside the agent: not a control, so it has no chip styling. */
+export function WorkContext({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1 px-1 font-mono text-mono-sm text-[var(--muted)]">
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{children}</span>
+    </span>
   );
 }
 
