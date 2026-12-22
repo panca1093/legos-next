@@ -149,25 +149,18 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
 
-  // 1. Open the agent picker: the named agents, with no model or handoff controls.
+  // 1. A home chat belongs to its agent, so it has no picker.
   const trigger = page.getByRole('button', { name: 'Agent', exact: true });
-  await trigger.waitFor({ timeout: 15000 });
-  await trigger.click();
-  const popover = page.getByRole('listbox', { name: 'Agents' });
-  await popover.waitFor();
-  await popover.getByRole('option', { name: /Antigravity/ }).waitFor();
-  await popover.getByRole('option', { name: /Codex/ }).click();
-  await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
-  await trigger.click();
+  await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 15000 });
+  assert.equal(await trigger.count(), 0);
   await shot('picker');
-  assert.equal(await popover.getByRole('button', { name: /Hand off/ }).count(), 0);
-  assert.equal(await page.getByRole('group', { name: 'Model' }).count(), 0);
-  step('agent picker lists the agents and leaves the model to agent settings');
+  step('a home chat has no agent picker');
 
-  // 2. Switch to the Claude agent from the same list.
-  await popover.getByRole('option', { name: /Claude Code/ }).click();
-  await trigger.filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
-  step('picking another agent switches the chat to it');
+  // 2. Claude Code is reached through its own home chat.
+  await page.getByRole('button', { name: /^Claude Code\s*lead/ }).click();
+  await page.getByRole('textbox', { name: 'Message' }).filter({ visible: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('tab', { name: /Claude Code/ }).waitFor({ timeout: 15000 });
+  step('the sidebar opens another agent in its own home chat');
 
   // 3. A handoff offer is declined from its card -> creates nothing.
   await api('/handoffs', 'POST', { chat_kind: 'agent', chat_id: claudeAgent.id, space_id: space, engine_id: 'eng_codex', title: 'Declined task', brief: 'Should not create an issue.' });

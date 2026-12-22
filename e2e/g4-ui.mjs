@@ -430,11 +430,7 @@ try {
   await second.close();
   pass('a second device opens the existing workspace without repeating teammate setup');
 
-  await page.getByRole('button', { name: 'Agent', exact: true }).click();
-  const available = page.getByRole('listbox', { name: 'Agents' });
-  await available.waitFor();
-  assert.equal(await available.getByRole('option', { name: /^(Gemini CLI|Kimi Code|GitHub Copilot|OpenCode|Pi)/ }).count(), 0);
-  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('button', { name: 'Agent', exact: true }).count(), 0);
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Org chart & A2A' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();

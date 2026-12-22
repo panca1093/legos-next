@@ -1338,7 +1338,7 @@ export function ChatThread({
             placeholder={`Message ${agentById(session.leadAgentId).name}…`}
             context={
               <>
-                <AgentPicker agents={agents} value={session.leadAgentId} onChange={onChangeLead} />
+                {isDirectChat ? null : <AgentPicker agents={agents} value={session.leadAgentId} onChange={onChangeLead} />}
                 {isDirectChat ? null : session.repoName
                   ? <WorkContext icon={GitBranch}>{session.repoName} / {session.branch || 'main'}</WorkContext>
                   : <WorkContext icon={FolderGit2}>Research space · no worktree</WorkContext>}

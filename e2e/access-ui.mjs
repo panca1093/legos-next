@@ -206,9 +206,8 @@ try {
   step('setting another session to Plan leaves the direct chat at its own Full access');
 
   // 5. Plan is disabled when the engine cannot enforce read-only mode.
-  await page.getByRole('button', { name: 'Agent', exact: true }).click();
-  await page.getByRole('listbox', { name: 'Agents' }).getByRole('option', { name: /Antigravity/ }).click();
-  await page.getByRole('button', { name: 'Agent', exact: true }).filter({ hasText: 'Antigravity' }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: /^Antigravity\s*lead/ }).click();
+  await page.getByRole('tab', { name: /Antigravity/ }).waitFor({ timeout: 15000 });
   await trigger.click();
   await menu.waitFor();
   await menu.getByText('This engine cannot enforce read-only mode').first().waitFor({ timeout: 15000 });

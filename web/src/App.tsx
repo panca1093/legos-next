@@ -1001,14 +1001,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
   const selectChatAgent = async (agentId: string) => {
     if (!conversation) return;
-    if (conversation.kind === 'agent') {
-      const target = agents.find((item) => item.id === agentId);
-      if (target) open(agentTab(target));
-      return;
-    }
-    if (conversation.kind === 'session') {
-      await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
-    }
+    await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
     await loadWorkspace();
   };
   const acceptHandoff = async (id: string) => {
@@ -1172,7 +1165,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
-                  agentControl={<ChatAgentPicker key={conversation.key}
+                  agentControl={conversation.kind === 'session' && <ChatAgentPicker key={conversation.key}
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
