@@ -99,7 +99,7 @@ export function WorkbenchBar({
                   onOpen(tabs[next]);
                   event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
                 }}>
-                {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' || tab.kind === 'identity' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
+                {tab.kind === 'session' ? <MessagesSquare size={13} aria-hidden /> : agent ? <AgentIcon agent={agent} size="xs" showTooltip={false} /> : tab.kind === 'file' ? <Icon name="file" size={14} className="text-[var(--accent)]" />
                   : tab.kind === 'diff' ? <Icon name="branch" size={14} className="text-[var(--accent)]" />
                     : tab.kind === 'terminal' ? <SquareTerminal size={14} className="text-[var(--accent)]" aria-hidden />
                       : <Plus size={14} className="text-[var(--accent)]" aria-hidden />}

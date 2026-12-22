@@ -3,8 +3,7 @@ import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSqua
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
-import { AgentInspector } from './components/AgentInspector';
-import { AgentFileEditor } from './components/AgentFiles';
+import { AgentInspector, AgentSettingsPanel } from './components/AgentInspector';
 import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
 import { AgentsView } from './components/AgentsView';
 import { MemoryPanel, type MemorySource, type MemoryScope } from './components/MemoryPanel';
@@ -46,7 +45,7 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, isIdentityTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
@@ -378,7 +377,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
-  const [profile, setProfile] = useState<{ agent: Schema['Agent']; target?: AgentSettingsTarget }>();
+  const [organizationAgent, setOrganizationAgent] = useState<Schema['Agent']>();
+  const [panel, setPanel] = useState<{ agent: Schema['Agent']; target: AgentSettingsTarget; trigger?: HTMLElement }>();
+  const panelAgent = panel && (agents.find(item => item.id === panel.agent.id) ?? panel.agent);
+
+  function closePanel() {
+    setPanel(undefined);
+    panel?.trigger?.focus({ preventScroll: true });
+  }
+
+  const [profile, setProfile] = useState<{ agent: Schema['Agent'] }>();
   const [memoryLink, setMemoryLink] = useState<{scope: string; id: string}>();
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
@@ -489,9 +497,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => window.removeEventListener('keydown', shortcut, true);
   }, [terminalAvailable]);
 
-  const origin = isCodeTab(tab) || isIdentityTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
-  const fileOwner = isIdentityTab(tab) && (agents.find(agent => agent.id === tab.id) ?? (profile?.agent.id === tab.id ? profile.agent : undefined));
-  const activeConversation = origin ?? (fileOwner ? agentTab(fileOwner) : tab);
+  const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
+  const activeConversation = origin ?? tab;
   const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
@@ -687,7 +694,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const scopeOf = useCallback((item: Tab): string | null => {
     if (item.kind === 'terminal') return null;
     if (item.kind === 'new') return item.target.spaceId;
-    if (item.kind === 'agent' || item.kind === 'identity') return 'direct';
+    if (item.kind === 'agent') return 'direct';
     if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
     return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
   }, [sessions, worktrees]);
@@ -1185,33 +1192,25 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }, [reviewGoal, reviewPath, agents, fixReviewNote]);
 
   const spaces = trees.flatMap(({ space }) => space ? [space] : []);
-  function showAgent(agent: Schema['Agent'], target?: AgentSettingsTarget) {
-    setProfile({ agent, target });
+  function showAgent(agent: Schema['Agent']) {
+    setProfile({ agent });
     setView('sessions');
     setRight(true);
     const chat = agentTab(agent);
     open(chat);
-    if (chat && (target === 'soul' || target === 'instructions')) {
-      openIdentityFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md', chat);
-    }
   }
   const inspectedAgent = conversation?.kind === 'agent'
     ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
   const workspaceInspectorTab = !phone && inspectorTab === 'now' ? 'explorer' : inspectorTab;
   const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget)) && !(phone && inspectorTab === 'now');
-  function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
-    if (chat?.kind !== 'agent') return;
-    open({ kind: 'identity', id: chat.id, key: `identity:${chat.id}:${file}`, label: file, file, origin: chat.key });
-  }
-
   async function transition(agent: Schema['Agent'], action: AgentTransition) {
     if (action === 'delete') await api.request(`/agents/${agent.id}?confirm=true`, 'DELETE');
     else await api.request(`/agents/${agent.id}/${action}`, 'POST');
     setProfile(undefined);
     if (action !== 'restore') {
       const key = agentTab(agent)?.key;
-      setTabs(items => items.filter(item => item.key !== key && !(isIdentityTab(item) && item.id === agent.id)));
-      if (active === key || (isIdentityTab(tab) && tab.id === agent.id)) setActive('');
+      setTabs(items => items.filter(item => item.key !== key));
+      if (active === key) setActive('');
     }
     await loadWorkspace();
   }
@@ -1219,7 +1218,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   function showMemory(scope: string, id: string) {
     setMemoryLink({ scope, id });
     const owner = agents.find(a => scope === 'agent:' + a.id);
-    if (owner) showAgent(owner, 'memory');
+    if (owner) showAgent(owner);
     else if (scope === 'space:' + memoryTarget?.id) {
       setView('sessions');
       setRight(true);
@@ -1410,8 +1409,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             hasMorePackets={Boolean(packetsCursor)}
             focusPacketId={focusPacketId}
             onClearFocusPacket={() => setFocusPacketId(undefined)}
-            onOpenAgent={showAgent} onTransition={transition} onMemorySource={showSource}
-            refresh={homeTick} homeAgentId={home?.agent_id}
+            onOpenAgent={(agent, target, _archived, trigger) => target ? setPanel({ agent, target, trigger }) : showAgent(agent)}
+            organizationAgent={organizationAgent} onOrganizationHandled={() => setOrganizationAgent(undefined)}
+            refresh={homeTick}
             onReload={async () => { await loadWorkspace(); }}
             onPacketsChanged={async (updated?: Schema['Packet']) => {
               if (updated?.id) {
@@ -1502,11 +1502,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {tabs.filter(isIdentityTab).map(item => <div key={item.key} className="workbench-main" hidden={tab?.key !== item.key}>
-                <AgentFileEditor api={api} id={item.id} archived={!agents.some(a => a.id === item.id && !a.archived)}
-                  file={item.file} refresh={tab?.key === item.key ? `${codeTick}:${homeTick}` : ''} onSaved={async () => { await loadWorkspace(); }} />
-              </div>)}
-              {conversation && <div className="conversation" hidden={isCodeTab(tab) || isIdentityTab(tab)}>
+              {conversation && <div className="conversation" hidden={isCodeTab(tab)}>
                 {chatThread}
               </div>}
               {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
@@ -1542,15 +1538,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     selectedNoteId={memoryLink?.scope === memoryTarget.scope + ':' + memoryTarget.id ? memoryLink.id : undefined} /> : <p>Open a conversation to see its memory.</p>
                   : pendingWork}
                 </div>
-                {showAgentInspector && inspectedAgent && <AgentInspector chatKind={homeCtx ? 'home' : 'agent_chat'} header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
+                {showAgentInspector && inspectedAgent && <AgentInspector chatKind={homeCtx ? 'home' : 'agent_chat'} header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents}
                   spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
-                  archived={Boolean(inspectedAgent.archived)} protectedAgent={Boolean(inspectedAgent.implicit_engine || inspectedAgent.id === home?.agent_id)}
-                  initialTarget={profile?.agent.id === inspectedAgent.id ? profile.target : undefined}
+                  archived={Boolean(inspectedAgent.archived)}
+                  onOpenAgentSettings={(target = 'overview', trigger) => setPanel({ agent: inspectedAgent, target, trigger })}
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
-                  activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
-                  onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
+                  needs={profileNeeds}
+                  onReload={async () => { await loadWorkspace(); }}
                   onSettings={openSettings}
-                  onOpenOrganization={() => setView('agents')} onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
+                  onHomeChat={() => open(agentTab(inspectedAgent))}
                   onSession={session => open(sessionTab(session))}
                   onRun={run => showSource({ chat_id: run.session_id || '', chat_kind: run.session_id ? 'session' : 'agent',
                     agent_id: inspectedAgent.id, turn_id: run.id || '', goal_id: run.goal_id })}
@@ -1576,6 +1572,19 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       />
       {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}
     </div>
+    {panel && panelAgent && !settingsOpen && !budgetEditor && <AgentSettingsPanel key={panelAgent.id}
+      api={api} agent={panelAgent} agents={agents} engines={engines} spaces={spaces}
+      refresh={homeTick} memoryRefresh={memoryTick} initialTarget={panel.target}
+      archived={Boolean(panelAgent.archived)} protectedAgent={Boolean(panelAgent.implicit_engine || panelAgent.id === home?.agent_id)}
+      chatKind={panelAgent.id === home?.agent_id ? 'home' : 'agent_chat'}
+      selectedMemoryNote={memoryLink?.scope === 'agent:' + panelAgent.id ? memoryLink.id : undefined}
+      onReload={async () => { await loadWorkspace(); }}
+      onTransition={async action => { await transition(panelAgent, action); closePanel(); }}
+      onCloseSettings={closePanel} onError={setError}
+      onMemorySource={source => { closePanel(); showSource(source); }}
+      onOpenOrganization={() => { closePanel(); setView('agents'); setOrganizationAgent(panelAgent); }}
+      onOpenBudget={() => setBudgetEditor({ scope: 'agent', scope_id: panelAgent.id!, name: panelAgent.name! })}
+      onSettings={tab => { setPanel({ ...panel, target: 'tools' }); openSettings(tab); }} />}
     {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}

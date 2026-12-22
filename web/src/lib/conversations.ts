@@ -35,7 +35,6 @@ export type CodeTab = {
 export type Tab =
   | ConversationTab
   | CodeTab
-  | { kind: 'identity'; id: string; key: string; label: string; file: 'SOUL.md' | 'AGENTS.md'; origin?: string }
   | { kind: 'terminal'; id: string; key: string; label: string }
   | { kind: 'new'; id: 'new'; key: string; label: string; target: SessionTarget };
 export function isConversationTab(tab?: Tab): tab is ConversationTab {
@@ -43,9 +42,6 @@ export function isConversationTab(tab?: Tab): tab is ConversationTab {
 }
 export function isCodeTab(tab?: Tab): tab is CodeTab {
   return tab?.kind === 'file' || tab?.kind === 'diff';
-}
-export function isIdentityTab(tab?: Tab): tab is Extract<Tab, { kind: 'identity' }> {
-  return tab?.kind === 'identity';
 }
 
 export function endpoint(tab: ConversationTab) {

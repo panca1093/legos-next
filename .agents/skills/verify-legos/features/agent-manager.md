@@ -10,7 +10,9 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## How to get to it (user POV)
 
-Open a direct chat or use Org chart & A2A → Agent roster → Open. Use Home → gear for in-place agent settings, or Edit from the Agent Manager. Both entry points share the Settings drawer. The roster drawer adds an Organization section for reporting, budgets and assignments. In the inspector, verify Soul and Instructions open in Read mode, Edit saves without leaving the drawer, avatar and role are edited through Profile, and replacing SOUL.md requires a separate preview and confirmation, and the divider can grow beyond 420 pixels. Expand Files → skills/ to inspect assigned skills in place. In the inspector, open Harness and model, expand the current selection, search across harnesses, choose a model and adjust effort. Escape closes the picker and the back arrow returns to Settings. Open Files → memory/ for private lessons or a workspace session → Space memory for shared notes. Restore or delete from Archived → Open → gear.
+Open Settings → General → View organization → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
+
+In Files, open SOUL.md, AGENTS.md and skills/ in the wide panel. Expand memory/ to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
 
 ## Driving it with verify-legos
 

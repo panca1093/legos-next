@@ -44,6 +44,7 @@ export function HarnessModelPicker({ dropdown = false, api, agent, agents, engin
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
+      event.preventDefault();
       event.stopPropagation();
       setPreview(undefined);
       setOpen(false);

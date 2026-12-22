@@ -18,20 +18,25 @@ type Draft = { base: IdentityFile; text: string; newer?: IdentityFile };
 export const AGENT_FILES: AgentFileName[] = ['SOUL.md', 'AGENTS.md'];
 
 
-export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
+export function AgentFileEditor({ api, id, archived, file, refresh, onSaved, reviewChanges = false, roleDefaults = false }: {
   api: Client;
   id: string;
   archived: boolean;
   file: AgentFileName;
   refresh: string;
   onSaved: () => Promise<void>;
+  reviewChanges?: boolean;
+  roleDefaults?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [review, setReview] = useState<{ base: IdentityFile; text: string; role?: string }>();
+  const [status, setStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
   const path = `/agents/${id}/files/${file}`;
+  const staleReview = Boolean(review && draft && review.base.hash !== draft.base.hash);
 
   useEffect(() => {
     if (!refresh) return;
@@ -46,18 +51,45 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
     return () => { active = false; };
   }, [api, attempt, path, refresh]);
 
-  async function save() {
+  async function previewRole() {
     if (!draft || saving) return;
     setSaving(true);
     setError('');
+    setStatus('');
     try {
-      const { data } = await api.request<IdentityFile>(path, 'PUT', { text: draft.text }, { 'If-Match': draft.base.hash });
+      const { data } = await api.request<{ role: string; text: string }>(`/agents/${id}/soul-template`);
+      if (data.text === draft.base.text) setStatus('SOUL.md already uses the saved role default.');
+      else setReview({ ...data, base: draft.base });
+    } catch (err) { setError(errorText(err)); }
+    finally { setSaving(false); }
+  }
+
+  async function save() {
+    if (!draft || saving || staleReview || draft.newer) return;
+    setSaving(true);
+    setError('');
+    setStatus('');
+    const text = review?.text ?? draft.text;
+    try {
+      if (review?.role) {
+        const { data: agent } = await api.request<Schema['Agent']>(`/agents/${id}`);
+        if (agent.role !== review.role) {
+          setReview(undefined);
+          throw new Error('Role changed. Preview the new default before applying it.');
+        }
+      }
+      const { data } = await api.request<IdentityFile>(path, 'PUT', { text }, { 'If-Match': review?.base.hash ?? draft.base.hash });
       setDraft(current => ({ base: data, text: current?.text === draft.text ? data.text : current!.text }));
+      setReview(undefined);
       await onSaved();
+      setStatus(`${file} saved`);
     } catch (err) {
       const current = err instanceof ApiError && err.status === 409
         ? (err.problem as { current?: IdentityFile }).current : undefined;
-      if (current?.hash) setDraft(previous => ({ ...previous!, newer: current }));
+      if (current?.hash) {
+        setDraft(previous => ({ ...previous!, newer: current }));
+        setReview(undefined);
+      }
       else setError(errorText(err));
     } finally { setSaving(false); }
   }
@@ -69,14 +101,29 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
           <span className="truncate font-mono text-mono">{file}</span>
           {draft && draft.text !== draft.base.text && <span className="text-body-sm text-[var(--ink-muted)]">Unsaved</span>}
         </span>
-        <div className="flex items-center gap-1">
-          <Button variant={editing ? 'quiet' : 'primary'} size="sm" onClick={() => setEditing(false)}>Read</Button>
-          {!archived && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
-          {!archived && editing && <Button variant="accent" size="sm" disabled={!draft || Boolean(saving || draft.newer || draft.text === draft.base.text)}
-          onClick={() => void save()}>Save</Button>}
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button variant={editing ? 'quiet' : 'primary'} size="sm" disabled={saving} onClick={() => { setEditing(false); setReview(undefined); }}>Read</Button>
+          {!archived && <Button variant={editing ? 'primary' : 'quiet'} size="sm" disabled={saving} onClick={() => setEditing(true)}>Edit</Button>}
+          {!archived && editing && !review && <Button variant="accent" size="sm" disabled={!draft || Boolean(saving || draft.newer || draft.text === draft.base.text)}
+          onClick={() => { if (reviewChanges && draft) setReview({ text: draft.text, base: draft.base }); else void save(); }}>{reviewChanges ? 'Review changes' : 'Save'}</Button>}
         </div>
       </div>
     </div>
+    {!archived && roleDefaults && file === 'SOUL.md' && !review && <div className="px-3">
+      <Button variant="quiet" size="sm" disabled={!draft || saving || Boolean(draft.newer) || draft.text !== draft.base.text}
+        onClick={() => void previewRole()}>Preview role defaults</Button>
+    </div>}
+    {roleDefaults && status && <p className="px-3 text-body-sm text-[var(--ink-secondary)]" role="status">{status}</p>}
+    {draft && review && !archived && <section aria-label="Review instruction changes" className="space-y-2 p-3">
+      <h4 className="text-heading">Review {file}</h4>
+      {review.role && <p className="text-body-sm text-[var(--ink-secondary)]">Applying the default for {review.role} replaces the current SOUL.md.</p>}
+      {staleReview && <p role="alert" className="text-body-sm text-[var(--danger)]">The file changed. Cancel and review the latest version.</p>}
+      <div className="max-h-60 overflow-auto"><DiffView path={file} lines={diffLines(review.base.text, review.text)} /></div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="accent" size="sm" disabled={saving || staleReview || Boolean(draft.newer)} onClick={() => void save()}>Apply to file</Button>
+        <Button variant="quiet" size="sm" disabled={saving} onClick={() => setReview(undefined)}>Cancel review</Button>
+      </div>
+    </section>}
     {error && <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--danger)]">
       <span role="alert">{error}</span><Button variant="quiet" size="sm" onClick={() => setAttempt(count => count + 1)}>Retry</Button>
     </div>}
@@ -92,14 +139,14 @@ export function AgentFileEditor({ api, id, archived, file, refresh, onSaved }: {
           <Button variant="quiet" size="sm" onClick={() => setDraft({ base: draft.newer!, text: draft.text })}>Keep draft for next save</Button>
         </div>
       </div>}
-      {editing && !archived ? <div className="flex min-h-40 flex-1 flex-col"><CodeEditor label={file} content={draft.text} language="markdown"
+      {!review && (editing && !archived ? <div className="flex min-h-40 flex-1 flex-col"><CodeEditor label={file} content={draft.text} language="markdown"
           onChange={archived ? undefined : text => setDraft(current => ({ ...current!, text }))} /></div>
-        : <div className="min-h-0 flex-1 overflow-auto p-3"><Markdown document text={draft.text} /></div>}
+        : <div className="min-h-0 flex-1 overflow-auto p-3"><Markdown document text={draft.text} /></div>)}
     </>}
   </section>;
 }
 
-export function AgentSkillFiles({ api, id, refresh }: { api: Client; id: string; refresh: number }) {
+export function AgentSkillFiles({ api, id, refresh, readOnly }: { api: Client; id: string; refresh: number; readOnly?: boolean }) {
   const [skills, setSkills] = useState<Schema['AgentSkill'][]>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -118,11 +165,11 @@ export function AgentSkillFiles({ api, id, refresh }: { api: Client; id: string;
   if (!skills) return <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading skills…</p>;
   if (!skills.length) return <p className="text-body-sm text-[var(--ink-muted)]">No skills assigned.</p>;
   return <ul className="space-y-2">{skills.map(skill => <li key={skill.slug}>
-    <SkillFile key={skill.hash} api={api} skill={skill} onSaved={() => setAttempt(value => value + 1)} />
+    <SkillFile key={skill.hash} api={api} skill={skill} readOnly={readOnly} onSaved={() => setAttempt(value => value + 1)} />
   </li>)}</ul>;
 }
 
-function SkillFile({ api, skill, onSaved }: { api: Client; skill: Schema['AgentSkill']; onSaved: () => void }) {
+function SkillFile({ api, skill, onSaved, readOnly }: { api: Client; skill: Schema['AgentSkill']; onSaved: () => void; readOnly?: boolean }) {
   const [files, setFiles] = useState<Record<string, string>>();
   const [draft, setDraft] = useState('');
   const [canEdit, setCanEdit] = useState(false);
@@ -165,12 +212,12 @@ function SkillFile({ api, skill, onSaved }: { api: Client; skill: Schema['AgentS
     <div className="mt-2 space-y-2">
       {files && <div className="flex items-center justify-end gap-1">
         <Button variant={editing ? 'quiet' : 'primary'} size="sm" onClick={() => setEditing(false)}>Read</Button>
-        {canEdit && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
-        {editing && <Button variant="accent" size="sm" disabled={saving || draft === text} onClick={() => void save()}>Save</Button>}
+        {!readOnly && canEdit && <Button variant={editing ? 'primary' : 'quiet'} size="sm" onClick={() => setEditing(true)}>Edit</Button>}
+        {!readOnly && editing && <Button variant="accent" size="sm" disabled={saving || draft === text} onClick={() => void save()}>Save</Button>}
       </div>}
       {error && <><p role="alert">{error}</p>{!files && <Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button>}</>}
       {!files ? !error && <p role="status" className="text-body-sm text-[var(--ink-muted)]">Loading SKILL.md…</p>
-        : editing ? <div className="flex min-h-40 flex-col"><CodeEditor label="SKILL.md" content={draft} language="markdown" onChange={setDraft} /></div>
+        : editing && !readOnly ? <div className="flex min-h-40 flex-col"><CodeEditor label="SKILL.md" content={draft} language="markdown" onChange={setDraft} /></div>
         : text ? <Markdown document text={text} />
         : <p className="text-body-sm text-[var(--ink-muted)]">SKILL.md unavailable.</p>}
     </div>

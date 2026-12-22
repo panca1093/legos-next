@@ -82,7 +82,7 @@ async function openFiles() {
 }
 async function checkSource(panel, title) {
   await button(panel, new RegExp(title)).click();
-  await panel.getByText(new RegExp('By ' + name + ' · used')).waitFor();
+  await panel.getByText('By ' + name, { exact: true }).waitFor();
   await button(panel, 'Open source').click();
   await page.getByRole('tab', { name: source.title, exact: true, selected: true }).waitFor();
   await page.getByText(prompt, { exact: true }).waitFor();
@@ -107,7 +107,7 @@ async function checkRetry(open, panel, scope, id) {
   try {
     await delayed.promise;
     await panel.getByRole('status').filter({ hasText: 'Loading memory…' }).waitFor();
-    assert.equal(await panel.getByText('No memory notes saved yet.').count(), 0);
+    assert.equal(await panel.getByText('No memories saved').count(), 0);
   } finally {
     release.resolve();
   }
@@ -121,7 +121,7 @@ try {
   await openSession(source);
   await button(page, 'Space memory').click();
   await count(workspace, 0);
-  await workspace.getByText('No memory notes saved yet.').waitFor();
+  await workspace.getByText('No memories saved').waitFor();
   await create('/sessions/' + source.id + '/messages', { text: prompt });
   const sourceTurn = await completed(source);
   await count(workspace, 1);

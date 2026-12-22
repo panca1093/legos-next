@@ -20,14 +20,14 @@ function ago(iso: string) {
 
 type Props = {
   api: Client; target: MemoryScope; agents: Schema['Agent'][]; refresh: number; onError: (message: string) => void;
-  spaces?: Schema['Space'][]; onSource?: (source: MemorySource) => void; selectedNoteId?: string; readOnly?: boolean;
+  spaces?: Schema['Space'][]; onSource?: (source: MemorySource) => void; selectedNoteId?: string; readOnly?: boolean; includeOutgoingReviews?: boolean;
 };
 
 export function MemoryPanel(props: Props) {
   return <ScopeMemory key={`${props.target.scope}:${props.target.id}`} {...props} />;
 }
 
-function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSource, selectedNoteId, readOnly }: Props) {
+function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSource, selectedNoteId, readOnly, includeOutgoingReviews = true }: Props) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [reviews, setReviews] = useState<Note[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -47,7 +47,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
   const load = useCallback(async () => {
     const id = ++requestId.current;
     const scope = `scope=${target.scope}&scope_id=${encodeURIComponent(target.id)}`;
-    const review = target.scope === 'agent' ? `review_agent_id=${encodeURIComponent(target.id)}` : scope;
+    const review = target.scope === 'agent' && includeOutgoingReviews ? `review_agent_id=${encodeURIComponent(target.id)}` : scope;
     try {
       const [saved, pending] = await Promise.all([
         api.request<{ items: Note[] }>(`/memory?${scope}`),
@@ -62,7 +62,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
       setLoadError(errorText(error));
       setStatus('failed');
     }
-  }, [api, target.scope, target.id]);
+  }, [api, target.scope, target.id, includeOutgoingReviews]);
 
   useEffect(() => {
     void load();
@@ -162,14 +162,14 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
     </div>}
     {status === 'ready' && <div className="space-y-2">
       {!visible.length && !reviews.length && <div className="rounded-ds-md border border-dashed border-[var(--border-strong)] p-4 text-center text-label text-[var(--ink-muted)]">
-        No memory notes saved yet.
+        No memories saved
       </div>}
       {[...reviews, ...visible].map((note) => {
         const author = agents.find((agent) => `agent:${agent.id}` === note.saved_by);
         const isOpen = open === note.id;
         const move = promotion?.note.id === note.id ? promotion : undefined;
         const displayedNote = move?.note ?? note;
-        const byline = `By ${author?.name || (note.saved_by === 'you' ? 'you' : note.saved_by || 'unknown')} · used ${note.uses}×`;
+        const byline = `By ${author?.name || (note.saved_by === 'you' ? 'you' : note.saved_by || 'unknown')}`;
         const awaitingReview = note.review === 'pending';
         const source = note.source?.chat_id && note.source.chat_kind && note.source.turn_id ? {
           ...note.source, chat_id: note.source.chat_id, chat_kind: note.source.chat_kind, turn_id: note.source.turn_id,
@@ -183,7 +183,8 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
               <div className="flex items-center justify-between gap-2">
                 <span className={`min-w-0 text-label font-semibold text-[var(--ink)] ${move ? 'break-words' : 'truncate'}`}>{displayedNote.title}</span>
                 {note.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-label="Pinned" />}
-                {note.state === 'pending' && <span className="text-label font-medium text-[var(--warn)]">{awaitingReview ? 'Review' : 'Pending'}</span>}
+                {note.state === 'pending' && <span className="text-label font-medium text-[var(--warn)]">{awaitingReview ? 'Pending review' : 'Pending'}</span>}
+                {note.state === 'saved' && <span className="text-label text-[var(--ink-secondary)]">{note.uses > 0 ? 'Saved · Recalled' : 'Saved'}</span>}
               </div>
               <div className="mt-1 text-label text-[var(--ink-muted)]">{note.scope === 'space' ? destination?.name || 'Space' : 'Agent'} · {ago(note.created_at)}</div>
             </div>
@@ -192,7 +193,8 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
             {editing?.id === note.id ? <NoteEditor note={note} onCancel={() => setEditing(undefined)}
               onSave={(title, body) => void patch(note, { title, body }, editing.etag).then((ok) => ok && setEditing(undefined))} /> : <>
               <p className="whitespace-pre-wrap break-words text-label leading-5 text-[var(--ink-secondary)]">{displayedNote.body}</p>
-              <p className="truncate text-label text-[var(--ink-muted)]" title={byline}>{byline}</p>
+              <p className="break-words text-label text-[var(--ink-muted)]">{byline}</p>
+              {note.uses > 0 && <p className="text-label text-[var(--ink-muted)]">Recalled {note.uses} times · Prompt inclusion unknown</p>}
               {move ? <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
                 <label className="block space-y-1 text-label text-[var(--ink)]">
                   <span className="font-medium">Destination space</span>
