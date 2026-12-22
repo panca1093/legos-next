@@ -11,7 +11,6 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { AGENT_FILES } from '../data/agentHome';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
 import { AgentFigure, CharacterCarousel, FIGURE_OUTFITS } from './AgentFigure';
 import { BTN, FIELD, SELECT } from './OnboardingV3';
@@ -40,6 +39,8 @@ interface AgentsViewProps {
   onBackFromAgentSettings?: () => void;
   onChangeMcpServer?: (server: McpServer) => void;
   initialAgentId?: string;
+  filesFor: (agent: AgentProfile) => Record<string, string>;
+  saveAgentFile: (agent: AgentProfile, name: string, content: string) => void;
   onDispatchA2A: (packet: Omit<A2APacket, 'id' | 'timestamp'>) => void;
 }
 
@@ -70,6 +71,8 @@ export function AgentsView({
   mcpServers,
   onOpenSettings,
   initialAgentId,
+  filesFor,
+  saveAgentFile,
   initialAgentSettings,
   onBackFromAgentSettings,
 }: AgentsViewProps) {
@@ -81,21 +84,12 @@ export function AgentsView({
   const [pipLifecycle, setPipLifecycle] = useState<'active' | 'archived' | 'deleted'>('active');
   const agents = useMemo(() => pipLifecycle === 'deleted' ? roster.filter(({ id }) => id !== 'pip') : roster, [pipLifecycle, roster]);
   const settingsAgent = agents.find((agent) => agent.id === settingsAgentId);
-  const [agentFiles, setAgentFiles] = useState<Record<string, Record<string, string>>>({});
   const updatePipLifecycle = (action: AgentLifecycleAction) => {
     setPipLifecycle(action === 'archive' ? 'archived' : action === 'delete' ? 'deleted' : 'active');
     if (action === 'delete') {
       setPage(null);
       setSettingsAgentId(null);
-      setAgentFiles((previous) => {
-        const remaining = { ...previous };
-        delete remaining.pip;
-        return remaining;
-      });
     }
-  };
-  const saveAgentFile = (id: string, name: string, content: string) => {
-    setAgentFiles((previous) => ({ ...previous, [id]: { ...AGENT_FILES, ...previous[id], [name]: content } }));
   };
 
   // A2A Dispatcher form state
@@ -234,8 +228,8 @@ export function AgentsView({
           onLifecycle={pageAgent.id === 'pip' ? updatePipLifecycle : undefined}
           agents={agents}
           initialTarget={page?.target}
-          files={agentFiles[pageAgent.id] ?? AGENT_FILES}
-          onSaveFile={(name, content) => saveAgentFile(pageAgent.id, name, content)}
+          files={filesFor(pageAgent)}
+          onSaveFile={(name, content) => saveAgentFile(pageAgent, name, content)}
           mcpServers={mcpServers}
           onBack={() => setPage(null)}
           onBackFromSettings={onBackFromAgentSettings}
@@ -847,8 +841,8 @@ export function AgentsView({
           agent={settingsAgent}
           archived={settingsAgent.id === 'pip' && pipLifecycle === 'archived'}
           onLifecycle={settingsAgent.id === 'pip' ? updatePipLifecycle : undefined}
-          files={agentFiles[settingsAgent.id] ?? AGENT_FILES}
-          onSaveFile={(name, content) => saveAgentFile(settingsAgent.id, name, content)}
+          files={filesFor(settingsAgent)}
+          onSaveFile={(name, content) => saveAgentFile(settingsAgent, name, content)}
           agents={agents}
           open
           mcpServers={mcpServers}

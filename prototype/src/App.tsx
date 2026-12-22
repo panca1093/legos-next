@@ -26,6 +26,8 @@ import {
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { SpaceSettingsDialog } from './components/SpaceSettingsDialog';
 import { AgentIcon } from './components/AgentIcon';
+import { AgentPage, AGENT_TABS, type PanelTab } from './components/AgentPage';
+import { AGENT_FILES } from './data/agentHome';
 import { AgentsView } from './components/AgentsView';
 import { ChatThread } from './components/ChatThread';
 import { CodeViewer } from './components/CodeViewer';
@@ -169,6 +171,15 @@ export default function App() {
   // Core workspace collections
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
   const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
+  const [agentPanel, setAgentPanel] = useState<{ id: string; tab: PanelTab }>();
+  const [agentFiles, setAgentFiles] = useState<Record<string, Record<string, string>>>({});
+  const filesFor = (agent: AgentProfile) => agentFiles[agent.id] ?? {
+    ...AGENT_FILES,
+    'SOUL.md': `# ${agent.name}\n\n${agent.soul}\n`,
+  };
+  const saveAgentFile = (agent: AgentProfile, name: string, content: string) => {
+    setAgentFiles((prev) => ({ ...prev, [agent.id]: { ...filesFor(agent), ...prev[agent.id], [name]: content } }));
+  };
   const [agents, setAgents] = useState<AgentProfile[]>(INITIAL_AGENTS);
   const [a2aPackets, setA2aPackets] = useState<A2APacket[]>(INITIAL_A2A_PACKETS);
   const [mcpServers, setMcpServers] = useState<McpServer[]>(INITIAL_MCP_SERVERS);
@@ -1146,7 +1157,12 @@ export default function App() {
 
   const agentById = (id: string) => agents.find((a) => a.id === id) || agents[0];
 
+  const agentTab = agentPanel?.id === activeTab ? agentPanel.tab : 'home';
+  const setAgentTab = (tab: PanelTab) => setAgentPanel({ id: activeTab, tab });
   const activeSession = sessions.find((s) => s.id === activeTab);
+  const chatAgent = activeSession?.spaceId === 'direct'
+    ? agents.find((agent) => agent.id === activeSession.leadAgentId)
+    : undefined;
   const activeFilePath = activeTab.startsWith('file:') ? activeTab.slice(5) : null;
   const activeFile = activeFilePath
     ? files.find((f) => f.path === activeFilePath) || files[0]
@@ -1845,14 +1861,14 @@ export default function App() {
                     className="flex items-center gap-1"
                   >
                     {(
-                      [
+                      chatAgent ? AGENT_TABS : [
                         { id: 'explorer' as const, label: 'Explorer', icon: FolderTree },
                         { id: 'memory' as const, label: 'Space memory', icon: Brain },
                         { id: 'history' as const, label: 'Session history', icon: History },
                       ] as const
                     ).map((item) => {
                       const Icon = item.icon;
-                      const isSelected = inspectorTab === item.id;
+                      const isSelected = (chatAgent ? agentTab : inspectorTab) === item.id;
                       return (
                         <button
                           key={item.id}
@@ -1861,7 +1877,10 @@ export default function App() {
                           aria-selected={isSelected}
                           aria-label={item.label}
                           title={item.label}
-                          onClick={() => setInspectorTab(item.id)}
+                          onClick={() => {
+                            if (item.id === 'explorer' || item.id === 'memory' || item.id === 'history') setInspectorTab(item.id);
+                            else setAgentTab(item.id);
+                          }}
                           className={`relative flex h-7 w-7 items-center justify-center rounded-ds-sm transition-colors ${
                             isSelected
                               ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
@@ -2150,7 +2169,33 @@ export default function App() {
                 onChange={setPane('inspector')}
               />
             ) : null}
-            {inspectorOpen ? (
+            {inspectorOpen && chatAgent ? (
+              <AgentPage
+                key={chatAgent.id}
+                agent={chatAgent}
+                agents={agents}
+                archived={false}
+                mcpServers={mcpServers}
+                inspector={{
+                  width: layout.inspector,
+                  tab: agentTab,
+                  onTab: setAgentTab,
+                  chats: sessions.filter((s) => s.leadAgentId === chatAgent.id),
+                  onChat: openTab,
+                }}
+                files={filesFor(chatAgent)}
+                onSaveFile={(name, value) => saveAgentFile(chatAgent, name, value)}
+                onSave={(patch) => handleSaveAgent({ ...chatAgent, ...patch }, false)}
+                onOpenSettings={(tab, target) => {
+                  setSettingsCaller('sessions');
+                  setFromStudio(false);
+                  setOpenCatalog(false);
+                  setSettingsAgent(target);
+                  setSettingsTab(tab);
+                  setView('settings');
+                }}
+              />
+            ) : inspectorOpen ? (
               <RightInspector
                 spaces={spaces}
                 width={layout.inspector}
@@ -2185,6 +2230,8 @@ export default function App() {
 
       {view === 'agents' ? (
         <AgentsView
+          filesFor={filesFor}
+          saveAgentFile={saveAgentFile}
           agents={agents}
           a2aPackets={a2aPackets}
           healthzState={healthzState}
