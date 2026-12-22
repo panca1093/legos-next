@@ -153,16 +153,20 @@ try {
   const trigger = page.getByRole('button', { name: 'Agent', exact: true });
   await trigger.waitFor({ timeout: 15000 });
   await trigger.click();
-  const popover = page.getByRole('dialog', { name: 'Agent' });
+  const popover = page.getByRole('listbox', { name: 'Agents' });
   await popover.waitFor();
   await popover.getByText('asks before every change').waitFor();
   await popover.getByRole('option', { name: /Codex/ }).click();
   await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
   await trigger.click();
-  const pro = popover.getByRole('group', { name: 'Model' }).getByRole('button', { name: 'Codex Pro' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Load models' }).or(page.getByRole('group', { name: 'Model' })).first().waitFor({ timeout: 15000 });
+  const models = page.getByRole('group', { name: 'Model' });
+  const pro = models.getByRole('button', { name: 'Codex Pro' });
   await pro.click({ timeout: 15000 });
-  await popover.getByRole('button', { name: 'Codex Pro', pressed: true }).waitFor({ timeout: 15000 });
+  await models.getByRole('button', { name: 'Codex Pro', pressed: true }).waitFor({ timeout: 15000 });
   await shot('picker');
+  await trigger.click();
   assert.equal(await popover.getByRole('button', { name: /Hand off/ }).count(), 0);
   step('agent picker shows the agents, the ask-mode note on agy, and the models of the current agent');
 
@@ -170,7 +174,7 @@ try {
   await popover.getByRole('option', { name: /Claude Code/ }).click();
   await trigger.filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
   await trigger.click();
-  await popover.getByRole('status').filter({ hasText: 'Default' }).waitFor({ timeout: 15000 });
+  await page.getByRole('status').filter({ hasText: 'Default' }).waitFor({ timeout: 15000 });
   await page.keyboard.press('Escape');
   step('an agent whose engine reports no models shows Default only');
 

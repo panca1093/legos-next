@@ -108,11 +108,11 @@ try {
   await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
   await page.getByText('Codex will be added to Research.').waitFor();
   await trigger.click();
-  const menu = page.getByRole('dialog', { name: 'Agent' });
+  const menu = page.getByRole('listbox', { name: 'Agents' });
   await menu.getByText('Add to Research').waitFor();
   await menu.getByText('No agents yet').waitFor();
   await shot('new-session');
-  const search = menu.getByRole('combobox', { name: 'Search agents' });
+  const search = page.getByRole('combobox', { name: 'Agent' });
   await search.fill('nobody');
   await menu.getByText('No agent matches').waitFor();
   await search.fill('cod');

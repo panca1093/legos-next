@@ -53,10 +53,9 @@ export function ChatAgentPicker({ api, agents, engines, value, modelPath, spaceN
         avatar: <AgentIcon agent={agent} size="sm" showTooltip={false} />,
         outside: !!spaceName && !spaceAgentIds?.includes(agent.id || ''),
       }))}
-      detail={models?.items?.find((item) => item.id === modelId)?.name || engineOf(agents.find((agent) => agent.id === value))?.name}
       models={models?.items?.flatMap((item) => item.id ? [{ id: item.id, name: item.name || item.id }] : [])}
       model={modelId}
-      modelNote={busy ? 'Wait for the current turn to finish.' : state?.error || (models ? 'Default' : 'Loading models…')}
+      modelNote={busy ? 'Wait for the current turn to finish.' : state?.error || (models ? 'Default' : state ? 'Loading models…' : undefined)}
       onOpen={() => { if (!busy && value && !models) void request(); }}
       onModel={(id) => { if (onModel) onModel(id); else void request(id); }}
       onChange={(id) => void pick(id)} />

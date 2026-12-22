@@ -5,7 +5,7 @@ Users open a session in a space, exchange multi-turn messages with an ACP engine
 ## Sub-features
 
 - `SES-1` Creating a session in `Payments` and sending two turns streams replies from `Rhea` and persists both turns in `/api/v1/sessions/{id}/messages`.
-- `SES-2` The composer's agent picker (`Agent` button; a dialog with an agent combobox and a segmented control for the model) shows the ask-mode note on an `agy` agent, advertised models on Codex, and `Default` when no models are advertised; it has no engine list, handoff or settings rows.
+- `SES-2` The composer's agent picker (`Agent` button; the button turns into an agent combobox; a segmented control for the model sits beside it) shows the ask-mode note on an `agy` agent, advertised models on Codex, and `Default` when no models are advertised; it has no engine list, handoff or settings rows.
 - `SES-10` Any agent can start a session: in a space without it, New session lists it under **Add to <space>**, says it will be added, and starting adds it to the space. Where the work runs shows as quiet text beside the picker; the header has no branch chip.
 - `SES-3` Declining a handoff offer creates nothing; accepting an MCP handoff runs one issue on the target engine and reports back.
 - `SES-4` Sending a message while a turn is running queues it (`delivery: "queue"`) in a visible **Queued** strip above the composer where it can be cancelled (`DELETE .../queue/{message_id}`), or interrupts and steers the active turn (`delivery: "interrupt"`, `⌘↵`).
