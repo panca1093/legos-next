@@ -12,7 +12,7 @@ type Props = {
 
 export function SetupFrame({ dark, onToggleDark, pairing, children }: Props) {
   return <>
-    <header data-tauri-drag-region className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-6 py-3 [.mac-app_&]:pl-24">
+    <header data-tauri-drag-region className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-6 py-3 [.mac-app:not(.mac-fullscreen)_&]:pl-24">
       <Blocks className="h-5 w-5 text-[var(--accent)]" /><span className="mr-auto text-heading">Legos Studio</span>
       {pairing && <span className="flex items-center gap-2 text-[length:var(--type-body-sm-size)] text-[var(--ink-muted)]"><span className="h-2 w-2 rounded-full bg-[var(--ok)]" />{pairing.kind === 'remote' ? 'Remote server' : 'This Mac'}</span>}
       <IconButton icon={dark ? 'sun' : 'moon'} label="Switch theme" onClick={onToggleDark} />

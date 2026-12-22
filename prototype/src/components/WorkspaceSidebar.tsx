@@ -11,6 +11,7 @@ import {
   Home,
   Loader2,
   Plus,
+  Settings,
   Search,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
@@ -46,6 +47,7 @@ interface WorkspaceSidebarProps {
   onOpenDirectAgent: (agentId: string, forceNew?: boolean) => void;
   onNewSession: (target?: NewSessionTarget) => void;
   onOpenAddSpace: (spaceId?: string) => void;
+  onOpenSpaceSettings: (spaceId: string) => void;
   needs: OverviewItem[];
   /** Worker sessions that are waiting on you. */
   needsSessionIds: Set<string>;
@@ -67,6 +69,7 @@ export function WorkspaceSidebar({
   onOpenDirectAgent,
   onNewSession,
   onOpenAddSpace,
+  onOpenSpaceSettings,
   needs,
   needsSessionIds,
   onOpenSearch,
@@ -323,6 +326,15 @@ export function WorkspaceSidebar({
                 </button>
                 <button
                   type="button"
+                  onClick={() => onOpenSpaceSettings(sp.id)}
+                  title={`Settings for ${sp.name}`}
+                  aria-label={`Settings for ${sp.name}`}
+                  className="rounded-ds-xs p-1 text-[var(--ink-muted)] pointer-fine:opacity-0 focus-visible:opacity-100 transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] group-hover:opacity-100"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     sp.repos.length === 0
                       ? onNewSession({ spaceId: sp.id })
@@ -386,9 +398,9 @@ export function WorkspaceSidebar({
                             <span className="truncate font-mono text-mono">
                               {rp.name}
                             </span>
-                            <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
+                            {repoCollapsed && <span className="ml-auto font-mono text-mono-sm font-normal text-[var(--ink-muted)] tabular-nums">
                               {repoSessions.length}
-                            </span>
+                            </span>}
                           </button>
                           <button
                             type="button"

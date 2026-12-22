@@ -22,16 +22,51 @@ const sources = [
   { id: 'create', title: 'New repo', icon: Plus },
 ] as const;
 
-const colors = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
-const emblemTokens = Object.fromEntries(tokens.color.tokens.flatMap(({ name, value }) =>
+export const colors = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
+export const emblemTokens = Object.fromEntries(tokens.color.tokens.flatMap(({ name, value }) =>
   name.startsWith('emblem-') && typeof value === 'object' ? [[name, value]] : []));
 const folders = ['/home/studio/projects/billing-api', '/home/studio/projects/studio-web'];
-const frame = 'm-auto w-[calc(100%-var(--space-8))] max-w-[460px] rounded-ds-lg border border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--scrim)]';
-const header = 'flex items-center justify-between gap-2 px-5 pb-2 pt-4';
-const fields = 'grid min-h-0 gap-4 overflow-y-auto px-5 pb-4 pt-2';
-const footer = 'flex items-center justify-between gap-2 px-5 pb-4 pt-3';
+export const frame = 'm-auto w-[calc(100%-var(--space-8))] max-w-[460px] rounded-ds-lg border border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--scrim)]';
+export const header = 'flex items-center justify-between gap-2 px-5 pb-2 pt-4';
+export const fields = 'grid min-h-0 gap-4 overflow-y-auto px-5 pb-4 pt-2';
+export const footer = 'flex items-center justify-between gap-2 px-5 pb-4 pt-3';
 const label = 'grid gap-1 text-label font-medium text-[var(--muted)]';
 const field = `min-w-0 rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-body text-[var(--ink)] ${FOCUS}`;
+
+export function SpaceIdentityFields({ theme, badge, name, onName, color, onColor, description, onDescription }: {
+  theme: 'light' | 'dark';
+  badge: string;
+  name: string;
+  onName: (name: string) => void;
+  color: (typeof colors)[number];
+  onColor: (color: (typeof colors)[number]) => void;
+  description: string;
+  onDescription: (description: string) => void;
+}) {
+  const ink = emblemTokens['emblem-ink'][theme];
+  return <>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-3">
+      <span aria-hidden className="grid h-10 w-10 place-items-center rounded-ds-md text-body font-semibold" style={{ backgroundColor: emblemTokens[`emblem-${color}`][theme], color: ink }}>
+        {badge}
+      </span>
+      <label className={label}>Space name
+        <input className={field} maxLength={64} value={name} placeholder="e.g. Studio launch" onChange={(event) => onName(event.target.value)} />
+      </label>
+    </div>
+    <div role="radiogroup" aria-label="Color" className="flex items-center gap-2 text-label font-medium text-[var(--muted)]">
+      <span className="mr-1">Color</span>
+      {colors.map((item) => <button key={item} type="button" role="radio"
+        aria-label={item} aria-checked={color === item} onClick={() => onColor(item)}
+        className={`grid h-[22px] w-[22px] place-items-center rounded-full ${FOCUS} ${color === item ? 'outline outline-offset-2 outline-[var(--ink)]' : ''}`}
+        style={{ backgroundColor: emblemTokens[`emblem-${item}`][theme], color: ink }}>
+        {color === item && <Check size={12} />}
+      </button>)}
+    </div>
+    <label className={label}>Description (optional)
+      <input className={field} maxLength={280} value={description} placeholder="Website and launch checklist" onChange={(event) => onDescription(event.target.value)} />
+    </label>
+  </>;
+}
 
 function FolderDialog({ start, onClose, onPick }: { start: string; onClose: () => void; onPick: (path: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -93,7 +128,6 @@ export function AddSpaceModal({ defaultSpaceId, spaces, agents, dark, onClose, o
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   const theme = dark ? 'dark' : 'light';
-  const emblemInk = emblemTokens['emblem-ink'][theme];
   const derivedName = cloneUrl.trim().replace(/\/+$/, '').replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).at(-1) || 'repository';
   const repo = sourceMode === 'local'
     ? (repoPath ? { name: repoPath.split('/').at(-1) || repoPath, remoteUrl: repoPath, defaultBranch: 'main' } : undefined)
@@ -136,26 +170,8 @@ export function AddSpaceModal({ defaultSpaceId, spaces, agents, dark, onClose, o
 
         <div className={fields}>
           {mode === 'space' ? <>
-            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-3">
-              <span aria-hidden className="grid h-10 w-10 place-items-center rounded-ds-md text-body font-semibold" style={{ backgroundColor: emblemTokens[`emblem-${color}`][theme], color: emblemInk }}>
-                {spaceName.trim().slice(0, 2).toUpperCase() || 'SP'}
-              </span>
-              <label className={label}>Space name
-                <input className={field} maxLength={64} value={spaceName} placeholder="e.g. Studio launch" onChange={(event) => setSpaceName(event.target.value)} />
-              </label>
-            </div>
-            <div role="radiogroup" aria-label="Color" className="flex items-center gap-2 text-label font-medium text-[var(--muted)]">
-              <span className="mr-1">Color</span>
-              {colors.map((name) => <button key={name} type="button" role="radio"
-                aria-label={name} aria-checked={color === name} onClick={() => setColor(name)}
-                className={`grid h-[22px] w-[22px] place-items-center rounded-full ${FOCUS} ${color === name ? 'outline outline-offset-2 outline-[var(--ink)]' : ''}`}
-                style={{ backgroundColor: emblemTokens[`emblem-${name}`][theme], color: emblemInk }}>
-                {color === name && <Check size={12} />}
-              </button>)}
-            </div>
-            <label className={label}>Description (optional)
-              <input className={field} maxLength={280} value={description} placeholder="Website and launch checklist" onChange={(event) => setDescription(event.target.value)} />
-            </label>
+            <SpaceIdentityFields theme={theme} badge={spaceName.trim().slice(0, 2).toUpperCase() || 'SP'} name={spaceName} onName={setSpaceName}
+              color={color} onColor={setColor} description={description} onDescription={setDescription} />
             {agents.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 text-label font-medium text-[var(--muted)]">
               <span>{agents.length === 1 ? 'Assigned agent' : 'Assigned agents'}</span>
               <div role="group" aria-label="Assigned agents" className="flex flex-wrap gap-1">

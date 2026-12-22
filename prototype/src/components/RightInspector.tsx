@@ -26,9 +26,11 @@ import type {
   InspectorTab,
   MemoryItem,
   SessionRecord,
+  WorkspaceSpace,
 } from '../types/studio';
 
 interface RightInspectorProps {
+  spaces: WorkspaceSpace[];
   width: number;
   tab: InspectorTab;
   files: CodeFile[];
@@ -49,6 +51,7 @@ interface RightInspectorProps {
 }
 
 export function RightInspector({
+  spaces,
   width,
   tab,
   files,
@@ -75,6 +78,7 @@ export function RightInspector({
   // History state
   const [historyScope, setHistoryScope] = useState<'worktree' | 'space' | 'all'>('space');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [foldedHistory, setFoldedHistory] = useState<Record<string, boolean>>({});
 
   // Memory state
   const [expandedMemId, setExpandedMemId] = useState<string | null>(memories[0]?.id || null);
@@ -114,6 +118,7 @@ export function RightInspector({
     const here = sessions.find((s) => s.id === activeTabId);
     const live = sessions.filter((s) => s.inHistory).map((s) => ({
       id: s.id,
+      spaceId: s.spaceId,
       openable: true,
       title: s.title,
       excerpt:
@@ -138,6 +143,7 @@ export function RightInspector({
 
     const archives = HISTORY_ARCHIVES.map((a) => ({
       ...a,
+      spaceId: here?.spaceId ?? '',
       openable: false,
     }));
 
@@ -159,6 +165,16 @@ export function RightInspector({
           item.where.toLowerCase().includes(q))
     );
   }, [activeTabId, healthzState, historyQuery, historyScope, sessions]);
+
+  const historyGroups = useMemo(() => {
+    if (historyScope === 'worktree') return [{ id: 'worktree', name: '', items: historyItems }];
+    return historyItems.reduce<{ id: string; name: string; items: typeof historyItems }[]>((all, item) => {
+      const group = all.find(({ id }) => id === item.spaceId);
+      if (group) group.items.push(item);
+      else all.push({ id: item.spaceId, name: spaces.find(({ id }) => id === item.spaceId)?.name ?? 'No space', items: [item] });
+      return all;
+    }, []);
+  }, [historyItems, historyScope, spaces]);
 
   // Goal computations
   const goalDone =
@@ -824,7 +840,7 @@ export function RightInspector({
                   role="radio"
                   aria-checked={historyScope === id}
                   onClick={() => setHistoryScope(id)}
-                  className={`rounded-ds-sm py-1 text-label font-medium transition-colors ${
+                  className={`rounded-ds-sm py-1 text-center text-label font-medium transition-colors ${
                     historyScope === id
                       ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -847,12 +863,27 @@ export function RightInspector({
               />
             </div>
 
-            <div className="text-label text-[var(--ink-muted)] tabular-nums">
-              {historyItems.length} sessions
+            <div className="flex justify-between text-label text-[var(--ink-muted)] tabular-nums">
+              <span>{historyItems.length} {historyItems.length === 1 ? 'session' : 'sessions'}</span>
+              <span>Latest first</span>
             </div>
 
-            <div className="space-y-2">
-              {historyItems.map((h) => {
+            <div className="space-y-3">
+              {historyGroups.map((group) => (
+              <div key={group.id} className="space-y-2">
+              {group.name && (
+                <button
+                  type="button"
+                  aria-expanded={!foldedHistory[group.id]}
+                  onClick={() => setFoldedHistory((current) => ({ ...current, [group.id]: !current[group.id] }))}
+                  className="flex w-full items-center gap-1 text-label font-semibold text-[var(--ink)]"
+                >
+                  {foldedHistory[group.id] ? <ChevronRight size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+                  <span className="truncate">{group.name}</span>
+                  <span className="ml-auto font-mono text-mono-sm font-normal tabular-nums text-[var(--ink-muted)]">{group.items.length}</span>
+                </button>
+              )}
+              {!foldedHistory[group.id] && group.items.map((h) => {
                 const ag = agentById(h.agentId);
                 const eng = ENGINES[ag.engine];
                 const isActive = h.openable && activeTabId === h.id;
@@ -874,7 +905,7 @@ export function RightInspector({
                       <span className="truncate">{h.title}</span>
                       {h.openable && <RotateCcw size={13} className="ml-auto shrink-0 text-[var(--accent)]" aria-label="Reopen session" />}
                     </div>
-                    {h.where && <p className="truncate font-mono text-mono-sm text-[var(--ink-muted)]" title={h.where}>{h.where}</p>}
+                    {h.where && h.where !== group.name && <p className="truncate font-mono text-mono-sm text-[var(--ink-muted)]" title={h.where}>{h.where}</p>}
                     <p className="line-clamp-2 text-label leading-4 text-[var(--ink-muted)]">
                       {h.excerpt}
                     </p>
@@ -890,6 +921,8 @@ export function RightInspector({
                   </button>
                 );
               })}
+              </div>
+              ))}
             </div>
           </div>
         ) : null}

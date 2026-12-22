@@ -225,7 +225,7 @@ code { font-family: var(--font-mono); }
   min-height: 0;
 }
 .workspace-sidebar { width: var(--sidebar-width); background: var(--surface-2); }
-.inspector { max-width: 54vw; width: var(--inspector-width); background: var(--surface); border-left: 1px solid var(--line); }
+.inspector { max-width: 54vw; width: var(--inspector-width); background: var(--surface-2); }
 .inspector-header {
   display: flex;
   align-items: center;
@@ -1442,8 +1442,6 @@ a.explorer-source:hover { background: var(--surface-3); }
 @keyframes working-spin { to { transform: rotate(360deg); } }
 @keyframes working-pulse { 50% { opacity: 0.65; } }
 @media (prefers-reduced-motion: reduce) { .working-ring, .working { animation: none; } }
-
-.branch-more { color: var(--muted); font-size: var(--type-body-sm-size); }
 
 .tool-group-toggle { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) 0; color: var(--muted); font-size: var(--type-body-sm-size); background: none; border: 0; cursor: pointer; }
 .tool-group-toggle:hover { color: var(--ink); }

@@ -139,11 +139,17 @@ try {
 
   const tree = page.getByRole('complementary', { name: 'Workspace tree' });
   git('branch', 'branch-from-git');
-  await tree.getByRole('button', { name: /^\d+ other branch(?:es)?$/ }).click({ timeout: 12_000 });
+  // A poll that started before the branch existed must not count.
+  const refreshed = page.waitForResponse(async (response) => /\/sources\/[^/]+\/branches/.test(response.url()) && response.ok()
+    && (await response.text()).includes('branch-from-git'));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshed;
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('branch-from-git');
   const externalBranch = tree.getByText('branch-from-git', { exact: true }).first();
   await externalBranch.waitFor();
   git('branch', '-d', 'branch-from-git');
   await externalBranch.waitFor({ state: 'hidden', timeout: 12_000 });
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
   step('external Git branch changes update the open sidebar without reloading');
 
   await tree.getByRole('button', { name: 'New session', exact: true }).click();

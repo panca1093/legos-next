@@ -96,7 +96,7 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.locator('.markdown table').waitFor({ timeout: 60000 });
   assert.equal(await page.locator('.markdown th').count(), 3);
-  assert.equal(await page.locator('.markdown ol li').count(), 2);
+  assert.equal(await page.locator('.markdown ol > li').count(), 2);
   assert.equal(await page.locator('.markdown ol').first().getAttribute('start'), '1');
   assert.equal(await page.locator('.markdown pre').count(), 1);
   assert(await page.getByText('|---|').count() === 0, 'raw table syntax is visible');
@@ -105,11 +105,9 @@ try {
   await shot('markdown-reply');
   step('agent reply renders a table, ordered and bullet lists, a code fence and bold');
 
-  const other = page.getByRole('button', { name: /^\d+ other branch/ });
-  await other.waitFor();
-  assert.match(await other.innerText(), /7 other branches/);
   await shot('tree-collapsed');
-  await other.click();
+  const longName = 'chore/LOAN-2599-uat-scale-and-wiki';
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2599');
   const longBranch = page.getByRole('button', { name: 'chore/LOAN-2599-uat-scale-and-wiki', exact: true }).first();
   await longBranch.waitFor();
   assert.equal(await longBranch.getAttribute('title'), 'chore/LOAN-2599-uat-scale-and-wiki');
@@ -117,8 +115,11 @@ try {
   assert.equal(await label.evaluate((el) => getComputedStyle(el).textOverflow), 'ellipsis');
   assert(await label.evaluate((el) => el.scrollWidth > el.clientWidth), 'long branch name is truncated with an ellipsis');
   await shot('tree-expanded');
-  step('the tree shows worktree and default branches, the rest behind "N other branches"');
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
+  await page.getByRole('button', { name: longName, exact: true }).waitFor({ state: 'hidden' });
+  step('the tree lists worktree and default branches; other branches appear when filtered');
 
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2608');
   await page.getByRole('button', { name: 'New session on feat/LOAN-2608 in fixture' }).click();
   await page.getByRole('heading', { name: /What.s next for|What should we look into in/ }).waitFor();
   assert.match(await page.getByRole('button', { name: 'Branch', exact: true }).innerText(), /feat\/LOAN-2608/);
@@ -179,6 +180,8 @@ try {
   assert.ok((made.agent_ids || []).length > 0, 'assigned agents were saved');
   assert.equal(made.description, 'Billing repos and runbooks');
   assert.equal(made.color, 'blue');
+  await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
+  await page.locator('.space-mark[data-emblem="blue"]').first().waitFor({ timeout: 15_000 });
   assert.equal(await page.locator('.space-mark[data-emblem="blue"]').count(), 1, 'the sidebar mark uses the emblem color');
   const attached = (await api(`/spaces/${made.id}/sources`)).items;
   assert.equal(attached.length, 1, 'one repository attached');

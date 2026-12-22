@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AddSpaceModal } from './components/AddSpaceModal';
+import { SpaceSettingsDialog } from './components/SpaceSettingsDialog';
 import { AgentIcon } from './components/AgentIcon';
 import { AgentsView } from './components/AgentsView';
 import { ChatThread } from './components/ChatThread';
@@ -159,6 +160,7 @@ export default function App() {
 
   // Core workspace collections
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
+  const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>(INITIAL_AGENTS);
   const [a2aPackets, setA2aPackets] = useState<A2APacket[]>(INITIAL_A2A_PACKETS);
   const [mcpServers, setMcpServers] = useState<McpServer[]>(INITIAL_MCP_SERVERS);
@@ -1397,6 +1399,7 @@ export default function App() {
       onOpenAddSpace={(defaultSpaceId) =>
         setAddSpaceModal({ open: true, defaultSpaceId })
       }
+      onOpenSpaceSettings={setSettingsSpaceId}
       needs={needs}
       onOpenSearch={() => setPaletteOpen(true)}
       needsSessionIds={needsSessionIds}
@@ -2072,6 +2075,7 @@ export default function App() {
             ) : null}
             {inspectorOpen ? (
               <RightInspector
+                spaces={spaces}
                 width={layout.inspector}
                 tab={inspectorTab}
                 overview={overview}
@@ -2219,6 +2223,12 @@ export default function App() {
       ) : null}
 
       {/* Modals */}
+      {settingsSpaceId && spaces.some((space) => space.id === settingsSpaceId) && <SpaceSettingsDialog
+        space={spaces.find((space) => space.id === settingsSpaceId)!}
+        dark={dark}
+        onClose={() => setSettingsSpaceId(null)}
+        onSave={(next) => setSpaces((previous) => previous.map((space) => (space.id === next.id ? next : space)))}
+      />}
       {addSpaceModal.open && <AddSpaceModal
         defaultSpaceId={addSpaceModal.defaultSpaceId}
         dark={dark}

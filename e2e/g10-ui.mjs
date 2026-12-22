@@ -151,6 +151,15 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Goals chat' }).count(), 0, 'no Goals chat row');
   step('no Goals chat row in sidebar');
 
+  await sidebar.getByRole('button', { name: 'Settings for Payments' }).click();
+  const spaceDialog = page.getByRole('dialog', { name: 'Space settings' });
+  await spaceDialog.getByRole('radio', { name: 'orange' }).click();
+  await shot('space-settings');
+  await spaceDialog.getByRole('button', { name: 'Save' }).click();
+  await spaceDialog.waitFor({ state: 'detached' });
+  await sidebar.locator('.space-mark[data-emblem="orange"]').first().waitFor();
+  step('space settings from the sidebar save the chosen color');
+
   // 2. Tabs per space.
   await sidebar.getByRole('button', { name: 'Healthz' }).click();
   await sidebar.getByRole('button', { name: 'Webhooks' }).click();
@@ -337,7 +346,13 @@ try {
   await page.getByRole('button', { name: 'Session history' }).click();
   const historyRegion = page.getByRole('complementary', { name: 'Workspace inspector' });
   await historyRegion.getByRole('button', { name: /Webhooks/ }).waitFor();
+  const dismiss = page.getByRole('button', { name: 'Dismiss error' });
+  if (await dismiss.count()) await dismiss.click();
   await shot('history');
+  const groupHeader = historyRegion.getByRole('button', { name: /^Payments\s*1$/ });
+  await groupHeader.waitFor();
+  assert.equal(await groupHeader.getAttribute('aria-expanded'), 'true');
+  await historyRegion.getByText('Latest first').waitFor();
   step('closed session moves off sidebar into Session history');
 
   // Reopen from Session history.

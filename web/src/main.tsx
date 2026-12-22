@@ -12,6 +12,8 @@ if (isTauri() && /Mac/.test(navigator.platform)) {
   const syncFullscreen = () => void win.isFullscreen().then((full) => document.documentElement.classList.toggle('mac-fullscreen', full));
   void win.onResized(syncFullscreen);
   syncFullscreen();
+} else if (!isTauri()) {
+  document.documentElement.classList.add('mac-app', 'mac-fullscreen');
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

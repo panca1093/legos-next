@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings, Settings2, Trash2 } from 'lucide-react';
 import { AgentMark, Button, Status } from 'virtual:legos-design-system';
 import { characterFor } from './AgentIcon';
+import { SpaceSettingsDialog } from './SpaceSettingsDialog';
 import { errorText, type Client, type Schema } from '../lib/client';
 import './library.css';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
@@ -40,6 +41,15 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
   const [alphabetical, setAlphabetical] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [hiddenSpaces, setHiddenSpaces] = useState<string[]>([]);
+  const [branchNames, setBranchNames] = useState<Record<string, string[]>>({});
+  const [editingSpace, setEditingSpace] = useState<(Schema['Space'] & { id: string }) | null>(null);
+  // null is a failed fetch: keep what is known, and stop treating the repo as unknown.
+  function rememberBranches(sourceId: string, names: string[] | null) {
+    setBranchNames((previous) => {
+      const next = names ?? previous[sourceId] ?? [];
+      return previous[sourceId]?.join('\n') === next.join('\n') ? previous : { ...previous, [sourceId]: next };
+    });
+  }
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -143,6 +153,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
         const loose = (loose_sessions || []).filter(visibleSession);
         const sessions = loose.filter((session) => whole || matches(session.title));
         const visibleRepos = (repos || []).filter(({ source, worktrees }) => whole || matches(source?.name)
+          || (filter && !branchNames[source?.id || '']) || (branchNames[source?.id || ''] || []).some((name) => matches(name))
           || worktrees?.some(({ branch, sessions }) => matches(branch || '') || (sessions || []).filter(visibleSession).some((session) => matches(session.title))));
         if (!whole && !sessions.length && !visibleRepos.length) return null;
         const open = !collapsed[id] || !!filter;
@@ -158,6 +169,8 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
               {spaceNeeds > 0 && <span className="text-[var(--warn)]" aria-label={`${spaceNeeds} sessions need you`}>{spaceNeeds}</span>}
               <ChevronRight size={13} className={`ml-auto ${open ? 'rotate-90' : ''}`} aria-hidden />
             </button>
+            <button type="button" className="icon-button space-action" aria-label={`Settings for ${space.name}`}
+              title={`Settings for ${space.name}`} onClick={() => setEditingSpace({ ...space, id })}><Settings size={13} aria-hidden /></button>
             <button type="button" className="icon-button space-action" aria-label={`Hide ${space.name} from sidebar`}
               title={`Hide ${space.name} from sidebar`} onClick={() => setHiddenSpaces((ids) => [...new Set([...ids, id])])}><EyeOff size={13} aria-hidden /></button>
             <button type="button" className="icon-button space-action"
@@ -168,11 +181,13 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
             {sessions.map(sessionRow)}
             {visibleRepos.map((repo) => repo.source?.id && <RepositoryTree key={repo.source.id} api={api} repo={repo}
               sourceId={repo.source.id} spaceId={id} filter={filter} wholeSpace={whole} visible={visible} hideEmpty={hideEmpty}
-              active={active} needs={needs} onNew={onNew} onRefresh={onRefresh} renderSession={sessionRow} />)}
+              active={active} needs={needs} onNew={onNew} onRefresh={onRefresh} renderSession={sessionRow}
+              onBranches={rememberBranches} />)}
           </div>}
         </section>;
       })}
     </div>
+    {editingSpace && <SpaceSettingsDialog api={api} space={editingSpace} onClose={() => setEditingSpace(null)} onSaved={() => onRefresh?.()} />}
   </aside>;
 }
 
@@ -187,15 +202,14 @@ function sameBranchCatalog(a?: BranchList, b?: BranchList) {
     && Boolean(item.checked_out_elsewhere) === Boolean(itemsB[index]?.checked_out_elsewhere));
 }
 
-function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, active, needs, visible, hideEmpty, onNew, onRefresh, renderSession }: {
+function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, active, needs, visible, hideEmpty, onNew, onRefresh, onBranches, renderSession }: {
   api: Client; repo: Repo; sourceId: string; spaceId: string; filter: string; wholeSpace: boolean; hideEmpty: boolean;
-  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; renderSession: (session: Session) => React.ReactNode;
+  active?: string; needs: ReadonlySet<string>; visible: boolean; onNew: (target: SessionTarget) => void; onRefresh?: () => void; onBranches: (sourceId: string, names: string[] | null) => void; renderSession: (session: Session) => React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [catalog, setCatalog] = useState<BranchList>();
   const [error, setError] = useState('');
-  const [allBranches, setAllBranches] = useState(false);
   const [removing, setRemoving] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -228,8 +242,9 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
       api.request<BranchList>(`/sources/${sourceId}/branches`).then(({ data }) => {
         if (!running) return;
         setCatalog((previous) => (sameBranchCatalog(previous, data) ? previous : data));
+        onBranches(sourceId, (data.items || []).map(({ name }) => name));
         setError('');
-      }).catch((error) => { if (running) setError(errorText(error)); }).finally(() => { pending = false; });
+      }).catch((error) => { if (running) { setError(errorText(error)); onBranches(sourceId, null); } }).finally(() => { pending = false; });
     }
     refresh();
     const timer = window.setInterval(refresh, 5_000);
@@ -253,25 +268,26 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
     .map(({ name }) => ({ key: `branch:${name}`, branch: name, sessions: [], worktree: undefined }));
   const branches = [...worktrees, ...catalogRows];
   const pinned = (row: typeof branches[number]) => Boolean(row.worktree) || row.branch === repo.source?.base_branch || row.branch === catalog?.current_branch;
-  const hidden = catalogRows.filter((row) => !pinned(row));
-  const rows = branches.filter((row) => filter || ((!hideEmpty || row.sessions.length > 0) && (allBranches || pinned(row))));
+  const rows = branches.filter((row) => filter || ((!hideEmpty || row.sessions.length > 0) && pinned(row)));
   const count = worktrees.reduce((total, { sessions }) => total + sessions.length, 0);
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const wholeRepo = wholeSpace || matches(repo.source?.name);
+  const shown = filter && !wholeRepo ? rows.filter(({ branch, sessions }) => matches(branch) || sessions.some((item) => matches(item.title))) : rows;
+  if (filter && !wholeRepo && !shown.length) return null;
 
   return <div>
     <div className="space-row">
       <button type="button" className="tree-row flex-1" aria-expanded={open} onClick={() => setCollapsed(!collapsed)}>
         {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
         <FolderGit2 size={14} aria-hidden /><span className="truncate font-mono">{repo.source?.name}</span>
-        <span className="repo-count ml-auto font-mono" aria-label={`${count} sessions`}>{count}</span>
+        {!open && <span className="repo-count ml-auto font-mono" aria-label={`${count} sessions`}>{count}</span>}
       </button>
       <button type="button" className="icon-button space-action" aria-label={`New session in ${repo.source?.name}`}
         onClick={() => onNew({ spaceId, sourceId })}><Plus size={14} aria-hidden /></button>
     </div>
     {open && <div className="tree-indent">
       {error && <p className="branch-error" role="status">{error}</p>}
-      {rows.map(({ key, branch, sessions: allSessions, worktree }) => {
+      {shown.map(({ key, branch, sessions: allSessions, worktree }) => {
         const sessions = allSessions.filter((item) => wholeRepo || matches(branch) || matches(item.title));
         if (!wholeRepo && !matches(branch) && !sessions.length) return null;
         const label = branch || 'Detached worktree';
@@ -311,9 +327,6 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
           {canFold && expanded && <div className="branch-sessions">{sessions.map(renderSession)}</div>}
         </div>;
       })}
-      {!filter && !hideEmpty && hidden.length > 0 && <button type="button" className="tree-row branch-more" aria-expanded={allBranches} onClick={() => setAllBranches(!allBranches)}>
-        {allBranches ? 'Hide other branches' : `${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
-      </button>}
     </div>}
   </div>;
 }
