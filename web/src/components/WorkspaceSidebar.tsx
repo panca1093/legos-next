@@ -149,7 +149,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
         const loose = (loose_sessions || []).filter(visibleSession);
         const sessions = loose.filter((session) => whole || matches(session.title));
         const visibleRepos = (repos || []).filter(({ source, worktrees }) => whole || matches(source?.name)
-          || (branchNames[source?.id || ''] || []).some((name) => matches(name))
+          || (filter && !branchNames[source?.id || '']) || (branchNames[source?.id || ''] || []).some((name) => matches(name))
           || worktrees?.some(({ branch, sessions }) => matches(branch || '') || (sessions || []).filter(visibleSession).some((session) => matches(session.title))));
         if (!whole && !sessions.length && !visibleRepos.length) return null;
         const open = !collapsed[id] || !!filter;
@@ -268,6 +268,8 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
   const count = worktrees.reduce((total, { sessions }) => total + sessions.length, 0);
   const matches = (text = '') => text.toLocaleLowerCase().includes(filter);
   const wholeRepo = wholeSpace || matches(repo.source?.name);
+  const shown = filter && !wholeRepo ? rows.filter(({ branch, sessions }) => matches(branch) || sessions.some((item) => matches(item.title))) : rows;
+  if (filter && !wholeRepo && !shown.length) return null;
 
   return <div>
     <div className="space-row">
@@ -281,7 +283,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
     </div>
     {open && <div className="tree-indent">
       {error && <p className="branch-error" role="status">{error}</p>}
-      {rows.map(({ key, branch, sessions: allSessions, worktree }) => {
+      {shown.map(({ key, branch, sessions: allSessions, worktree }) => {
         const sessions = allSessions.filter((item) => wholeRepo || matches(branch) || matches(item.title));
         if (!wholeRepo && !matches(branch) && !sessions.length) return null;
         const label = branch || 'Detached worktree';

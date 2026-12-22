@@ -107,7 +107,6 @@ try {
 
   await shot('tree-collapsed');
   const longName = 'chore/LOAN-2599-uat-scale-and-wiki';
-  assert.equal(await page.getByRole('button', { name: longName, exact: true }).count(), 0, 'a branch without a worktree stays hidden without a filter');
   await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2599');
   const longBranch = page.getByRole('button', { name: 'chore/LOAN-2599-uat-scale-and-wiki', exact: true }).first();
   await longBranch.waitFor();
@@ -117,6 +116,7 @@ try {
   assert(await label.evaluate((el) => el.scrollWidth > el.clientWidth), 'long branch name is truncated with an ellipsis');
   await shot('tree-expanded');
   await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('');
+  await page.getByRole('button', { name: longName, exact: true }).waitFor({ state: 'hidden' });
   step('the tree lists worktree and default branches; other branches appear when filtered');
 
   await page.getByRole('searchbox', { name: 'Filter workspace' }).fill('LOAN-2608');
