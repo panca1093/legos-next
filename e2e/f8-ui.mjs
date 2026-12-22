@@ -21,6 +21,8 @@ mkdirSync(shots, { recursive: true });
 const freePort = () => new Promise((done) => { const s = createNetServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const step = (text) => console.log(`PASS ${text}`);
+const settingsSection = (page, name) => page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true });
+const appSection = (page, name) => page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name, exact: true });
 
 const dir = mkdtempSync(join(tmpdir(), 'legos-f8-ui-'));
 mkdirSync(join(dir, 'home'));
@@ -143,10 +145,10 @@ try {
   // Open Settings from Account menu
   await page.getByRole('button', { name: 'Account menu' }).click();
   await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
-  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   step('opened Workspace settings from Account menu');
 
-  // TAB 1: General & Guardrails (verify the three access levels persist)
+  // General (verify the three access levels persist)
   const accessLevels = page.getByRole('group', { name: 'Default access level' });
   await accessLevels.getByRole('button', { name: 'Plan' }).click();
   await sleep(200);
@@ -157,16 +159,19 @@ try {
   const wsAfter = await api('/workspace/settings');
   assert.equal(wsAfter.default_policy, 'full-access');
   await page.screenshot({ path: join(shots, 'f8-general-light.png') });
-  step('General & Guardrails access level (plan + full access) persisted');
+  step('General access level (plan + full access) persisted');
 
-  // TAB 2: MCP Connections (stdio confirmation + SSE probe)
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  // Apps & MCP (stdio confirmation + Streamable HTTP probe)
+  await settingsSection(page, 'Apps & MCP').click();
+  await appSection(page, 'Add app').click();
   await page.getByRole('button', { name: 'Add MCP server' }).click();
   await page.getByLabel('Server name').fill('Local Filesystem');
   await page.getByLabel('Transport').selectOption('stdio');
   await page.getByLabel('Shell command').fill(stdioScript);
   await page.getByLabel('Description').fill('Local stdio MCP tool server');
   await page.getByRole('button', { name: 'Add server' }).click();
+  const managed = appSection(page, 'Studio managed').and(page.locator('[aria-current="page"]'));
+  await managed.waitFor();
 
   await page.getByText('Unconfirmed').waitFor();
   await page.getByText('Confirmation required before starting local command').waitFor();
@@ -176,12 +181,14 @@ try {
   step('unconfirmed stdio server shows confirmation banner, disables Test, and never starts');
 
   // Add Streamable HTTP server too so both show nicely in screenshot
+  await appSection(page, 'Add app').click();
   await page.getByRole('button', { name: 'Add MCP server' }).click();
   await page.getByLabel('Server name').fill('Grafana Telemetry');
   await page.getByLabel('Transport').selectOption('http');
   await page.getByLabel('Endpoint URL').fill(`http://127.0.0.1:${mockMcpPort}/mcp`);
   await page.getByLabel('Description').fill('Metrics and alerts over Streamable HTTP');
   await page.getByRole('button', { name: 'Connect server' }).click();
+  await managed.waitFor();
   await page.getByText('Grafana Telemetry').waitFor();
 
   // Screenshot MCP tab showing unconfirmed stdio banner + SSE server in light mode
@@ -198,8 +205,8 @@ try {
   await page.getByText('query_metrics').waitFor();
   step('confirmed stdio server and SSE server probed and discovered tools');
 
-  // TAB 3: Plugin Skills
-  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
+  // Skills
+  await settingsSection(page, 'Skills').click();
   await page.getByRole('button', { name: 'Install / create skill' }).click();
   await page.getByLabel('Skill name').fill('Terraform Plan Diff Checker');
   await page.getByLabel('Category').selectOption('Security');
@@ -230,14 +237,15 @@ try {
   await page.screenshot({ path: join(shots, 'f8-skills-light.png') });
 
   // Switch to Dark theme and capture dark screenshots of all 3 tabs
-  await page.getByRole('tab', { name: /General & Guardrails/ }).click();
-  await page.getByRole('button', { name: 'Switch to Dark' }).click();
+  await settingsSection(page, 'General').click();
+  await page.getByRole('button', { name: /^Switch to dark$/i }).click();
   await sleep(150);
   await page.screenshot({ path: join(shots, 'f8-general-dark.png') });
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
+  await settingsSection(page, 'Apps & MCP').click();
+  await managed.waitFor();
   await sleep(150);
   await page.screenshot({ path: join(shots, 'f8-mcp-dark.png') });
-  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await settingsSection(page, 'Skills').click();
   await sleep(150);
   await page.screenshot({ path: join(shots, 'f8-skills-dark.png') });
   step('captured light and dark screenshots for all 3 Settings tabs');
@@ -246,21 +254,22 @@ try {
   const proto = await ctx.newPage();
   await proto.addInitScript(() => { localStorage.setItem('legos.onboarded.v1', 'true'); });
   await proto.goto(`http://127.0.0.1:${protoPort}/`);
-  await proto.getByRole('button', { name: 'Account menu' }).click();
-  await proto.getByRole('button', { name: 'Settings, MCP & skills' }).click();
-  await proto.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  await proto.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  await proto.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await proto.screenshot({ path: join(shots, 'f8-proto-general-light.png') });
-  await proto.getByRole('tab', { name: /MCP Connections/ }).click();
+  await settingsSection(proto, 'Apps & MCP').click();
+  await appSection(proto, 'Studio managed').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-mcp-light.png') });
-  await proto.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await settingsSection(proto, 'Skills').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-skills-light.png') });
-  await proto.getByRole('tab', { name: /General & Guardrails/ }).click();
-  await proto.getByRole('button', { name: 'Switch to Dark' }).click();
+  await settingsSection(proto, 'General').click();
+  await proto.getByRole('button', { name: /^Switch to dark$/i }).click();
   await sleep(150);
   await proto.screenshot({ path: join(shots, 'f8-proto-general-dark.png') });
-  await proto.getByRole('tab', { name: /MCP Connections/ }).click();
+  await settingsSection(proto, 'Apps & MCP').click();
+  await appSection(proto, 'Studio managed').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-mcp-dark.png') });
-  await proto.getByRole('tab', { name: /Plugin Skills/ }).click();
+  await settingsSection(proto, 'Skills').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-skills-dark.png') });
   step('captured prototype Settings screenshots in light and dark');
 } catch (err) {

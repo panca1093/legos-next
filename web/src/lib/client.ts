@@ -240,16 +240,12 @@ export type MoveOutcome = { kind: 'moved' | 'partial'; detail?: string } | { kin
 export const copyCapability = (api: Client, sourceId: string) =>
   api.request<Schema['ManagedCapabilityRef']>('/harness/found/copy', 'POST', { source_id: sourceId });
 
-// Move confirmation is the snapshot from a fresh discovery, so a source that drifted since the dialog opened is refused here.
-export async function moveCapability(api: Client, sourceId: string): Promise<MoveOutcome> {
-  const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
-  const source = data.items.flatMap((item) => item.sources).find((entry) => entry.source_id === sourceId);
-  if (!source?.confirmation) return { kind: 'conflict', message: source?.reason || 'This source changed or can no longer be moved. Refresh and try again.' };
+export async function moveCapability(api: Client, sourceId: string, confirmation: string): Promise<MoveOutcome> {
   try {
-    const { data: result } = await api.request<Schema['HarnessMoveResult']>('/harness/found/move', 'POST', { source_id: sourceId, confirmation: source.confirmation });
+    const { data: result } = await api.request<Schema['HarnessMoveResult']>('/harness/found/move', 'POST', { source_id: sourceId, confirmation });
     return { kind: result.status, detail: result.detail };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 409) return { kind: 'conflict', message: errorText(error) };
+    if (error instanceof ApiError && [403, 404, 409].includes(error.status)) return { kind: 'conflict', message: errorText(error) };
     throw error;
   }
 }

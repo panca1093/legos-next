@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -26,13 +26,19 @@ const pass = (m) => console.log('PASS', m);
 
 // Temporary fake HOME written by the harness (state_dir/home): never the real home.
 const home = join(state.state_dir, 'home');
-assert(home.startsWith(tmpdir()) || home.includes('legos-verify-'), 'fake home must be the isolated one');
+assert.match(realpathSync(home), /\/legos-verify-[\w.-]+\/home$/);
+const skillsDir = join(home, '.claude/skills');
+const skillPath = join(skillsDir, 'review-helper/SKILL.md');
+const codex = join(home, '.codex/config.toml');
+mkdirSync(join(home, '.codex'), { recursive: true });
+appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n");
 const claudeJson = join(home, '.claude.json');
 mkdirSync(join(home, '.claude/skills/review-helper'), { recursive: true });
-writeFileSync(claudeJson, JSON.stringify({ mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
-writeFileSync(join(home, '.claude/skills/review-helper/SKILL.md'), '---\nname: Review Helper\ndescription: Fixture skill\n---\nReview.\n');
+writeFileSync(claudeJson, JSON.stringify({ claudeAiMcpServers: { 'Fixture connector': { url: 'http://127.0.0.1:9/mcp' } }, mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
+writeFileSync(skillPath, '---\nname: Review Helper\ndescription: Fixture skill\n---\nReview.\n');
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const before = sha(claudeJson);
+const beforeCodex = sha(codex);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -75,10 +81,19 @@ try {
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   const tools = page.getByRole('tablist', { name: 'Agent inspector' }).getByRole('tab', { name: 'Tools' });
   await tools.click();
+  const found = page.getByRole('region', { name: 'Found in your harnesses' });
+  await page.route('**/api/v1/harness/found', (route) => route.abort('failed'), { times: 1 });
   for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
     const caller = button(entry);
     await caller.click();
     assert.equal(await button(section, sections).getAttribute('aria-current'), 'page');
+    if (section === 'Apps & MCP') {
+      await found.getByText(/Could not scan harnesses/).waitFor();
+      assert.equal(await found.getByText(/Nothing found/).count(), 0);
+      await button('Retry scan', found).click();
+      await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+      pass('G13 scan failure and retry');
+    }
     await back.click();
     assert(await caller.evaluate((el) => document.activeElement === el));
     assert.equal(await tools.getAttribute('aria-selected'), 'true');
@@ -100,15 +115,68 @@ try {
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
   await button('Apps & MCP', sections).click();
-  const found = page.getByRole('region', { name: 'Found in your harnesses' });
-  await found.getByRole('heading', { name: /harness-demo/ }).waitFor();
+  const apps = page.getByRole('navigation', { name: 'Apps & MCP sections' });
+  await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
   await found.getByText(home, { exact: false }).first().waitFor();
-  pass('CP-4/8 Found in your harnesses lists the fake-HOME server');
+  await found.getByText('Inherited', { exact: true }).waitFor();
+  assert.equal(await button(/^(Copy|Move) Fixture connector/, found).count(), 0);
+  await shot('g13-discovery');
+  await button('Move harness-demo', found).click();
+  await button('Cancel', found).click();
+  await button('Copy harness-demo', found).click();
+  assert.equal(await found.getByRole('radio').count(), 2);
+  await found.getByRole('radio', { name: /Claude/ }).check();
+  await button('Continue', found).click();
+  await found.getByText('Initial Studio scope: Claude.').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot('g13-copy-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Confirm copy', found).click();
+  await found.getByText(/Copied harness-demo/).waitFor();
+  const copies = (await servers()).filter((s) => s.name === 'harness-demo');
+  assert.equal(copies.length, 1);
+  assert.deepEqual(copies[0].scope.harnesses, ['claude']);
+  assert.equal(sha(claudeJson), before);
+  assert.equal(sha(codex), beforeCodex);
+  pass('G13 inherited access, duplicate chooser, cancel and scoped Copy preserve both files');
+  await button('Studio managed', apps).click();
   await button('Skills', sections).click();
-  await page.getByRole('region', { name: 'Found in your harnesses' }).getByRole('heading', { name: /Review Helper/ }).waitFor();
-  pass('CP-4/8 Found in your harnesses lists the fake-HOME skill');
+  const confirmMove = async () => {
+    const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
+    await button('Confirm move', found).click();
+    return response;
+  };
+  await button('Move Review Helper', found).click();
+  appendFileSync(skillPath, 'Changed after review.\n');
+  assert.equal((await confirmMove()).status(), 409);
+  await found.getByText(/Move conflict/).waitFor();
+  assert(existsSync(skillPath));
+  await button('Move Review Helper', found).click();
+  const mode = statSync(skillsDir).mode & 0o777;
+  let partial;
+  try {
+    chmodSync(skillsDir, 0o555);
+    partial = await (await confirmMove()).json();
+    assert.equal(partial.status, 'partial');
+    assert(existsSync(skillPath));
+  } finally {
+    chmodSync(skillsDir, mode);
+  }
+  await found.getByText(/Saved in Studio, original still present/).waitFor();
+  await shot('g13-partial');
   await button('Apps & MCP', sections).click();
-
+  await button('Skills', sections).click();
+  await button('Retry move of Review Helper from Claude', found).click();
+  const moved = await (await confirmMove()).json();
+  assert.equal(moved.status, 'moved');
+  assert.deepEqual(moved.destination, partial.destination);
+  assert(!existsSync(skillPath));
+  await found.getByText(/Moved Review Helper/).waitFor();
+  pass('G13 stale confirmation rejected, partial Move recovers to same destination');
+  await button('Apps & MCP', sections).click();
+  assert.equal(await button('Studio managed', apps).getAttribute('aria-current'), 'page');
+  await button('Add app', apps).click();
   await button('Add apps').click();
   const catalog = page.getByRole('dialog', { name: 'Add apps' });
   await catalog.getByRole('searchbox', { name: 'Search apps' }).or(catalog.getByLabel('Search apps')).first().waitFor();

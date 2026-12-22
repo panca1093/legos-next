@@ -1,5 +1,5 @@
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, IconButton, Segmented } from 'virtual:legos-design-system';
 import {
   AlertTriangle,
@@ -40,6 +40,9 @@ interface SettingsViewProps {
   pairRequests: ReturnType<typeof usePendingPairRequests>;
 }
 
+const APP_SECTIONS = ['Found in harnesses', 'Studio managed', 'Add app'] as const;
+type AppSection = (typeof APP_SECTIONS)[number];
+const APP_SECTION_KEY = 'legos.settings.apps.section';
 const MCP_KINDS: Schema['HarnessFoundItem']['kind'][] = ['server', 'connector'];
 const SKILL_KINDS: Schema['HarnessFoundItem']['kind'][] = ['skill', 'plugin'];
 
@@ -123,6 +126,18 @@ export function SettingsView({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testErrors, setTestErrors] = useState<Record<string, string>>({});
   const [addingMcp, setAddingMcp] = useState(false);
+  const [appSection, setAppSection] = useState<AppSection>(() => {
+    if (openCatalog) return 'Add app';
+    if (initialServerId) return 'Studio managed';
+    return APP_SECTIONS.find((item) => item === sessionStorage.getItem(APP_SECTION_KEY)) ?? 'Found in harnesses';
+  });
+  const [foundCount, setFoundCount] = useState<number>();
+  function chooseAppSection(next: AppSection) {
+    setAppSection(next);
+    sessionStorage.setItem(APP_SECTION_KEY, next);
+    setNotice('');
+    setError('');
+  }
   const [catalogOpen, setCatalogOpen] = useState(openCatalog);
   const targetServer = useRef<HTMLDivElement>(null);
   const scroll = useRef<Partial<Record<SettingsTab, number>>>({});
@@ -230,11 +245,15 @@ export function SettingsView({
     void loadAll();
   }, [loadAll, revision]);
 
-  const capabilitiesChanged = useCallback(() => {
-    setFoundRefresh((n) => n + 1);
+  const reloadCapabilities = useCallback(() => {
     void loadAll();
     void loadGateway();
   }, [loadAll, loadGateway]);
+
+  function capabilitiesChanged() {
+    setFoundRefresh((n) => n + 1);
+    reloadCapabilities();
+  }
 
   useEffect(() => {
     if (activeTab !== 'mcp') return;
@@ -302,6 +321,7 @@ export function SettingsView({
           : {}),
       });
       setMcpServers((prev) => [...prev, data]);
+      chooseAppSection('Studio managed');
       setMcpName('');
       setMcpEndpoint('');
       setMcpDesc('');
@@ -740,34 +760,31 @@ export function SettingsView({
         ) : null}
 
         {/* TAB 2: MCP CONNECTIONS */}
-        {loaded && activeTab === 'mcp' ? (
+        {loaded && <Activity mode={activeTab === 'mcp' ? 'visible' : 'hidden'}>
           <div role="region" aria-label="Apps &amp; MCP" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-body font-semibold text-[var(--ink)]">
-                  Model Context Protocol (MCP) Servers
-                </h2>
-                <p className="text-label text-[var(--muted)]">
-                  Connect local stdio or remote SSE MCP servers so agents can query databases, telemetry, and issue trackers safely.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
-                <Button
-                  variant="quiet"
-                  onClick={() => {
-                    setAddingMcp((v) => !v);
-                    setMcpAuthorization('');
-                  }}
-                >
-                  Add MCP server
-                </Button>
-              </div>
+            <nav aria-label="Apps &amp; MCP sections" className="flex flex-wrap gap-2">
+              {APP_SECTIONS.map((name) => {
+                const count = name === 'Found in harnesses' ? foundCount : name === 'Studio managed' ? mcpServers.length : undefined;
+                return (
+                  <button key={name} type="button" aria-current={appSection === name ? 'page' : undefined}
+                    data-ds-raw="App subsection navigation" onClick={() => chooseAppSection(name)}
+                    className="flex items-center gap-2 rounded-ds-sm px-3 py-2 text-body-sm font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)]">
+                    {name}{count !== undefined && <span aria-hidden className="text-label tabular-nums">{count}</span>}
+                  </button>
+                );
+              })}
+            </nav>
+            <div hidden={appSection !== 'Found in harnesses'}>
+              <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
+                importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
+                onCount={setFoundCount} />
             </div>
+            {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
+              <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
+              <Button variant="quiet" onClick={() => { setAddingMcp((v) => !v); setMcpAuthorization(''); }}>Add MCP server</Button>
+            </div>}
             {catalogOpen ? <ConnectorCatalog api={api} agents={agents} onChanged={capabilitiesChanged} onClose={() => { setCatalogOpen(false); if (openCatalog) onBack(); }} /> : null}
-            <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={capabilitiesChanged} />
-
-            {addingMcp ? (
+            {appSection === 'Add app' && addingMcp ? (
               <form
                 onSubmit={(e) => void handleCreateMcp(e)}
                 className="home-card border-[var(--accent)] space-y-4"
@@ -861,10 +878,10 @@ export function SettingsView({
               </form>
             ) : null}
 
-            <div className="space-y-3">
+            <div className="space-y-3" hidden={appSection !== 'Studio managed'}>
               {mcpServers.length === 0 ? (
                 <div className="home-card text-label text-[var(--muted)]">
-                  No external MCP servers configured yet. Add an SSE endpoint or a local stdio command above.
+                  No Studio apps yet. Copy a connection from a harness or choose Add app.
                 </div>
               ) : null}
               {mcpServers.map((srv) => {
@@ -1022,10 +1039,10 @@ export function SettingsView({
               })}
             </div>
           </div>
-        ) : null}
+        </Activity>}
 
         {/* TAB 3: PLUGIN SKILLS */}
-        {loaded && activeTab === 'skills' ? (
+        {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
           <div role="region" aria-label="Skills" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1038,7 +1055,8 @@ export function SettingsView({
               </div>
               <Button variant="accent" icon="plus" onClick={() => setAddingSkill((v) => !v)}>Install / create skill</Button>
             </div>
-            <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={foundRefresh} onChanged={capabilitiesChanged} />
+            <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
+              importedSources={skills.flatMap((skill) => skill.provenance ? [skill.provenance.source_id] : [])} />
 
             {addingSkill ? (
               <form
@@ -1260,7 +1278,7 @@ export function SettingsView({
               })}
             </div>
           </div>
-        ) : null}
+        </Activity>}
       </div>
       </div>
     </section>

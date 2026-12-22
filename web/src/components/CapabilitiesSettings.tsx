@@ -2,26 +2,33 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Lock } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
 import { copyCapability, errorText, moveCapability, type Client, type Schema } from '../lib/client';
+import { AppTile } from './ConnectorSteps';
 
 type Item = Schema['HarnessFoundItem'];
 type Source = Schema['HarnessFoundSource'];
-type Outcome = { kind: 'partial' | 'conflict'; message: string };
+type Outcome = { detail?: string };
+type Scan = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: Item[] };
 type Action = { item: Item; mode: 'copy' | 'move'; sources: Source[]; source?: Source };
 
 const NAMES: Record<Schema['CapabilityHarness'], string> = {
   claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', pi: 'pi', opencode: 'OpenCode', kimi: 'Kimi', copilot: 'Copilot',
 };
 
-/** Read-only discovery of harness-native items with Copy and a single-source, individually confirmed Move. */
-export function FoundInHarnesses({ api, kinds, refresh, onChanged }: {
+export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSources = [], onCount }: {
   api: Client;
   kinds: Item['kind'][];
   refresh: number;
   onChanged: () => void;
+  importedSources?: readonly string[];
+  onCount?: (count: number) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [items, setItems] = useState<Item[]>([]);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const returnFocus = useRef<{ button: HTMLElement; heading: HTMLElement | null }>(null);
+  const scanId = useRef(0);
+  const [scan, setScan] = useState<Scan>({ status: 'loading' });
+  const [harness, setHarness] = useState<Source['harness'] | 'all'>('all');
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [action, setAction] = useState<Action>();
   const [selectedId, setSelectedId] = useState('');
@@ -30,19 +37,36 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged }: {
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
+    const id = ++scanId.current;
+    setScan({ status: 'loading' });
     try {
-      setItems((await api.request<Schema['HarnessDiscovery']>('/harness/found')).data.items.filter((item) => kinds.includes(item.kind)));
-    } catch (reason) { setError(errorText(reason)); }
-  }, [api, kinds]);
-  useEffect(() => { void load(); }, [load, refresh]);
+      const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
+      if (id === scanId.current) setScan({ status: 'ready', items: data.items });
+    } catch (reason) {
+      if (id === scanId.current) setScan({ status: 'error', message: errorText(reason) });
+    }
+  }, [api]);
+  useEffect(() => {
+    void load();
+    return () => { scanId.current++; };
+  }, [load, refresh]);
 
   useEffect(() => {
-    if (action && !dialog.current?.open) dialog.current?.showModal();
+    if (action) reviewHeading.current?.focus();
   }, [action]);
 
-  const close = () => { dialog.current?.close(); setAction(undefined); setSelectedId(''); };
+  function close() {
+    setAction(undefined);
+    requestAnimationFrame(() => {
+      const target = returnFocus.current;
+      returnFocus.current = null;
+      if (target?.button.isConnected && !target.button.matches(':disabled')) target.button.focus();
+      else if (target?.heading?.isConnected) target.heading.focus();
+      else listHeading.current?.focus();
+    });
+  }
 
-  async function run(item: Item, mode: 'copy' | 'move', source: Source) {
+  async function run(item: Item, mode: Action['mode'], source: Source) {
     setBusy(true);
     setError('');
     setNotice('');
@@ -50,119 +74,149 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged }: {
       if (mode === 'copy') {
         await copyCapability(api, source.source_id);
         setNotice(`Copied ${item.name} to Studio. The original stays in ${NAMES[source.harness]}.`);
-      } else {
-        const result = await moveCapability(api, source.source_id);
-        if (result.kind === 'conflict') setOutcomes((prev) => ({ ...prev, [source.source_id]: { kind: 'conflict', message: result.message } }));
-        else if (result.kind === 'partial') setOutcomes((prev) => ({ ...prev, [source.source_id]: { kind: 'partial', message: result.detail || 'The Studio copy is saved and the original is still in the harness.' } }));
-        else {
-          setOutcomes((prev) => { const { [source.source_id]: _, ...rest } = prev; return rest; });
-          setNotice(`Moved ${item.name} to Studio. ${NAMES[source.harness]} no longer has the original.`);
+        onChanged();
+      } else if (source.confirmation) {
+        const result = await moveCapability(api, source.source_id, source.confirmation);
+        if (result.kind === 'conflict') {
+          setError(`Move conflict. ${result.message} Review the source again before confirming.`);
+        } else {
+          setOutcomes((previous) => {
+            if (result.kind === 'partial') return { ...previous, [source.source_id]: { detail: result.detail } };
+            const next = { ...previous };
+            delete next[source.source_id];
+            return next;
+          });
+          if (result.kind === 'moved') setNotice(`Moved ${item.name} to Studio. ${NAMES[source.harness]} no longer has the original.`);
+          onChanged();
         }
       }
-      onChanged();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
+      await load();
       setBusy(false);
       close();
-      await load();
     }
   }
 
-  function start(item: Item, mode: 'copy' | 'move', sources: Source[]) {
-    if (mode === 'copy' && sources.length === 1) { void run(item, mode, sources[0]); return; }
+  function start(item: Item, mode: Action['mode'], sources: Source[]) {
+    setSelectedId('');
+    setError('');
+    setNotice('');
     setAction({ item, mode, sources, source: sources.length === 1 ? sources[0] : undefined });
   }
 
+  const items = scan.status === 'ready' ? scan.items.filter((item) => kinds.includes(item.kind)) : [];
+  const counts = new Map<Source['harness'], number>();
+  const count = items.reduce((total, item) => {
+    for (const entry of item.sources) counts.set(entry.harness, (counts.get(entry.harness) ?? 0) + 1);
+    return total + item.sources.length;
+  }, 0);
+  useEffect(() => {
+    if (scan.status === 'ready') onCount?.(count);
+  }, [count, onCount, scan.status]);
+  const filter = harness !== 'all' && counts.has(harness) ? harness : 'all';
   const source = action?.source;
-  const retry = source && outcomes[source.source_id]?.kind === 'partial';
-  const moveable = (item: Item) => item.sources.filter((s) => s.access === 'copyable' && s.confirmation && outcomes[s.source_id]?.kind !== 'partial');
+  const retry = source && outcomes[source.source_id];
 
   return (
-    <section aria-label="Found in your harnesses" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
-      <div>
-        <h3 className="text-body font-semibold text-[var(--ink)]">Found in your harnesses</h3>
-        <p className="text-label text-[var(--ink-muted)]">Copy keeps the original in its harness. Move imports one source and removes that original after confirmation.</p>
-      </div>
-      {notice ? <p role="status" className="text-label text-[var(--ink)]">{notice}</p> : null}
-      {error ? <p role="alert" className="text-label text-[var(--danger)]">{error}</p> : null}
-      {items.length === 0 ? <p className="text-label text-[var(--ink-muted)]">Nothing found in the harnesses on this machine.</p> : null}
-      <ul className="divide-y divide-[var(--border-subtle)]">
+    <section aria-label="Found in your harnesses" className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
+      <h3 ref={listHeading} tabIndex={-1} className="sr-only">Found in your harnesses</h3>
+      <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
+      {notice ? <p role="status" className="text-body-sm text-[var(--ink)]">{notice}</p> : null}
+      {error ? <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p> : null}
+      {!action && scan.status === 'loading' ? <p role="status" className="text-body-sm text-[var(--ink-muted)]">Scanning harnesses…</p> : null}
+      {!action && scan.status === 'error' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-body-sm text-[var(--danger)]">Could not scan harnesses. {scan.message}</p>
+          <Button variant="quiet" size="sm" onClick={() => void load()}>Retry scan</Button>
+        </div>
+      ) : null}
+      {!action && scan.status === 'ready' ? items.length === 0 ? (
+        <p className="text-body-sm text-[var(--ink-muted)]">Nothing found in the harnesses on this machine.</p>
+      ) : (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by harness">
+          <Chip label={`All sources (${count})`} on={filter === 'all'} onClick={() => setHarness('all')} />
+          {Array.from(counts.entries()).map(([id, total]) => (
+            <Chip key={id} label={`${NAMES[id]} (${total})`} on={filter === id} onClick={() => setHarness(id)} />
+          ))}
+        </div>
+      ) : null}
+      <ul hidden={Boolean(action)} className="divide-y divide-[var(--border-subtle)]">
         {items.map((item) => {
-          const inStudio = item.studio_matches.length > 0;
-          const copyable = item.sources.filter((s) => s.access === 'copyable');
-          const partial = copyable.filter((s) => outcomes[s.source_id]?.kind === 'partial');
+          const sources = filter === 'all' ? item.sources : item.sources.filter((entry) => entry.harness === filter);
+          if (!sources.length) return null;
+          const copyable = sources.filter((entry) => entry.access === 'copyable' && !importedSources.includes(entry.source_id) && !outcomes[entry.source_id]);
+          const movable = sources.filter((entry) => entry.confirmation && !outcomes[entry.source_id]);
+          const partial = sources.filter((entry) => entry.confirmation && outcomes[entry.source_id]);
+          const inStudio = sources.some((entry) => importedSources.includes(entry.source_id) || outcomes[entry.source_id]);
           return (
-            <li key={`${item.kind}:${item.name}`} className="flex flex-wrap items-start justify-between gap-3 py-2">
-              <div className="min-w-0 space-y-1">
-                <h4 className="text-body text-[var(--ink)]">{item.name} <span className="text-label text-[var(--ink-muted)]">· {item.kind}</span></h4>
-                {item.description ? <p className="text-label text-[var(--ink-muted)]">{item.description}</p> : null}
+            <li key={item.sources[0].source_id} className="flex flex-wrap items-start gap-3 py-4">
+              {item.kind === 'server' || item.kind === 'connector' ? <AppTile name={item.name} /> : null}
+              <div className="min-w-0 flex-1 basis-48 space-y-1 break-words">
+                <h4 tabIndex={-1} className="text-body font-semibold text-[var(--ink)]">{item.name}</h4>
+                {item.description ? <p className="text-body-sm text-[var(--ink-secondary)]">{item.description}</p> : null}
                 <ul aria-label={`Sources for ${item.name}`} className="space-y-1">
-                  {item.sources.map((entry) => (
+                  {sources.map((entry) => (
                     <li key={entry.source_id} className="text-label text-[var(--ink-muted)]">
-                      {NAMES[entry.harness]}{entry.path ? ` · ${entry.path}` : ''}{entry.key ? ` · ${entry.key}` : ''}
-                      {entry.access === 'inherited' ? <div>{entry.reason || 'Native access is managed by the harness.'}</div> : null}
-                      {entry.access === 'copyable' && !entry.confirmation && entry.reason ? <div>{entry.reason}</div> : null}
-                      {outcomes[entry.source_id] ? <div role="status" className="text-[var(--ink)]">{outcomes[entry.source_id].kind === 'conflict' ? 'Move conflict. ' : 'Move incomplete. '}{outcomes[entry.source_id].message}</div> : null}
+                      <span className="break-all">{NAMES[entry.harness]}{entry.path ? ` · ${entry.path}` : ''}{entry.key ? ` · ${entry.key}` : ''}</span>
+                      {entry.access === 'inherited' ? <div className="flex items-center gap-1"><Lock className="h-4 w-4" aria-hidden /> <span>Inherited</span> · {entry.reason || 'Native access is managed by the harness.'}</div> : null}
+                      {entry.access === 'copyable' && !entry.confirmation ? <div>{entry.reason || 'Move is unavailable for this source.'}</div> : null}
+                      {outcomes[entry.source_id] ? <div role="status" className="text-[var(--ink)]">Saved in Studio, original still present. {outcomes[entry.source_id].detail}</div> : null}
                     </li>
                   ))}
                 </ul>
-                {inStudio && copyable.length > 0 ? <p className="text-label text-[var(--ink-muted)]">Harness originals retain native access independently of Studio scope.</p> : null}
+                {item.studio_matches.length > 0 && !inStudio ? <p className="text-label text-[var(--ink-muted)]">Possible Studio match</p> : null}
+                {inStudio ? <p className="text-label text-[var(--ink-muted)]">Harness originals retain native access independently of Studio scope.</p> : null}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {copyable.length === 0 ? (
-                  <span className="flex items-center gap-1 text-label text-[var(--ink-muted)]"><Lock className="h-4 w-4" aria-hidden /> Inherited</span>
-                ) : (
-                  <>
-                    {inStudio ? <span className="flex items-center gap-1 text-label text-[var(--ink)]"><Check className="h-4 w-4" aria-hidden /> In Studio</span>
-                      : <Button variant="quiet" size="sm" disabled={busy} onClick={() => start(item, 'copy', copyable)}><Copy className="h-4 w-4" aria-hidden /> Copy</Button>}
-                    {moveable(item).length ? <Button variant="quiet" size="sm" disabled={busy} onClick={() => start(item, 'move', moveable(item))}>Move</Button> : null}
-                    {partial.map((entry) => (
-                      <Button key={entry.source_id} variant="quiet" size="sm" disabled={busy} onClick={() => start(item, 'move', [entry])}>Retry move from {NAMES[entry.harness]}</Button>
-                    ))}
-                  </>
-                )}
+              <div className="flex flex-wrap items-center gap-2" onClickCapture={(event) => {
+                const button = (event.target as Element).closest('button');
+                if (button) returnFocus.current = { button, heading: button.closest('li')?.querySelector('h4') ?? null };
+              }}>
+                {inStudio ? <span className="flex items-center gap-1 text-label text-[var(--ink)]"><Check className="h-4 w-4" aria-hidden /> In Studio</span> : null}
+                {copyable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'copy', copyable)}><Copy className="h-4 w-4" aria-hidden /> Copy<span className="sr-only"> {item.name}</span></Button> : null}
+                {movable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'move', movable)}>Move<span className="sr-only"> {item.name}</span></Button> : null}
+                {partial.map((entry) => (
+                  <Button key={entry.source_id} variant="quiet" size="sm" onClick={() => start(item, 'move', [entry])}>Retry move<span className="sr-only"> of {item.name} from {NAMES[entry.harness]}</span></Button>
+                ))}
               </div>
             </li>
           );
         })}
       </ul>
-      <dialog ref={dialog} aria-labelledby={titleId} onClose={() => { setAction(undefined); setSelectedId(''); }}
-        className="m-auto w-full max-w-md space-y-4 rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60">
-        {action ? (
-          <>
-            <h3 id={titleId} className="text-heading font-semibold">{action.mode === 'copy' ? 'Copy' : retry ? 'Retry move of' : 'Move'} {action.item.name}</h3>
-            {source ? (
-              <div className="space-y-2 text-body">
-                <p>{NAMES[source.harness]}</p>
-                <p className="break-all text-mono-sm">{source.path}{source.key ? ` · ${source.key}` : ''}</p>
-                {action.mode === 'move'
-                  ? <p>Studio will {retry ? 'verify its saved copy again' : 'verify its copy'} before removing this original. {NAMES[source.harness]} will lose native access from this source.</p>
-                  : <p>The original will remain available in {NAMES[source.harness]}.</p>}
-              </div>
-            ) : (
-              <fieldset className="space-y-2 text-body">
-                <legend className="pb-2">Choose one source</legend>
-                {action.sources.map((entry) => (
-                  <label key={entry.source_id} className="flex items-start gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
-                    <input data-ds-raw="radio" className="mt-1 accent-[var(--accent)]" type="radio" name={titleId} value={entry.source_id} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
-                    <span>{NAMES[entry.harness]}<span className="block break-all text-mono-sm text-[var(--ink-muted)]">{entry.path}{entry.key ? ` · ${entry.key}` : ''}</span></span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="quiet" onClick={close}>Cancel</Button>
-              <Button variant="accent" disabled={busy || (!source && !selectedId)} onClick={() => {
-                if (source) { void run(action.item, action.mode, source); return; }
-                const selected = action.sources.find((entry) => entry.source_id === selectedId);
-                if (!selected) return;
-                if (action.mode === 'copy') void run(action.item, 'copy', selected); else setAction({ ...action, source: selected });
-              }}>{action.mode === 'copy' ? 'Copy' : source ? 'Confirm move' : 'Continue'}</Button>
+      {action ? (
+        <section aria-labelledby={titleId} className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
+          <h3 id={titleId} ref={reviewHeading} tabIndex={-1} className="text-heading font-semibold">{action.mode === 'copy' ? 'Copy' : retry ? 'Retry move of' : 'Move'} {action.item.name}</h3>
+          {source ? (
+            <div className="space-y-2 text-body">
+              <p>{NAMES[source.harness]}</p>
+              <p className="break-all text-mono-sm">{source.path}{source.key ? ` · ${source.key}` : ''}</p>
+              <p>Initial Studio scope: {NAMES[source.harness]}.</p>
+              {action.mode === 'move'
+                ? <p>Studio will {retry ? 'verify its saved copy again' : 'verify its copy'} before removing this original. {NAMES[source.harness]} will lose native access from this source.</p>
+                : <p>The original stays in the harness.</p>}
             </div>
-          </>
-        ) : null}
-      </dialog>
+          ) : (
+            <fieldset className="space-y-2 text-body">
+              <legend className="pb-2">Choose one source</legend>
+              {action.sources.map((entry) => (
+                <label key={entry.source_id} className="flex items-start gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
+                  <input data-ds-raw="radio" className="mt-1 accent-[var(--accent)]" type="radio" name={titleId} value={entry.source_id} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
+                  <span>{NAMES[entry.harness]}<span className="block break-all text-mono-sm text-[var(--ink-muted)]">{entry.path}{entry.key ? ` · ${entry.key}` : ''}</span></span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
+            <Button variant="accent" disabled={busy || (!source && !selectedId)} onClick={() => {
+              if (source) { void run(action.item, action.mode, source); return; }
+              const selected = action.sources.find((entry) => entry.source_id === selectedId);
+              if (selected) setAction({ ...action, source: selected });
+            }}>{source ? action.mode === 'copy' ? 'Confirm copy' : 'Confirm move' : 'Continue'}</Button>
+          </div>
+        </section>
+      ) : null}
     </section>
   );
 }

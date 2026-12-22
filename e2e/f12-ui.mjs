@@ -169,12 +169,15 @@ function start(command, args, options) {
 
 async function openSettings(page, origin) {
   await page.goto(origin);
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
-  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
 }
 
-const selectTab = (page, tab) => page.getByRole('tab', { name: tab }).click();
+const selectSection = (page, name) => page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true }).click();
+async function openManagedApps(page) {
+  await selectSection(page, 'Apps & MCP');
+  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'Studio managed', exact: true }).click();
+}
 const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
 const harnessButton = (group, name) => group.getByRole('button', { name, exact: true });
 async function waitStatus(group, status) {
@@ -341,7 +344,7 @@ try {
     sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
   }, { origin, token, deviceId: device.id });
   await openSettings(page, webOrigin);
-  await selectTab(page, /MCP Connections/);
+  await openManagedApps(page);
   const group = harnessGroup(page, grafana.name);
   const claudeAssignment = harnessButton(group, 'Claude');
   await waitStatus(group, 'Off');
@@ -441,11 +444,11 @@ try {
   await proto.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
   await openSettings(proto, protoOrigin);
   const comparison = await browser.newPage({ viewport: { width: 2888, height: 1000 } });
-  await selectTab(proto, /MCP Connections/);
+  await openManagedApps(proto);
   await compare(comparison, proto, page, 'mcp', 'light');
 
-  await selectTab(page, /Plugin Skills/);
-  await selectTab(proto, /Plugin Skills/);
+  await selectSection(page, 'Skills');
+  await selectSection(proto, 'Skills');
   const skillGroup = harnessGroup(page, skill.name);
   const skillAssignment = harnessButton(skillGroup, 'Claude');
   await skillAssignment.click();
@@ -460,9 +463,9 @@ try {
   await compare(comparison, proto, page, 'skills', 'light');
 
   for (const target of [page, proto]) {
-    await selectTab(target, /General & Guardrails/);
-    await target.getByRole('button', { name: 'Switch to Dark' }).click();
-    await selectTab(target, /Plugin Skills/);
+    await selectSection(target, 'General');
+    await target.getByRole('button', { name: /^Switch to dark$/i }).click();
+    await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
   await skillAssignment.click();
@@ -484,8 +487,8 @@ try {
   assert.equal(existsSync(sharedSkill), false);
   pass('Gemini and Antigravity share one skill copy that stays until both are OFF');
 
-  await selectTab(page, /MCP Connections/);
-  await selectTab(proto, /MCP Connections/);
+  await openManagedApps(page);
+  await openManagedApps(proto);
   const removed = config();
   delete removed.mcpServers[key];
   saveConfig(removed);

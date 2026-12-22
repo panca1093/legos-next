@@ -20,10 +20,6 @@ function daemon(routes: Record<string, Array<{ status?: number; json?: unknown }
   return { api: new Client('http://127.0.0.1:7420', 't'), calls };
 }
 
-const found = (sourceId: string, confirmation?: string, kind: 'server' | 'skill' = 'server') => ({
-  json: { items: [{ kind, name: sourceId, studio_matches: [], sources: [{ source_id: sourceId, harness: 'claude', access: 'copyable', has_env: false, has_headers: false, confirmation }] }] },
-});
-
 for (const [kind, id] of [['server', 'src-server'], ['skill', 'src-skill']] as const) {
   describe(`${kind} import`, () => {
     it('copy sends only the source and keeps the original', async () => {
@@ -32,40 +28,30 @@ for (const [kind, id] of [['server', 'src-server'], ['skill', 'src-skill']] as c
       assert.deepEqual(calls.map((c) => [c.method, c.path, c.body]), [['POST', '/harness/found/copy', { source_id: id }]]);
     });
 
-    it('move binds the fresh discovery confirmation to the exact source', async () => {
+    it('move submits only the reviewed snapshot for the exact source', async () => {
       const { api, calls } = daemon({
-        'GET /harness/found': [found(id, 'snap-1', kind)],
         'POST /harness/found/move': [{ json: { status: 'moved', source_id: id, destination: { kind, id: 'x' } } }],
       });
-      assert.deepEqual(await moveCapability(api, id), { kind: 'moved', detail: undefined });
-      assert.deepEqual(calls[1].body, { source_id: id, confirmation: 'snap-1' });
+      assert.deepEqual(await moveCapability(api, id, 'snap-1'), { kind: 'moved', detail: undefined });
+      assert.deepEqual(calls.map((c) => [c.method, c.path, c.body]), [['POST', '/harness/found/move', { source_id: id, confirmation: 'snap-1' }]]);
     });
 
-    it('move refuses a source that is no longer confirmable and sends nothing to remove it', async () => {
-      const { api, calls } = daemon({ 'GET /harness/found': [found(id, undefined, kind)] });
-      const result = await moveCapability(api, id);
-      assert.equal(result.kind, 'conflict');
-      assert.deepEqual(calls.map((c) => c.method), ['GET']);
-    });
-
-    it('a 409 from the daemon is a conflict that preserves the original', async () => {
+    for (const status of [403, 404, 409]) it(`a ${status} requires fresh review`, async () => {
       const { api } = daemon({
-        'GET /harness/found': [found(id, 'snap-1', kind)],
-        'POST /harness/found/move': [{ status: 409, json: { title: 'Conflict', detail: 'The source changed.' } }],
+        'POST /harness/found/move': [{ status, json: { title: 'Conflict', detail: 'The source changed.' } }],
       });
-      assert.deepEqual(await moveCapability(api, id), { kind: 'conflict', message: 'The source changed.' });
+      assert.deepEqual(await moveCapability(api, id, 'snap-1'), { kind: 'conflict', message: 'The source changed.' });
     });
 
     it('partial removal is reported and a freshly confirmed retry completes it', async () => {
       const { api, calls } = daemon({
-        'GET /harness/found': [found(id, 'snap-1', kind), found(id, 'snap-2', kind)],
         'POST /harness/found/move': [
           { json: { status: 'partial', detail: 'Could not remove.', source_id: id, destination: { kind, id: 'x' } } },
           { json: { status: 'moved', source_id: id, destination: { kind, id: 'x' } } },
         ],
       });
-      assert.deepEqual(await moveCapability(api, id), { kind: 'partial', detail: 'Could not remove.' });
-      assert.equal((await moveCapability(api, id)).kind, 'moved');
+      assert.deepEqual(await moveCapability(api, id, 'snap-1'), { kind: 'partial', detail: 'Could not remove.' });
+      assert.equal((await moveCapability(api, id, 'snap-2')).kind, 'moved');
       assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => (c.body as { confirmation: string }).confirmation), ['snap-1', 'snap-2']);
     });
   });
