@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Brain, Plug, UserRound } from 'lucide-react';
+import { X, Pin, BookOpen, Brain, Plug, UserRound } from 'lucide-react';
 import { ENGINES } from '../data/initialData';
-import { AGENT_FILES, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
+import { agentAppAccess, AGENT_FILES, AGENT_NOTES, AGENT_ROUTINES, HARNESS_LIMITS, HARNESS_MODELS } from '../data/agentHome';
 import { HarnessModelPicker, type HarnessChoice } from './HarnessModelPicker';
 import { AgentIcon } from './AgentIcon';
 import { CharacterCarousel } from './AgentFigure';
 import { BTN, FIELD, SELECT } from './OnboardingV3';
 import type { AgentProfile, McpServer, SettingsTab } from '../types/studio';
 
-export type AgentSettingsTarget = 'overview' | 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
+export type AgentSettingsTarget = 'overview' | 'skillFile' | 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
 export type AgentStudioTarget = { agentId: string; capabilityId?: string };
 export type AgentLifecycleAction = 'archive' | 'restore' | 'delete';
 
@@ -22,13 +22,13 @@ type Section = (typeof SECTIONS)[number]['id'];
 
 const BUTTON_FOCUS = 'focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
 const ACCESS = ['Plan', 'Accept edits', 'Full access'] as const;
-const INSTRUCTION_FILES = ['SOUL.md', 'AGENTS.md'] as const;
+const INSTRUCTION_FILES = ['SOUL.md', 'AGENTS.md', 'skills/review-checklist/SKILL.md'] as const;
 type InstructionFile = (typeof INSTRUCTION_FILES)[number];
 type SettingsDestination = (tab: SettingsTab, target?: AgentStudioTarget) => void;
 
 function Row({ label, detail, children }: { label: string; detail: string; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line)] py-3">
+    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line)] py-2">
       <div className="min-w-0">
         <div className="text-body font-semibold text-[var(--ink)]">{label}</div>
         <div className="text-body-sm break-words text-[var(--ink-secondary)]">{detail}</div>
@@ -63,6 +63,7 @@ export function AgentSettings({
   const [drafts, setDrafts] = useState<Partial<Record<InstructionFile, string>>>({});
   const [review, setReview] = useState(false);
   const [stale, setStale] = useState(false);
+  const [notes, setNotes] = useState(AGENT_NOTES);
   const [space, setSpace] = useState('');
   const [unavailable, setUnavailable] = useState(false);
   const [choice, setChoice] = useState<HarnessChoice>({ engine: agent.engine, model: HARNESS_MODELS[agent.engine][0], effort: 'Med' });
@@ -84,8 +85,13 @@ export function AgentSettings({
       if (current.open) current.close();
       return;
     }
-    const next = initialTarget === 'soul' ? 'instructions' : initialTarget === 'skills' ? 'tools' : initialTarget;
+    const next = initialTarget === 'soul' || initialTarget === 'skillFile' ? 'instructions' : initialTarget === 'skills' ? 'tools' : initialTarget;
     setSection(next);
+    if (initialTarget === 'skillFile') setFile(INSTRUCTION_FILES[2]);
+    setReview(false);
+    setStale(false);
+    setSaveFailed(false);
+    if (content.current) content.current.scrollTop = 0;
     if (initialTarget === 'soul') setFile('SOUL.md');
     if (initialTarget === 'instructions') setFile('AGENTS.md');
     if (!current.open) current.showModal();
@@ -115,13 +121,10 @@ export function AgentSettings({
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
       className="fixed inset-0 m-auto max-h-[92dvh] w-[min(940px,calc(100%-var(--space-8)))] max-w-full overflow-hidden rounded-ds-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--scrim)]">
       <div className="flex max-h-[91dvh] min-h-0 flex-col">
-        <header className="flex shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 py-3">
-          <button type="button" onClick={close} className={`${BTN.quiet} ${BUTTON_FOCUS}`}><ArrowLeft size={16} aria-hidden /> Back</button>
-          <h2 id={titleId} className="text-body font-semibold">{agent.name} settings</h2>
-        </header>
+        <h2 id={titleId} className="sr-only">{agent.name} settings</h2>
         <div className="flex min-h-0 flex-col md:flex-row">
-          <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--surface-2)] p-2 md:w-[232px] md:flex-col md:border-b-0 md:border-r md:p-4">
-            <div className="mb-4 hidden items-center gap-3 md:flex">
+          <nav aria-label="Agent settings sections" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--line)] bg-[var(--surface-2)] p-2 md:w-[204px] md:flex-col md:border-b-0 md:border-r md:px-4 md:py-3">
+            <div className="mb-2 hidden items-center gap-2 md:flex">
               <AgentIcon agent={agent} size="md" />
               <div className="min-w-0"><div className="text-title font-semibold">{agent.name}</div><div className="text-body-sm text-[var(--ink-secondary)]">{agent.role}</div></div>
             </div>
@@ -132,14 +135,20 @@ export function AgentSettings({
               </button>
             ))}
           </nav>
-          <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 md:h-[570px] md:p-8">
-            <h3 className="text-display font-semibold">{activeSection.label}</h3>
+          <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-4 md:h-[510px] md:px-6">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-[var(--surface)] py-2">
+              <h3 className="text-title font-semibold">{activeSection.label}</h3>
+              <button type="button" aria-label="Close agent settings" title="Close (Esc)" onClick={close}
+                className={`flex h-8 w-8 items-center justify-center rounded-ds-sm text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] ${BUTTON_FOCUS}`}>
+                <X size={17} aria-hidden />
+              </button>
+            </div>
 
             {section === 'overview' && (
               <>
                 <p className="mt-1 text-body-sm text-[var(--ink-secondary)]">{agent.soul}</p>
                 {profile && !archived ? (
-                  <form className="mt-4 space-y-3" onSubmit={(event) => {
+                  <form className="space-y-3" onSubmit={(event) => {
                     event.preventDefault();
                     onSave({ name: profile.name.trim(), role: profile.role.trim(), character: profile.character, title: profile.title.trim(), reportsTo: profile.reportsTo, budgetMonthlyUsd: profile.budgetMonthlyUsd, heartbeat: profile.heartbeat });
                     setProfile(null);
@@ -159,7 +168,7 @@ export function AgentSettings({
                   </form>
                 ) : (
                   <>
-                    <h4 className="mt-6 text-body font-semibold text-[var(--ink-secondary)]">How {agent.name} works</h4>
+                    <div className="mt-3 border-t border-[var(--line)]" />
                     <Row label="Profile" detail={`${agent.name} · ${agent.role}`}>{!archived && <button type="button" className={BTN.quiet} onClick={() => setProfile(agent)}>Edit profile</button>}</Row>
                     <Row label="Harness and model" detail={`${ENGINES[choice.engine].name} · ${choice.model} · ${choice.effort} effort`}>{!archived && <button type="button" className={BTN.quiet} aria-expanded={picking} onClick={() => setPicking(!picking)}>Change</button>}</Row>
                     {!archived && picking && <HarnessModelPicker value={choice} onChange={(next) => { setChoice(next); if (next.engine !== agent.engine) onSave({ engine: next.engine }); }} />}
@@ -196,19 +205,15 @@ export function AgentSettings({
                       }}>Confirm {lifecycle}</button>
                       <button type="button" className={BTN.quiet} onClick={() => setLifecycle(undefined)}>Cancel</button>
                     </div>}
-                    <h4 className="mt-6 text-body font-semibold text-[var(--ink-secondary)]">Knowledge and access</h4>
-                    <Row label="Instructions" detail="Soul and working agreements"><button type="button" className={BTN.quiet} onClick={() => navigate('instructions')}>Read</button></Row>
-                    <Row label="Memory" detail={agent.id === 'rhea' ? 'Personal notes and selected space memory' : 'Personal and space memory'}><button type="button" className={BTN.quiet} onClick={() => navigate('memory')}>Review</button></Row>
-                    <Row label="Apps and skills" detail="Studio grants and next-session capability evidence"><button type="button" className={BTN.quiet} onClick={() => navigate('tools')}>Manage</button></Row>
                   </>
                 )}
               </>
             )}
 
             {section === 'instructions' && (
-              <div className="mt-4 space-y-3">
+              <div className="space-y-3">
                 <div className="flex flex-wrap gap-2" aria-label="Instruction files">
-                  {INSTRUCTION_FILES.map((name) => <button type="button" key={name} className={BTN.quiet} aria-pressed={file === name} onClick={() => { setFile(name); setReview(false); setStale(false); setSaveFailed(false); }}>{name}</button>)}
+                  {INSTRUCTION_FILES.map((name) => <button type="button" key={name} className={BTN.quiet} aria-pressed={file === name} onClick={() => { setFile(name); setReview(false); setStale(false); setSaveFailed(false); }}>{name === INSTRUCTION_FILES[2] ? 'review-checklist' : name}</button>)}
                 </div>
                 <label className="block space-y-1">
                   <span className="text-body-sm text-[var(--ink-secondary)]">{file}</span>
@@ -239,7 +244,7 @@ export function AgentSettings({
             )}
 
             {section === 'memory' && (
-              <div className="mt-4 space-y-3">
+              <div className="space-y-3">
                 <label className="block max-w-xs space-y-1 text-body-sm"><span>Memory scope</span>
                   <select value={space} onChange={(event) => setSpace(event.target.value)} className={SELECT}>
                     <option value="">Personal memory</option>
@@ -249,13 +254,19 @@ export function AgentSettings({
                 {unavailable ? <p role="alert" className="text-body-sm text-[var(--err)]">Memory unavailable. Last successful check: today at 08:00.</p> :
                   agent.id !== 'rhea' || (space && space !== 'Payments platform') ? <p className="text-body text-[var(--ink-secondary)]">No memories saved</p> :
                     space ? <Row label="Review database migrations" detail="Pending · Proposed in Payments platform · Awaiting approval before saving" /> :
-                      AGENT_NOTES.map((note, index) => <Row key={note.id} label={note.title} detail={note.body}><span className="text-body-sm text-[var(--ink-secondary)]">{index ? 'Saved · Agent memory' : 'Saved · Recalled for Home chat · Prompt inclusion unknown'}</span></Row>)}
+                      notes.map((note, index) => <Row key={note.id} label={note.title} detail={note.body}>
+                        <button type="button" aria-pressed={note.pinned} disabled={archived} aria-label={`${note.pinned ? 'Unpin' : 'Pin'} ${note.title}`}
+                          className={`rounded-ds-sm p-1 hover:bg-[var(--surface-hover)] ${note.pinned ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
+                          onClick={() => setNotes(notes.map((n) => n.id === note.id ? { ...n, pinned: !n.pinned } : n))}>
+                          <Pin size={15} aria-hidden />
+                        </button>
+                        <span className="text-body-sm text-[var(--ink-secondary)]">{index ? 'Saved · Agent memory' : 'Saved · Recalled for Home chat · Prompt inclusion unknown'}</span></Row>)}
                 <button type="button" className={BTN.quiet} onClick={() => setUnavailable(!unavailable)}>{unavailable ? 'Retry memory' : 'Simulate memory unavailable'}</button>
               </div>
             )}
 
             {section === 'tools' && (
-              <div className="mt-4 space-y-3">
+              <div className="space-y-3">
                 <label className="block max-w-xs space-y-1 text-body-sm"><span>Chat kind</span><select value={chatKind} onChange={(event) => setChatKind(event.target.value)} className={SELECT}><option>Home chat</option><option>Workspace session</option><option>Goal job</option></select></label>
                 <p className="text-body-sm text-[var(--ink-secondary)]">{chatKind} · Agent {agent.name} · Native access unknown</p>
                 <p className="text-body-sm text-[var(--ink-secondary)]">Studio gateway policies restrict tool calls through Studio. Shared proxy and native harness access are independent. Runtime delivery is unverified.</p>
@@ -263,17 +274,7 @@ export function AgentSettings({
                 <h4 className="text-body font-semibold">Apps &amp; MCP</h4>
                 {!mcpServers.length && <p className="text-body-sm text-[var(--ink-secondary)]">No Studio connections</p>}
                 {mcpServers.map((server) => {
-                  const excluded = server.agentsOff?.includes(agent.id);
-                  const included = server.agentsOn?.includes(agent.id);
-                  const applies = !excluded && (included || !server.harnesses || server.harnesses.includes(agent.engine));
-                  const granted = server.toolsAllowed?.[agent.id] ?? server.tools;
-                  const scope = excluded ? 'Explicit exclusion' : included ? 'Agent override' : 'Harness default';
-                  const tools = !granted.length ? 'No tools via Studio' : granted.length === server.tools.length ? 'All tools via Studio' : granted.length === 1 && granted[0] === 'search' ? 'Search only via Studio' : `${granted.length} tools via Studio`;
-                  const result = !server.enabled ? 'Paused' : !applies ? 'Excluded from Studio sessions'
-                    : server.transport === 'stdio' && server.commandConfirmed === false ? 'Awaiting command confirmation'
-                    : server.signIn === 'needs_sign_in' ? 'Sign-in required'
-                    : server.installedIn?.includes(agent.engine) ? 'Shared proxy · individual tool restrictions may not apply'
-                    : !server.testedAt && !server.tools.length ? 'Tools not tested' : tools;
+                  const { scope, result } = agentAppAccess(server, agent);
                   return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.source ? ` · ${server.source}` : ''}${server.status === 'error' ? ' · Connection failed' : ''}`}>
                     {!archived && <button type="button" className={BTN.quiet} aria-label={`Manage ${server.name} in Studio`} onClick={() => studio('mcp', server.id)}>Manage in Studio</button>}
                   </Row>;

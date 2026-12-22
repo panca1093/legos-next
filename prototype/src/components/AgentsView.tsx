@@ -24,9 +24,14 @@ import type {
   HealthzWorkflowState,
   McpServer,
   SettingsTab,
+  SessionRecord,
+  WorkspaceSpace,
 } from '../types/studio';
 
 interface AgentsViewProps {
+  sessions: SessionRecord[];
+  spaces: WorkspaceSpace[];
+  onChat: (id: string) => void;
   agents: AgentProfile[];
   a2aPackets: A2APacket[];
   healthzState: HealthzWorkflowState;
@@ -62,6 +67,7 @@ const PACKET_TYPES: { id: A2APacketType; label: string }[] = [
 
 export function AgentsView({
   agents: roster,
+  sessions, spaces, onChat,
   a2aPackets,
   healthzState,
   typingAgentId,
@@ -223,6 +229,9 @@ export function AgentsView({
       <main className="flex min-h-0 flex-1 flex-col bg-[var(--canvas)]">
         <AgentPage
           key={`${pageAgent.id}:${page?.target ?? ''}`}
+          sessions={sessions}
+          spaces={spaces}
+          onChat={onChat}
           agent={pageAgent}
           archived={pageAgent.id === 'pip' && pipLifecycle === 'archived'}
           onLifecycle={pageAgent.id === 'pip' ? updatePipLifecycle : undefined}

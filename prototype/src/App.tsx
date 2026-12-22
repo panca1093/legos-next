@@ -2172,6 +2172,9 @@ export default function App() {
             {inspectorOpen && chatAgent ? (
               <AgentPage
                 key={chatAgent.id}
+                sessions={sessions}
+                spaces={spaces}
+                onChat={openTab}
                 agent={chatAgent}
                 agents={agents}
                 archived={false}
@@ -2180,8 +2183,7 @@ export default function App() {
                   width: layout.inspector,
                   tab: agentTab,
                   onTab: setAgentTab,
-                  chats: sessions.filter((s) => s.leadAgentId === chatAgent.id),
-                  onChat: openTab,
+                  activeId: activeTab,
                 }}
                 files={filesFor(chatAgent)}
                 onSaveFile={(name, value) => saveAgentFile(chatAgent, name, value)}
@@ -2230,6 +2232,9 @@ export default function App() {
 
       {view === 'agents' ? (
         <AgentsView
+          sessions={sessions}
+          spaces={spaces}
+          onChat={openTab}
           filesFor={filesFor}
           saveAgentFile={saveAgentFile}
           agents={agents}

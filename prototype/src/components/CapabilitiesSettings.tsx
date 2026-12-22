@@ -4,7 +4,6 @@ import { ENGINES } from '../data/initialData';
 import { FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
 import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
-import { allApps, useConnectors } from '../data/connectors';
 import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
 import { BTN, FOCUS } from './OnboardingV3';
 
@@ -323,44 +322,5 @@ export function AddAppsButton({ agents }: { agents: AgentProfile[] }) {
       <button type="button" className={BTN.accent} onClick={() => setOpen(true)}><Plus className="h-4 w-4" aria-hidden /> Add apps</button>
       {open ? <ConnectorCatalog agents={agents} onClose={() => setOpen(false)} /> : null}
     </>
-  );
-}
-
-/** Agent drawer connectors list, in D63 order: allowed, available in Studio, inherited read-only. */
-export function AgentConnectors({ agent, agents, inherited }: { agent: AgentProfile; agents: AgentProfile[]; inherited: string }) {
-  const store = useConnectors();
-  const [adding, setAdding] = useState(false);
-  const apps = allApps(store.custom).filter((a) => store.connected.includes(a.id));
-  const allowed = apps.filter((a) => store.allowed[a.id]?.includes(agent.id));
-  const available = apps.filter((a) => !store.allowed[a.id]?.includes(agent.id));
-  const row = (a: (typeof apps)[number], on: boolean) => (
-    <li key={a.id} className="flex items-center justify-between gap-3 px-3 py-2">
-      <span>
-        <span className="block text-body text-[var(--ink)]">{a.name}</span>
-        <span className="block text-label text-[var(--ink-muted)]">{on ? `${a.tools.length} tools` : a.line}</span>
-      </span>
-      <input type="checkbox" aria-label={`${a.name} for ${agent.name}`} checked={on} onChange={() => (on ? store.revoke(a.id, agent.id) : store.allow(a.id, [agent.id]))} className="h-4 w-4 accent-[var(--accent-bright)]" />
-    </li>
-  );
-  const group = (title: string, list: typeof apps, on: boolean) => (
-    <section className="space-y-2">
-      <h3 className="text-label font-medium text-[var(--ink-muted)]">{title}</h3>
-      {list.length ? <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{list.map((a) => row(a, on))}</ul> : <p className="text-label text-[var(--ink-muted)]">None</p>}
-    </section>
-  );
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-label font-medium text-[var(--ink-muted)]">Connectors</h3>
-        <button type="button" className={BTN.quiet} onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden /> Add apps</button>
-      </div>
-      {group(`Allowed for ${agent.name}`, allowed, true)}
-      {group('Available in Studio', available, false)}
-      <section className="space-y-2">
-        <h3 className="text-label font-medium text-[var(--ink-muted)]">Inherited from {inherited}</h3>
-        <p className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3 text-label text-[var(--ink-muted)]"><Lock className="h-4 w-4" aria-hidden /> Managed by the harness; Studio shows them, it does not hand them over.</p>
-      </section>
-      {adding ? <ConnectorCatalog agents={agents} agent={agent} onClose={() => setAdding(false)} /> : null}
-    </div>
   );
 }

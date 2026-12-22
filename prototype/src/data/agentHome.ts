@@ -1,4 +1,4 @@
-import type { EngineId } from '../types/studio';
+import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
 /** Models per harness for the harness and model picker (mock). */
 export const HARNESS_MODELS: Record<EngineId, string[]> = {
@@ -49,20 +49,6 @@ export const AGENT_NEEDS: Record<string, AgentNeed[]> = {
     { id: 'n2', kind: 'blocked', title: 'Goal paused at its token limit', detail: '86k of 80k · Continue adds 80k' },
   ],
 };
-
-export interface AgentChatRow {
-  id: string;
-  kind: 'home' | 'session' | 'job' | 'routine';
-  title: string;
-  detail: string;
-}
-
-export const AGENT_CHATS: AgentChatRow[] = [
-  { id: 'c1', kind: 'home', title: 'Home chat', detail: 'Pinned · always here' },
-  { id: 'c2', kind: 'session', title: 'payments-api · main', detail: 'Session · 2h ago' },
-  { id: 'c3', kind: 'job', title: 'Review PR #71', detail: 'Goal job · running' },
-  { id: 'c4', kind: 'routine', title: 'Morning PR digest', detail: 'Routine run · today 08:00' },
-];
 
 /** The agent's own folder, ~/.legos/agents/<agent id>/ (G11). */
 export const AGENT_FILES: Record<string, string> = {
@@ -142,3 +128,23 @@ export const HARNESS_LIMITS: Partial<Record<EngineId, string>> = {
   pi: 'Pi does not take MCP servers per session',
   gemini: 'Gemini does not take skills per session; skills use Install in Gemini',
 };
+
+export function appliesToAgent(server: McpServer, agent: AgentProfile) {
+  return !server.agentsOff?.includes(agent.id) &&
+    (server.agentsOn?.includes(agent.id) || !server.harnesses || server.harnesses.includes(agent.engine));
+}
+
+export function agentAppAccess(server: McpServer, agent: AgentProfile) {
+  const excluded = server.agentsOff?.includes(agent.id);
+  const included = server.agentsOn?.includes(agent.id);
+  const applies = appliesToAgent(server, agent);
+  const granted = server.toolsAllowed?.[agent.id] ?? server.tools;
+  const scope = excluded ? 'Explicit exclusion' : included ? 'Agent override' : 'Harness default';
+  const tools = !granted.length ? 'No tools via Studio' : granted.length === server.tools.length ? 'All tools via Studio' : granted.length === 1 && granted[0] === 'search' ? 'Search only via Studio' : `${granted.length} tools via Studio`;
+  const result = !server.enabled ? 'Paused' : !applies ? 'Excluded from Studio sessions'
+    : server.transport === 'stdio' && server.commandConfirmed === false ? 'Awaiting command confirmation'
+    : server.signIn === 'needs_sign_in' ? 'Sign-in required'
+    : server.installedIn?.includes(agent.engine) ? 'Shared proxy · individual tool restrictions may not apply'
+    : !server.testedAt && !server.tools.length ? 'Tools not tested' : tools;
+  return { scope, result, active: applies && server.enabled };
+}

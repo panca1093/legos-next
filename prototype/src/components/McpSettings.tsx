@@ -3,9 +3,9 @@ import { ArrowLeft } from 'lucide-react';
 import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
 import { FoundInHarnesses, type SourceOutcome } from './CapabilitiesSettings';
 import { BTN, FOCUS } from './OnboardingV3';
-import { FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
+import { appliesToAgent, FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
 import { ENGINES } from '../data/initialData';
-import type { AgentProfile, EngineId, McpServer } from '../types/studio';
+import type { EngineId, McpServer } from '../types/studio';
 import type { SettingsViewProps } from './SettingsView';
 
 type Section = 'Found in harnesses' | 'Studio managed' | 'Add app';
@@ -20,11 +20,6 @@ let simulatedSourceOutcomes: Record<string, SourceOutcome> = {};
 const activeSection = `rounded-ds-sm bg-[var(--accent-tint)] px-3 py-2 text-body-sm font-medium text-[var(--accent)] ${FOCUS}`;
 const panel = 'space-y-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4';
 const field = `min-w-0 rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-2 text-body-sm ${FOCUS}`;
-
-function applies(server: McpServer, agent: AgentProfile) {
-  return !server.agentsOff?.includes(agent.id) &&
-    (server.agentsOn?.includes(agent.id) || (server.harnesses ?? harnesses).includes(agent.engine));
-}
 
 export function McpSettings({
   initialServerId, openCatalog, onViewAgent, agents, mcpServers, onAddMcp, onUpdateMcp, onDeleteMcp,
@@ -86,7 +81,7 @@ export function McpSettings({
     if (selected) onUpdateMcp({ ...selected, ...patch });
   };
   const nativeSources = found.find((item) => item.id === selected?.id)?.sources.filter((source) => outcomes[source.id] !== 'moved') ?? [];
-  const affected = selected ? agents.filter((agent) => applies(selected, agent)).map((agent) => agent.name) : [];
+  const affected = selected ? agents.filter((agent) => appliesToAgent(selected, agent)).map((agent) => agent.name) : [];
   const summary = `Studio agents: ${affected.join(', ') || 'none'}. Harness installations: ${selected?.installedIn?.map((entry) => ENGINES[entry].name).join(', ') || 'none'}.`;
   const review = (title: string, label: string, action: () => void, description = summary) =>
     setConfirmation({ title, label, description, apply: action });
@@ -203,7 +198,7 @@ export function McpSettings({
               </fieldset>
               {agents.map((agent) => {
                 const grant = selected.agentsOff?.includes(agent.id) ? 'exclude' : selected.agentsOn?.includes(agent.id) ? 'include' : 'default';
-                const allows = applies(selected, agent);
+                const allows = appliesToAgent(selected, agent);
                 const tools = selected.toolsAllowed?.[agent.id];
                 const searchOnly = tools?.length === 1 && tools[0] === 'search';
                 const setTools = (next?: string[]) => {
