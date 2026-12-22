@@ -45,7 +45,7 @@ function FolderPicker({ api, start, onPick }: { api: Client; start: string; onPi
   </div>;
 }
 
-const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
+export const emblems = ['teal', 'blue', 'indigo', 'orange', 'slate'] as const;
 
 type RepoSourceMode = 'local' | 'clone' | 'create';
 
@@ -65,7 +65,7 @@ function SourceCards({ value, onChange, disabled }: { value: RepoSourceMode; onC
   </div>;
 }
 
-function spaceInitials(name: string): string {
+export function spaceInitials(name: string): string {
   return name.trim().slice(0, 2).toUpperCase() || 'SP';
 }
 

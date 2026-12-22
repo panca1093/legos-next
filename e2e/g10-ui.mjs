@@ -151,6 +151,14 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Goals chat' }).count(), 0, 'no Goals chat row');
   step('no Goals chat row in sidebar');
 
+  await sidebar.getByRole('button', { name: 'Settings for Payments' }).click();
+  const spaceDialog = page.getByRole('dialog', { name: 'Space settings' });
+  await spaceDialog.getByRole('radio', { name: 'orange' }).click();
+  await spaceDialog.getByRole('button', { name: 'Save' }).click();
+  await spaceDialog.waitFor({ state: 'detached' });
+  await sidebar.locator('.space-mark[data-emblem="orange"]').first().waitFor();
+  step('space settings from the sidebar save the chosen color');
+
   // 2. Tabs per space.
   await sidebar.getByRole('button', { name: 'Healthz' }).click();
   await sidebar.getByRole('button', { name: 'Webhooks' }).click();

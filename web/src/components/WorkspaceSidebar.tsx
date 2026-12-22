@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Columns3, FolderGit2, EyeOff, GitBranch, Home, LayoutDashboard, MessagesSquare, Plus, Search, Settings, Settings2, Trash2 } from 'lucide-react';
 import { AgentMark, Button, Status } from 'virtual:legos-design-system';
 import { characterFor } from './AgentIcon';
+import { SpaceSettingsDialog } from './SpaceSettingsDialog';
 import { errorText, type Client, type Schema } from '../lib/client';
 import './library.css';
 import { isVisibleAgent, type BranchList, type SessionTarget, type Tab } from '../lib/conversations';
@@ -40,6 +41,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
   const [alphabetical, setAlphabetical] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [hiddenSpaces, setHiddenSpaces] = useState<string[]>([]);
+  const [editingSpace, setEditingSpace] = useState<(Schema['Space'] & { id: string }) | null>(null);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -158,6 +160,8 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
               {spaceNeeds > 0 && <span className="text-[var(--warn)]" aria-label={`${spaceNeeds} sessions need you`}>{spaceNeeds}</span>}
               <ChevronRight size={13} className={`ml-auto ${open ? 'rotate-90' : ''}`} aria-hidden />
             </button>
+            <button type="button" className="icon-button space-action" aria-label={`Settings for ${space.name}`}
+              title={`Settings for ${space.name}`} onClick={() => setEditingSpace({ ...space, id })}><Settings size={13} aria-hidden /></button>
             <button type="button" className="icon-button space-action" aria-label={`Hide ${space.name} from sidebar`}
               title={`Hide ${space.name} from sidebar`} onClick={() => setHiddenSpaces((ids) => [...new Set([...ids, id])])}><EyeOff size={13} aria-hidden /></button>
             <button type="button" className="icon-button space-action"
@@ -173,6 +177,7 @@ export function WorkspaceSidebar({ api, trees, agents, active, activeSpaceId, wi
         </section>;
       })}
     </div>
+    {editingSpace && <SpaceSettingsDialog api={api} space={editingSpace} onClose={() => setEditingSpace(null)} onSaved={() => onRefresh?.()} />}
   </aside>;
 }
 
@@ -262,7 +267,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
       <button type="button" className="tree-row flex-1" aria-expanded={open} onClick={() => setCollapsed(!collapsed)}>
         {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
         <FolderGit2 size={14} aria-hidden /><span className="truncate font-mono">{repo.source?.name}</span>
-        <span className="repo-count ml-auto font-mono" aria-label={`${count} sessions`}>{count}</span>
+        {!open && <span className="repo-count ml-auto font-mono" aria-label={`${count} sessions`}>{count}</span>}
       </button>
       <button type="button" className="icon-button space-action" aria-label={`New session in ${repo.source?.name}`}
         onClick={() => onNew({ spaceId, sourceId })}><Plus size={14} aria-hidden /></button>
