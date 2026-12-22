@@ -10,7 +10,7 @@ import { HARNESS_EFFORTS } from '../data/agentHome';
 import type { AgentProfile } from '../types/studio';
 
 // A function, not a const: OnboardingV3 imports this file through OrchestratorChat, so FOCUS is not ready at load.
-const chip = () => `inline-flex h-control-sm min-w-0 max-w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
+const chip = () => `inline-flex h-[28px] min-w-0 max-w-full items-center gap-2 rounded-ds-sm px-2 text-body-sm text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--ink)] aria-expanded:bg-[var(--surface-3)] ${FOCUS}`;
 
 /** A quiet composer control: icon, label, optional muted detail and a chevron when it opens something. */
 export function ComposerChip({ icon: Icon, label, detail, chevron = true, className = '', ...rest }: { icon?: LucideIcon; label: ReactNode; detail?: string; chevron?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -148,7 +148,7 @@ export function EffortPicker({ engine }: { engine: EngineId }) {
   if (!levels.length) return null;
   if (!open) return <ComposerChip chevron={false} aria-label="Effort" aria-expanded={false} onClick={() => setOpen(true)} label={levels.includes(value) ? value : 'Effort'} />;
   return (
-    <div role="group" aria-label="Effort" className="flex animate-[effort-in_.18s_ease-out] flex-wrap items-center justify-end gap-1 motion-reduce:animate-none"
+    <div role="group" aria-label="Effort" tabIndex={-1} ref={(el) => { if (el && !el.contains(document.activeElement)) el.focus(); }} className="flex animate-[effort-in_.18s_ease-out] flex-wrap items-center justify-end gap-1 motion-reduce:animate-none"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
       {levels.map((level) => (

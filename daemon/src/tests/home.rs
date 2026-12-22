@@ -1321,6 +1321,59 @@ async fn picking_a_lead_outside_the_space_adds_it() {
         422,
     )
     .await;
+
+    // Changing the lead of a running session adds the agent too.
+    let second = env.new_skill_agent(&[]).await;
+    let path = format!("/sessions/{}", session["id"].as_str().unwrap());
+    env.call(
+        Method::PATCH,
+        &path,
+        Some(json!({"lead_agent_id": second})),
+        200,
+    )
+    .await;
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id, second]));
+
+    // So does a session on a repository branch.
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"repo","mode":"create","name":"lead-app","base_branch":"main"})),
+            201,
+        )
+        .await;
+    let third = env.new_skill_agent(&[]).await;
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode":"branch","source_id":source["id"],"from_branch":"main","lead_agent_id":third})),
+        201,
+    )
+    .await;
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id, second, third]));
+
+    let archived = env.new_skill_agent(&[]).await;
+    env.call(
+        Method::POST,
+        &format!("/agents/{archived}/archive"),
+        None,
+        200,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode": "none", "lead_agent_id": archived})),
+        422,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1381,6 +1434,15 @@ async fn a_session_runs_the_model_from_the_agent_settings() {
     .await;
     env.daemon.peers.clear();
     let kept = env.call(Method::GET, &path, None, 200).await;
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"}]"#,
+        );
+    }
+    env.daemon.peers.clear();
+    // The agent still asks for "large", which the engine dropped.
+    env.call(Method::GET, &path, None, 200).await;
     unsafe {
         std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE");
     }

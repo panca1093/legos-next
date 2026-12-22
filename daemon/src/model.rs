@@ -17,7 +17,7 @@ use crate::{
 pub struct Models {
     config: String,
     current: String,
-    items: Vec<Value>,
+    pub(crate) items: Vec<Value>,
     effort_config: String,
     effort: String,
     pub(crate) efforts: Vec<Value>,

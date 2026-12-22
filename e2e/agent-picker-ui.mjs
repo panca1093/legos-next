@@ -129,6 +129,7 @@ try {
   const effort = page.getByRole('button', { name: 'Effort', exact: true }).filter({ visible: true });
   const levels = page.getByRole('group', { name: 'Effort' });
   await effort.click();
+  assert.ok(await page.evaluate(() => !!document.activeElement.closest('.lx-effort')), 'focus stays on the effort control');
   await levels.getByRole('button', { name: 'High' }).click({ timeout: 15000 });
   await levels.waitFor({ state: 'hidden' });
   await effort.filter({ hasText: 'High' }).waitFor();

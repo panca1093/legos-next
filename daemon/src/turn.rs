@@ -279,10 +279,12 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
 }
 
 async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
-    if let Some(id) = model["id"].as_str() {
+    // A saved model or effort the engine no longer offers is skipped rather than failing the turn.
+    if let Some(id) = model["id"].as_str()
+        && peer.models.items.iter().any(|v| v["id"] == id)
+    {
         crate::model::select(peer, id).await?;
     }
-    // A saved effort the current model does not offer is skipped rather than failing the turn.
     if let Some(effort) = model["effort_id"].as_str()
         && peer.models.efforts.iter().any(|v| v["id"] == effort)
     {

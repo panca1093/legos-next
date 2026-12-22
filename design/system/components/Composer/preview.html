@@ -6,9 +6,10 @@
 <div id="root"></div>
 <script>
   var L = window.Legos, h = React.createElement;
-  var agents = [{id:'rhea',name:'Rhea',note:'Lead · Planner · Claude',avatar:h(L.AgentMark,{name:'Rhea',iconOnly:true,size:'sm'})},{id:'kai',name:'Kai',note:'Builder · Codex',avatar:h(L.AgentMark,{name:'Kai',iconOnly:true,size:'sm'})}];
-  var picker = h(L.AgentPicker,{agents:agents,value:'rhea',detail:'Opus',models:[{id:'opus',name:'Opus'}],model:'opus',onChange:function(){},onModel:function(){}});
-  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:640,paddingTop:240}},h(L.Composer,{studio:true,placeholder:"Message Rhea…",context:h(React.Fragment,null,picker,h(L.WorkContext,{icon:'branch'},'billing-api / main')),access:'Chat access level · Accept edits'})));
+  var agents = [{id:'rhea',name:'Rhea',avatar:h(L.AgentMark,{name:'Rhea',iconOnly:true,size:'sm'})},{id:'kai',name:'Kai',avatar:h(L.AgentMark,{name:'Kai',iconOnly:true,size:'sm'})}];
+  var picker = h(L.AgentPicker,{agents:agents,value:'rhea',onChange:function(){}});
+  var effort = h(L.EffortPicker,{options:[{id:'low'},{id:'medium'},{id:'high'},{id:'max'}],value:'medium',onChange:function(){}});
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:640,paddingTop:240}},h(L.Composer,{studio:true,placeholder:"Message Rhea…",context:h(React.Fragment,null,picker,h(L.WorkContext,{icon:'branch'},'billing-api / main')),model:effort,access:'Chat access level · Accept edits'})));
 </script>
 </body>
 </html>

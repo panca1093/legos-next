@@ -405,12 +405,16 @@
       document.addEventListener("mousedown", away);
       return function () { document.removeEventListener("mousedown", away); };
     }, [open]);
+    /* The chip is replaced on open: hold focus on the group until a level can take it. */
+    R.useEffect(function () {
+      if (open && !ref.current.contains(document.activeElement)) ref.current.querySelector(".lx-effort-options").focus();
+    }, [open]);
     function close() { setOpen(false); setTimeout(function () { var chip = ref.current && ref.current.querySelector("button"); if (chip) chip.focus(); }); }
     return h("div", { ref: ref, className: "lx-effort", onKeyDown: function (e) { if (open && e.key === "Escape") close(); },
       onBlur: function (e) { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
       !open
         ? h(ComposerChip, { label: label, ariaLabel: "Effort", expanded: false, disabled: p.disabled, onClick: function () { if (p.onOpen) p.onOpen(); setOpen(true); } })
-        : h("div", { className: "lx-effort-options", role: "group", "aria-label": "Effort" },
+        : h("div", { className: "lx-effort-options", role: "group", "aria-label": "Effort", tabIndex: -1 },
           options && options.length
             ? options.map(function (o) {
               return h("button", { key: o.id, type: "button", "aria-pressed": o.id === p.value, disabled: p.disabled, autoFocus: o.id === p.value,

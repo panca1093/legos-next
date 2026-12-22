@@ -949,7 +949,7 @@ pub(crate) async fn join_space(
 
 pub(crate) async fn ensure_can_lead(db: &mut SqliteConnection, agent: &str) -> Result<()> {
     match store::get(db, "agent", agent).await {
-        Ok((agent, _)) if agent["can_lead"] == true => Ok(()),
+        Ok((agent, _)) if agent["can_lead"] == true && agent["archived"] != true => Ok(()),
         _ => Err(Error::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "outside_space",

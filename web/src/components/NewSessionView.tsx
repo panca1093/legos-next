@@ -131,8 +131,9 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
         tab = sessionTab(data) || undefined;
         if (!tab) throw new Error('The daemon did not return a session ID');
         setCreated(tab);
-        if (effort) await api.request(`/sessions/${tab.id}/model`, 'POST', { effort_id: effort });
       }
+      // Outside the block above so that a retry still applies it.
+      if (effort) await api.request(`/sessions/${tab.id}/model`, 'POST', { effort_id: effort });
       if (text || attachments.length) {
         if (sentPrompt.current?.text !== text || sentPrompt.current.files !== files) {
           sentPrompt.current = { text, files, key: crypto.randomUUID() };

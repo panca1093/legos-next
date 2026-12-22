@@ -353,7 +353,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-menu-item[aria-disabled] { opacity: .45; cursor: default; }
 .lx-work-context { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-1); font-size: var(--type-body-sm-size); color: var(--muted); }
 .lx-effort { display: inline-flex; min-width: 0; }
-.lx-effort-options { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px; animation: lx-effort-in .18s ease-out; }
+.lx-effort-options { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-1); animation: lx-effort-in .18s ease-out; }
 .lx-effort-options button { height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: transparent; font: inherit; font-size: var(--type-body-sm-size); color: var(--muted); cursor: pointer; }
 .lx-effort-options button:hover:not(:disabled) { color: var(--ink); }
 .lx-effort-options button[aria-pressed="true"] { background: var(--surface-3); color: var(--ink); }

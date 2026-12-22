@@ -98,7 +98,7 @@
     "by": "Saifullah Panca",
     "at": "2026-12-22T13:30:00Z",
     "via": "Claude Code",
-    "note": "Composer: AgentPicker (agent and model) and WorkContext replace the engine picker"
+    "note": "Composer: AgentPicker, EffortPicker and WorkContext replace the engine picker"
   },
   "layout": "files",
   "libraries": [
