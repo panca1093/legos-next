@@ -36,6 +36,7 @@ declare module 'virtual:legos-design-system' {
   export const StatusBar: Component<import('../../design/system/components').StatusBarProps>;
   export const Stepper: Component<import('../../design/system/components').StepperProps>;
   export const Timeline: Component<import('../../design/system/components').TimelineProps>;
+  export const Tag: Component<import('../../design/system/components').TagProps>;
   export const TypeTag: Component<import('../../design/system/components').TypeTagProps>;
   export const UpdateCard: Component<import('../../design/system/components').UpdateCardProps>;
   export const UsageList: Component<import('../../design/system/components').UsageListProps>;

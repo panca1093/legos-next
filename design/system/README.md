@@ -27,7 +27,7 @@ Use these words exactly, in the UI and in docs.
 | Ops | A list of actions (Vault, Jira, Slack, commands), each previewed | Each action; untick any you don't want | **Run actions** |
 | Data | Read-only query, chart, table, reconciliation | The query and that totals reconcile | **Share**, or download CSV |
 
-`TypeTag` names the type everywhere a goal appears. Types never get their own colour.
+`TypeTag` names the type everywhere a goal appears. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
 
 ## The workspace (user's point of view)
 

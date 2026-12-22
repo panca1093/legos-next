@@ -13,6 +13,7 @@ export interface ChatCornerProps { agents: AgentMarkProps[]; extra?: React.React
 export interface FieldProps { label?: string; value?: string; defaultValue?: string; onChange?: (e: any) => void; placeholder?: string; hint?: string; error?: string; icon?: IconName; mono?: boolean; trailing?: React.ReactNode }
 export interface SegmentedProps { options: (string | { value: string; label: string; icon?: IconName })[]; value: string; onChange?: (v: string) => void; label?: string }
 export interface TypeTagProps { type: "code"|"doc"|"research"|"decision"|"ops"|"data"; iconOnly?: boolean }
+export interface TagProps { children: React.ReactNode }
 export interface KbdProps { children: React.ReactNode }
 export interface MeterProps { value: number; max?: number; label?: string; detail?: string; warnAt?: number }
 export interface Check { text: React.ReactNode; state?: "pending"|"running"|"met"|"failed"; by?: string }
