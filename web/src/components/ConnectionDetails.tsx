@@ -3,17 +3,18 @@ import { ArrowLeft } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
 import { connectionHealth, errorText, openAuthorization, patchMcpServer, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
 import { AppTile } from './ConnectorSteps';
-import { ScopeEditor } from './CapabilitiesSettings';
+import { HARNESS_NAMES, ScopeEditor } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
 const sections = ['Connection', 'Agent access', 'Harness sync'] as const;
 type Review = 'Confirm command' | 'Save changes' | 'Confirm sign out' | 'Confirm change' | 'Confirm removal';
 type Server = Schema['McpServer'];
 
-export function ConnectionDetails({ api, server, agents, states, onChange, onBack, syncHarness }: {
+export function ConnectionDetails({ api, server, agents, states, nativeSource, onChange, onBack, syncHarness }: {
   api: Client;
   server: Server;
   agents: Schema['Agent'][];
+  nativeSource?: Schema['HarnessFoundSource'];
   states?: Schema['HarnessState'][];
   onChange: () => void;
   onBack: () => void;
@@ -57,10 +58,10 @@ export function ConnectionDetails({ api, server, agents, states, onChange, onBac
         await api.request(resource + '/confirm', 'POST', { endpoint, transport }, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
         setNotice('Confirmed stdio command.');
       } else if (action === 'Save changes' && draft) {
-        await patchMcpServer(api, id, { name: draft.name.trim(), endpoint: draft.endpoint.trim() });
+        await patchMcpServer(api, id, { name: draft.name.trim(), endpoint: draft.endpoint.trim() }, server);
         setDraft(undefined);
       } else if (action === 'Confirm change') {
-        await patchMcpServer(api, id, { enabled: !server.enabled });
+        await patchMcpServer(api, id, { enabled: !server.enabled }, server);
       }
       setReview(undefined);
       onChange();
@@ -76,6 +77,9 @@ export function ConnectionDetails({ api, server, agents, states, onChange, onBac
       <ArrowLeft size={16} aria-hidden />Back to Apps &amp; MCP
     </button>
     <div className="flex items-center gap-3"><AppTile name={name || ''} /><h3 ref={heading} tabIndex={-1} className="break-all text-heading font-semibold">{name}</h3></div>
+    <p className="text-body-sm text-[var(--ink-secondary)]">{nativeSource
+      ? HARNESS_NAMES[nativeSource.harness] + ' original detected. A second installation may duplicate access. Studio grants do not limit the original.'
+      : 'Native access unknown. Studio grants apply only to Studio sessions.'}</p>
     <nav aria-label="Connection sections" className="flex flex-wrap gap-2">
       {sections.map((tab) => <button key={tab} data-ds-raw="Connection section" type="button" aria-current={tab === section ? 'page' : undefined}
         className="rounded-ds-sm px-3 py-2 text-body-sm font-medium hover:bg-[var(--surface-hover)] aria-[current=page]:bg-[var(--accent-tint)] aria-[current=page]:text-[var(--accent)]"
@@ -120,10 +124,10 @@ export function ConnectionDetails({ api, server, agents, states, onChange, onBac
         </div>
       </>}
     </section>}
-    {id && section === 'Agent access' && <ScopeEditor scope={server.scope} agents={agents} tools={server.tools} toolsAllowed={server.tools_allowed}
-      onScope={async (scope) => { await patchMcpServer(api, id, { scope }); onChange(); }}
-      onTools={async (agentId, next) => { await patchMcpServer(api, id, { tools_allowed: { ...server.tools_allowed, [agentId]: next } }); onChange(); }} />}
-    {id && section === 'Harness sync' && <HarnessAssignments name={name || id} states={states} blockEnable={unconfirmed}
+    {id && section === 'Agent access' && <ScopeEditor disabled={!server.enabled} installStates={states} scope={server.scope} agents={agents} tools={server.tools} toolsAllowed={server.tools_allowed}
+      onScope={async (scope) => { await patchMcpServer(api, id, { scope }, server); onChange(); }}
+      onTools={async (agentId, next) => { await patchMcpServer(api, id, { tools_allowed: { ...server.tools_allowed, [agentId]: next } }, server); onChange(); }} />}
+    {id && section === 'Harness sync' && <HarnessAssignments name={name || id} states={states} blockEnable={unconfirmed || !server.enabled} enableBlockedReason={unconfirmed ? 'Confirm the local command before installation.' : 'Resume the connection before installation.'}
       onChange={(harness, enabled) => syncHarness(resource, harness, enabled)} />}
   </div>;
 }

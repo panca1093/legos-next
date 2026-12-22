@@ -77,7 +77,7 @@ export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: 
       const [engine, models, caps] = await Promise.all([
         agent?.engine_id ? get<Schema['Engine']>(`/engines/${agent.engine_id}`) : undefined,
         getModels(),
-        get<Schema['AgentCapabilities']>(`/agents/${agentId}/capabilities`),
+        get<Schema['AgentCapabilities']>(`/agents/${agentId}/capabilities?chat_kind=home`),
       ]);
       if (alive && engine) setSetup({
         engine: engine.name || 'Your engine',

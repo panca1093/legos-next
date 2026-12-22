@@ -285,9 +285,9 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
             {agent ? <>Allow {agent.name} to use {entry.name}</> : <>Which agents can use {entry.name}? <span className="text-[var(--ink-muted)]">Optional</span></>}
           </legend>
           {listed.map((a) => (
-            <label key={a.id} className="flex cursor-pointer items-center justify-between gap-3 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2">
+            <label key={a.id} className="settings-toggle-row flex cursor-pointer items-center justify-between gap-3 rounded-ds-md border border-[var(--border-subtle)] px-3 py-2">
               <span className="text-body text-[var(--ink)]">{a.name}</span>
-              <input data-ds-raw="checkbox" type="checkbox" checked={alreadyGranted(a.id!) || picked.includes(a.id!)} disabled={alreadyGranted(a.id!) || busy} onChange={() => setPicked(toggle(picked, a.id!))} className="h-4 w-4 accent-[var(--accent-bright)]" />
+              <input data-ds-raw="checkbox" type="checkbox" checked={alreadyGranted(a.id!) || picked.includes(a.id!)} disabled={alreadyGranted(a.id!) || busy} onChange={() => setPicked(toggle(picked, a.id!))} className="settings-checkbox shrink-0" />
             </label>
           ))}
         </fieldset>

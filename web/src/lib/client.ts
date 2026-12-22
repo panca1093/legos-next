@@ -250,16 +250,22 @@ export async function moveCapability(api: Client, sourceId: string, confirmation
   }
 }
 
-export async function patchMcpServer(api: Client, id: string, patch: Schema['McpServerInput']) {
+export async function patchMcpServer(api: Client, id: string, patch: Schema['McpServerInput'], reviewed?: Schema['McpServer']) {
   const fresh = await api.request<Schema['McpServer']>(`/mcp-servers/${id}`);
+  if (reviewed) {
+    const changed = (['name', 'endpoint', 'enabled', 'scope', 'tools_allowed'] as const)
+      .find((key) => key in patch && JSON.stringify(fresh.data[key]) !== JSON.stringify(reviewed[key]));
+    if (changed) throw new Error(`The saved ${changed === 'tools_allowed' ? 'tool policy' : changed} changed. Reopen the connection to review it before saving.`);
+  }
   return api.request<Schema['McpServer']>(`/mcp-servers/${id}`, 'PATCH', patch, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
 }
 
 export async function setAgentAccess(api: Client, server: Schema['McpServer'], agentId: string, allowed: boolean) {
-  const scope = server.scope ?? { harnesses: 'all' as const, agents: {} };
-  const agents = { ...scope.agents };
-  if (allowed) agents[agentId] = 'include'; else delete agents[agentId];
-  return patchMcpServer(api, server.id!, { scope: { ...scope, agents } });
+  const path = `/mcp-servers/${server.id}`;
+  const fresh = await api.request<Schema['McpServer']>(path);
+  const scope = fresh.data.scope ?? { harnesses: 'all' as const, agents: {} };
+  const agents = { ...scope.agents, [agentId]: allowed ? 'include' : 'exclude' } as const;
+  return api.request<Schema['McpServer']>(path, 'PATCH', { scope: { ...scope, agents } }, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
 }
 
 export async function setAgentTools(api: Client, server: Schema['McpServer'], agentId: string, tools: string[] | 'all') {

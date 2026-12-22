@@ -80,7 +80,10 @@ try {
   const toggle = button('Toggle inspector');
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   const tools = page.getByRole('tablist', { name: 'Agent inspector' }).getByRole('tab', { name: 'Tools' });
+  const prediction = (kind) => page.waitForResponse((r) => r.url().endsWith('/agents/' + lead + '/capabilities?chat_kind=' + kind));
+  const homePrediction = prediction('home');
   await tools.click();
+  assert.equal((await (await homePrediction).json()).chat_kind, 'home');
   const found = page.getByRole('region', { name: 'Found in your harnesses' });
   await page.route('**/api/v1/harness/found', (route) => route.abort('failed'), { times: 1 });
   for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
@@ -141,6 +144,14 @@ try {
   assert.equal(sha(codex), beforeCodex);
   pass('G13 inherited access, duplicate chooser, cancel and scoped Copy preserve both files');
   await button('Studio managed', apps).click();
+  await button('Review harness-demo').click();
+  await page.getByText(/Claude original detected/).waitFor();
+  await button('Agent access').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot('g13-scope-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Back to Apps & MCP').click();
   await button('Skills', sections).click();
   const confirmMove = async () => {
     const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
@@ -240,7 +251,10 @@ try {
   await button('Open Rhea').click();
   const panel = page.getByLabel('Rhea inspector', { exact: true });
   await panel.waitFor();
+  const reopenedHome = prediction('home');
   await page.getByRole('tab', { name: 'Tools', exact: true }).click();
+  assert.equal((await (await reopenedHome).json()).chat_kind, 'home');
+  assert.equal((await api('/agents/' + lead + '/capabilities?chat_kind=session')).chat_kind, 'session');
   await button('Add apps', panel).click();
   const drawer = page.getByRole('dialog', { name: 'Add apps to Rhea' });
   await drawer.getByLabel('Search apps').fill('Context7');

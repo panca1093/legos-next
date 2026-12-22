@@ -1,86 +1,115 @@
-import { useId, useState } from 'react';
-import { Check } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Status } from 'virtual:legos-design-system';
-import type { Schema } from '../lib/client';
+import { errorText, type Schema } from '../lib/client';
+import { HARNESS_NAMES } from './CapabilitiesSettings';
 
 type HarnessState = Schema['HarnessState'];
-
-const NAMES: Record<HarnessState['harness'], string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  gemini: 'Gemini',
-  pi: 'pi',
-  antigravity: 'Antigravity',
-};
+type Operation = 'install' | 'remove' | 're-sync' | 'cleanup';
+type Review = { state: HarnessState; operation: Operation; target: string; action: HTMLElement | null };
 
 const STATUS = {
-  drift: { label: 'Drift', tone: 'needs', fill: 'bg-[var(--warn-tint)]' },
-  unavailable: { label: 'Unavailable', tone: 'failed', fill: 'bg-[var(--danger-tint)]' },
-  unsupported: { label: 'Not supported yet', tone: 'queued', fill: 'bg-[var(--surface-2)]' },
+  off: { label: 'Off', tone: 'queued' },
+  synced: { label: 'Synced', tone: 'done' },
+  drift: { label: 'Drift · managed entry changed', tone: 'needs' },
+  unavailable: { label: 'Unavailable', tone: 'failed' },
+  unsupported: { label: 'Unsupported', tone: 'queued' },
 } as const;
+
+function actionLabel(operation: Operation, target: string) {
+  switch (operation) {
+    case 'install': return `Install in ${target}`;
+    case 'remove': return `Remove from ${target}`;
+    case 're-sync': return `Re-sync ${target}`;
+    case 'cleanup': return `Retry cleanup in ${target}`;
+  }
+}
 
 interface Props {
   name: string;
   states: HarnessState[] | undefined;
+  kind?: 'server' | 'skill';
   blockEnable?: boolean;
+  enableBlockedReason?: string;
   onChange: (harness: HarnessState['harness'], enabled: boolean) => Promise<void>;
 }
 
-export function HarnessAssignments({ name, states, blockEnable, onChange }: Props) {
-  const groupId = useId();
+export function HarnessAssignments({ name, states, kind = 'server', blockEnable, enableBlockedReason, onChange }: Props) {
+  const reviewId = useId();
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const [review, setReview] = useState<Review>();
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const entry = kind === 'server' ? 'shared Studio proxy' : 'Studio-managed skill';
+  const latest = states?.find((state) => state.harness === review?.state.harness);
+  const stale = review && (latest?.enabled !== review.state.enabled || latest?.status !== review.state.status);
+  const enabling = review?.operation === 'install' || review?.operation === 're-sync';
 
-  async function change(harness: HarnessState['harness'], enabled: boolean) {
+  useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
+
+  async function confirm() {
+    if (!review || stale || saving || (enabling && blockEnable)) return;
     setSaving(true);
+    setError('');
     try {
-      await onChange(harness, enabled);
+      await onChange(review.state.harness, enabling);
+      setReview(undefined);
+    } catch (reason) {
+      setError(errorText(reason));
     } finally {
       setSaving(false);
     }
   }
 
+  const effects = {
+    install: `Add a ${entry} for ${name} in the selected harness.`,
+    remove: `Remove the ${entry} for ${name} from the selected harness. The Studio resource stays available in Studio.`,
+    're-sync': `Replace the changed Studio-managed entry for ${name} if Studio can verify ownership.`,
+    cleanup: `Retry removing the ${entry} for ${name}. The installation stays off.`,
+  };
+
   return (
-    <div role="group" aria-label={`${name} harnesses`} className="mt-3 border-t border-[var(--line)] pt-3">
-      <div className="mb-2 text-[length:var(--type-label-size)] font-medium text-[var(--ink-2)]">
-        Assigned harnesses
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {states?.length ? states.map(({ harness, enabled, status }) => {
-          const label = NAMES[harness];
-          const chip = status === 'off' || status === 'synced' ? undefined : STATUS[status];
-          const statusId = `${groupId}-${harness}`;
-          return (
-            <div key={harness} className="inline-flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                aria-pressed={enabled}
-                aria-describedby={chip ? statusId : undefined}
-                aria-disabled={saving || undefined}
-                disabled={status === 'unsupported' || (blockEnable && !enabled)}
-                onClick={() => { if (!saving) void change(harness, !enabled); }}
-                className={`inline-flex min-h-(--control-sm) items-center gap-1 rounded-ds-pill border px-2 py-1 text-[length:var(--type-label-size)] transition-colors disabled:text-[var(--muted)] disabled:opacity-100! ${
-                  enabled
-                    ? 'border-[var(--accent)] bg-[var(--accent-tint)] font-medium text-[var(--ink)]'
-                    : 'border-[var(--line)] text-[var(--muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {enabled && <Check className="size-(--space-3) text-[var(--accent)]" aria-hidden />}
-                {label}
-              </button>
-              {chip && (
-                <span id={statusId} role="status" className={`inline-flex rounded-ds-pill px-2 ${chip.fill}`}>
-                  <Status state={chip.tone}>{chip.label}</Status>
-                </span>
-              )}
-              {status === 'drift' && (
-                <Button size="sm" disabled={saving || (blockEnable && enabled)} icon="refresh" onClick={() => void change(harness, enabled)}>
-                  Re-sync {label}
-                </Button>
-              )}
+    <div role="group" aria-label={`${name} harnesses`} className="space-y-3">
+      <p className="text-body-sm text-[var(--ink-secondary)]">
+        {kind === 'server' ? 'A shared Studio proxy gives the harness access outside the session gateway. Native originals remain independent.' : 'Harness installation delivers an enabled text skill outside Studio. Native originals remain independent.'}
+      </p>
+      {blockEnable && enableBlockedReason ? <p className="text-body-sm text-[var(--ink-muted)]">{enableBlockedReason}</p> : null}
+      {states?.length ? states.map((state) => {
+        const { harness, enabled, status } = state;
+        const target = HARNESS_NAMES[harness];
+        const chip = STATUS[status];
+        const operation: Operation = status === 'drift' ? enabled ? 're-sync' : 'cleanup' : enabled ? 'remove' : 'install';
+        const canManage = status !== 'unsupported' && (status !== 'unavailable' || enabled);
+        return (
+          <div key={harness} role="group" aria-label={target} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <div>
+              <h4 className="text-body font-semibold">{target}</h4>
+              <div role="status"><Status state={chip.tone}>{status === 'drift' && !enabled ? 'Drift · cleanup pending' : chip.label}</Status></div>
             </div>
-          );
-        }) : <Status state="failed">Unavailable</Status>}
-      </div>
+            {canManage ? (
+              <Button size="sm" variant={status === 'drift' ? 'accent' : 'quiet'} disabled={saving || (blockEnable && (operation === 'install' || operation === 're-sync'))}
+                onClick={() => {
+                  setError('');
+                  setReview({ state, operation, target, action: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+                }}>
+                {actionLabel(operation, target)}
+              </Button>
+            ) : null}
+          </div>
+        );
+      }) : <Status state="failed">Harness status unavailable</Status>}
+      <p className="text-body-sm text-[var(--ink-muted)]">OpenCode, Kimi and Copilot support discovery only. Installation is unavailable.</p>
+      {review ? (
+        <section aria-labelledby={reviewId} className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
+          <h4 id={reviewId} tabIndex={-1} ref={reviewHeading} className="text-body font-semibold">{actionLabel(review.operation, review.target)}</h4>
+          <p className="text-body-sm text-[var(--ink-secondary)]">{effects[review.operation]} Other harness entries and native originals stay in place.</p>
+          {stale ? <p role="status" className="text-body-sm text-[var(--warn)]">The installation status changed. Review the current action before confirming.</p> : null}
+          {error ? <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p> : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="quiet" disabled={saving} onClick={() => { setReview(undefined); review.action?.focus(); }}>Cancel</Button>
+            <Button variant="accent" disabled={saving || stale || (enabling && blockEnable)} onClick={() => void confirm()}>Confirm</Button>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

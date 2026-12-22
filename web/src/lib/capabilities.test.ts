@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { Client, copyCapability, moveCapability, setAgentAccess, type Schema } from './client.ts';
+import { Client, copyCapability, moveCapability, patchMcpServer, setAgentAccess, type Schema } from './client.ts';
 
 type Call = { method: string; path: string; body?: unknown; ifMatch?: string | null };
 const realFetch = globalThis.fetch;
@@ -66,10 +66,18 @@ describe('agent access', () => {
     assert.deepEqual(calls[1].body, { scope: { harnesses: 'all', agents: { other: 'exclude', ag_1: 'include' } } });
   });
 
-  it('drawer checkbox revokes one agent and leaves the rest; Composio uses the same scope PATCH on its single server', async () => {
-    const server = { id: 'mcp_composio', scope: { harnesses: 'all', agents: { ag_1: 'include', ag_2: 'include' } } } as Schema['McpServer'];
-    const { api, calls } = daemon({ 'GET /mcp-servers/mcp_composio': [{ json: server }], 'PATCH /mcp-servers/mcp_composio': [{ json: server }] });
+  it('explicit exclusion overrides the harness default and preserves the latest grants', async () => {
+    const server = { id: 'mcp_composio', scope: { harnesses: 'all', agents: { ag_1: 'include' } } } as Schema['McpServer'];
+    const fresh = { ...server, scope: { harnesses: 'all', agents: { ag_1: 'include', ag_2: 'include' } } };
+    const { api, calls } = daemon({ 'GET /mcp-servers/mcp_composio': [{ json: fresh }], 'PATCH /mcp-servers/mcp_composio': [{ json: server }] });
     await setAgentAccess(api, server, 'ag_1', false);
-    assert.deepEqual(calls[1].body, { scope: { harnesses: 'all', agents: { ag_2: 'include' } } });
+    assert.deepEqual(calls[1].body, { scope: { harnesses: 'all', agents: { ag_1: 'exclude', ag_2: 'include' } } });
   });
+});
+
+it('requires a new review when another client changed the scope', async () => {
+  const { api, calls } = daemon({ 'GET /mcp-servers/shared': [{ json: { scope: { harnesses: [], agents: { kai: 'exclude' } } } }] });
+  const reviewed = { scope: { harnesses: 'all' as const, agents: {} } };
+  await assert.rejects(patchMcpServer(api, 'shared', { scope: { harnesses: [], agents: {} } }, reviewed), /changed/);
+  assert.deepEqual(calls.map((call) => call.method), ['GET']);
 });

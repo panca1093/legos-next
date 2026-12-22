@@ -134,8 +134,8 @@ export function ConnectorCatalog({ api, agents, agent, onChanged, onClose, onMan
               <div ref={urlField} className="min-w-0 flex-1"><Field label="Server URL" value={url} mono placeholder="https://mcp.example.com/mcp" onChange={(event) => setUrl(event.currentTarget.value)} /></div>
               <Button variant="accent" disabled={!endpoint} onClick={addByUrl}>Continue</Button>
             </div>
-            <label className="flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]">
-              <input data-ds-raw="checkbox" type="checkbox" checked={urlOAuth} onChange={(event) => setUrlOAuth(event.currentTarget.checked)} className="h-4 w-4 accent-[var(--accent-bright)]" />
+            <label className="settings-toggle-row flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]">
+              <input data-ds-raw="checkbox" type="checkbox" checked={urlOAuth} onChange={(event) => setUrlOAuth(event.currentTarget.checked)} className="settings-checkbox shrink-0" />
               Use OAuth sign-in
             </label>
           </div>

@@ -39,9 +39,10 @@ function Retry({ message, onRetry, label = 'Retry' }: { message: string; onRetry
 }
 
 // The agent's side of the workspace inspector: Home, Tools, Chats and Files for the active standing chat.
-export function AgentInspector({ header = null, lastRequest, api, agent, agents, engines, spaces, sessions = [], needs = [], refresh, memoryRefresh, local = false,
+export function AgentInspector({ chatKind = 'session', header = null, lastRequest, api, agent, agents, engines, spaces, sessions = [], needs = [], refresh, memoryRefresh, local = false,
   archived = false, protectedAgent, onCloseSettings, onOpenOrganization, initialTarget, selectedMemoryNote, activeFile, onReload, onTransition, onSettings,
   onHomeChat, onSession, onRun, onFile, onMemorySource, onError }: {
+  chatKind?: Schema['CapabilityChatKind'];
   lastRequest?: string;
   header?: HTMLDivElement | null;
   api: Client;
@@ -103,8 +104,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
   }, [api, id, refresh, runsRetry, onCloseSettings]);
 
   const setAccess = (serverId: string, allow: boolean) => {
-    api.request<Schema['McpServer']>(`/mcp-servers/${serverId}`)
-      .then(({ data }) => setAgentAccess(api, data, id, allow))
+    setAgentAccess(api, { id: serverId }, id, allow)
       .then(() => setToolsRetry((count) => count + 1), (err) => setToolsError(errorText(err)));
   };
 
@@ -112,8 +112,11 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
     if (tab !== 'tools' && tab !== 'agent-tools') return;
     let active = true;
     setLoadingTools(true);
+    setCapabilities(undefined);
+    setAvailable([]);
     setToolsError('');
-    api.request<Schema['AgentCapabilities']>(`/agents/${id}/capabilities`).then(({ data }) => {
+    api.request<Schema['AgentCapabilities']>(`/agents/${id}/capabilities?chat_kind=${chatKind}`).then(({ data }) => {
+      if (data.agent_id !== id || data.chat_kind !== chatKind) throw new Error('The reported access belongs to a different agent or chat.');
       if (active) setCapabilities(data.items);
     }).catch((err) => {
       if (!active) return;
@@ -124,7 +127,7 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
       if (active) setAvailable(data.items.filter((entry) => entry.server_id && entry.state === 'connected' && !entry.allowed));
     }).catch(() => { if (active) setAvailable([]); });
     return () => { active = false; };
-  }, [api, id, refresh, tab, toolsRetry]);
+  }, [api, id, chatKind, refresh, tab, toolsRetry]);
 
   useEffect(() => {
     if (selectedMemoryNote) { setTab('files'); setMemoryOpen(true); }
@@ -233,7 +236,8 @@ export function AgentInspector({ header = null, lastRequest, api, agent, agents,
           <Button variant="quiet" size="sm" icon="plus" onClick={() => setAdding(true)}>Add apps</Button>
         </div>
         {adding && <ConnectorCatalog api={api} agents={agents} agent={agent} onChanged={() => setToolsRetry((count) => count + 1)} onClose={() => setAdding(false)} />}
-        {capabilities?.length || available.length ? <AgentCapabilityList items={capabilities ?? []} agentName={agent.name} available={available} onAccess={setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
+        <p className={muted}>{chatKind === 'session' ? 'Workspace session' : chatKind === 'home' ? 'Home chat' : 'Direct chat'} · Predicted access</p>
+        {capabilities || available.length ? <AgentCapabilityList items={capabilities ?? []} agentName={agent.name} available={available} onAccess={setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
           <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
           <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
           {!loadingTools && tab === 'tools' && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}

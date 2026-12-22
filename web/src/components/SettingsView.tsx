@@ -129,6 +129,7 @@ export function SettingsView({
     setCatalogOpen(false);
     chooseAppSection('Studio managed');
     setServerId(id);
+    if (!id) void loadAll();
   }
   const [addingMcp, setAddingMcp] = useState(false);
   const [appSection, setAppSection] = useState<AppSection>(() => {
@@ -136,6 +137,7 @@ export function SettingsView({
     if (initialServerId) return 'Studio managed';
     return APP_SECTIONS.find((item) => item === sessionStorage.getItem(APP_SECTION_KEY)) ?? 'Found in harnesses';
   });
+  const [sources, setSources] = useState<Schema['HarnessFoundSource'][]>([]);
   const [foundCount, setFoundCount] = useState<number>();
   function chooseAppSection(next: AppSection) {
     setServerId(undefined);
@@ -196,12 +198,8 @@ export function SettingsView({
   }, [activeTab, loadGateway, revision]);
 
   async function syncHarness(resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) {
-    setError('');
-    setNotice('');
     try {
       await api.request(`${resource}/sync/${harness}`, 'PUT', { enabled });
-    } catch (err) {
-      setError(errorText(err));
     } finally {
       await loadGateway();
     }
@@ -662,7 +660,7 @@ export function SettingsView({
         {/* TAB 2: MCP CONNECTIONS */}
         {loaded && <Activity mode={activeTab === 'mcp' ? 'visible' : 'hidden'}>
           <div role="region" aria-label="Apps &amp; MCP" className="space-y-4">
-            <nav aria-label="Apps &amp; MCP sections" className="flex flex-wrap gap-2">
+            {!selected && <nav aria-label="Apps &amp; MCP sections" className="flex flex-wrap gap-2">
               {APP_SECTIONS.map((name) => {
                 const count = name === 'Found in harnesses' ? foundCount : name === 'Studio managed' ? mcpServers.length : undefined;
                 return (
@@ -673,11 +671,11 @@ export function SettingsView({
                   </button>
                 );
               })}
-            </nav>
+            </nav>}
             <div hidden={appSection !== 'Found in harnesses'}>
               <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
-                onCount={setFoundCount} />
+                onCount={setFoundCount} onSources={setSources} />
             </div>
             {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
@@ -781,6 +779,7 @@ export function SettingsView({
 
             {appSection === 'Studio managed' && (selected ?
               <ConnectionDetails key={selected.id} api={api} server={selected} agents={agents}
+                nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : <ul className="space-y-2">
                 {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}

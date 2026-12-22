@@ -171,7 +171,7 @@ try {
   await page.getByLabel('Shell command').fill(stdioScript);
   await page.getByLabel('Description').fill('Local stdio MCP tool server');
   await page.getByRole('button', { name: 'Add server' }).click();
-  const managed = appSection(page, 'Studio managed').and(page.locator('[aria-current="page"]'));
+  const managed = page.getByRole('navigation', { name: 'Connection sections' });
   await managed.waitFor();
 
   await page.getByText('Unconfirmed').waitFor();
@@ -181,7 +181,7 @@ try {
   assert.equal(await testBtn.isDisabled(), true, 'Test button must be disabled before confirm');
   step('unconfirmed stdio server shows confirmation banner, disables Test, and never starts');
 
-  // Add Streamable HTTP server too so both show nicely in screenshot
+  await page.getByRole('button', { name: 'Back to Apps & MCP' }).click();
   await appSection(page, 'Add app').click();
   await page.getByRole('button', { name: 'Add MCP server' }).click();
   await page.getByLabel('Server name').fill('Grafana Telemetry');
