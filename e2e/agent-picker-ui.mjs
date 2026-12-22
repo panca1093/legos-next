@@ -135,10 +135,17 @@ try {
   await effort.filter({ hasText: 'High' }).waitFor();
   step('effort opens sideways into the engine levels and closes on a pick');
 
-  await page.getByRole('button', { name: 'Start empty session' }).click();
+  // The first effort save is lost: the retry has to save it again before sending.
+  await page.route('**/api/v1/sessions/*/model', (route) => (route.request().method() === 'POST'
+    ? route.abort().then(() => page.unroute('**/api/v1/sessions/*/model'))
+    : route.fallback()));
+  const draft = page.locator('.new-session-launch textarea');
+  await draft.fill('Hello');
+  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await page.getByRole('button', { name: 'Retry message' }).click({ timeout: 15000 });
   await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 15000 });
   assert.deepEqual((await api(`/spaces/${empty}`)).agent_ids, [codex.id]);
-  step('starting the session adds the agent to the space');
+  step('starting the session adds the agent to the space, and a retry keeps the effort');
 
   await page.getByText('Research · no worktree').waitFor();
   await effort.click();

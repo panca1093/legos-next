@@ -264,6 +264,64 @@ async fn f13_handoff_decline_creates_nothing() {
 }
 
 #[tokio::test]
+async fn a_handoff_does_not_swap_a_model_the_engine_lacks() {
+    let env = server().await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Handoff Model"})),
+            201,
+        )
+        .await;
+    let space_id = space["id"].as_str().unwrap();
+    let agent = env
+        .call(
+            Method::POST,
+            "/engines/eng_fake/agent",
+            Some(json!({"space_id": space_id})),
+            200,
+        )
+        .await;
+    let _script = set_fake_script(json!({"Other": [[{"text": "ran anyway"}]]}));
+    env.daemon.invalidate_peers();
+    let created = env
+        .call(
+            Method::POST,
+            "/handoffs",
+            Some(json!({
+                "chat_kind": "agent",
+                "chat_id": agent["id"],
+                "space_id": space_id,
+                "engine_id": "eng_other",
+                "model_id": "invented-model",
+                "title": "Refactor",
+                "brief": "Clean up."
+            })),
+            201,
+        )
+        .await;
+    let id = created["id"].as_str().unwrap();
+    env.call(Method::POST, &format!("/handoffs/{id}/accept"), None, 202)
+        .await;
+    let mut handoff = json!({});
+    for _ in 0..80 {
+        handoff = env
+            .call(Method::GET, &format!("/handoffs/{id}"), None, 200)
+            .await;
+        if ["done", "failed", "blocked"].contains(&handoff["issue_status"].as_str().unwrap_or("")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        matches!(handoff["issue_status"].as_str(), Some("failed" | "blocked")),
+        "{handoff}"
+    );
+    assert!(!handoff.to_string().contains("ran anyway"), "{handoff}");
+}
+
+#[tokio::test]
 async fn f13_engine_without_models_shows_default_only_and_session_model() {
     let env = server().await;
     let space = env

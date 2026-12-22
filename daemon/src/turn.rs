@@ -272,6 +272,10 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
             .filter(fits)
             .unwrap_or(Value::Null)
     };
+    // A handoff or job asked for this model: running another one instead would be a silent swap.
+    if chat.kind == Kind::Issue && fits(&chat.data["model"]) {
+        model["required"] = json!(true);
+    }
     if fits(&chat.data["effort"]) {
         model["effort_id"] = chat.data["effort"]["id"].clone();
     }
@@ -279,9 +283,9 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
 }
 
 async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
-    // A saved model or effort the engine no longer offers is skipped rather than failing the turn.
+    // Outside a job, a saved model or effort the engine no longer offers is skipped.
     if let Some(id) = model["id"].as_str()
-        && peer.models.items.iter().any(|v| v["id"] == id)
+        && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
     {
         crate::model::select(peer, id).await?;
     }
