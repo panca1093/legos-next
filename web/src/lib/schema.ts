@@ -3287,9 +3287,9 @@ export interface components {
             id: string;
             /** @enum {string} */
             engine: "claude" | "codex";
-            /** @description First user prompt */
+            /** @description First user prompt, truncated */
             title: string;
-            /** @description First assistant reply */
+            /** @description First assistant reply, truncated */
             snippet?: string;
             cwd: string;
             messages?: number;

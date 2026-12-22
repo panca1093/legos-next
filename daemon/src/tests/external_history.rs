@@ -65,6 +65,17 @@ fn fixtures(root: &Path) {
         ],
         true,
     );
+    // Its first sessionId repeats the one in c-1.jsonl: the file name must still win.
+    write(
+        &root.join("claude/-tmp-ext-hist/other-stem.jsonl"),
+        &[claude_line(
+            "user",
+            json!("Quote the path"),
+            "/tmp/it's dir",
+            "2026-12-03T10:00:00.000Z",
+        )],
+        false,
+    );
     write(
         &root.join("claude/-tmp-ext-hist/side.jsonl"),
         &[
@@ -153,7 +164,7 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         .app
         .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
         .await;
-    assert_eq!(first, 4, "nested subagent files are never opened");
+    assert_eq!(first, 5, "nested subagent files are never opened");
     let again = env
         .app
         .scope(async || scan(claude.clone(), codex.clone()).await.unwrap())
@@ -163,10 +174,10 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
     let all = external(&env, "").await;
     assert_eq!(
         all.len(),
-        2,
+        3,
         "subagent and sidechain transcripts are skipped: {all:?}"
     );
-    let claude_row = all.iter().find(|row| row["engine"] == "claude").unwrap();
+    let claude_row = all.iter().find(|row| row["id"] == "c-1").unwrap();
     assert_eq!(claude_row["id"], "c-1");
     assert_eq!(claude_row["title"], "Fix the login bug");
     assert_eq!(claude_row["snippet"], "Looking at auth.rs now");
@@ -178,6 +189,15 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         "cd '/tmp/ext-hist/repo/wt-a' && claude --resume 'c-1'"
     );
     assert!(!claude_row.to_string().contains("hunter2"));
+    let quoted = all
+        .iter()
+        .find(|row| row["title"] == "Quote the path")
+        .unwrap();
+    assert_eq!(quoted["id"], "other-stem");
+    assert_eq!(
+        quoted["resume_command"],
+        r"cd '/tmp/it'\''s dir' && claude --resume 'other-stem'"
+    );
     let codex_row = all.iter().find(|row| row["engine"] == "codex").unwrap();
     assert_eq!(codex_row["title"], "Add a retry to the uploader");
     assert_eq!(codex_row["messages"], 2);
@@ -197,6 +217,18 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
         .await;
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(page["next_cursor"], "1");
+    let second = env
+        .call(Method::GET, "/history/external?limit=1&cursor=1", None, 200)
+        .await;
+    let (a, b) = (&page["items"][0]["id"], &second["items"][0]["id"]);
+    assert!(a != b && second["items"].as_array().unwrap().len() == 1);
+    let bare = env
+        .client
+        .get(format!("{}/history/external", env.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bare.status().as_u16(), 401);
 
     env.app
         .scope(async || {
@@ -210,7 +242,7 @@ async fn indexes_claude_and_codex_transcripts_by_scope() {
     let deduped = external(&env, "").await;
     assert_eq!(
         deduped.len(),
-        1,
+        2,
         "a session Legos started is listed only in Legos"
     );
 

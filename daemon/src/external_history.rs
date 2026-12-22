@@ -145,9 +145,7 @@ fn parse_claude(reader: impl BufRead, stem: &str, mtime: i64) -> Option<Meta> {
             continue;
         };
         draft.stamp(&line);
-        if draft.id.is_empty() {
-            draft.id = field(&line, "sessionId").into();
-        }
+        // The file name is what `claude --resume` takes; a transcript's first sessionId can name another session.
         if draft.cwd.is_empty() {
             draft.cwd = field(&line, "cwd").into();
         }
@@ -244,7 +242,7 @@ fn discover(claude: &Path, codex: &Path) -> Vec<Found> {
     let mut stack = vec![codex.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for path in children(&dir) {
-            if path.is_dir() {
+            if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
                 stack.push(path);
             } else if jsonl(&path) {
                 files.extend(found(path, true));
@@ -409,7 +407,7 @@ async fn list(req: Request) -> Result<Response> {
         "SELECT id,engine,title,snippet,cwd,messages,created_at,updated_at FROM external_sessions
         WHERE id <> '' AND id NOT IN (SELECT native_id FROM engine_sessions)
         AND (? = '' OR instr(lower(title || ' ' || snippet || ' ' || cwd), ?) > 0)
-        ORDER BY updated_at DESC",
+        ORDER BY updated_at DESC, path",
     )
     .bind(&q)
     .bind(&q)

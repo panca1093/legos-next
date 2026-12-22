@@ -2688,8 +2688,8 @@ components:
       properties:
         id: {type: string, description: "The engine's own session id"}
         engine: {type: string, enum: [claude, codex]}
-        title: {type: string, description: First user prompt, truncated}
-        snippet: {type: string, description: First assistant reply, truncated}
+        title: {type: string, description: "First user prompt, truncated"}
+        snippet: {type: string, description: "First assistant reply, truncated"}
         cwd: {type: string}
         messages: {type: integer}
         created_at: {type: string}
@@ -2702,7 +2702,7 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/ExternalSession"}}
         next_cursor: {type: [string, "null"]}
-        indexing: {type: boolean, description: True while the first scan of the transcript folders is still running}
+        indexing: {type: boolean, description: "True while the first scan of the transcript folders is still running"}
     MessagePart:
       type: object
       required: [type]
