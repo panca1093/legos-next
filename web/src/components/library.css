@@ -76,7 +76,12 @@
 .studio-library .direct-agents { margin-bottom: var(--space-2); padding-bottom: var(--space-2); }
 .studio-library .library-section-toggle { color: var(--muted); }
 .studio-library .tree-indent { margin-inline-start: 0; }
-.studio-library .library-branch, .studio-library .library-branch[data-active="true"] { margin: 0; background: transparent; border-color: transparent; }
+.studio-library .library-branch { margin: 0; background: transparent; border-color: transparent; }
+.studio-library .library-branch[data-has-sessions="true"] {
+  margin-block: var(--space-1);
+  border-color: var(--line);
+  background: var(--surface);
+}
 .studio-library .branch-title { color: var(--ink-2); }
 .studio-library .library-branch[data-active="true"] .branch-title { color: var(--accent); }
 .studio-library .library-session { padding-inline-start: var(--space-5); }
