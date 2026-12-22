@@ -4,10 +4,11 @@ import { AgentIcon } from './AgentIcon';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { agentDisplayName, isVisibleAgent } from '../lib/conversations';
 
-/** Agents that can be picked: everyone who can lead, plus whoever is already in the space or chat. */
+/** Teammates, plus whoever is already in the space or chat; engine agents only when there is no one else. */
 export function leadOptions(agents: Schema['Agent'][], value: string, spaceAgentIds: string[] = []) {
-  return agents.filter((agent) => agent.id && !agent.archived && agent.can_lead !== false
-    && (isVisibleAgent(agent) || agent.id === value || spaceAgentIds.includes(agent.id)));
+  const able = agents.filter((agent) => agent.id && !agent.archived && agent.can_lead !== false);
+  const team = able.filter((agent) => isVisibleAgent(agent) || agent.id === value || spaceAgentIds.includes(agent.id || ''));
+  return team.length ? team : able;
 }
 
 export function ChatAgentPicker({ api, agents, engines, value, modelPath, spaceName, spaceAgentIds, busy, disabled, model, onModel, onChange }: {

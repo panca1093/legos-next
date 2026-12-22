@@ -109,6 +109,19 @@ await api('/engines/eng_claude/test', 'POST', { agent_id: claudeAgent.id, space_
 const agyAgent = await api('/engines/eng_antigravity/agent', 'POST', { space_id: space });
 await api('/engines/eng_antigravity/test', 'POST', { agent_id: agyAgent.id, space_id: space });
 
+// Engine agents are hidden from the picker; a character makes each one pickable.
+const showAgent = async (id) => {
+  const current = await fetch(`${origin}/api/v1/agents/${id}`, { headers: { authorization: `Bearer ${token}` } });
+  const response = await fetch(`${origin}/api/v1/agents/${id}`, {
+    method: 'PATCH', body: JSON.stringify({ character: 'maker' }),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'if-match': current.headers.get('etag') },
+  });
+  assert(response.ok, `PATCH /agents/${id}: ${response.status} ${await response.text()}`);
+};
+await showAgent(codexAgent.id);
+await showAgent(claudeAgent.id);
+await showAgent(agyAgent.id);
+
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let failed = false;
 let page;
@@ -136,38 +149,40 @@ try {
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.getByRole('button', { name: 'Sessions & code' }).click();
 
-  // 1. Open engine/model picker on Codex direct chat: verify advertised models & agy ask-mode label.
-  const trigger = page.locator('.engine-picker-trigger');
+  // 1. Open the agent picker: the named agents, the ask-mode note on agy, and the model list.
+  const trigger = page.getByRole('button', { name: 'Agent', exact: true });
   await trigger.waitFor({ timeout: 15000 });
   await trigger.click();
-  const popover = page.getByRole('dialog', { name: 'Engine and model' });
+  const popover = page.getByRole('menu', { name: 'Agent' });
   await popover.waitFor();
   await popover.getByText('asks before every change').waitFor();
-  const modelSelect = popover.getByLabel('Engine model');
+  await popover.getByRole('menuitemradio', { name: /Codex/ }).click();
+  await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
+  await trigger.click();
+  const modelSelect = popover.locator('select');
   await modelSelect.waitFor({ timeout: 15000 });
   await modelSelect.selectOption('codex-pro');
   await shot('picker');
-  step('engine picker shows ready engines, ask-mode note on agy, and advertised models on Codex');
+  assert.equal(await popover.getByRole('button', { name: /Hand off/ }).count(), 0);
+  step('agent picker shows the agents, the ask-mode note on agy, and the models of the current agent');
 
-  // 2. Switch to Claude Code (reports no models -> shows Default only).
-  await popover.getByRole('option', { name: /Claude Code/ }).click();
-  await page.locator('.engine-picker-trigger', { hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
+  // 2. Switch to the Claude agent (reports no models -> shows Default only).
+  await popover.getByRole('menuitemradio', { name: /Claude Code/ }).click();
+  await trigger.filter({ hasText: 'Claude Code' }).waitFor({ timeout: 15000 });
   await trigger.click();
-  await popover.getByTestId('model-default-only').waitFor({ timeout: 15000 });
-  step('engine that reports no models shows Default only');
+  await popover.getByRole('status').filter({ hasText: 'Default' }).waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+  step('an agent whose engine reports no models shows Default only');
 
-  // 3. Offer a handoff from the UI and DECLINE it -> creates nothing.
-  await popover.getByRole('button', { name: /Hand off work/ }).click();
-  await popover.getByLabel('Title').fill('Declined task');
-  await popover.getByLabel('Brief').fill('Should not create an issue.');
-  await popover.getByRole('button', { name: 'Offer handoff' }).click();
+  // 3. A handoff offer is declined from its card -> creates nothing.
+  await api('/handoffs', 'POST', { chat_kind: 'agent', chat_id: claudeAgent.id, space_id: space, engine_id: 'eng_codex', title: 'Declined task', brief: 'Should not create an issue.' });
   const declinedCard = page.getByTestId('handoff-card').filter({ hasText: 'Declined task' });
   await declinedCard.waitFor({ timeout: 15000 });
   await declinedCard.getByRole('button', { name: 'Decline' }).click();
   await declinedCard.getByText('Declined').waitFor({ timeout: 15000 });
   const issuesAfterDecline = await api(`/spaces/${space}/issues`);
   assert.equal(issuesAfterDecline.items.length, 0, 'declining handoff must create no issue');
-  step('declining a UI handoff offer creates nothing');
+  step('declining a handoff offer creates nothing');
 
   // 4. From Claude Code (not the home agent; the home chat is draft-only), the MCP handoff offers work to Codex; ACCEPT it and verify report-back.
   await page.getByRole('textbox', { name: 'Message' }).fill('Hand off auth audit to Codex');
