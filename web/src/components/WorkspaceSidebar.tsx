@@ -312,7 +312,7 @@ function RepositoryTree({ api, repo, sourceId, spaceId, filter, wholeSpace, acti
         </div>;
       })}
       {!filter && !hideEmpty && hidden.length > 0 && <button type="button" className="tree-row branch-more" aria-expanded={allBranches} onClick={() => setAllBranches(!allBranches)}>
-        {allBranches ? 'Hide other branches' : `${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
+        {allBranches ? 'Hide other branches' : `Hiding ${hidden.length} other ${hidden.length === 1 ? 'branch' : 'branches'}`}
       </button>}
     </div>}
   </div>;
