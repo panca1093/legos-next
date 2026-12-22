@@ -39,7 +39,8 @@ def exercise(studio, fixture):
     engine = {"engine_id": "eng_codex", "memory_on": False}
     agent = studio.call("/agents", "POST", {**engine, "name": "Rhea", "role": "builder"}, 201)[1]
     custom = studio.call("/agents", "POST", {**engine, "name": "Custom", "role": "custom"}, 201)[1]
-    assert agent["soul"].startswith("Implement") and custom["soul"].startswith("Work as a teammate")
+    assert agent["soul"].startswith("# Builder\n\n## Purpose\nTurn agreed requirements into working changes.")
+    assert custom["soul"].startswith("# Teammate\n\n## Purpose\nHelp the owner make progress on the agreed objective.")
     base = "/agents/" + agent["id"]
     folder = Path(agent["identity_folder"])
     soul = folder / "SOUL.md"
@@ -86,7 +87,11 @@ def exercise(studio, fixture):
     atomic_write(rules, updated_rules)
     assert studio.call(base)[1]["soul"] == agent["soul"]
     assert all(row["state"] == "completed" for row in finish(1))
-    assert f"> {agent['soul']}" in prompts()[0] and f"> {original_rules}" in prompts()[0]
+
+    def quoted(text):
+        return "\n".join(f"> {line}" for line in text.splitlines())
+
+    assert quoted(agent["soul"]) in prompts()[0] and quoted(original_rules) in prompts()[0]
     begin("two")
     assert all(row["state"] == "completed" for row in finish(2))
     assert "> Final soul" in prompts()[1] and f"> {updated_rules}" in prompts()[1]

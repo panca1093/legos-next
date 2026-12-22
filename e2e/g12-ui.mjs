@@ -104,11 +104,24 @@ try {
     assert.equal(await composer.textContent(), 'Unsent settings draft');
   }
   pass('G13 inspector destinations preserve the selected tab, focus, filter and draft');
+  const usage = '**/api/v1/workspace/settings';
+  const withoutSpend = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    delete data.spend;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(usage, withoutSpend);
   await settings.click();
   assert.equal(await sections.count(), 1, 'Settings provides persistent section navigation');
   for (const label of ['General', 'Apps & MCP', 'Skills']) {
     await button(label, sections).click();
     assert.equal(await button(label, sections).getAttribute('aria-current'), 'page');
+    if (label === 'General') {
+      await page.getByText(/USD spent: Unknown · Unpriced tokens used: Unknown · Resets: Unknown/).waitFor();
+      await page.unroute(usage, withoutSpend);
+      pass('G13 missing usage and reset information stays unknown');
+    }
   }
   await button('Back from settings').click();
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Settings');
@@ -239,6 +252,30 @@ try {
   await button('Add by URL', catalog).click();
   await catalog.getByLabel('Server URL').waitFor();
   await shot('20-catalog-settings');
+  const fixture = { id: 'expiry-fixture', name: '127.0.0.1:9', transport: 'http', sign_in: 'needs_sign_in' };
+  const serverRoute = '**/api/v1/mcp-servers';
+  const fixtureRoute = serverRoute + '/' + fixture.id;
+  const createFixture = route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: fixture }) : route.fallback();
+  await page.route(serverRoute, createFixture);
+  await page.route(fixtureRoute, route => route.fulfill({ json: fixture }));
+  await page.route(fixtureRoute + '/sign-in', route => route.fulfill({ json: {
+    authorization_url: 'about:blank', expires_at: new Date(1).toISOString(),
+  } }));
+  await catalog.getByLabel('Server URL').fill('http://127.0.0.1:9/mcp');
+  await button('Continue', catalog).click();
+  await button('Sign in with ' + fixture.name, catalog).click();
+  const callback = catalog.getByLabel('Callback address');
+  await callback.fill('http://127.0.0.1/fixture');
+  await catalog.getByText('Sign-in expired. Start sign-in again.').waitFor();
+  assert.equal(await callback.count(), 0);
+  await button('Sign in again', catalog).click();
+  assert.equal(await callback.inputValue(), '');
+  await button('Back to apps', catalog).click();
+  await page.unroute(fixtureRoute + '/sign-in');
+  await page.unroute(fixtureRoute);
+  await page.unroute(serverRoute, createFixture);
+  pass('G13 simulated sign-in expiry clears the callback before retry');
   await button('Add by URL', catalog).click();
   await catalog.getByLabel('Search apps').fill('Context7');
   await catalog.getByText('Context7', { exact: true }).waitFor();

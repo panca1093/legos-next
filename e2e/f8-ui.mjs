@@ -149,16 +149,14 @@ try {
   await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   step('opened Workspace settings from Account menu');
 
-  // General (verify the three access levels persist)
-  const accessLevels = page.getByRole('group', { name: 'Default access level' });
-  await accessLevels.getByRole('button', { name: 'Plan' }).click();
-  await sleep(200);
-  const wsRo = await api('/workspace/settings');
-  assert.equal(wsRo.default_policy, 'plan');
-  await accessLevels.getByRole('button', { name: 'Full access' }).click();
-  await sleep(200);
-  const wsAfter = await api('/workspace/settings');
-  assert.equal(wsAfter.default_policy, 'full-access');
+  const policy = page.getByRole('combobox', { name: 'Chat access' });
+  const savedPolicy = () => page.waitForResponse(response => response.url().endsWith('/workspace/settings')
+    && response.request().method() === 'PATCH' && response.ok());
+  await Promise.all([savedPolicy(), policy.selectOption('plan')]);
+  assert.equal((await api('/workspace/settings')).default_policy, 'plan');
+  await policy.selectOption('full-access');
+  await Promise.all([savedPolicy(), page.getByRole('button', { name: 'Confirm access change' }).click()]);
+  assert.equal((await api('/workspace/settings')).default_policy, 'full-access');
   await page.screenshot({ path: join(shots, 'f8-general-light.png') });
   step('General access level (plan + full access) persisted');
 

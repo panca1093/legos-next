@@ -116,6 +116,7 @@ try {
   await shot('tools-contract-fixture');
   await page.unroute(capabilities);
   await tab('Files');
+  await shot('inspector-files');
   await button('skills/', panel).click();
   await agentSettings.getByText('No skills assigned.').waitFor();
   await button('Close agent settings', agentSettings).click();
@@ -162,9 +163,21 @@ try {
   await eventually(async () => !(await notes()).length);
   assert((await api('/memory?scope=space&scope_id=' + space)).items.some(n => n.id === note.id));
   await agentSettings.getByText(/0 saved/).waitFor();
+  const pendingReview = url => url.pathname.endsWith('/memory') && url.searchParams.get('review') === 'pending'
+    && url.searchParams.get('scope') === 'space' && url.searchParams.get('scope_id') === space;
+  await page.route(pendingReview, route => route.fulfill({ json: { items: [{
+    ...note, id: 'pending-fixture', scope: 'space', scope_key: 'space:' + space,
+    title: 'Proposed checklist', state: 'pending', review: 'pending',
+  }] } }));
   await agentSettings.getByLabel('Memory scope').selectOption(space);
+  await agentSettings.getByText('Pending review', { exact: true }).waitFor();
+  await agentSettings.getByText('1 saved · 1 awaiting review', { exact: true }).waitFor();
+  await page.unroute(pendingReview);
   await button(/Branch ancestry/, agentSettings).waitFor();
   await agentSettings.getByLabel('Memory scope').selectOption('');
+  await agentSettings.getByText('No memories saved', { exact: true }).waitFor();
+  assert.equal(await agentSettings.getByText('Proposed checklist').count(), 0);
+  console.log('PASS G13 simulated pending space review stays separate from saved and personal notes');
   await agentSettings.getByText(/0 saved/).waitFor();
   await page.keyboard.press('Escape');
   await agentSettings.waitFor({ state: 'hidden' });
@@ -251,6 +264,7 @@ try {
   await shot('profile-soul');
   await button('Cancel review', review).click();
   assert.equal((await api(files + 'SOUL.md')).text, '# Drawer edit');
+  assert.equal((await api(files + 'AGENTS.md')).text, 'Check ancestry before opening a second PR.');
   await button('Preview role defaults', file).click();
   const currentSoul = await api(files + 'SOUL.md');
   await api(files + 'SOUL.md', { text: '# External change' }, 'PUT', { 'If-Match': currentSoul.hash });
@@ -338,9 +352,11 @@ try {
   if (await closeSettings.isVisible()) await closeSettings.click();
   await button('Hire agent').click();
   const hire = page.getByRole('dialog', { name: 'Hire agent' });
+  await hire.getByRole('group', { name: 'Engine choices' }).getByRole('button', { name: /Codex/ }).waitFor();
   const suggestion = hire.getByLabel('Home chat access');
   assert.match(await suggestion.locator('option').first().innerText(), /Accept edits/);
   await hire.getByLabel('Role', { exact: true }).fill('finance');
+  assert.equal(await hire.getByLabel('Role', { exact: true }).inputValue(), 'finance');
   await eventually(async () => /Plan/.test(await suggestion.locator('option').first().innerText()));
   await suggestion.selectOption('accept-edits');
   await hire.getByLabel('Role', { exact: true }).fill('reviewer');

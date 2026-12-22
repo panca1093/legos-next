@@ -123,6 +123,7 @@ try {
     JSON.stringify({ origin, token, deviceId: pair.device.id }));
   page = await context.newPage();
   await page.goto(web);
+  await page.getByRole('tab', { name: /Rhea.*Home Chat/, selected: true }).waitFor();
   const home = page.getByRole('button', { name: 'Agent Dashboard' });
   await home.click();
   const homeRegion = page.getByRole('region', { name: 'Home dashboard' });
