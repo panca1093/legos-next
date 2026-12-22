@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Brain, FolderTree, GitBranch, History, MessageSquare, MessagesSquare, PanelLeft, PanelRight, Plus, SquareTerminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Brain, FolderTree, History, MessageSquare, MessagesSquare, PanelLeft, PanelRight, Plus, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import './shell.css';
 import { Icon } from 'virtual:legos-design-system';
@@ -32,7 +32,6 @@ type Props = {
   onClose: (key: string) => void;
   onNewSession?: () => void;
   onTerminal?: () => void;
-  branchLabel?: string;
   sidebarTitle?: string;
 };
 
@@ -45,7 +44,7 @@ const sections: { label: string; icon: typeof FolderTree; tab: InspectorTab }[] 
 export function WorkbenchBar({
   agents, engines, tabs, active, needsSessions, sidebarOpen, inspectorOpen,
   sidebarWidth, inspectorWidth, inspectorTab, agentInspector, canBack, canForward, label, onInspectorTab, onToggleSidebar,
-  onToggleInspector, onNavigate, onOpen, onClose, onNewSession, onTerminal, branchLabel, sidebarTitle = 'Legos Studio',
+  onToggleInspector, onNavigate, onOpen, onClose, onNewSession, onTerminal, sidebarTitle = 'Legos Studio',
 }: Props) {
   const [picker, setPicker] = useState(false);
   const pickerRoot = useRef<HTMLDivElement>(null);
@@ -138,9 +137,6 @@ export function WorkbenchBar({
           ))}
         </div>}
       </div>
-      {branchLabel && <span className="studio-branch-chip" title={branchLabel}>
-        <GitBranch size={14} aria-hidden /><span className="truncate">{branchLabel}</span>
-      </span>}
       <div className={`header-cluster inspector-cluster ${inspectorOpen ? 'is-open' : ''}`}
         style={inspectorOpen ? { width: inspectorWidth } : undefined}>
         {inspectorOpen && agentInspector && <div className="agent-tab-strip min-w-0 flex-1" ref={agentInspector} />}

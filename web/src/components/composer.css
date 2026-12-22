@@ -35,7 +35,6 @@
 .composer-meta,
 .composer-scope,
 .composer-pickers,
-.composer-agent,
 .composer-file {
   display: flex;
   align-items: center;
@@ -59,7 +58,6 @@
   margin-left: auto;
 }
 
-.composer-agent,
 .composer-file {
   min-width: 0;
   padding-inline: var(--space-2);
@@ -80,27 +78,16 @@
   border-radius: var(--radius-sm);
 }
 
-.studio-composer .composer-meta :is(.lx-chip, .engine-picker-trigger, .access-trigger) {
+.studio-composer .composer-meta :is(.lx-chip, .access-trigger) {
   min-height: calc(var(--space-6) + var(--space-1));
 }
 
-.studio-composer .composer-meta :is(.engine-picker-popover, .access-menu) {
+.studio-composer .composer-meta .access-menu {
   right: 0;
   left: auto;
   max-height: 45vh;
   overflow: auto;
 }
-
-.studio-composer .composer-meta .engine-picker-trigger {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-family: var(--font-sans);
-  font-size: var(--type-body-sm-size);
-  font-weight: 500;
-}
-
-.studio-composer .composer-meta .engine-picker-trigger > svg:first-child { color: var(--accent); }
 
 .studio-composer .composer-meta .access-trigger {
   justify-content: center;
@@ -111,41 +98,6 @@
 .composer-meta-chat .composer-scope {
   flex: 1 1 calc(var(--control-md) * 4);
   flex-wrap: nowrap;
-}
-
-.composer-meta-chat .composer-agent {
-  flex: 0 1 auto;
-  max-width: 30%;
-  padding-inline: var(--space-1);
-  color: var(--ink);
-  font-weight: 500;
-}
-
-.composer-path {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--ink-2);
-  font-size: var(--type-body-sm-size);
-  white-space: nowrap;
-}
-
-.composer-path > svg {
-  flex: none;
-  color: var(--muted);
-}
-
-.composer-path > span,
-.composer-meta-chat .composer-agent > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-path > .composer-branch {
-  font-family: var(--font-mono);
-  font-size: var(--type-mono-sm-size);
 }
 
 .new-session-launch {
@@ -235,15 +187,6 @@
   line-height: var(--type-body-sm-line);
 }
 
-.new-session-agent-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  color: var(--ink);
-  font-weight: 500;
-}
-
 .new-session-add-repo {
   color: var(--muted);
 }
@@ -252,7 +195,6 @@
   color: var(--ink);
 }
 
-.new-session-engine,
 .new-session-access {
   display: inline-flex;
   align-items: center;
@@ -262,11 +204,6 @@
   color: var(--ink-2);
   font-size: var(--type-body-sm-size);
   line-height: var(--type-body-sm-line);
-}
-
-.new-session-engine svg {
-  flex: none;
-  color: var(--accent);
 }
 
 .new-session-access {
