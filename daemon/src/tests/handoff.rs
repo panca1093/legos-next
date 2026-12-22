@@ -283,7 +283,10 @@ async fn a_handoff_does_not_swap_a_model_the_engine_lacks() {
             200,
         )
         .await;
-    let _script = set_fake_script(json!({"Other": [[{"text": "ran anyway"}]]}));
+    // A run that did happen would report done, so only a refused model can fail it.
+    let _script = set_fake_script(json!({"Other": [[
+        {"mcp": "issue_report", "args": {"status": "done", "summary": "ran anyway"}}
+    ]]}));
     env.daemon.invalidate_peers();
     let created = env
         .call(

@@ -37,6 +37,8 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
   const leads = leadOptions(agents, leadId, members);
   const lead = leads.find((agent) => agent.id === leadId)?.id || leads.find((agent) => agent.id === tree?.space?.lead_agent_id)?.id
     || leads.find((agent) => members.includes(agent.id || ''))?.id || leads[0]?.id || '';
+  // The levels belong to the lead's engine, and the lead also changes with the space.
+  useEffect(() => setEffort(''), [lead]);
   const branches = catalog?.items || [];
   const selectedBranch = branches.find((item) => item.name === branch);
   const repository = repos.find(({ source }) => source?.id === sourceId);
@@ -240,7 +242,7 @@ export function NewSessionView({ api, trees, agents, engines, target, visible, o
             <div className="composer-scope">
               <ChatAgentPicker agents={agents} engines={engines} value={lead}
                 spaceName={spaceName} spaceAgentIds={members} disabled={locked}
-                onChange={(id) => { setLeadId(id); setEffort(''); }} />
+                onChange={setLeadId} />
               <button type="button" className="lx-chip new-session-add-repo" onClick={onAddSpace}>
                 <FolderPlus size={14} aria-hidden />
                 <span>Add repository</span>

@@ -159,6 +159,24 @@ try {
   assert.equal(await page.getByRole('listbox', { name: 'Ready engines' }).count(), 0);
   await shot('chat');
   step('the chat composer shows the agent picker and quiet context, with no engine list');
+
+  await page.keyboard.press('Escape');
+  const ada = await api('/agents', 'POST', { name: 'Ada', role: 'Builder', engine_id: 'eng_codex' });
+  await api('/spaces', 'POST', { name: 'Design', agent_ids: [ada.id], lead_agent_id: ada.id });
+  await page.getByRole('button', { name: 'New session', exact: true }).first().click();
+  const pickSpace = async (name) => {
+    await page.getByRole('button', { name: 'Space', exact: true }).filter({ visible: true }).click();
+    await page.getByRole('menuitemradio', { name }).click();
+  };
+  await pickSpace(/Payments/);
+  await trigger.filter({ hasText: 'Codex' }).waitFor({ timeout: 15000 });
+  await effort.click();
+  await levels.getByRole('button', { name: 'High' }).click({ timeout: 15000 });
+  await pickSpace(/Design/);
+  await trigger.filter({ hasText: 'Ada' }).waitFor();
+  await effort.click();
+  await levels.getByRole('button', { name: 'High', pressed: false }).waitFor({ timeout: 15000 });
+  step('an effort picked for one lead is dropped when the space brings another');
 } catch (err) {
   failed = true;
   console.error(err);
