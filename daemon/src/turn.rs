@@ -765,10 +765,7 @@ async fn acquire(
         ON CONFLICT(chat_id,agent_id) DO UPDATE SET engine_key=excluded.engine_key,native_id=excluded.native_id,cumulative_cost=excluded.cumulative_cost")
         .bind(chat.id()).bind(&reservation.agent).bind(&engine_key).bind(&peer.native_id).bind(cumulative_cost)
         .execute(&mut *db).await?;
-    sqlx::query("INSERT OR IGNORE INTO started_native_ids (native_id) VALUES (?)")
-        .bind(&peer.native_id)
-        .execute(&mut *db)
-        .await?;
+    crate::external_history::remember(&peer.native_id).await?;
     Ok((
         IdlePeer {
             peer,

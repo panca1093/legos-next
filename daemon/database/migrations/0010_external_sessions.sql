@@ -15,3 +15,4 @@ CREATE INDEX external_sessions_updated ON external_sessions (updated_at DESC);
 
 -- Every native session id Legos ever used; engine_sessions keeps only the latest one per chat and agent.
 CREATE TABLE started_native_ids (native_id TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO started_native_ids SELECT native_id FROM engine_sessions;

@@ -24,6 +24,15 @@ pub fn routes(route: &mut Router) {
     route.get("/history/external", list);
 }
 
+pub async fn remember(native_id: &str) -> Result<()> {
+    let mut db = store::connection().await?;
+    sqlx::query("INSERT OR IGNORE INTO started_native_ids (native_id) VALUES (?)")
+        .bind(native_id)
+        .execute(&mut *db)
+        .await?;
+    Ok(())
+}
+
 #[derive(Debug, PartialEq, Default)]
 struct Meta {
     id: String,

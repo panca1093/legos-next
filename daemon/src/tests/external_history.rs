@@ -358,3 +358,29 @@ async fn a_turn_remembers_its_native_session_id() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn upgrading_remembers_the_sessions_legos_already_had() {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE engine_sessions (native_id TEXT NOT NULL);
+         INSERT INTO engine_sessions VALUES ('old-1'), ('old-1');",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../database/migrations/0010_external_sessions.sql"
+    ))
+    .execute(&mut db)
+    .await
+    .unwrap();
+    let ids: Vec<String> = sqlx::query_scalar("SELECT native_id FROM started_native_ids")
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(ids, ["old-1"]);
+}

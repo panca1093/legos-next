@@ -1296,6 +1296,17 @@ async fn test_skill_compare_and_exec_test_and_error_guards() {
     assert!(hashes.contains(v1["hash"].as_str().unwrap()));
     assert!(hashes.contains(v2["hash"].as_str().unwrap()));
     assert!(hashes.contains("skill_test"));
+    let remembered: i64 = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            laravel::db::sqlx::query_scalar("SELECT COUNT(*) FROM started_native_ids")
+                .fetch_one(&mut *db)
+                .await
+                .unwrap()
+        })
+        .await;
+    assert!(remembered > 0, "a skill test is not an imported session");
 
     let spaces = env.call(Method::GET, "/spaces", None, 200).await;
     assert_eq!(spaces["items"].as_array().unwrap().len(), 0);
