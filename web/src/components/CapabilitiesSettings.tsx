@@ -19,11 +19,12 @@ export type SourceScan = {
 type ScanMode = 'discovery' | 'sources' | 'idle';
 type Action = { item: Item; mode: 'copy' | 'move'; sources: Source[]; source?: Source };
 
-function includeUnobserved(items: Item[], previous: Item[], observed: ReadonlyMap<string, Source>): Item[] {
+function includeUnobserved(items: Item[], previous: Item[], observed: ReadonlyMap<string, Source>, comparisons: Schema['HarnessComparison'][] = []): Item[] {
+  const gone = new Set(comparisons.flatMap(({ source }) => source?.status === 'missing' ? [source.source_id] : []));
   const result = items.map((item) => ({ ...item, sources: [...item.sources] }));
   const currentGroups = new Map(result.flatMap((item) => item.sources.map((source) => [source.source_id, item] as const)));
   for (const item of previous) {
-    const sources = item.sources.filter((source) => !observed.has(source.source_id));
+    const sources = item.sources.filter((source) => !observed.has(source.source_id) && !gone.has(source.source_id));
     if (!sources.length) continue;
     const group = item.sources.map((source) => currentGroups.get(source.source_id)).find((current) => current?.name === item.name);
     if (group) group.sources.push(...sources);
@@ -79,7 +80,7 @@ export function FoundInHarnesses({
         setScan((previous) => ({ ...previous, status: 'error', observed, comparisons, failed: false, message: undefined }));
       } else if (observation?.status === 'partial') {
         setScan((previous) => ({
-          ...previous, status: 'error', observed, comparisons, failed: false, items: includeUnobserved(items, previous.items, observed),
+          ...previous, status: 'error', observed, comparisons, failed: false, items: includeUnobserved(items, previous.items, observed, comparisons),
           message: 'Some sources could not be read.',
         }));
       } else {

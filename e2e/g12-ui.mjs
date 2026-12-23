@@ -913,6 +913,8 @@ async function checkSourceComparison() {
   await heading.waitFor();
   assert(await focused(heading));
   await review.getByText(skillFile.replace('/SKILL.md', ''), { exact: false }).waitFor();
+  await shot('g13-comparison-skill-changed');
+  await narrow('g13-comparison-skill-changed-narrow');
   await page.keyboard.press('Escape');
   assert(await focused(button('Review source changes', changes)));
   await api('/skills/' + slug, { files: { 'SKILL.md': skillText('Edited in Studio.') } }, 'PUT');
@@ -931,4 +933,28 @@ async function checkSourceComparison() {
   await refresh();
   await line(studioChanged);
   pass('G13 skill view scans on entry and compares source, Studio copy, conflict, missing and moved');
+
+  for (const name of ['leaving-skill', 'staying-skill']) {
+    mkdirSync(join(skillsDir, name));
+    writeFileSync(join(skillsDir, name, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Partial scan fixture\n---\n');
+  }
+  await button('Back to skills').click();
+  await button('Add skill').click();
+  await button('Discover in harnesses').click();
+  const list = page.getByRole('region', { name: 'Found in your harnesses' });
+  await button('Move leaving-skill', list).waitFor();
+  const codexConfig = readFileSync(codex);
+  writeFileSync(codex, '[broken');
+  await button('Refresh scan', list).click();
+  await list.getByText(/Some sources could not be read/).waitFor();
+  await button('Move leaving-skill', list).click();
+  await button('Confirm move', list).click();
+  await list.getByText(/Moved leaving-skill to Studio/).waitFor();
+  await button('Retry scan', list).waitFor();
+  await list.getByRole('heading', { name: 'leaving-skill', exact: true }).waitFor({ state: 'detached' });
+  await list.getByRole('heading', { name: 'staying-skill', exact: true }).waitFor();
+  writeFileSync(codex, codexConfig);
+  await button('Retry scan', list).click();
+  await button('Refresh scan', list).waitFor();
+  pass('G13 a moved source leaves the list while another harness stays unreadable');
 }
