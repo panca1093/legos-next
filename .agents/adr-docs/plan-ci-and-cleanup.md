@@ -7,7 +7,7 @@ Status: step 4 in progress, step 7 done, the rest starts after PR #74 and PR #77
 - Way: owner review, because it changes CI and moves the macOS tests
 - [x] 1 Understand
 - [x] 2 Prove: red tests in `scripts/ci.test.mjs`; approved by the owner on 2026-12-24, with macOS tests on the Mac and at release, and a trial app build added
-- [ ] 3 Build
+- [ ] 3 Build: all parts work on the Mac. Not proven: the trial build on a real Linux, and a release run on GitHub
 - [ ] 4 Review: results and merge are in the PR
 
 | Step | Work | Done when |
@@ -30,7 +30,7 @@ Step 4 has an open question for the owner: Keychain and sign-in code would then 
 | 4.2 | `scripts/check.sh`, used in the quick start and by GitHub | It passes on the Mac |
 | 4.3 | `ci.yml`: scope, server, web, final check | The PR itself shows it |
 | 4.4 | `release.yml`: macOS tests first, no pull request trigger | Its tests are green; a run by hand after the merge |
-| 4.5 | `scripts/check.sh app`: trial build of the Mac app, used by step 3 of `zone-dev` and by `pr-review` | It passes and leaves nothing behind |
+| 4.5 | `scripts/check.sh app`: trial build of the app for the developer's system, used by step 3 of `zone-dev` and by `pr-review` | It passes and leaves nothing behind |
 
 ## Results
 

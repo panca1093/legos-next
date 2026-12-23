@@ -36,16 +36,19 @@ While working, run only what you touch:
 (cd daemon && cargo test --locked budget)
 ```
 
-Before a PR, the same as CI:
+Before a PR, everything GitHub runs, plus the Keychain tests on a Mac:
 
 ```bash
-(cd daemon && cargo fmt --check)
-(cd daemon && cargo clippy --locked --all-targets -- -D warnings)
-(cd daemon && cargo test --locked)
-npm --prefix web run lint
-npm --prefix web run api:lint
-npm --prefix web run build
+scripts/check.sh
 ```
+
+If the app window, its packages or its build changed, also a trial build of the app for your system. It is deleted afterwards:
+
+```bash
+scripts/check.sh app
+```
+
+Which check runs where: [checks](../../docs/wiki/standards/checks.md).
 
 After a UI change, also the matching journey in `e2e/`. Run journeys one at a time.
 

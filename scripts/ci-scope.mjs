@@ -1,10 +1,22 @@
 #!/usr/bin/env node
-// Decides which checks a change needs. Usage: git diff --name-only <base> | node scripts/ci-scope.mjs
+// Decides which checks a change needs. Usage: git diff --name-only --no-renames <base> | node scripts/ci-scope.mjs
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+const NOTHING = /\.md$|^(docs|spikes|\.agents|\.claude)\//;
+const SERVER = /^daemon\//;
+const WEB = /^(web|prototype|design|src-tauri)\//;
+const APP = /^src-tauri\/|^web\/package(-lock)?\.json$|^scripts\/build-app\.sh$|^\.github\/workflows\/release\.yml$/;
+
 export function scope(files) {
-  throw new Error('not yet implemented');
+  const relevant = files.filter((file) => !NOTHING.test(file));
+  // An empty list means that the comparison failed, so it runs everything too.
+  const everything = files.length === 0 || relevant.some((file) => !SERVER.test(file) && !WEB.test(file));
+  return {
+    server: everything || relevant.some((file) => SERVER.test(file)),
+    web: everything || relevant.some((file) => WEB.test(file)),
+    app: relevant.some((file) => APP.test(file)),
+  };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

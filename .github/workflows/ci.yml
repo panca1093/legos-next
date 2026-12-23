@@ -1,3 +1,4 @@
+# What runs where, and why: docs/wiki/standards/checks.md
 name: ci
 
 on:
@@ -9,17 +10,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
-  daemon:
-    # macOS too: the Keychain code is compiled and tested only there.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest]
-    runs-on: ${{ matrix.os }}
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.scope.outputs.server }}
+      web: ${{ steps.scope.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only --no-renames "$BASE" HEAD) || files=
+          printf '%s\n' "$files" | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
+
+  server:
+    needs: scope
+    if: needs.scope.outputs.server == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       NO_PROXY: 127.0.0.1,localhost
@@ -35,15 +50,11 @@ jobs:
         with:
           go-version-file: daemon/testdata/fakeengine/go.mod
           cache: false
-      - run: cargo fmt --check
-        working-directory: daemon
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: daemon
-      - run: daemon/scripts/build-fakeengine.sh
-      - run: cargo test --locked
-        working-directory: daemon
+      - run: scripts/check.sh server
 
   web:
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -55,15 +66,15 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             prototype/package-lock.json
-      - run: npm ci
-        working-directory: web
-      - run: npm run lint
-        working-directory: web
-      - run: npm run api:lint
-        working-directory: web
-      - run: npm run build
-        working-directory: web
-      - run: npm ci
-        working-directory: prototype
-      - run: npm run lint
-        working-directory: prototype
+      - run: scripts/check.sh web
+
+  # The one check to require in the GitHub settings. A part that was not needed counts as fine.
+  ci:
+    needs: [scope, server, web]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "server ${{ needs.server.result }}, web ${{ needs.web.result }}"
