@@ -102,7 +102,7 @@ try {
   await panel.getByPlaceholder('Search chats and workers').fill('');
   await button(/Home chat/, panel).waitFor();
   await tab('Tools');
-  await panel.getByText('Native access unknown', { exact: true }).waitFor();
+  await panel.getByText('No Codex native sources found', { exact: true }).waitFor();
   await shot('tools');
   const capabilities = url => url.pathname.endsWith(base + '/capabilities');
   await page.route(capabilities, route => route.fulfill({ json: { agent_id: agent.id, chat_kind: 'agent_chat', items: [
@@ -113,8 +113,17 @@ try {
   await tab('Tools');
   await panel.getByText('Via Studio gateway').waitFor();
   await panel.getByText('Disabled by owner').waitFor();
+  await panel.getByText('Native access unknown', { exact: true }).waitFor();
   await shot('tools-contract-fixture');
   await page.unroute(capabilities);
+  await page.route(capabilities, route => route.fulfill({ json: { agent_id: agent.id, chat_kind: 'agent_chat', harness: 'codex',
+    native_observation: { status: 'unavailable', observed_at: new Date().toISOString() }, items: [] } }), { times: 1 });
+  await tab('Home');
+  await tab('Tools');
+  await panel.getByText('Native access unknown', { exact: true }).waitFor();
+  await button('Retry native scan', panel).click();
+  await panel.getByText('No Codex native sources found', { exact: true }).waitFor();
+  console.log('PASS G13 inspector separates old payload, unavailable scan and completed empty scan');
   await tab('Files');
   await shot('inspector-files');
   await button('skills/', panel).click();

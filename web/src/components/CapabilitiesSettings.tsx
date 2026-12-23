@@ -45,7 +45,7 @@ export function FoundInHarnesses({
   onChanged: () => void;
   importedSources?: readonly string[];
   onCount?: (count: number) => void;
-  onSources?: (sources: Source[]) => void;
+  onSources?: (sources: Source[], status?: Schema['DiscoveryObservation']['status']) => void;
 }) {
   const titleId = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -82,11 +82,11 @@ export function FoundInHarnesses({
       } else {
         setScan({ status: 'ready', items, observed, lastSuccessfulAt: observation?.observed_at ?? new Date().toISOString() });
       }
-      onSources?.(sources);
+      onSources?.(sources, observation?.status);
     } catch (reason) {
       if (id !== scanId.current) return;
       setScan((previous) => ({ ...previous, status: 'error', observed: new Map(), message: errorText(reason) }));
-      onSources?.([]);
+      onSources?.([], 'unavailable');
     }
   }, [api, onSources]);
 
@@ -298,12 +298,64 @@ export const DELIVERY: Record<Schema['AgentCapability']['delivery'], string> = {
   inherited: 'Inherited', builtin: 'Built in', omitted: 'Not delivered', uncertain: 'Uncertain',
 };
 
-export function AgentCapabilityList({ items, agentName, available = [], onAccess }: {
-  items: Schema['AgentCapability'][];
+type Report = Partial<Pick<Schema['AgentCapabilities'], 'harness' | 'native_observation' | 'items'>>;
+
+export function originalLine(harness: Schema['CapabilityHarness'] | undefined, status?: Schema['SourceObservation']['status']) {
+  if (!harness || !status || status === 'unavailable') return 'Native access unknown';
+  return status === 'observed' ? `${HARNESS_NAMES[harness]} original detected · access may be broader`
+    : `${HARNESS_NAMES[harness]} original not found in the latest scan`;
+}
+
+export function nativeEvidence({ harness, native_observation: scan, items = [] }: Report,
+  resource: Schema['ManagedCapabilityRef'], name: string, original?: Schema['SourceObservation']) {
+  const possible = items.some((item) => item.origin === 'native' && item.kind === resource.kind
+    && item.source_observation?.confidence === 'possible'
+    && (resource.kind === 'server' ? item.name.toLowerCase() === name.toLowerCase()
+      : item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') === resource.id));
+  const lines = original ? [originalLine(harness, original.status)] : [];
+  if (harness && possible) lines.push(`Possible ${HARNESS_NAMES[harness]} source · same name, not verified as the original`);
+  if (!original) {
+    if (!harness || scan?.status !== 'complete') lines.push('Native access unknown');
+    else if (!possible) lines.push(`No ${HARNESS_NAMES[harness]} native source found`);
+  }
+  return lines;
+}
+
+export function installLine(state: Schema['CapabilityInstallation'] | Schema['HarnessState'] | undefined, kind: 'server' | 'skill') {
+  if (!state || !(state.enabled || state.status === 'drift')) return undefined;
+  const health = !state.enabled ? 'Cleanup pending' : state.status === 'synced' ? 'Installation synced'
+    : state.status === 'drift' ? 'Installation drift' : state.status === 'missing' ? 'Installation missing'
+      : state.status === 'unsupported' ? 'Installation unsupported' : 'Installation status unavailable';
+  return [`${HARNESS_NAMES[state.harness]} ${kind === 'skill' ? 'shared skill directory' : 'shared proxy'}`, health,
+    'reason' in state && state.reason].filter(Boolean).join(' · ');
+}
+
+const CONFIDENCE = { verified: 'Verified original', possible: 'Possible match', unmatched: 'Unmatched' };
+
+export function NativeSources({ items }: { items: Schema['AgentCapability'][] }) {
+  if (!items.length) return null;
+  return <details>
+    <summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Native sources ({items.length})</summary>
+    <p className="pt-2 text-label text-[var(--ink-muted)]">Found in the harness. Studio cannot confirm that the harness loads them.</p>
+    <ul className="space-y-1 pt-2">
+      {items.map((item, index) => <li key={item.source_id ?? index} className="break-words text-body-sm text-[var(--ink-muted)]">
+        {item.name} · {item.delivery === 'inherited' ? 'Inherited' : 'Detected'}
+        {item.source_observation?.confidence && ` · ${CONFIDENCE[item.source_observation.confidence]}`}
+      </li>)}
+    </ul>
+  </details>;
+}
+
+export function AgentCapabilityList({ report, agentName, available = [], onAccess, onRetry }: {
+  report?: Report;
+  onRetry?: () => void;
   agentName?: string;
   available?: Schema['ConnectorCatalogEntry'][];
   onAccess?: (serverId: string, allow: boolean) => void;
 }) {
+  const items = report?.items ?? [];
+  const scan = report?.native_observation?.status;
+  const harness = report?.harness;
   const row = (item: Schema['AgentCapability'], index: number) => (
     <li key={`${item.kind}:${item.managed?.id ?? item.source_id ?? item.name}:${item.delivery}:${index}`} className="space-y-1 px-3 py-2">
       <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink)]">
@@ -312,6 +364,8 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
       </div>
       {item.reason ? <p className="text-label text-[var(--ink-muted)]">{item.reason}</p> : null}
       {item.tools ? <p className="text-mono-sm text-[var(--ink-muted)]">{item.tools.length ? item.tools.join(', ') : 'No tools via Studio'}</p> : null}
+      {item.managed && [installLine(item.installation, item.managed.kind), ...nativeEvidence(report!, item.managed, item.name, item.source_observation)]
+        .map((line) => line && <p key={line} className="text-label text-[var(--ink-muted)]">{line}</p>)}
       {item.delivery === 'harness_install' ? <p className="text-label text-[var(--ink-muted)]">{item.kind === 'server' ? 'Shared proxy access follows harness configuration.' : 'Skill loading depends on the harness.'}</p> : null}
       <div className="flex flex-wrap gap-2">
         {onAccess && item.origin === 'managed' && item.delivery !== 'omitted' && item.managed?.kind === 'server'
@@ -320,8 +374,8 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
     </li>
   );
   const studio = items.filter((item) => (item.origin === 'managed' || item.origin === 'private') && item.delivery !== 'harness_install');
-  const installs = items.filter((item) => item.delivery === 'harness_install');
-  const native = items.filter((item) => item.origin === 'native' && item.delivery !== 'harness_install');
+  const installs = items.filter((item) => item.delivery === 'harness_install' && item.origin !== 'native');
+  const native = items.filter((item) => item.origin === 'native');
   const builtin = items.filter((item) => item.origin === 'builtin');
   const availableRows = [...new Map(available.map((entry) => [entry.server_id, entry.route === 'composio' ? { ...entry, name: 'Composio' } : entry])).values()];
   const list = (rows: typeof items) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row)}</ul>;
@@ -345,8 +399,11 @@ export function AgentCapabilityList({ items, agentName, available = [], onAccess
         </section>
       ) : null}
       {installs.length ? <section className="space-y-2"><h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Harness installations</h3>{list(installs)}</section> : null}
-      {native.length ? <section className="space-y-2"><h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Native sources</h3>{list(native)}</section> : null}
-      <p className="text-label text-[var(--ink-muted)]">Native access unknown{native.length ? ' for other sources' : ''}</p>
+      <NativeSources items={native} />
+      {!(harness && scan === 'complete') ? <div className="flex flex-wrap items-center gap-2">
+        <p className="text-label text-[var(--ink-muted)]">Native access unknown{native.length ? ' for other sources' : ''}</p>
+        {onRetry && (scan === 'partial' || scan === 'unavailable') ? <Button size="sm" variant="quiet" onClick={onRetry}>Retry native scan</Button> : null}
+      </div> : !native.length ? <p className="text-label text-[var(--ink-muted)]">No {HARNESS_NAMES[harness]} native sources found</p> : null}
       {builtin.length ? <details className="space-y-2"><summary className="cursor-pointer text-body-sm font-semibold text-[var(--ink-muted)]">Built-in tools</summary>{list(builtin)}</details> : null}
     </div>
   );

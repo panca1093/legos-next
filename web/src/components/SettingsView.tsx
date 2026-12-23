@@ -85,6 +85,11 @@ export function SettingsView({
     return APP_SECTIONS.find((item) => item === sessionStorage.getItem(APP_SECTION_KEY)) ?? 'Found in harnesses';
   });
   const [sources, setSources] = useState<Schema['HarnessFoundSource'][]>([]);
+  const [scanStatus, setScanStatus] = useState<Schema['DiscoveryObservation']['status']>();
+  const onSources = useCallback((next: Schema['HarnessFoundSource'][], status?: Schema['DiscoveryObservation']['status']) => {
+    setSources(next);
+    setScanStatus(status);
+  }, []);
   const [foundCount, setFoundCount] = useState<number>();
   function chooseAppSection(next: AppSection) {
     setServerId(undefined);
@@ -322,7 +327,7 @@ export function SettingsView({
                 mode={appSection === 'Found in harnesses' ? 'discovery' : selected?.provenance ? 'sources' : 'idle'}
                 connected={daemonConnection === 'connected'} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
-                onCount={setFoundCount} onSources={setSources} />
+                onCount={setFoundCount} onSources={onSources} />
             </div>
             {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
@@ -427,7 +432,7 @@ export function SettingsView({
             {appSection === 'Studio managed' && (selected ?
               <ConnectionDetails key={selected.id} initialAgentId={initialServerId === selected.id ? initialAgentId : undefined}
                 onViewAgent={(agent, trigger) => onViewAgent(agent, { kind: 'server', id: selected.id! }, trigger)} api={api} server={selected} agents={agents}
-                nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)}
+                nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)} scanStatus={scanStatus}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : <ul className="space-y-2">
                 {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}

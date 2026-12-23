@@ -31,7 +31,7 @@ const skillsDir = join(home, '.claude/skills');
 const skillPath = join(skillsDir, 'review-helper/SKILL.md');
 const codex = join(home, '.codex/config.toml');
 mkdirSync(join(home, '.codex'), { recursive: true });
-appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n");
+appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n\n[mcp_servers.codex-only]\ncommand = '/usr/bin/true'\n");
 const claudeJson = join(home, '.claude.json');
 mkdirSync(join(home, '.claude/skills/review-helper'), { recursive: true });
 writeFileSync(claudeJson, JSON.stringify({ claudeAiMcpServers: { 'Fixture connector': { url: 'http://127.0.0.1:9/mcp' } }, mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
@@ -276,7 +276,9 @@ try {
   await viewAgent.click();
   await manageDemo.waitFor();
   assert(await focused(manageDemo));
-  await demo.getByText(/Claude original detected/).waitFor();
+  const possible = 'Possible Codex source · same name, not verified as the original';
+  await demo.getByText(possible).waitFor();
+  assert.equal(await demo.getByText(/original detected/).count(), 0);
   await agentGrant.selectOption('include');
   await demo.getByText(/All tools via Studio · Agent override/).waitFor();
   await manageDemo.click();
@@ -289,7 +291,7 @@ try {
   await demo.getByText(/No tools via Studio/).waitFor();
   await agentGrant.selectOption('exclude');
   await demo.getByText(/Excluded from Studio sessions · Agent override/).waitFor();
-  await demo.getByText(/Claude original detected/).waitFor();
+  await demo.getByText(possible).waitFor();
   await shot('g13-agent-exclusion');
   await page.setViewportSize({ width: 390, height: 844 });
   assert(await agentDialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth));
@@ -297,11 +299,83 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button('Close agent settings', agentDialog).click();
   assert.equal(await studioGrant.inputValue(), 'exclude');
-  await page.route('**/api/v1/harness/found', route => route.abort(), { times: 1 });
+  const report = '**/api/v1/agents/' + lead + '/capabilities?*';
+  const rewrite = change => async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    change(data);
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(report, rewrite(data => {
+    data.native_observation.status = 'unavailable';
+    data.items = data.items.filter(item => item.origin !== 'native');
+  }), { times: 1 });
   await viewAgent.click();
   await demo.getByText('Native access unknown').waitFor();
   await button('Retry apps and skills', agentDialog).click();
-  await demo.getByText(/Claude original detected/).waitFor();
+  await demo.getByText(possible).waitFor();
+
+  const scan = await api('/harness/found');
+  const source = scan.items.find(item => item.name === 'codex-only').sources.find(item => item.harness === 'codex');
+  await api('/harness/found/copy', { source_id: source.source_id });
+  const studioOnly = await api('/mcp-servers', { name: 'studio-only', transport: 'http', endpoint: 'http://127.0.0.1:9/studio-only' });
+  const card = name => agentDialog.getByRole('region', { name, exact: true });
+  const verified = card('codex-only').getByText('Codex original detected · access may be broader');
+  await verified.waitFor();
+  await card('studio-only').getByText('No Codex native source found').waitFor();
+  await card('codex-only').getByLabel('Studio grant for codex-only').selectOption('exclude');
+  await card('codex-only').getByText(/Excluded from Studio sessions/).waitFor();
+  await verified.waitFor();
+  pass('G13 revoked grant keeps verified native evidence; same name stays possible; completed empty scan says none');
+
+  await api('/mcp-servers/' + studioOnly.id + '/sync/codex', { enabled: true }, 'PUT');
+  await card('studio-only').getByText(/Codex shared proxy · Installation synced/).waitFor();
+  const synced = readFileSync(codex, 'utf8');
+  assert(synced.includes('mcp-proxy'));
+  writeFileSync(codex, synced.replaceAll('mcp-proxy', 'edited-proxy'));
+  await card('studio-only').getByLabel('Studio grant for studio-only').selectOption('exclude');
+  await card('studio-only').getByText(/Installation drift · The managed entry changed outside Studio/).waitFor();
+  await card('studio-only').getByText(/Excluded from Studio sessions/).waitFor();
+  pass('G13 shared drift is reported independently of the agent grant');
+
+  await button('Close agent settings', agentDialog).click();
+  await page.route(report, rewrite(data => {
+    delete data.native_observation;
+    data.items = data.items.filter(item => item.origin !== 'native');
+    for (const item of data.items) { delete item.source_observation; delete item.installation; delete item.tool_policy; }
+  }));
+  await viewAgent.click();
+  await card('codex-only').getByText('Native access unknown').waitFor();
+  assert.equal(await agentDialog.getByText(/original detected|native source found/).count(), 0);
+  await page.unroute(report);
+  await button('Close agent settings', agentDialog).click();
+  pass('G13 older daemon payload reads as unknown native access');
+
+  const release = Promise.withResolvers();
+  let held;
+  await page.route(report, async route => {
+    if (held) return route.fallback();
+    held = route.request();
+    const response = await route.fetch();
+    const data = await response.json();
+    for (const item of data.items) if (item.name === 'codex-only') item.tool_policy = [];
+    await release.promise;
+    await route.fulfill({ response, json: data });
+  });
+  const stale = page.waitForRequest(report);
+  await viewAgent.click();
+  await stale;
+  const newer = page.waitForResponse(response => response.url().includes(lead + '/capabilities') && response.request() !== held);
+  await api('/mcp-servers', { name: 'refresh-probe', transport: 'http', endpoint: 'http://127.0.0.1:9/probe' });
+  await newer;
+  await verified.waitFor();
+  const finished = page.waitForEvent('requestfinished', request => request === held);
+  release.resolve();
+  await finished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await card('codex-only').getByText('No tools via Studio').count(), 0, 'late report cannot replace a newer one');
+  await page.unroute(report);
+  pass('G13 late report from a superseded load is discarded');
   await agentGrant.selectOption('default');
   await demo.getByText(/Default harness scope/).waitFor();
   await page.keyboard.press('Escape');
@@ -650,6 +724,14 @@ try {
   await panel.getByText(/context7/i).first().waitFor();
   await shot('tools-capabilities');
   pass('CP-8 capabilities list shows the allowed item');
+  const excluded = panel.getByRole('listitem').filter({ hasText: 'codex-only' }).first();
+  await excluded.getByText('Codex original detected · access may be broader').waitFor();
+  await excluded.getByText('Not delivered').waitFor();
+  const natives = panel.locator('details').filter({ hasText: 'Native sources (' });
+  assert.equal(await natives.getAttribute('open'), null);
+  await natives.locator('summary').click();
+  await natives.getByText(/harness-demo · Detected · (Possible match|Verified original)/).waitFor();
+  pass('G13 inspector, agent view and Studio report the same native evidence');
   await composer.click();
   await page.keyboard.insertText('Draft for the Studio round trip');
   const draft = await composer.textContent();

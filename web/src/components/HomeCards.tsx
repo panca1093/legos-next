@@ -82,7 +82,7 @@ export function HomeSetupCard({ api, agentId, onApps }: { api: Client; agentId: 
       if (alive && engine) setSetup({
         engine: engine.name || 'Your engine',
         model: models?.items?.find((item) => item.id === models.current_model_id)?.name || '',
-        apps: caps?.items.filter((item) => item.kind === 'connector' || item.kind === 'server').length ?? 0,
+        apps: caps?.items.filter((item) => item.origin !== 'native' && (item.kind === 'connector' || item.kind === 'server')).length ?? 0,
       });
     })();
     return () => { alive = false; };

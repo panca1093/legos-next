@@ -213,7 +213,8 @@ export function AgentInspector({ chatKind = 'session', header = null, lastReques
 
 function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onSettings, archived }: AgentContext) {
   const id = agent.id!;
-  const [capabilities, setCapabilities] = useState<Schema['AgentCapability'][]>();
+  const [report, setReport] = useState<Schema['AgentCapabilities']>();
+  const capabilities = report?.items;
   const [available, setAvailable] = useState<Schema['ConnectorCatalogEntry'][]>([]);
   const [adding, setAdding] = useState(false);
   const [loadingTools, setLoadingTools] = useState(false);
@@ -227,22 +228,22 @@ function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onS
   useEffect(() => {
     let active = true;
     setLoadingTools(true);
-    setCapabilities(undefined);
+    setReport(undefined);
     setAvailable([]);
     setToolsError('');
     api.request<Schema['AgentCapabilities']>(`/agents/${id}/capabilities?chat_kind=${chatKind}`).then(({ data }) => {
       if (data.agent_id !== id || data.chat_kind !== chatKind) throw new Error('The reported access belongs to a different agent or chat.');
-      if (active) setCapabilities(data.items);
+      if (active) setReport(data);
     }).catch((err) => {
       if (!active) return;
-      setCapabilities(undefined);
+      setReport(undefined);
       setToolsError(err instanceof ApiError && err.status === 404 ? '' : errorText(err));
     }).finally(() => { if (active) setLoadingTools(false); });
     api.request<{ items: Schema['ConnectorCatalogEntry'][] }>(`/connectors/catalog?agent_id=${id}`).then(({ data }) => {
       if (active) setAvailable(data.items.filter((entry) => entry.server_id && entry.state === 'connected' && !entry.allowed));
     }).catch(() => { if (active) setAvailable([]); });
     return () => { active = false; };
-  }, [api, id, chatKind, refresh, toolsRetry]);
+  }, [api, id, chatKind, agent.engine_id, agent.skills?.join(), refresh, toolsRetry]);
 
   return <section className="space-y-1">
     <div className="flex items-center justify-between gap-2 pb-2">
@@ -251,7 +252,7 @@ function InspectorTools({ api, agent, agents, chatKind = 'session', refresh, onS
     </div>
     {adding && <ConnectorCatalog api={api} agents={agents} agent={agent} onChanged={() => setToolsRetry((count) => count + 1)} onClose={() => setAdding(false)} />}
     <p className={muted}>{chatKind === 'session' ? 'Workspace session' : chatKind === 'home' ? 'Home chat' : 'Direct chat'} · Predicted access</p>
-    {capabilities || available.length ? <AgentCapabilityList items={capabilities ?? []} agentName={agent.name} available={available} onAccess={archived ? undefined : setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
+    {capabilities || available.length ? <AgentCapabilityList report={report} onRetry={() => setToolsRetry((count) => count + 1)} agentName={agent.name} available={available} onAccess={archived ? undefined : setAccess} /> : !toolsError && <div className="flex flex-col items-center gap-3 pt-8 text-center">
       <Plug size={24} className="text-[var(--ink-muted)]" aria-hidden />
       <p role="status" className="text-body font-medium">{loadingTools ? 'Loading capabilities…' : 'Tool list unavailable'}</p>
       {!loadingTools && <p className="text-body-sm text-[var(--ink-muted)]">Manage connections and skills in Settings until this node can show which tools {agent.name} can use.</p>}
