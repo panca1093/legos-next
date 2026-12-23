@@ -454,6 +454,8 @@ try {
   await ready(`${origin}/api/v1/health`);
   assert.equal(readFileSync(claudeConfig, 'utf8'), beforeRestart, 'Startup preserves the edited entry for explicit review');
   await waitStatus(group, 'Drift · managed entry changed');
+  assert(await namedButton(group, 'Re-sync Claude').isEnabled(), 'enabled drift still offers Re-sync');
+  assert(await namedButton(group, 'Remove from Claude').isEnabled({ timeout: 2000 }), 'enabled drift offers direct Remove');
   await changeHarness(group, 'Re-sync Claude');
   await waitStatus(group, 'Synced');
   assert.deepEqual(config().mcpServers[key], entry);
@@ -562,10 +564,14 @@ try {
   saveConfig(removed);
   await waitStatus(group, 'Drift · managed entry changed');
   await compare(comparison, proto, page, 'mcp', 'dark');
-  await changeHarness(group, 'Re-sync Claude');
-  await waitStatus(group, 'Synced');
   pass('captured four side-by-side Settings comparisons in light and dark');
-  await changeHarness(group, 'Remove from Claude');
+  await changeHarness(group, 'Remove from Claude', true);
+  await waitStatus(group, 'Drift · managed entry changed');
+  const [removal] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(syncPath(grafana, 'claude'))),
+    changeHarness(group, 'Remove from Claude'),
+  ]);
+  assert.deepEqual(removal.postDataJSON(), { enabled: false });
   await waitStatus(group, 'Off');
   assert.deepEqual(config().mcpServers, { personal: foreign });
   assert((await proxy.call('tools/call', { name: 'query_metrics', arguments: {} })).error,
@@ -590,6 +596,32 @@ try {
   const offlinePath = syncPath(offlineServer, 'claude');
   const offlineKey = `studio-${offlineServer.id}`;
   await api(offlinePath, 'PUT', { enabled: true });
+  await openManagedApps(page);
+  await openAppDetail(page, offlineServer.name);
+  await namedButton(page, 'Pause').click();
+  await namedButton(page, 'Confirm change').click();
+  await namedButton(page, 'Resume').waitFor();
+  const offlineGroup = harnessGroup(page, offlineServer.name);
+  const driftedConfig = config();
+  delete driftedConfig.mcpServers[offlineKey];
+  saveConfig(driftedConfig);
+  await namedButton(page, 'Harness sync').click();
+  await waitStatus(offlineGroup, 'Drift · managed entry changed');
+  assert(await namedButton(offlineGroup, 'Re-sync Claude').isDisabled(), 'paused connection blocks Re-sync');
+  assert(await namedButton(offlineGroup, 'Remove from Claude').isEnabled(), 'paused connection allows direct Remove');
+  const [pausedRemoval] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(offlinePath)),
+    changeHarness(offlineGroup, 'Remove from Claude'),
+  ]);
+  assert.deepEqual(pausedRemoval.postDataJSON(), { enabled: false });
+  await waitStatus(offlineGroup, 'Off');
+  pass('paused connection allows guarded removal of an enabled drifted installation');
+
+  await namedButton(page, 'Connection').click();
+  await namedButton(page, 'Resume').click();
+  await namedButton(page, 'Confirm change').click();
+  await namedButton(page, 'Pause').waitFor();
+  await api(offlinePath, 'PUT', { enabled: true });
   const validConfig = config();
   const running = openProxy(validConfig.mcpServers[offlineKey]);
   assert((await running.call('initialize', initParams)).result?.capabilities.tools);
@@ -610,7 +642,6 @@ try {
   await openSettings(page, webOrigin);
   await openManagedApps(page);
   await openAppDetail(page, offlineServer.name, 'Harness sync');
-  const offlineGroup = harnessGroup(page, offlineServer.name);
   await waitStatus(offlineGroup, 'Drift · cleanup pending');
   const [cleanup] = await Promise.all([
     page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(offlinePath)),

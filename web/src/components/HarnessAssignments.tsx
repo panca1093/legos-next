@@ -77,7 +77,9 @@ export function HarnessAssignments({ name, states, kind = 'server', blockEnable,
         const { harness, enabled, status } = state;
         const target = HARNESS_NAMES[harness];
         const chip = STATUS[status];
-        const operation: Operation = status === 'drift' ? enabled ? 're-sync' : 'cleanup' : enabled ? 'remove' : 'install';
+        const operations: Operation[] = status === 'drift'
+          ? enabled ? ['remove', 're-sync'] : ['cleanup']
+          : [enabled ? 'remove' : 'install'];
         const canManage = status !== 'unsupported' && (status !== 'unavailable' || enabled);
         return (
           <div key={harness} role="group" aria-label={target} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
@@ -86,13 +88,18 @@ export function HarnessAssignments({ name, states, kind = 'server', blockEnable,
               <div role="status"><Status state={chip.tone}>{status === 'drift' && !enabled ? 'Drift · cleanup pending' : chip.label}</Status></div>
             </div>
             {canManage ? (
-              <Button size="sm" variant={status === 'drift' ? 'accent' : 'quiet'} disabled={saving || (blockEnable && (operation === 'install' || operation === 're-sync'))}
-                onClick={() => {
-                  setError('');
-                  setReview({ state, operation, target, action: document.activeElement instanceof HTMLElement ? document.activeElement : null });
-                }}>
-                {actionLabel(operation, target)}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {operations.map((operation) => (
+                  <Button key={operation} size="sm" variant={operation === 're-sync' || operation === 'cleanup' ? 'accent' : 'quiet'}
+                    disabled={saving || (blockEnable && (operation === 'install' || operation === 're-sync'))}
+                    onClick={() => {
+                      setError('');
+                      setReview({ state, operation, target, action: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+                    }}>
+                    {actionLabel(operation, target)}
+                  </Button>
+                ))}
+              </div>
             ) : null}
           </div>
         );
