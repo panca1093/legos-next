@@ -1,6 +1,14 @@
 # Plan: Safety net, CI and clean-up
 
-Status: planned, starts after PR #74 and its follow-up · PRs: none yet
+Status: step 4 waits for the owner's review, step 7 done, the rest starts after PR #74 and PR #77 · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: none yet
+
+## Progress of step 4
+
+- Way: owner review, because it changes CI and moves the macOS tests
+- [x] 1 Understand
+- [ ] 2 Prove: 16 red tests in `scripts/ci.test.mjs`; not approved yet
+- [ ] 3 Build
+- [ ] 4 Review: results and merge are in the PR
 
 | Step | Work | Done when |
 |---|---|---|
@@ -10,10 +18,19 @@ Status: planned, starts after PR #74 and its follow-up · PRs: none yet
 | 4 | PRs and `main` run Ubuntu and web only. App builds and macOS tests run on a release tag or by hand, tests before the build | A version-bump PR starts no app build |
 | 5 | Remove the obsolete files listed in [plan-refactor.md](plan-refactor.md). Read each once more first | All checks pass |
 | 6 | Six API operations have no route in the server: remove them from the contract, or build them if a screen needs one | The API lint passes, and a test compares contract and routes |
-| 7 | Make the skills in `.agents/skills/` visible to Claude Code | A new session lists them |
+| 7 | Make the skills in `.agents/skills/` visible to Claude Code | Done on 2026-12-24 |
 
-Step 4 has an open question for the owner: Keychain and sign-in code would then be tested only at release and by hand.
+Step 4 has an open question for the owner: Keychain and sign-in code would then be tested on the Mac before a PR and on GitHub at release, no longer on every PR.
+
+### Step 4 in parts
+
+| Part | Work | Done when |
+|---|---|---|
+| 4.1 | `scripts/ci-scope.mjs`: which checks a change needs | Its table test is green |
+| 4.2 | `scripts/check.sh`, used in the quick start and by GitHub | It passes on the Mac |
+| 4.3 | `ci.yml`: scope, server, web, final check | The PR itself shows it |
+| 4.4 | `release.yml`: macOS tests first, no pull request trigger | Its tests are green; a run by hand after the merge |
 
 ## Results
 
-None yet.
+**2026-12-24, experiment for step 4:** all checks of today, run at the same time on the owner's Mac, took 108 seconds. All 312 server tests passed, with the Keychain tests that Ubuntu cannot run. The prototype check failed only because its packages were out of date.
