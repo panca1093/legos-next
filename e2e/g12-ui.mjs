@@ -406,6 +406,12 @@ try {
     assert.equal((await api(path)).enabled, enabled);
     assert.equal(mutations, beforeConflict);
     await button('Cancel', detail).click();
+    await button('Remove connection', detail).click();
+    await detail.getByRole('heading', { name: 'Remove connection' }).waitFor();
+    assert.equal(await page.getByRole('alert').filter({ hasText: /saved enabled changed/ }).count(), 0,
+      'canceling a stale connection review clears its alert before opening removal');
+    await button('Cancel', detail).click();
+    assert.equal(mutations, beforeConflict, 'canceling either review sends no mutation');
   }
   pass('G13 stale Resume and Pause confirmations never reverse another device’s change');
 

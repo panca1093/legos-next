@@ -105,7 +105,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
         <p>Agents in scope · {affected.join(', ') || 'None'}</p>
         <p>Harness installations and drift · {installed ? installed.join(', ') || 'None' : 'Unknown'}</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" disabled={busy} onClick={() => setReview(undefined)}>Cancel</Button>
+          <Button variant="quiet" disabled={busy} onClick={() => { setReview(undefined); setError(''); }}>Cancel</Button>
           <Button variant="accent" disabled={busy || (review === 'Save changes' && !canSaveDraft)} onClick={() => void run(review)}>{typeof review === 'object' ? 'Confirm change' : review}</Button>
         </div>
       </> : draft ? <>
