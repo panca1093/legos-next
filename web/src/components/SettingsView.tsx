@@ -11,7 +11,7 @@ import { Client, connectionHealth, errorText, scopeGrantsAgent, type Page, type 
 import { AppTile } from './ConnectorSteps';
 import { ConnectionDetails } from './ConnectionDetails';
 import { ConnectorCatalog } from './ConnectorCatalog';
-import { FoundInHarnesses } from './CapabilitiesSettings';
+import { FoundInHarnesses, type SourceScan } from './CapabilitiesSettings';
 import { SkillLibrary } from './SkillLibrary';
 import type { AppUpdate } from './AppUpdate';
 import { GeneralSettings } from './GeneralSettings';
@@ -90,6 +90,7 @@ export function SettingsView({
     setSources(next);
     setScanStatus(status);
   }, []);
+  const [sourceScan, setSourceScan] = useState<SourceScan>();
   const [foundCount, setFoundCount] = useState<number>();
   function chooseAppSection(next: AppSection) {
     setServerId(undefined);
@@ -327,7 +328,7 @@ export function SettingsView({
                 mode={appSection === 'Found in harnesses' ? 'discovery' : selected?.provenance ? 'sources' : 'idle'}
                 connected={daemonConnection === 'connected'} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
-                onCount={setFoundCount} onSources={onSources} />
+                onCount={setFoundCount} onSources={onSources} onScan={setSourceScan} />
             </div>
             {appSection === 'Add app' && <div className="flex flex-wrap items-center gap-2">
               <Button variant="accent" icon="plus" onClick={() => setCatalogOpen(true)}>Add apps</Button>
@@ -433,6 +434,7 @@ export function SettingsView({
               <ConnectionDetails key={selected.id} initialAgentId={initialServerId === selected.id ? initialAgentId : undefined}
                 onViewAgent={(agent, trigger) => onViewAgent(agent, { kind: 'server', id: selected.id! }, trigger)} api={api} server={selected} agents={agents}
                 nativeSource={sources.find((source) => source.source_id === selected.provenance?.source_id)} scanStatus={scanStatus}
+                scan={sourceScan} onRefreshScan={() => setFoundRefresh((value) => value + 1)}
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : <ul className="space-y-2">
                 {!mcpServers.length && <li className="text-body-sm text-[var(--ink-secondary)]">No Studio apps yet. Copy a connection from a harness or choose Add app.</li>}

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, renameSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -757,7 +757,178 @@ try {
   assert.equal(await composer.textContent(), draft);
   assert.equal(await tools.getAttribute('aria-selected'), 'true');
   pass('G13 Rhea → specific connection → Rhea restores tools, focus and draft with a single catalog');
+  await checkSourceComparison();
   console.log('G12 e2e OK; screenshots in ' + evidence);
 } finally {
   await browser.close();
+}
+
+async function checkSourceComparison() {
+  const slug = 'compare-skill';
+  const skillFile = join(skillsDir, slug, 'SKILL.md');
+  const skillText = (body) => '---\nname: ' + slug + '\ndescription: Compare fixture\n---\n' + body + '\n';
+  mkdirSync(join(skillsDir, slug), { recursive: true });
+  writeFileSync(skillFile, skillText('Original.'));
+  const config = JSON.parse(readFileSync(claudeJson, 'utf8'));
+  const withServer = (args) => JSON.stringify({ ...config, mcpServers: { ...config.mcpServers,
+    ...(args && { 'compare-server': { type: 'stdio', command: '/usr/bin/true', args } }) } }, null, 2);
+  writeFileSync(claudeJson, withServer([]));
+  const found = (await api('/harness/found')).items;
+  const copy = async name => api('/harness/found/copy', {
+    source_id: found.find(item => item.name === name).sources.find(item => item.harness === 'claude').source_id,
+  });
+  const server = (await copy('compare-server')).id;
+  await copy(slug);
+
+  await page.reload();
+  await button('Account menu').click();
+  await button('Settings, MCP & skills').click();
+  await button('Apps & MCP', page.getByRole('navigation', { name: 'Settings sections' })).click();
+  const apps = page.getByRole('navigation', { name: 'Apps & MCP sections' });
+  await button('Studio managed', apps).click();
+  await button('Review compare-server').click();
+  const changes = page.getByRole('region', { name: 'Changes since import' });
+  const review = page.getByRole('region', { name: /^Source comparison for/ });
+  const heading = review.getByRole('heading');
+  const line = text => changes.getByText(text).first().waitFor();
+  const refresh = () => button(/^(Refresh|Retry) scan$/, changes).click();
+  const focused = locator => locator.evaluate(el => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.activeElement === el)))));
+  const none = 'No changes since import.';
+  const originalChanged = 'The original changed since import.';
+  const conflict = /Conflict: the original and the Studio copy both changed/;
+  const studioChanged = 'The Studio copy changed; its edits stay independent.';
+  const gone = /The original source is missing\. The Studio copy is kept\./;
+  const narrow = async key => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(await changes.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await changes.scrollIntoViewIfNeeded();
+    await shot(key);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+
+  await line(none);
+  assert.equal(await changes.getByRole('button', { name: /^Review/ }).count(), 0);
+  await button('Edit connection').click();
+  const draftName = page.getByLabel('Name', { exact: true });
+  await draftName.fill('Unsaved comparison draft');
+
+  writeFileSync(claudeJson, withServer(['--source-edit']));
+  let bytes = sha(claudeJson);
+  await refresh();
+  await line(originalChanged);
+  const reviewSource = button('Review source changes', changes);
+  await reviewSource.focus();
+  await page.keyboard.press('Enter');
+  await heading.waitFor();
+  assert(await focused(heading));
+  await review.getByText(claudeJson, { exact: false }).waitFor();
+  await review.getByText('Changed since import', { exact: true }).waitFor();
+  await review.getByText(/^Unchanged since import · compare-server/).waitFor();
+  assert.deepEqual(await review.getByRole('button').allTextContents(), ['Close']);
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'detached' });
+  assert(await focused(reviewSource));
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  assert.equal(sha(claudeJson), bytes);
+  pass('G13 changed original offers a read-only keyboard review and keeps the draft and native file');
+
+  const path = '/mcp-servers/' + server;
+  const etag = (await fetch(origin + '/api/v1' + path, { headers: { authorization: 'Bearer ' + token } })).headers.get('etag');
+  const patched = await fetch(origin + '/api/v1' + path, { method: 'PATCH', body: JSON.stringify({ endpoint: '/usr/bin/true --studio-edit' }),
+    headers: { authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'If-Match': etag } });
+  assert(patched.ok);
+  await refresh();
+  await line(conflict);
+  const reviewConflict = button('Review conflict', changes);
+  await reviewConflict.click();
+  await heading.waitFor();
+  await changes.scrollIntoViewIfNeeded();
+  await shot('g13-comparison-conflict');
+  await narrow('g13-comparison-conflict-narrow');
+  await button('Close', review).click();
+  assert(await focused(reviewConflict));
+  await reviewConflict.click();
+  writeFileSync(claudeJson, withServer([]));
+  await refresh();
+  await review.getByText(/A newer scan changed this comparison/).waitFor();
+  await review.getByText('Unchanged since import', { exact: true }).waitFor();
+  await button('Close', review).click();
+  await line(studioChanged);
+  await button('Review Studio changes', changes).waitFor();
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  pass('G13 conflict keeps both sides, an open review follows a newer scan and Studio edits stay independent');
+
+  writeFileSync(claudeJson, withServer());
+  await refresh();
+  await line(gone);
+  await page.getByText(/Claude original not found in the latest scan/).waitFor();
+  await narrow('g13-comparison-missing-narrow');
+  writeFileSync(claudeJson, '{broken');
+  bytes = sha(claudeJson);
+  await button('Refresh scan', changes).or(button('Retry scan', changes)).click();
+  await line(/^Comparison unavailable\./);
+  assert.equal(await changes.getByText(/missing|original changed/).count(), 0);
+  await changes.getByText(/Last successful scan/).waitFor();
+  await button('Retry scan', changes).waitFor();
+  assert.equal(sha(claudeJson), bytes);
+  writeFileSync(claudeJson, withServer([]));
+  await refresh();
+  await button('Refresh scan', changes).waitFor();
+  await line(studioChanged);
+  await page.route('**/api/v1/harness/found', route => route.abort('failed'), { times: 1 });
+  await refresh();
+  await line(/^Comparison unavailable\./);
+  await changes.getByText(/The latest scan failed\. Last successful scan/).waitFor();
+  await refresh();
+  await line(studioChanged);
+  await page.route('**/api/v1/harness/found', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    delete data.comparisons;
+    await route.fulfill({ response, json: data });
+  }, { times: 1 });
+  await refresh();
+  await line(/^Comparison unknown\./);
+  assert.equal(await changes.getByText(/missing|changed/).count(), 0);
+  assert.equal(await draftName.inputValue(), 'Unsaved comparison draft');
+  pass('G13 missing, broken, failed and older-daemon scans never invent a change, then recover');
+
+  await button('Back to Apps & MCP').click();
+  await button(/^Review context7/i).click();
+  await page.getByRole('region', { name: 'Connection', exact: true }).waitFor();
+  assert.equal(await changes.count(), 0);
+  await button('Skills', page.getByRole('navigation', { name: 'Settings sections' })).click();
+  await button('Review Helper').click();
+  await line(/Moved to Studio\. Studio removed the original itself\./);
+  await button('Back to skills').click();
+  await button(slug).click();
+  await line(none);
+  writeFileSync(skillFile, skillText('Edited at the source.'));
+  bytes = sha(skillFile);
+  await refresh();
+  await line(originalChanged);
+  await button('Review source changes', changes).click();
+  await heading.waitFor();
+  assert(await focused(heading));
+  await review.getByText(skillFile.replace('/SKILL.md', ''), { exact: false }).waitFor();
+  await page.keyboard.press('Escape');
+  assert(await focused(button('Review source changes', changes)));
+  await api('/skills/' + slug, { files: { 'SKILL.md': skillText('Edited in Studio.') } }, 'PUT');
+  await refresh();
+  await line(conflict);
+  assert.equal(sha(skillFile), bytes);
+  await shot('g13-comparison-skill-conflict');
+  await narrow('g13-comparison-skill-narrow');
+  writeFileSync(skillFile, skillText('Original.'));
+  await refresh();
+  await line(studioChanged);
+  renameSync(skillFile, skillFile + '.away');
+  await refresh();
+  await line(gone);
+  renameSync(skillFile + '.away', skillFile);
+  await refresh();
+  await line(studioChanged);
+  pass('G13 skill view scans on entry and compares source, Studio copy, conflict, missing and moved');
 }

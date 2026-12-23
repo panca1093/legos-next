@@ -7,8 +7,10 @@ import { AppTile } from './ConnectorSteps';
 type Item = Schema['HarnessFoundItem'];
 type Source = Schema['HarnessFoundSource'];
 type Outcome = { detail?: string };
-type Scan = {
+export type SourceScan = {
   status: 'loading' | 'ready' | 'error';
+  comparisons?: Schema['HarnessComparison'][];
+  failed?: boolean;
   items: Item[];
   observed: Map<string, Source>;
   lastSuccessfulAt?: string;
@@ -35,7 +37,7 @@ export const HARNESS_NAMES: Record<Schema['CapabilityHarness'], string> = {
 };
 
 export function FoundInHarnesses({
-  api, kinds, refresh, mode = 'discovery', connected, onChanged, importedSources = [], onCount, onSources,
+  api, kinds, refresh, mode = 'discovery', connected, onChanged, importedSources = [], onCount, onSources, onScan,
 }: {
   api: Client;
   kinds: Item['kind'][];
@@ -46,6 +48,7 @@ export function FoundInHarnesses({
   importedSources?: readonly string[];
   onCount?: (count: number) => void;
   onSources?: (sources: Source[], status?: Schema['DiscoveryObservation']['status']) => void;
+  onScan?: (scan: SourceScan) => void;
 }) {
   const titleId = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -53,7 +56,7 @@ export function FoundInHarnesses({
   const returnFocus = useRef<{ button: HTMLElement; heading: HTMLElement | null }>(null);
   const scanId = useRef(0);
   const trigger = useRef<{ api: Client; mode: ScanMode; refresh: number; connected: boolean }>(null);
-  const [scan, setScan] = useState<Scan>({ status: 'loading', items: [], observed: new Map() });
+  const [scan, setScan] = useState<SourceScan>({ status: 'loading', items: [], observed: new Map() });
   const [harness, setHarness] = useState<Source['harness'] | 'all'>('all');
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [action, setAction] = useState<Action>();
@@ -69,26 +72,28 @@ export function FoundInHarnesses({
     try {
       const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
       if (id !== scanId.current) return;
-      const { observation, items } = data;
+      const { observation, items, comparisons } = data;
       const sources = observation?.status === 'unavailable' ? [] : items.flatMap((item) => item.sources);
       const observed = new Map(sources.map((source) => [source.source_id, source]));
       if (observation?.status === 'unavailable') {
-        setScan((previous) => ({ ...previous, status: 'error', observed, message: undefined }));
+        setScan((previous) => ({ ...previous, status: 'error', observed, comparisons, failed: false, message: undefined }));
       } else if (observation?.status === 'partial') {
         setScan((previous) => ({
-          ...previous, status: 'error', observed, items: includeUnobserved(items, previous.items, observed),
+          ...previous, status: 'error', observed, comparisons, failed: false, items: includeUnobserved(items, previous.items, observed),
           message: 'Some sources could not be read.',
         }));
       } else {
-        setScan({ status: 'ready', items, observed, lastSuccessfulAt: observation?.observed_at ?? new Date().toISOString() });
+        setScan({ status: 'ready', items, observed, comparisons, lastSuccessfulAt: observation?.observed_at ?? new Date().toISOString() });
       }
       onSources?.(sources, observation?.status);
     } catch (reason) {
       if (id !== scanId.current) return;
-      setScan((previous) => ({ ...previous, status: 'error', observed: new Map(), message: errorText(reason) }));
+      setScan((previous) => ({ ...previous, status: 'error', observed: new Map(), comparisons: undefined, failed: true, message: errorText(reason) }));
       onSources?.([], 'unavailable');
     }
   }, [api, onSources]);
+
+  useEffect(() => onScan?.(scan), [onScan, scan]);
 
   useEffect(() => () => {
     trigger.current = null;
@@ -104,7 +109,7 @@ export function FoundInHarnesses({
     }
     trigger.current = { api, mode, refresh, connected };
     if (!previous || previous.api !== api || previous.mode !== mode
-      || previous.refresh !== refresh || (mode === 'discovery' && connected && !previous.connected)) {
+      || previous.refresh !== refresh || (connected && !previous.connected)) {
       void load();
     }
   }, [api, connected, load, mode, refresh]);
@@ -328,6 +333,119 @@ export function installLine(state: Schema['CapabilityInstallation'] | Schema['Ha
       : state.status === 'unsupported' ? 'Installation unsupported' : 'Installation status unavailable';
   return [`${HARNESS_NAMES[state.harness]} ${kind === 'skill' ? 'shared skill directory' : 'shared proxy'}`, health,
     'reason' in state && state.reason].filter(Boolean).join(' · ');
+}
+
+type Comparison = Schema['HarnessComparison'];
+const ORIGINAL_STATE: Record<Comparison['original'], string> = {
+  unchanged: 'Unchanged since import', changed: 'Changed since import', missing: 'Missing from the latest scan',
+  unavailable: 'Could not be read', unknown: 'Unknown',
+};
+const STUDIO_STATE: Record<Comparison['studio'], string> = {
+  unchanged: 'Unchanged since import', changed: 'Changed since import', unavailable: 'Could not be read', unknown: 'Unknown',
+};
+
+function comparisonText({ original, studio }: Pick<Comparison, 'original' | 'studio'>, moved: boolean) {
+  const studioNote = studio === 'changed' ? ' The Studio copy changed; its edits stay independent.' : '';
+  if (original === 'changed') return studio === 'changed'
+    ? { line: 'Conflict: the original and the Studio copy both changed. Both versions are kept.', review: 'Review conflict' }
+    : { line: `The original changed since import.${studio === 'unchanged' ? '' : ' The Studio copy could not be compared.'}`, review: 'Review source changes' };
+  const line = original === 'missing'
+    ? (moved ? `Moved to Studio. Studio removed the original itself.${studioNote}` : `The original source is missing. The Studio copy is kept.${studioNote}`)
+    : original === 'unchanged'
+      ? studio === 'unchanged' ? 'No changes since import.' : studio === 'changed' ? studioNote.trim() : 'Comparison unavailable for the Studio copy.'
+      : `Comparison ${original}.${studioNote}`;
+  return { line, review: studio === 'changed' ? 'Review Studio changes' : undefined };
+}
+
+export function SourceComparison({ resource, name, provenance, scan, onRefresh }: {
+  resource: Schema['ManagedCapabilityRef'];
+  name: string;
+  provenance?: Schema['CapabilityProvenance'];
+  scan?: SourceScan;
+  onRefresh: () => void;
+}) {
+  const [review, setReview] = useState<{ sourceId?: string; opened: string }>();
+  const title = useRef<HTMLHeadingElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const reviewId = useId();
+  useEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
+
+  const found = scan?.comparisons?.filter((row) => row.managed.kind === resource.kind && row.managed.id === resource.id) ?? [];
+  if (!provenance && !found.length) return null;
+  const rows = (found.length ? found : [{ managed: resource, original: 'unknown', studio: 'unknown' } satisfies Comparison])
+    .map((row: Comparison) => {
+      const sourceId = row.source?.source_id ?? provenance?.source_id;
+      const recorded = sourceId === provenance?.source_id ? provenance : undefined;
+      const known = sourceId ? scan?.observed.get(sourceId) : undefined;
+      const harness = row.source?.harness ?? recorded?.harness;
+      const path = recorded?.path ?? known?.path;
+      const key = recorded?.key || known?.key;
+      const { original, studio } = scan?.failed ? { original: 'unavailable' as const, studio: 'unavailable' as const } : row;
+      return {
+        sourceId, original, studio, observedAt: row.source?.observed_at, path, key,
+        label: [harness && HARNESS_NAMES[harness], path ?? (sourceId && `Source ${sourceId.slice(0, 12)}`), key].filter(Boolean).join(' · '),
+        ...comparisonText({ original, studio }, recorded?.action === 'move'),
+      };
+    });
+  const reviewed = review && (rows.find((row) => row.sourceId === review.sourceId) ?? rows[0]);
+  const checking = !scan || (scan.status === 'loading' && !scan.comparisons);
+
+  function close() {
+    setReview(undefined);
+    requestAnimationFrame(() => (trigger.current?.isConnected ? trigger.current : title.current)?.focus());
+  }
+
+  return (
+    <section aria-labelledby={titleId} className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 id={titleId} ref={title} tabIndex={-1} className="text-body font-semibold">Changes since import</h4>
+        <Button variant="quiet" size="sm" onClick={onRefresh}>{scan?.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>
+      </div>
+      {scan?.status === 'loading' ? <p role="status" className="text-[var(--ink-muted)]">Checking for changes…</p> : null}
+      {scan?.status === 'error' ? <p className="text-[var(--ink-muted)]">
+        {scan.failed ? 'The latest scan failed.' : 'The latest scan was incomplete.'}
+        {scan.lastSuccessfulAt && <> Last successful scan: <time dateTime={scan.lastSuccessfulAt}>{new Date(scan.lastSuccessfulAt).toLocaleString()}</time></>}
+      </p> : null}
+      {checking ? null : <ul className="space-y-2">
+        {rows.map((row, index) => <li key={row.sourceId ?? index} className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-48">
+            <p className={row.review ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'}>{row.line}</p>
+            {row.label ? <p className="break-all text-label text-[var(--ink-muted)]">{row.label}</p> : null}
+          </div>
+          {row.review ? <Button variant="quiet" size="sm" onClick={(event?: React.MouseEvent<HTMLButtonElement>) => {
+            trigger.current = event?.currentTarget ?? null;
+            setReview({ sourceId: row.sourceId, opened: `${row.original}/${row.studio}` });
+          }}>{row.review}</Button> : null}
+        </li>)}
+      </ul>}
+      {review && reviewed ? (
+        <section aria-labelledby={reviewId} className="space-y-2 border-t border-[var(--border-subtle)] pt-3" onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          close();
+        }}>
+          <h5 id={reviewId} ref={reviewHeading} tabIndex={-1} className="break-words text-body font-semibold">Source comparison for {name}</h5>
+          {review.opened !== `${reviewed.original}/${reviewed.studio}`
+            ? <p role="status" className="text-[var(--warn)]">A newer scan changed this comparison. The status below replaces what you opened.</p> : null}
+          <p>{reviewed.line}</p>
+          <dl className="space-y-1 break-all">
+            {([
+              ['Original', ORIGINAL_STATE[reviewed.original]],
+              ['Studio copy', `${STUDIO_STATE[reviewed.studio]} · ${name} (${resource.kind} ${resource.id})`],
+              ['Source', reviewed.label || 'Unknown'],
+              ['Observed', reviewed.observedAt ? new Date(reviewed.observedAt).toLocaleString() : 'Unknown'],
+            ] as const).map(([term, value]) => <div key={term}>
+              <dt className="text-label text-[var(--ink-muted)]">{term}</dt><dd>{value}</dd>
+            </div>)}
+          </dl>
+          <p className="text-label text-[var(--ink-muted)]">This review is read-only. Refresh scan reads both sides again without copying or removing anything.</p>
+          <div className="flex justify-end"><Button variant="quiet" size="sm" onClick={close}>Close</Button></div>
+        </section>
+      ) : null}
+    </section>
+  );
 }
 
 const CONFIDENCE = { verified: 'Verified original', possible: 'Possible match', unmatched: 'Unmatched' };

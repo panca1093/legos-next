@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { ApiError, errorText, type Client, type Page, type Schema } from '../lib/client';
-import { FoundInHarnesses, ScopeEditor } from './CapabilitiesSettings';
+import { FoundInHarnesses, ScopeEditor, SourceComparison, type SourceScan } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
 const SKILL_KINDS: Schema['HarnessFoundItem']['kind'][] = ['skill', 'plugin'];
@@ -153,7 +153,7 @@ export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, ap
     {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
     {selected && library ? <SkillDetail key={selected.slug} initialAgentId={initialSkillSlug === selected.slug ? initialAgentId : undefined}
       onViewAgent={onViewAgent} skill={selected} heading={heading} agentSkills={library.agentSkills}
-      {...{ api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged: load }} /> : addMode ? <>
+      {...{ api, agents, connected, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged: load }} /> : addMode ? <>
       <h2 ref={heading} tabIndex={-1} className="text-title font-semibold">
         {{ menu: 'Add skill', author: 'Author a skill', folder: 'Import skill folder', discover: 'Discover in harnesses' }[addMode]}
       </h2>
@@ -241,8 +241,8 @@ export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, ap
 }
 
 function SkillDetail({
-  initialAgentId, onViewAgent, api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged, skill, heading, agentSkills,
-}: Omit<Props, 'connected'> & {
+  initialAgentId, onViewAgent, api, agents, connected, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged, skill, heading, agentSkills,
+}: Props & {
   skill: SkillVersion;
   heading: React.RefObject<HTMLHeadingElement | null>;
   onChanged: () => Promise<void>;
@@ -262,6 +262,8 @@ function SkillDetail({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [scan, setScan] = useState<SourceScan>();
+  const [rescan, setRescan] = useState(0);
   const enabled = skill.enabled !== false;
   const executable = trustLabel(skill) === 'Executable';
 
@@ -344,6 +346,12 @@ function SkillDetail({
       <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>
       <Button variant="quiet" size="sm" onClick={() => { setError(''); setAttempt((value) => value + 1); }}>Refresh details</Button>
     </div>}
+    {skill.provenance && <div hidden>
+      <FoundInHarnesses api={api} kinds={SKILL_KINDS} mode="sources" refresh={revision + attempt + rescan}
+        connected={connected} onChanged={() => { void onChanged(); }} onScan={setScan} />
+    </div>}
+    <SourceComparison resource={{ kind: 'skill', id: slug }} name={skill.name || slug} provenance={skill.provenance}
+      scan={scan} onRefresh={() => setRescan((value) => value + 1)} />
     <section className={section}>
       <h3 className="text-heading font-semibold">Instructions and trigger</h3>
       <p className={muted}>Trigger · {skill.trigger || 'On agent invocation'}</p>
