@@ -216,6 +216,9 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
+// Outside the component, so switching tabs does not lose them before Edit.
+const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
+
 export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
@@ -226,7 +229,6 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [fileError, setFileError] = useState('');
   const withdrawing = useRef(false);
-  const queuedExtras = useRef(new Map<string, { files: FileSelection[]; quotes: Quote[] }>());
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [sideQuestion, setSideQuestion] = useState<SideQuestionState | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
@@ -240,7 +242,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
   const visibleMessages = messages.filter((message) => !message.withdrawn && !(canQueue && message.author.kind === 'user' && message.state === 'queued'));
   useEffect(() => {
-    for (const message of messages) if (message.state !== 'queued') queuedExtras.current.delete(message.id);
+    for (const message of messages) if (message.state !== 'queued') queuedExtras.delete(message.id);
   }, [messages]);
   const latestHomeCard = new Map<string, string>();
   const seenDrafts = new Set<string>();
@@ -372,7 +374,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
         : undefined;
       const sent = await onSend(text, key, encoded, options);
       if (sent) {
-        if (delivery === 'queue' && (picked.length || cited.length)) queuedExtras.current.set(sent, { files: picked, quotes: cited });
+        if (delivery === 'queue' && (picked.length || cited.length)) queuedExtras.set(sent, { files: picked, quotes: cited });
         if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
@@ -393,7 +395,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   async function editQueued(message: Message) {
     if (!onCancelQueued || withdrawing.current) return;
     withdrawing.current = true;
-    const extras = queuedExtras.current.get(message.id);
+    const extras = queuedExtras.get(message.id);
     const taken = await onCancelQueued(message.id);
     withdrawing.current = false;
     if (!taken) return;
@@ -402,7 +404,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
       setFiles((prev) => [...extras.files, ...prev]);
       setQuotes((prev) => [...extras.quotes, ...prev]);
     } else if (message.parts.some((part) => part.type === 'attachment')) {
-      setFileError('Attach the files again. They are not kept after this chat is closed.');
+      setFileError('Attach the files again. They are not kept after Studio reloads.');
     }
   }
 

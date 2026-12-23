@@ -265,6 +265,10 @@ try {
     await sleep(300);
     await page.screenshot({ path: join(shots, `composer-steer-${theme}.png`), clip: { x: 520, y: 420, width: 730, height: 440 } });
   }
+  await page.getByRole('button', { name: 'Kai Home chat' }).click();
+  await waiting.first().waitFor({ state: 'detached' });
+  await page.getByText('Render check', { exact: true }).first().click();
+  await waiting.last().waitFor();
   await put('typed since');
   await waiting.last().getByRole('button', { name: 'Edit' }).click();
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="Queued message"]').length === 1);
@@ -272,7 +276,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-value]')?.getAttribute('data-value') === 'edit this one\n\ntyped since', null, { timeout: 5000 });
   const [filesBack, quotesBack] = [page.getByRole('list', { name: 'Attached files' }).last(), page.getByRole('list', { name: 'Attached quotes' })];
   assert.match(await filesBack.innerText(), /note\.txt/, 'Edit brings the attached file back');
-  assert.equal(await quotesBack.getByRole('listitem').count(), 1, 'Edit brings the quote back');
+  assert.equal(await quotesBack.getByRole('listitem').count(), 1, 'Edit brings the quote back, also after switching tabs');
   await filesBack.getByRole('button', { name: 'Remove note.txt' }).click();
   await quotesBack.getByRole('button', { name: 'Remove quote' }).click();
   assert.equal(await page.locator('.user-message', { hasText: 'edit this one' }).count(), 0, 'an edited message leaves the chat');
