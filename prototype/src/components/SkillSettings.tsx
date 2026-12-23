@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, SquareTerminal, Plus } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, Laptop, PenLine, Plus, SquareTerminal } from 'lucide-react';
 import type { FoundItem, FoundSource } from '../data/agentHome';
 import { ENGINES } from '../data/initialData';
 import type { EngineId, PluginSkill } from '../types/studio';
@@ -23,6 +23,29 @@ function baseVersion(skill: PluginSkill): Version {
 
 function skillKind(skill: PluginSkill) {
   return skill.requiresApproval || skill.id === 'skill-sql-explain' ? 'Executable' : 'Text only';
+}
+
+type AddWay = 'discover' | 'folder' | 'author';
+const addWays = [
+  { mode: 'discover', icon: Laptop, label: 'Find on this computer', detail: 'Skills you already use in Claude, Codex and others' },
+  { mode: 'folder', icon: FolderOpen, label: 'Import a folder', detail: 'A folder with a SKILL.md file' },
+  { mode: 'author', icon: PenLine, label: 'Write one', detail: 'Name it, say when to use it and what to do' },
+] as const;
+
+function AddWays({ onPick }: { onPick: (mode: AddWay) => void }) {
+  return (
+    <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+      {addWays.map(({ mode, icon: Icon, label, detail }) => (
+        <li key={mode}>
+          <button type="button" onClick={() => onPick(mode)} className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-[var(--ink-secondary)]"><Icon size={16} aria-hidden /></span>
+            <span className="min-w-0 flex-1"><span className="block text-body font-medium">{label}</span><span className="block text-body-sm text-[var(--ink-muted)]">{detail}</span></span>
+            <ChevronRight size={16} aria-hidden className="shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgent, onAddSkill }: SettingsViewProps) {
@@ -117,7 +140,6 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
           <h3 className={heading}>Instructions and trigger</h3>
           <p className="break-words whitespace-pre-wrap text-body">{version.instructions}</p>
           <p className={muted}>Trigger · {selected.trigger || 'On agent invocation'}</p>
-          {selected.source && <p className={`${muted} break-all`}>Source · {selected.source}</p>}
           <button type="button" className={BTN.quiet} onClick={() => onToggleSkill(selected.id)}>{selected.enabled ? 'Disable skill' : 'Enable skill'}</button>
           <span className={`ml-2 ${muted}`}>{selected.enabled ? 'Enabled' : 'Disabled'}</span>
         </section>
@@ -196,13 +218,7 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
       <div ref={root} className="space-y-4 text-[var(--ink)]">
         <button type="button" className={BTN.ghost} onClick={back}><ArrowLeft size={16} aria-hidden /> Back to skills</button>
         <h2 tabIndex={-1} className={`text-title font-semibold ${FOCUS}`}>Add skill</h2>
-        {addMode === 'menu' && (
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={BTN.quiet} onClick={() => setAddMode('author')}>Author a skill</button>
-            <button type="button" className={BTN.quiet} onClick={() => setAddMode('folder')}>Import skill folder</button>
-            <button type="button" className={BTN.quiet} onClick={() => setAddMode('discover')}>Discover in harnesses</button>
-          </div>
-        )}
+        {addMode === 'menu' && <AddWays onPick={setAddMode} />}
         {addMode === 'author' && (
           <form className="space-y-3 text-body-sm" onSubmit={(event) => {
             event.preventDefault();
@@ -249,7 +265,7 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
           </div>
         )}
         {addMode === 'discover' && (
-          <FoundInHarnesses inlineReview kind="skill" studioIds={skills.map(({ id }) => id)} outcomes={outcomes}
+          <FoundInHarnesses kind="skill" studioIds={skills.map(({ id }) => id)} outcomes={outcomes}
             onOutcome={(id, outcome) => setOutcomes((current) => ({ ...current, [id]: outcome }))}
             onImport={(item: FoundItem, source: FoundSource) => onAddSkill({
               id: item.id, name: item.name, description: item.detail, category: 'Docs', version: '1.0.0',
@@ -261,41 +277,52 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
     );
   }
 
+  const library = new URLSearchParams(location.search).get('skills') === 'empty' ? [] : skills;
   return (
     <div ref={root} className="space-y-4 text-[var(--ink)]">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 tabIndex={-1} className={`text-display font-semibold ${FOCUS}`}>Skills</h2>
-          <p className={muted}>Review instructions, assign agents and approve executable versions.</p>
-        </div>
-        <button type="button" className={BTN.accent} onClick={(event) => open(event.currentTarget)}><Plus size={16} aria-hidden /> Add skill</button>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 tabIndex={-1} className={`text-display font-semibold ${FOCUS}`}>Skills</h2>
+        {library.length > 0 && <button type="button" className={BTN.accent} onClick={(event) => open(event.currentTarget)}><Plus size={16} aria-hidden /> Add skill</button>}
       </header>
-      {skills.length === 0 && <p className={muted}>No skills in the Studio library yet.</p>}
-      <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-        {skills.map((skill) => {
-          const version = versions[skill.id] ?? baseVersion(skill);
-          const hash = hashes[version.instructions];
-          const pending = !skill.enabled || skillKind(skill) !== 'Executable' ? 0
-            : skill.assignedAgentIds.filter((agentId) => !approvals.includes(`${skill.id}/${agentId}/${hash}`)).length;
-          return (
-            <li key={skill.id} className="flex flex-wrap items-start gap-3 py-4">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-2)] text-[var(--ink-secondary)]">
-                {skillKind(skill) === 'Executable' ? <SquareTerminal size={16} aria-hidden /> : <BookOpen size={16} aria-hidden />}
-              </span>
-              <div className="min-w-0 flex-1 basis-48">
-                <button type="button" className={`rounded-ds-xs text-left text-body font-semibold hover:underline ${FOCUS}`}
-                  onClick={(event) => open(event.currentTarget, skill.id)}>{skill.name}</button>
-                <p className={muted}>{skill.trigger}</p>
-                <p className={muted}>v{version.label} · {skillKind(skill)} · {owners[skill.id] ? 'Private' : 'Studio library'}</p>
-              </div>
-              <div className="text-body-sm sm:text-right">
-                <p>{skill.enabled ? 'Enabled' : 'Disabled'} · {skill.assignedAgentIds.length} assigned</p>
-                {pending > 0 && <p className="text-body-sm text-[var(--warn)]">{pending} awaiting approval</p>}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {library.length === 0 ? (
+        <div className="space-y-4">
+          <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
+            <span className="grid h-10 w-10 place-items-center rounded-ds-md bg-[var(--accent-tint)] text-[var(--accent)]"><BookOpen size={20} aria-hidden /></span>
+            <p className="text-heading font-semibold">Teach your agents something</p>
+            <p className={muted}>A skill is a set of instructions that agents follow when a task needs it.</p>
+          </div>
+          <AddWays onPick={(mode) => { focusHeading.current = true; setAddMode(mode); }} />
+        </div>
+      ) : (
+        <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+          {library.map((skill) => {
+            const version = versions[skill.id] ?? baseVersion(skill);
+            const hash = hashes[version.instructions];
+            const executable = skillKind(skill) === 'Executable';
+            const pending = !skill.enabled || !executable ? 0
+              : skill.assignedAgentIds.filter((agentId) => !approvals.includes(`${skill.id}/${agentId}/${hash}`)).length;
+            const count = skill.assignedAgentIds.length;
+            return (
+              <li key={skill.id}>
+                <button type="button" aria-label={skill.name} onClick={(event) => open(event.currentTarget, skill.id)}
+                  className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-[var(--ink-secondary)]" title={executable ? 'Can run commands' : 'Instructions only'}>
+                    {executable ? <SquareTerminal size={16} aria-hidden /> : <BookOpen size={16} aria-hidden />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-body font-medium">{skill.name}</span>
+                    <span className="block text-body-sm text-[var(--ink-muted)]">{skill.trigger}</span>
+                  </span>
+                  <span className={`shrink-0 text-body-sm ${pending ? 'text-[var(--warn)]' : 'text-[var(--ink-muted)]'}`}>
+                    {!skill.enabled ? 'Off' : pending ? `Approve for ${pending}` : count ? `${count} ${count === 1 ? 'agent' : 'agents'}` : 'Not used'}
+                  </span>
+                  <ChevronRight size={16} aria-hidden className="shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

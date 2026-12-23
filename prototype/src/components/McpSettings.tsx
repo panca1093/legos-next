@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Blocks, ChevronRight, Laptop, Plus } from 'lucide-react';
 import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
 import { FoundInHarnesses, SourceComparison, type SourceOutcome } from './CapabilitiesSettings';
 import { BTN, FOCUS } from './OnboardingV3';
@@ -12,6 +12,8 @@ type Section = 'Found in harnesses' | 'Studio managed' | 'Add app';
 type Detail = 'Connection' | 'Agent access' | 'Harness sync';
 type Confirmation = { title: string; description: string; label: string; apply: () => void };
 const sections: Section[] = ['Found in harnesses', 'Studio managed', 'Add app'];
+const sectionLabels: Record<Section, string> = { 'Found in harnesses': 'On this computer', 'Studio managed': 'In Studio', 'Add app': 'Add app' };
+const sectionIcons = { 'Found in harnesses': Laptop, 'Studio managed': Blocks, 'Add app': Plus };
 const details: Detail[] = ['Connection', 'Agent access', 'Harness sync'];
 const harnesses = Object.keys(ENGINES) as EngineId[];
 const found = FOUND_IN_HARNESSES.filter(({ kind }) => kind === 'mcp');
@@ -108,7 +110,6 @@ export function McpSettings({
     <div className="space-y-4">
       <header>
         <h2 className="text-display font-semibold">Apps &amp; MCP</h2>
-        {!selected && <p className="text-body-sm text-[var(--ink-muted)]">Find connections on this node or manage the apps shared with your agents.</p>}
       </header>
       {selected ? (
         <div className="space-y-4">
@@ -272,24 +273,35 @@ export function McpSettings({
       ) : (
         <>
           <nav aria-label="Apps & MCP sections" className="flex flex-wrap gap-2">
-            {sections.map((tab) => <button key={tab} type="button" className={tab === section ? activeSection : BTN.ghost} aria-current={tab === section ? 'page' : undefined} onClick={() => chooseSection(tab)}>{tab}</button>)}
+            {sections.map((tab) => { const Icon = sectionIcons[tab]; return <button key={tab} type="button" className={`flex items-center gap-2 rounded-ds-sm px-3 py-2 text-body-sm font-medium transition-colors ${FOCUS} ${tab === section ? 'bg-[var(--accent-tint)] text-[var(--accent)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'}`} aria-current={tab === section ? 'page' : undefined} onClick={() => chooseSection(tab)}><Icon size={16} aria-hidden />{sectionLabels[tab]}</button>; })}
           </nav>
           {section === 'Found in harnesses' ? (
-            <FoundInHarnesses kind="mcp" studioIds={mcpServers.filter(({ source }) => source).map(({ id }) => id)} outcomes={outcomes} inlineReview
+            <FoundInHarnesses kind="mcp" studioIds={mcpServers.filter(({ source }) => source).map(({ id }) => id)} outcomes={outcomes}
               studioMatches={found.filter((item) => mcpServers.some((server) => server.name.toLowerCase() === item.name.toLowerCase() || server.name.toLowerCase().startsWith(`${item.name.toLowerCase()} `))).map(({ id }) => id)}
               onOutcome={(id, outcome) => {
                 simulatedSourceOutcomes = { ...simulatedSourceOutcomes, [id]: outcome };
                 setOutcomes(simulatedSourceOutcomes);
               }} onImport={importServer} />
           ) : section === 'Studio managed' ? (
-            <ul className="space-y-2" aria-label="Studio managed connections">
-              {mcpServers.map((server) => (
-                <li key={server.id} className="flex flex-wrap items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] p-3">
-                  <AppTile name={server.name} />
-                  <span className="min-w-0 flex-1"><strong className="block text-body">{server.name}</strong><span className="text-body-sm text-[var(--ink-secondary)]">{server.transport.toUpperCase()} · {server.enabled ? server.status === 'paused' ? 'Untested' : server.status : 'Paused'}</span></span>
-                  <button type="button" className={BTN.quiet} aria-label={`Review ${server.name}`} onClick={() => open(server.id)}>Review</button>
-                </li>
-              ))}
+            <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+              {mcpServers.map((server) => {
+                const reach = agents.filter((agent) => appliesToAgent(server, agent)).length;
+                const [state, tone] = !server.enabled ? ['Paused', 'bg-[var(--border-strong)]'] : server.status === 'error' ? ['Needs attention', 'bg-[var(--danger)]']
+                  : server.status === 'paused' ? ['Not tested yet', 'bg-[var(--warn)]'] : ['Connected', 'bg-[var(--ok)]'];
+                return (
+                  <li key={server.id}>
+                    <button type="button" aria-label={`Review ${server.name}`} onClick={() => open(server.id)}
+                      className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+                      <AppTile name={server.name} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-body font-medium">{server.name}</span>
+                        <span className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]"><span className={`h-2 w-2 shrink-0 rounded-full ${tone}`} aria-hidden />{state} · {reach} {reach === 1 ? 'agent' : 'agents'}</span>
+                      </span>
+                      <ChevronRight size={16} aria-hidden className="shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           ) : manual ? (
             <form className={panel} onSubmit={(event) => {

@@ -21,6 +21,10 @@ import stripe from 'simple-icons/icons/stripe.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
 import hubspot from 'simple-icons/icons/hubspot.svg';
 import linear from 'simple-icons/icons/linear.svg';
+import bitbucket from 'simple-icons/icons/bitbucket.svg';
+import confluence from 'simple-icons/icons/confluence.svg';
+import jira from 'simple-icons/icons/jira.svg';
+import newrelic from 'simple-icons/icons/newrelic.svg';
 import { GranolaDark, GranolaLight, Grafana, Playwright, PostgreSQL, Slack } from '@ridemountainpig/svgl-react';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
@@ -33,14 +37,14 @@ import { BTN, FOCUS } from './OnboardingV3';
 const ICONS: Record<string, string> = {
   'github mcp': github, 'linear issues': linear,
   vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
-  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear,
+  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic,
 };
 
 // simple-icons and the lobehub mono marks are black; dark mode inverts them.
-const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear]);
+const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic]);
 
 export function AppTile({ name }: { name: string }) {
-  const icon = ICONS[name.toLowerCase()];
+  const icon = ICONS[name.toLowerCase()] ?? name.toLowerCase().split(/[^a-z0-9]+/).reverse().map((word) => ICONS[word]).find(Boolean);
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
       {name.toLowerCase() === 'slack' ? <Slack className="h-5 w-5" />

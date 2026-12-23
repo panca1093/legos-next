@@ -31,7 +31,7 @@ export function SettingsRow({ icon: Icon, label, detail, children }: { icon: Luc
 /** Keeps its content mounted while it folds, so it can animate both ways. */
 export function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   return (
-    <div inert={!open} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+    <div inert={!open} aria-hidden={!open} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
       <div className="min-h-0 overflow-hidden">{children}</div>
     </div>
   );

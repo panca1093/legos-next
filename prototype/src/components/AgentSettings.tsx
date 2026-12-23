@@ -275,7 +275,7 @@ export function AgentSettings({
                 {!mcpServers.length && <p className="text-body-sm text-[var(--ink-secondary)]">No Studio connections</p>}
                 {mcpServers.map((server) => {
                   const { scope, result } = agentAppAccess(server, agent);
-                  return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.source ? ` · ${server.source}` : ''}${server.status === 'error' ? ' · Connection failed' : ''} · ${nativeEvidence(server, agent)}`}>
+                  return <Row key={server.id} label={server.name} detail={`${result} · ${scope}${server.status === 'error' ? ' · Connection failed' : ''} · ${nativeEvidence(server, agent)}`}>
                     {!archived && <button type="button" className={BTN.quiet} aria-label={`Manage ${server.name} in Studio`} onClick={() => studio('mcp', server.id)}>Manage in Studio</button>}
                   </Row>;
                 })}
