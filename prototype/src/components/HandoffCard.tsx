@@ -46,7 +46,7 @@ export function HandoffCard({ offer, agent, spaceName, onAccept, onDecline, onOp
       </>}
     >
       <p className="text-[var(--ink-2)]">{offer.summary}</p>
-      <AgentLine figure={<AgentIcon agent={agent} size="md" />} name={agent.name} detail={`${agent.role} · ${ENGINES[agent.engine].name}`} note={offer.reason} />
+      <AgentLine figure={<AgentIcon agent={agent} size="md" />} name={agent.name} detail={[agent.role, ENGINES[agent.engine].name, offer.model].filter(Boolean).join(' · ')} note={offer.reason} />
     </DecisionCard>
   );
 }

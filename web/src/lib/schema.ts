@@ -8868,6 +8868,7 @@ export interface operations {
                     "application/json": components["schemas"]["Handoff"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];

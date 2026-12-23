@@ -99,7 +99,7 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
     const more = continueLimit(goal);
     actions = <>
       {more && <Button variant="accent" size="sm" icon="play" busy={pending === 'limits'} disabled={Boolean(pending) && pending !== 'limits'} onClick={() => act('limits')}>Continue ({more.label})</Button>}
-      <Button className="ml-auto" size="sm" icon="pause" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
+      <Button className="ml-auto" size="sm" icon="x" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
     </>;
   } else if (goal.status === 'review' && result) {
     actions = <>

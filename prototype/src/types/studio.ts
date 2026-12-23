@@ -144,6 +144,8 @@ export interface HandoffOffer {
   /** What the other agent is told: the first message of its session, never shown on the card. */
   brief: string;
   agentId: string;
+  /** Only when a specific model was asked for. */
+  model?: string;
   newAgent?: Pick<AgentProfile, 'name' | 'role' | 'title' | 'engine' | 'character' | 'soul' | 'skills'>;
   result: string;
   state: 'open' | 'declined' | 'working' | 'done' | 'failed';

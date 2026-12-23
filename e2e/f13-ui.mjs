@@ -184,9 +184,10 @@ try {
 
   // 3. A handoff offer is declined from its card -> creates nothing.
   const sessionsBefore = await sessionCount();
-  await offer('Declined task', 'Secret brief that nobody runs.', { engine_id: 'eng_codex', summary: `Fix ${'daemon/src/goal/handoff'.repeat(6)}` });
+  await offer('Declined task', 'Secret brief that nobody runs.', { engine_id: 'eng_codex', model_id: 'codex-pro', summary: `Fix ${'daemon/src/goal/handoff'.repeat(6)}` });
   const declinedCard = card('Declined task');
   await checkOffer(declinedCard, 'Secret brief that nobody runs.', 'Start');
+  assert((await declinedCard.innerText()).includes('codex-pro'), 'the card names the requested model');
   // A long file path must not push the buttons off a phone screen.
   await page.setViewportSize({ width: 390, height: 844 });
   const edges = await declinedCard.evaluate((el) => [el, ...el.querySelectorAll('p, button')].map((n) => n.getBoundingClientRect().right));

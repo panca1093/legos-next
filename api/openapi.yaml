@@ -1809,6 +1809,7 @@ paths:
       description: "Checks the target again, creates or joins the agent if needed, and starts a session led by it with the brief as its first message. All or nothing: on an error the offer stays pending."
       responses:
         "202": {description: "Accepted: a new session led by the target started in its own branch", content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}

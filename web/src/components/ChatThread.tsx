@@ -507,7 +507,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
                   return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
-                if (part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
+                if (!archived && part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
                 if (part.type === 'text') return <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
                 if (archived && part.type === 'card') return null;

@@ -73,7 +73,7 @@ export function HandoffCard({ handoff, onAccept, onDecline, onOpen }: Props) {
       <div className="flex items-center gap-3 text-[var(--muted)]">
         <AgentIcon agent={figure} size="md" />
         <div className="min-w-0">
-          <div><span className="font-medium text-[var(--ink)]">{agent.name}</span>{[agent.role, agent.engine_name].filter(Boolean).map((text) => ` · ${text}`)}</div>
+          <div><span className="font-medium text-[var(--ink)]">{agent.name}</span>{[agent.role, agent.engine_name, handoff.model_id].filter(Boolean).map((text) => ` · ${text}`)}</div>
           {handoff.reason && <p>{handoff.reason}</p>}
         </div>
       </div>
