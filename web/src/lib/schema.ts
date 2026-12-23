@@ -1892,6 +1892,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{agent_id}/chat/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop the running direct-chat turn. Queued messages run next. */
+        post: operations["stopAgentChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{agent_id}/chat/side-question": {
         parameters: {
             query?: never;
@@ -8146,6 +8165,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentChatMessage"];
                 };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    stopAgentChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopping */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["Problem"];
         };

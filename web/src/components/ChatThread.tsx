@@ -239,6 +239,9 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const canQueue = true;
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
   const visibleMessages = messages.filter((message) => !message.withdrawn && !(canQueue && message.author.kind === 'user' && message.state === 'queued'));
+  useEffect(() => {
+    for (const message of messages) if (message.state !== 'queued') queuedExtras.current.delete(message.id);
+  }, [messages]);
   const latestHomeCard = new Map<string, string>();
   const seenDrafts = new Set<string>();
   if (home) visibleMessages.forEach((message) => message.parts.forEach((part, index) => {
@@ -369,7 +372,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
         : undefined;
       const sent = await onSend(text, key, encoded, options);
       if (sent) {
-        if (picked.length || cited.length) queuedExtras.current.set(sent, { files: picked, quotes: cited });
+        if (delivery === 'queue' && (picked.length || cited.length)) queuedExtras.current.set(sent, { files: picked, quotes: cited });
         if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
@@ -390,11 +393,10 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   async function editQueued(message: Message) {
     if (!onCancelQueued || withdrawing.current) return;
     withdrawing.current = true;
+    const extras = queuedExtras.current.get(message.id);
     const taken = await onCancelQueued(message.id);
     withdrawing.current = false;
     if (!taken) return;
-    const extras = queuedExtras.current.get(message.id);
-    queuedExtras.current.delete(message.id);
     restoreDraft(messageText(message));
     if (extras) {
       setFiles((prev) => [...extras.files, ...prev]);
@@ -551,7 +553,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
         {changes}
         {queuedMessages.map((message, index) => <QueuedMessage key={message.id}
           onEdit={onCancelQueued && (() => void editQueued(message))}
-          onSteer={busy && kind === 'session' && index === queuedMessages.length - 1 ? onStop : undefined}
+          onSteer={busy && index === queuedMessages.length - 1 ? onStop : undefined}
           steerLabel={queuedMessages.length > 1 ? 'Steer all' : undefined}>
           {message.parts.map((part, at) => part.type === 'text' ? <Markdown key={at} text={part.text} />
             : part.type === 'attachment' ? <AttachmentRow key={at} part={part} /> : null)}
@@ -663,7 +665,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   label={busy && canQueue ? 'Queue message' : 'Send message'}
                   title={busy && canQueue ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
                   disabled={sending || (!draft.trim() && !files.length)}
-                  onStop={busy && kind === 'session' && !draft.trim() && !files.length ? onStop : undefined}
+                  onStop={busy && !draft.trim() && !files.length ? onStop : undefined}
                 />
               </div>
             </div>

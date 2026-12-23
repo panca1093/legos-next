@@ -45,6 +45,7 @@ writeFileSync(join(dir, 'turns.json'), JSON.stringify({
     { write: { path: 'second.md', content: 'again\n' } },
     { text: 'Second turn done.' },
   ], [{ text: 'Third turn done.' }], [{ sleep_ms: 30_000 }, { text: 'Never reached.' }]],
+  Kai: [[{ sleep_ms: 30_000 }, { text: 'Never reached.' }]],
 }));
 const env = { ...process.env, HOME: join(dir, 'home'), PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, LEGOS_FAKE_SCRIPT: join(dir, 'turns.json'), NO_PROXY: '127.0.0.1,localhost' };
 
@@ -79,6 +80,7 @@ token = paired.token;
 const space = (await api('/spaces', 'POST', { name: 'Payments' })).id;
 const lead = (await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', can_lead: true, space_ids: [space] })).id;
 await api('/engines/eng_codex/test', 'POST', { agent_id: lead, space_id: space });
+const kai = (await api('/agents', 'POST', { name: 'Kai', role: 'Reviewer', engine_id: 'eng_codex', space_ids: [space] })).id;
 const source = await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'payments-api', path: repo });
 const session = await api(`/spaces/${space}/sessions`, 'POST', { mode: 'branch', source_id: source.id, branch: 'session/render', title: 'Render check', lead_agent_id: lead });
 
@@ -240,6 +242,12 @@ try {
   const waiting = page.getByRole('group', { name: 'Queued message' });
   for (const text of ['steer this way', 'edit this one']) {
     await put(text);
+    if (text === 'edit this one') {
+      await page.locator('input[type=file]').first().setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('kept') });
+      await page.locator('.agent-message .markdown strong').first().dblclick();
+      await page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: /Quote/ }).click();
+      await page.getByRole('list', { name: 'Attached quotes' }).waitFor();
+    }
     await queue.click();
     await waiting.getByText(text).waitFor();
   }
@@ -262,6 +270,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="Queued message"]').length === 1);
   // Edit puts the message back ahead of the current draft.
   await page.waitForFunction(() => document.querySelector('[data-value]')?.getAttribute('data-value') === 'edit this one\n\ntyped since', null, { timeout: 5000 });
+  const [filesBack, quotesBack] = [page.getByRole('list', { name: 'Attached files' }).last(), page.getByRole('list', { name: 'Attached quotes' })];
+  assert.match(await filesBack.innerText(), /note\.txt/, 'Edit brings the attached file back');
+  assert.equal(await quotesBack.getByRole('listitem').count(), 1, 'Edit brings the quote back');
+  await filesBack.getByRole('button', { name: 'Remove note.txt' }).click();
+  await quotesBack.getByRole('button', { name: 'Remove quote' }).click();
   assert.equal(await page.locator('.user-message', { hasText: 'edit this one' }).count(), 0, 'an edited message leaves the chat');
   await put('');
   await waiting.getByRole('button', { name: 'Steer', exact: true }).click();
@@ -273,7 +286,7 @@ try {
   assert(after.slice(steered + 1).some((m) => m.author.kind === 'agent' && m.state === 'completed'), 'the steered message is answered');
   assert.equal(await page.getByText('Never reached.').count(), 0, 'Steer stops the running turn');
   assert.equal(await page.getByText('Unexpected end of JSON input').count(), 0, 'Stop and Steer show no error');
-  step('queued messages: Edit takes one back into the composer, Steer stops the turn and sends the rest');
+  step('queued messages: Edit takes one back into the composer with its file and quote, Steer stops the turn and sends the rest');
 
   const sent = page.locator('.user-message', { hasText: 'steer this way' });
   const rowOpacity = (message) => message.locator('.lx-msg-actions').evaluate((node) => getComputedStyle(node).opacity);
@@ -304,17 +317,33 @@ try {
     await sleep(300);
     await page.screenshot({ path: join(shots, `message-actions-${theme}.png`), clip: { x: 520, y: around.y - 110, width: 730, height: 260 } });
   }
-  await sent.getByRole('button', { name: 'Fork' }).click();
+  await sent.getByRole('button', { name: 'Fork' }).evaluate((node) => { node.click(); node.click(); });
   await page.getByText('Render check (fork)').first().waitFor({ timeout: 15000 });
   const { items: spaces } = await api('/spaces');
   const forks = (await Promise.all(spaces.map((item) => api(`/spaces/${item.id}/sessions`)))).flatMap((list) => list.items).filter((item) => item.title === 'Render check (fork)');
-  assert.equal(forks.length, 1, 'Fork creates one session');
+  assert.equal(forks.length, 1, 'two quick clicks on Fork create one session');
   assert.equal(forks[0].worktree_id, session.worktree_id, 'the fork stays in the same worktree');
   const copies = (await api(`/sessions/${forks[0].id}/messages`)).items;
   assert.equal(copies.at(-1).parts[0].text, 'steer this way', 'the fork ends at the chosen message');
   assert(!copies.some((m) => m.parts.some((part) => part.text === 'edit this one')), 'the fork leaves out withdrawn messages');
   await page.getByRole('tab', { name: /^Render check(?! \(fork\))/ }).first().click();
   step('sent messages: relative time, Copy, Edit into the composer, and Fork into a new session on the same worktree');
+
+  await page.getByRole('button', { name: 'Kai Home chat' }).click();
+  await put('slow direct');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await stop.waitFor({ timeout: 15000 });
+  await put('steer the direct chat');
+  await queue.click();
+  await waiting.getByRole('button', { name: 'Steer', exact: true }).click();
+  await waiting.waitFor({ state: 'detached', timeout: 15000 });
+  await page.locator('.user-message', { hasText: 'steer the direct chat' }).waitFor({ timeout: 15000 });
+  const direct = (await api(`/agents/${kai}/chat/messages`)).items;
+  assert(direct.some((m) => m.author.kind === 'agent' && m.state === 'cancelled'), 'Steer stops the running turn in a direct chat');
+  await stop.click();
+  await stop.waitFor({ state: 'hidden', timeout: 15000 });
+  step('a direct agent chat has the same Steer and Stop');
+  await page.getByText('Render check', { exact: true }).first().click();
 
   await page.evaluate(() => document.documentElement.classList.add('mac-app', 'mac-fullscreen'));
   const sidebarToggle = page.getByRole('button', { name: 'Toggle sidebar' });

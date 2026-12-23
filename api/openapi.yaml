@@ -1531,6 +1531,16 @@ paths:
         "200": {description: Cancelled, content: {application/json: {schema: {$ref: "#/components/schemas/AgentChatMessage"}}}}
         "404": {$ref: "#/components/responses/Problem"}
 
+  /agents/{agent_id}/chat/stop:
+    parameters: [{$ref: "#/components/parameters/AgentId"}]
+    post:
+      tags: [agents]
+      operationId: stopAgentChat
+      description: Stop the running direct-chat turn. Queued messages run next.
+      responses:
+        "202": {description: Stopping}
+        "404": {$ref: "#/components/responses/Problem"}
+
   /agents/{agent_id}/chat/side-question:
     parameters: [{$ref: "#/components/parameters/AgentId"}]
     post:

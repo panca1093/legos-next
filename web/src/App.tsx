@@ -638,6 +638,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return scope === null || scope === (activeTabScope || tabScope);
   }), [tabs, scopeOf, tabScope, activeTabScope]);
 
+  const forking = useRef(false);
   const historyWrites = useRef(new Map<string, { flag: boolean; done: Promise<boolean> }>());
   const setSessionInHistory = useCallback((sessionId: string, flag: boolean) => {
     const writes = historyWrites.current;
@@ -808,12 +809,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }
 
   async function forkSession(sessionId: string, messageId: string) {
+    if (forking.current) return;
+    forking.current = true;
     try {
       const { data } = await api.request<Schema['Session']>(`/sessions/${sessionId}/fork`, 'POST', { message_id: messageId });
       await loadWorkspace();
       open(sessionTab(data));
       setError('');
     } catch (error) { setError(errorText(error)); }
+    finally { forking.current = false; }
   }
 
   async function askSideQuestion(input: Schema['SideQuestionInput']): Promise<{ answer: string }> {
@@ -1181,7 +1185,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
                   effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
                     modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
-                  onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
+                  onStop={() => void api.request(conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/stop` : `/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
     ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>
       <PermissionCard key={item.id} value={item} agents={agents} onAnswer={answer} />),
