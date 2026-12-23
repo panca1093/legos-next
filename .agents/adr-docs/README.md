@@ -5,6 +5,7 @@ What we decided, how each feature should behave, and how far the work is. Read t
 - **`spec-<feature>.md`**: problem, decisions, behaviour, acceptance.
 - **`plan-<feature>.md`**: steps, results of the checks, PRs, what is left.
 - One pair per feature. A follow-up PR updates the same files. A small fix without a decision needs only a plan.
+- A big idea starts as an architecture page and leads to one or more pairs. What goes where: [work-records.md](../refs/work-records.md).
 - Start each new file with status, start date and PR links. No code numbers in file names.
 - This folder is public. No private data in it.
 

@@ -4,6 +4,8 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## Read first
 
+New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`), where things are (`directory-structure.md`), how we test (`tdd.md`) and what to write down where (`work-records.md`).
+
 1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path. `docs/v0.3.0/plan.md` still holds the status of each row.
 2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (decisions and words for the whole app), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
 3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/v0.2.0/05-design-system.md`.

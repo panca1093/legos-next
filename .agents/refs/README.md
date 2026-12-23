@@ -1,0 +1,12 @@
+# References: how to work in this repo
+
+Short pages for people and agents. The rules are in [AGENTS.md](../../AGENTS.md); these pages explain how.
+
+| Page | Read it when |
+|---|---|
+| [quick-start.md](quick-start.md) | You want to run or check the app |
+| [directory-structure.md](directory-structure.md) | You are looking for code |
+| [tdd.md](tdd.md) | You write or change code |
+| [work-records.md](work-records.md) | You write down an idea, a decision or a plan |
+
+Keep each page to about one screen or two. Details belong in `docs/`.

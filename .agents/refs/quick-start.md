@@ -1,0 +1,57 @@
+# Quick start
+
+All commands run from the repo root.
+
+**Needed:** Rust (stable), Node.js 22, Go (builds the fake engine), git and `gh`.
+
+## First time
+
+```bash
+npm ci --prefix web
+cargo build --locked --manifest-path daemon/Cargo.toml
+daemon/scripts/build-fakeengine.sh
+```
+
+"Cannot find module" after a pull or rebase means the packages changed: run `npm ci --prefix web` again.
+
+## Run it safely
+
+**Never develop against `~/.legos`.** That is the owner's real data, and it is the default folder. Use the isolated run: its own data, free ports and a fake engine, so it costs no tokens.
+
+```bash
+node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id my-run
+node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id my-run
+node .agents/skills/verify-legos/scripts/verify-env.mjs cleanup --run-id my-run
+```
+
+`launch` prints the address to open. More in the [verify-legos skill](../skills/verify-legos/SKILL.md).
+
+To start the server by hand, give it a folder: `daemon/target/debug/studio init --data <folder>`.
+
+## Check your work
+
+While working, run only what you touch:
+
+```bash
+(cd daemon && cargo test --locked budget)
+```
+
+Before a PR, the same as CI:
+
+```bash
+(cd daemon && cargo fmt --check)
+(cd daemon && cargo clippy --locked --all-targets -- -D warnings)
+(cd daemon && cargo test --locked)
+npm --prefix web run lint
+npm --prefix web run api:lint
+npm --prefix web run build
+```
+
+After a UI change, also the matching journey in `e2e/`. Run journeys one at a time.
+
+## Before you change something
+
+1. Find the feature in the [work records](../adr-docs/README.md) and read its spec and plan.
+2. Own branch and worktree.
+3. Follow [tdd.md](tdd.md).
+4. Changed the API? Edit `api/openapi.yaml`, then `npm --prefix web run api:types`.
