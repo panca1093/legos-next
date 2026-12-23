@@ -223,7 +223,7 @@ export function AgentApps({ api, agent, chatKind: initialKind, refresh, resource
             {resolved?.trust === 'exec' ? resolved.confirmed ? ' · Version approved' : ' · Version approval required' : ''}
             {skill.enabled === false ? ' · Paused' : ''}
             {!owned && !scopeGrantsAgent(skill.scope, scopedAgent) ? ' · Not in Studio' : ''}</p>
-          {reviewedHash && <p className="truncate text-mono-sm" title={reviewedHash}>Version {reviewedHash}</p>}
+          {reviewedHash && <p className="break-all">Version <span className="text-mono-sm">{reviewedHash}</span></p>}
           <NextSession item={item} installed={installed} />
           {!owned && paths(ref, name, skill.provenance)}
         </>, undefined, owned);
