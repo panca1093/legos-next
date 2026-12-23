@@ -1,4 +1,4 @@
-import antigravity from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
+import antigravity from '@lobehub/icons-static-svg/icons/antigravity-color.svg?inline';
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg';
 import codex from '@lobehub/icons-static-svg/icons/codex-color.svg';
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg';

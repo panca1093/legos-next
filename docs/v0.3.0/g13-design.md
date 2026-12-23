@@ -45,15 +45,17 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 | Memory | Distinguish agent notes from notes shared with an explicitly selected space. Show provenance and saved or recalled state when available. Do not imply a recalled note entered the prompt. Explain pending notes and show “No memories saved” when empty. Keep task-specific review results in task history. |
 | Apps & skills | Show the next-session delivery decision, source, limits and reason for each capability. Offer eligible grants and links to Studio management. Reuse the same catalog and policy controls. Never duplicate credential entry in the inspector. |
 
-In Home chat, show Home, Tools, Chats and Files with a consistent agent header. Workspace sessions keep their workspace inspector. Home shows decisions and schedules. Tools shows app access and expands to reveal grants. Chats supports search and a pinned Home chat. Files opens the selected file in the settings dialog. Keep the editor out of the sidebar.
+In Home chat, show Home, Tools, Chats and Files with a consistent agent header. Workspace sessions keep their workspace inspector. Home shows decisions and schedules. Tools shows app access and expands to reveal grants. Chats supports search and a pinned Home chat. Files opens the selected file as a tab in the main area, not in the settings dialog (owner, 2026-12-24). Keep the editor out of the sidebar.
 
 Use a compact dialog with a close button and Escape support. Keep the desktop rail at 44 px with 16 px navigation icons. When hidden, reveal the rail and center handle on left-edge hover or keyboard focus. Only the handle pins it. Keep theme controls in General and the account menu.
 
 Show current agent identity and a compact tools summary there. Profile editing and deeper configuration use the same view from both entry points.
 
+Settings, the agent dialog and the connection pages share one look (owner, 2026-12-24): one icon, one name and at most one line of text per row, a hairline between rows and no box around them. Save and Cancel appear once something changed. Paths on the owner's computer are not shown.
+
 ## 4. Apps & MCP
 
-**Found in harnesses** groups results by source on the daemon host. **Studio managed** lists saved connections with health and access summaries. **Add app** opens the shared searchable catalog with category filters, Composio and custom MCP setup. Preserve the last selected section. Display counts from actual data.
+**On this computer** (On this server for a remote node) groups results by source on the daemon host. **In Studio** lists saved connections with health and access summaries. **Add app** opens the shared searchable catalog with category filters, Composio and custom MCP setup. Preserve the last selected section. Display counts from actual data.
 
 | Action | Result and safeguards |
 |---|---|

@@ -10,9 +10,9 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## How to get to it (user POV)
 
-Open Settings → General → View organization → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
+Open Settings → General → Organization → Open → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
 
-In Files, open SOUL.md, AGENTS.md and skills/ in the wide panel. Expand memory/ to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
+In Files, open Identity or Ways of working: each opens as a tab in the main area, not in agent settings, and no local path is shown. Expand Memory to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
 
 ## Driving it with verify-legos
 

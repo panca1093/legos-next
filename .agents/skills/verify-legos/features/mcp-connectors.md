@@ -9,14 +9,14 @@ Owners add apps from one shared Add apps catalog in Settings and in an agent's T
 - MC-3 Capabilities lists the allowed item for the agent's next session.
 - G13 Task 13 — From Tools → Manage apps & skills, open a specific app or assigned skill in Studio. Check the highlighted agent and grant, then return to the same resource. From Studio use View Rhea’s tools and verify the matching resource, grant, tool names and delivery reason. Excluding a copied app must retain its independent native warning. A failed scan shows unknown until Retry succeeds. Keep only one dialog open.
 - Run the G12 journey below with Home intro for the connection and catalog checks. Run G11 UI for direct chat, roster position and keyboard focus. Run F12 UI with the local Grafana fixture and no provider CLI for the selected tool and both assigned-skill journeys.
-- MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only, with Copy and per-source Move.
+- MC-4 Found in your harnesses lists servers and skills from the harness homes, read-only. One Add button opens a panel with a source choice and a "Keep it in <harness> too" switch: on copies, off moves.
 - MC-5 Move failure recovery: drift, conflict and failed removal keep the original and allow a freshly confirmed retry.
 - MC-6 Sign-in (OAuth, key, Composio) and gateway enforcement (scope, tool allow-list, sealed secrets, audit).
 - MC-7 Re-sync restores edits only at the recorded destination. Startup repairs preserve edits made since the initial read.
 
 ## How to get to it (user POV)
 
-Settings rail → Apps & MCP → Found in harnesses, Studio managed or Add app (Add apps, Add MCP server). Choose Studio managed → Review to see Connection, Agent access and Harness sync. For skills, open Settings → Skills → Add skill to author, import a folder or discover in harnesses. For an agent, open Settings → General → View organization → Agent roster → Edit → Apps & skills, or use Tools from the compact chat inspector. Open Add apps from either agent view or select Manage in Studio for a specific resource.
+Settings rail → Apps & MCP → On this computer, In Studio or Add app (Add apps, Add MCP server). Choose In Studio → an app to see Connection, Agent access and Harness sync. For skills, open Settings → Skills → Add skill to author, import a folder or discover in harnesses. For an agent, open Settings → General → Organization → Open → Agent roster → Edit → Apps & skills, or use Tools from the compact chat inspector. Open Add apps from either agent view or select Manage in Studio for a specific resource.
 
 ## Driving it with verify-legos
 
@@ -28,7 +28,7 @@ node .agents/skills/verify-legos/scripts/verify-env.mjs launch --run-id "$RUN_ID
 node .agents/skills/verify-legos/scripts/verify-env.mjs doctor --run-id "$RUN_ID"
 ```
 
-- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID" --home-intro`. Verify Home → Add apps → Close, both inspector links and rail Back preserve focus and the unsent chat draft. Then check that the fake-HOME server and skill are listed with their source path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
+- **MC-1, MC-4, MC-2, MC-3** — run `node e2e/g12-ui.mjs "$RUN_ID" --home-intro`. Verify Home → Add apps → Close, both inspector links and rail Back preserve focus and the unsent chat draft. Then check that the fake-HOME server and skill are listed with their harness and no local path, adding Context7 from Settings leaves `scope.agents` empty, `~/.claude.json` keeps its SHA-256, the drawer add makes exactly Rhea the only included agent without a duplicate server, and the capabilities API and Tools tab show it. Light and dark screenshots `web-*` land in the evidence directory.
 - **MC-4 and MC-5 in Chrome** — the same run simulates a failed discovery request and retries. Check the read-only connector and the Claude/Codex source chooser. Cancel Move and copy only Claude. Both files must stay byte-identical. Change the skill after review and expect HTTP 409. Deny removal in fake HOME, switch Settings tabs and retry with fresh confirmation. The retry must reuse the same Studio destination and remove the original. The removal check requires an unprivileged user.
 - **MC-5** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::move`. Expect `move_retry_reuses_copy_and_stale_credentials_fail_verification`, `move_server_json_keeps_siblings_and_rejects_drift_foreign_and_conflicts`, `move_server_removes_only_the_selected_entry_and_survives_reopen`, `move_skill_rejects_conflicting_studio_skill_and_drift` and `move_skill_removes_only_that_directory_and_retries_after_failed_removal` to pass.
 - **MC-6** — run `cargo test --locked --manifest-path daemon/Cargo.toml -- mcp_oauth mcp_gateway composio g12`. Expect PKCE sign-in, refresh and revoke, allow-list filtering and audit, Composio, and sealed-secret checks to pass.
