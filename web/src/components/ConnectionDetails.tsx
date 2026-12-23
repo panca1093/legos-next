@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
-import { connectionHealth, errorText, patchMcpServer, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
+import { connectionHealth, errorText, patchMcpServer, scopeGrantsAgent, setAgentTools, type Client, type Schema } from '../lib/client';
 import { AppTile, McpOAuthSignIn } from './ConnectorSteps';
 import { HARNESS_NAMES, ScopeEditor, type AgentLink } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
@@ -138,7 +138,10 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
     </section>}
     {id && section === 'Agent access' && <ScopeEditor initialAgentId={initialAgentId} onViewAgent={onViewAgent} disabled={!server.enabled} installStates={states} scope={server.scope} agents={agents} tools={server.tools} toolsAllowed={server.tools_allowed}
       onScope={async (scope) => { await patchMcpServer(api, id, { scope }, server); onChange(); }}
-      onTools={async (agentId, next) => { await patchMcpServer(api, id, { tools_allowed: { ...server.tools_allowed, [agentId]: next } }, server); onChange(); }} />}
+      onTools={async (agentId, next, reviewed) => {
+        try { await setAgentTools(api, id, agentId, next, reviewed); }
+        finally { onChange(); }
+      }} />}
     {id && section === 'Harness sync' && <HarnessAssignments name={name || id} states={states} blockEnable={unconfirmed || !server.enabled} enableBlockedReason={unconfirmed ? 'Confirm the local command before installation.' : 'Resume the connection before installation.'}
       onChange={(harness, enabled) => syncHarness(resource, harness, enabled)} />}
   </div>;

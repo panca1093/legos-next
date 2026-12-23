@@ -379,7 +379,7 @@ try {
   assert(await button('Test connection', detail).isDisabled());
 
   const path = '/mcp-servers/' + manual.id;
-  async function concurrentUpdate(changes) {
+  async function concurrentUpdate(changes, refresh = true) {
     const url = origin + '/api/v1' + path;
     const headers = { authorization: 'Bearer ' + token };
     const etag = (await fetch(url, { headers })).headers.get('etag');
@@ -389,6 +389,7 @@ try {
       headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': etag },
     });
     assert(response.ok);
+    if (!refresh) return;
     const refreshed = page.waitForResponse(r => r.url().endsWith('/mcp-servers') && r.request().method() === 'GET');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await (await refreshed).finished();
@@ -443,6 +444,60 @@ try {
   await button('Cancel', detail).click();
   assert.equal(mutations, beforeConflict + 1);
   pass('G13 conflicting endpoint edit blocks save and retains the local draft');
+
+  const access = page.getByRole('group', { name: 'Agent access', exact: true });
+  const policy = access.getByLabel('Tools for Rhea');
+  const saveTools = button('Save tools', access);
+  const initialTools = { [lead]: ['search', 'write'] };
+  await button('Agent access').click();
+  for (const timing of ['focus', 'before read', 'after read']) {
+    const beforeTools = mutations;
+    await concurrentUpdate({ enabled: true, tools_allowed: initialTools });
+    await button('Edit tools', access).click();
+    await access.getByRole('checkbox', { name: 'search', exact: true }).uncheck();
+    const revoke = { tools_allowed: { [lead]: [] } };
+    const afterRead = timing === 'after read';
+    if (timing === 'focus') {
+      await concurrentUpdate(revoke);
+    } else {
+      await page.route(managedRoute, async route => {
+        assert.equal(route.request().method(), 'GET');
+        const snapshot = afterRead ? await route.fetch() : undefined;
+        await concurrentUpdate(revoke, false);
+        if (snapshot) await route.fulfill({ response: snapshot });
+        else await route.continue();
+      }, { times: 1 });
+      const rejected = afterRead && page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'PATCH');
+      await saveTools.click();
+      if (rejected) assert.equal((await rejected).status(), 412);
+    }
+    await access.getByText('No tools via Studio', { exact: true }).waitFor();
+    await access.getByRole('alert').filter({ hasText: /tool policy changed/ }).waitFor();
+    assert(await saveTools.isDisabled());
+    assert(await policy.isDisabled());
+    assert(await access.getByRole('checkbox', { name: 'write', exact: true }).isChecked());
+    assert.equal(await access.getByRole('alert').count(), 1);
+    if (afterRead) await shot('g13-tool-policy-conflict');
+    assert.equal(mutations, beforeTools + Number(afterRead));
+    assert.deepEqual((await api(path)).tools_allowed[lead], []);
+    await button('Cancel', access).click();
+    assert.equal(await policy.inputValue(), 'none');
+    assert(await policy.isEnabled());
+    assert.equal(await access.getByRole('alert').count(), 0);
+  }
+  pass('G13 stale tool drafts cannot restore revoked access with or without a focus refresh');
+
+  const beforeFreshSave = mutations;
+  await concurrentUpdate({ tools_allowed: initialTools });
+  await button('Edit tools', access).click();
+  await access.getByRole('checkbox', { name: 'write', exact: true }).uncheck();
+  await concurrentUpdate({ tools_allowed: { ...initialTools, other: ['read'] } }, false);
+  await saveTools.click();
+  await access.getByText('1 selected tool via Studio', { exact: true }).waitFor();
+  assert.deepEqual((await api(path)).tools_allowed, { [lead]: ['search'], other: ['read'] });
+  assert.equal(mutations, beforeFreshSave + 1);
+  pass('G13 fresh tool edits preserve another agent’s concurrent grant');
+  await button('Connection').click();
 
   await button('Remove connection', detail).click();
   await button('Confirm removal', detail).click();

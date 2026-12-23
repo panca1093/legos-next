@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Lock } from 'lucide-react';
 import { Button } from 'virtual:legos-design-system';
-import { copyCapability, errorText, moveCapability, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
+import { copyCapability, errorText, moveCapability, sameToolPolicy, scopeGrantsAgent, toolPolicyConflict, type Client, type Schema, type ToolPolicy } from '../lib/client';
 import { AppTile } from './ConnectorSteps';
 
 type Item = Schema['HarnessFoundItem'];
@@ -307,7 +307,7 @@ export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools,
   tools?: string[];
   toolsAllowed?: Schema['McpServer']['tools_allowed'];
   onScope: (next: Schema['CapabilityScope']) => Promise<void>;
-  onTools?: (agentId: string, next: string[] | 'all') => Promise<void>;
+  onTools?: (agentId: string, next: ToolPolicy, reviewed: ToolPolicy | undefined) => Promise<void>;
   disabled?: boolean;
   installStates?: Schema['HarnessState'][];
 }) {
@@ -315,11 +315,17 @@ export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools,
   useEffect(() => {
     if (initialAgentId) requestAnimationFrame(() => selectedRow.current?.querySelector('select')?.focus());
   }, [initialAgentId]);
-  const [draft, setDraft] = useState<{ id: string; tools: string[] }>();
+  const [draft, setDraft] = useState<{ id: string; tools: string[]; original: ToolPolicy | undefined }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const current = scope ?? { harnesses: 'all' as const, agents: {} };
   const harnesses = current.harnesses === 'all' ? SCOPE_HARNESSES : current.harnesses;
+  const conflict = draft && !sameToolPolicy(draft.original, toolsAllowed?.[draft.id]);
+
+  function editTools(id: string, tools: string[], original: ToolPolicy | undefined) {
+    setError('');
+    setDraft({ id, tools, original });
+  }
 
   async function save(action: () => Promise<void>) {
     setSaving(true);
@@ -359,6 +365,7 @@ export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools,
         const selected = Array.isArray(policy) ? policy : undefined;
         const mode = selected ? selected.length ? 'some' : 'none' : 'all';
         const editing = draft?.id === id;
+        const stale = editing && conflict;
         const shared = onTools && installStates?.find((state) => state.harness === harness && (state.enabled || state.status === 'drift'));
         const summary = !granted ? 'Excluded from Studio sessions' : disabled ? 'Studio grant saved · resource paused'
           : !onTools ? 'Allowed in Studio' : mode === 'all' ? 'All tools via Studio'
@@ -389,30 +396,31 @@ export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools,
             {onTools && granted ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
-                  <select className={policyField} aria-label={`Tools for ${agent.name}`} value={editing ? 'some' : mode} onChange={(event) => {
+                  <select className={policyField} aria-label={`Tools for ${agent.name}`} disabled={stale} value={editing ? 'some' : mode} onChange={(event) => {
                     const mode = event.target.value;
-                    if (mode === 'some') setDraft({ id, tools: selected?.length ? selected : tools ?? [] });
-                    else void save(() => onTools(id, mode === 'all' ? 'all' : []));
+                    if (mode === 'some') editTools(id, selected?.length ? selected : tools ?? [], policy);
+                    else void save(() => onTools(id, mode === 'all' ? 'all' : [], editing ? draft.original : policy));
                   }}>
                     <option value="all">All tools</option>
                     <option value="some" disabled={!tools?.length && !selected?.length}>Choose tools</option>
                     <option value="none">No tools</option>
                   </select>
-                  {mode === 'some' && !editing ? <Button size="sm" variant="quiet" onClick={() => setDraft({ id, tools: selected! })}>Edit tools</Button> : null}
+                  {mode === 'some' && !editing ? <Button size="sm" variant="quiet" onClick={() => editTools(id, selected!, policy)}>Edit tools</Button> : null}
                 </div>
                 {editing ? (
                   <div className="space-y-2">
                     <div className="flex flex-wrap gap-2">
                       {[...new Set([...(tools ?? []), ...draft.tools, ...(selected ?? [])])].map((tool) => (
                         <label key={tool} className="settings-toggle-row flex items-center gap-2 text-body-sm">
-                          <input data-ds-raw="checkbox" type="checkbox" className="settings-checkbox shrink-0" checked={draft.tools.includes(tool)} onChange={(event) => setDraft({ id, tools: event.target.checked ? [...draft.tools, tool] : draft.tools.filter((item) => item !== tool) })} />
+                          <input data-ds-raw="checkbox" type="checkbox" className="settings-checkbox shrink-0" checked={draft.tools.includes(tool)} onChange={(event) => setDraft({ ...draft, tools: event.target.checked ? [...draft.tools, tool] : draft.tools.filter((item) => item !== tool) })} />
                           {tool}
                         </label>
                       ))}
                     </div>
+                    {stale ? <p role="alert" className="text-label text-[var(--danger)]">{toolPolicyConflict}</p> : null}
                     <div className="flex gap-2">
-                      <Button size="sm" variant="quiet" onClick={() => setDraft(undefined)}>Cancel</Button>
-                      <Button size="sm" variant="accent" onClick={() => void save(() => onTools(id, draft.tools))}>Save tools</Button>
+                      <Button size="sm" variant="quiet" onClick={() => { setDraft(undefined); setError(''); }}>Cancel</Button>
+                      <Button size="sm" variant="accent" disabled={stale} onClick={() => void save(() => onTools(id, draft.tools, draft.original))}>Save tools</Button>
                     </div>
                   </div>
                 ) : null}
@@ -421,7 +429,7 @@ export function ScopeEditor({ initialAgentId, onViewAgent, scope, agents, tools,
           </div>
         );
       })}
-      {error ? <p role="alert" className="text-label text-[var(--danger)]">{error}</p> : null}
+      {error && !(conflict && error === toolPolicyConflict) ? <p role="alert" className="text-label text-[var(--danger)]">{error}</p> : null}
     </fieldset>
   );
 }

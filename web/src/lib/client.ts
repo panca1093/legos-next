@@ -260,6 +260,28 @@ export async function patchMcpServer(api: Client, id: string, patch: Schema['Mcp
   return api.request<Schema['McpServer']>(`/mcp-servers/${id}`, 'PATCH', patch, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
 }
 
+export type ToolPolicy = NonNullable<Schema['McpServer']['tools_allowed']>[string];
+export const toolPolicyConflict = 'The connection or tool policy changed. Cancel any open edit and review the latest settings.';
+
+export function sameToolPolicy(a: ToolPolicy | undefined, b: ToolPolicy | undefined) {
+  return JSON.stringify(a ?? 'all') === JSON.stringify(b ?? 'all');
+}
+
+export async function setAgentTools(api: Client, serverId: string, agentId: string, next: ToolPolicy, reviewed: ToolPolicy | undefined) {
+  const path = `/mcp-servers/${serverId}`;
+  const { data, etag } = await api.request<Schema['McpServer']>(path);
+  if (!sameToolPolicy(data.tools_allowed?.[agentId], reviewed)) throw new Error(toolPolicyConflict);
+  if (!etag) throw new Error('The daemon did not return a version for the tool policy.');
+  try {
+    await api.request<Schema['McpServer']>(path, 'PATCH', {
+      tools_allowed: { ...data.tools_allowed, [agentId]: next },
+    }, { 'If-Match': etag });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 412) throw new Error(toolPolicyConflict);
+    throw error;
+  }
+}
+
 export async function setAgentAccess(api: Client, server: Schema['McpServer'], agentId: string, allowed: boolean) {
   const path = `/mcp-servers/${server.id}`;
   const fresh = await api.request<Schema['McpServer']>(path);

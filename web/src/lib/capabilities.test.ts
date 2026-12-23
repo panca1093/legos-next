@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { Client, copyCapability, moveCapability, patchMcpServer, setAgentAccess, type Schema } from './client.ts';
+import { Client, copyCapability, moveCapability, patchMcpServer, setAgentAccess, setAgentTools, type Schema } from './client.ts';
 
 type Call = { method: string; path: string; body?: unknown; ifMatch?: string | null };
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 // Network boundary fixture: answers are queued per "METHOD /path"; every request is recorded.
-function daemon(routes: Record<string, Array<{ status?: number; json?: unknown }>>) {
+function daemon(routes: Record<string, Array<{ status?: number; json?: unknown; versioned?: boolean }>>) {
   const calls: Call[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname.replace('/api/v1', '');
@@ -15,7 +15,7 @@ function daemon(routes: Record<string, Array<{ status?: number; json?: unknown }
     calls.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined, ifMatch: new Headers(init.headers).get('if-match') });
     const next = routes[`${method} ${path}`]?.shift();
     if (!next) return new Response(JSON.stringify({ title: 'unexpected' }), { status: 500 });
-    return new Response(JSON.stringify(next.json ?? {}), { status: next.status ?? 200, headers: { etag: '"v1"' } });
+    return new Response(JSON.stringify(next.json ?? {}), { status: next.status ?? 200, headers: next.versioned === false ? undefined : { etag: '"v1"' } });
   }) as typeof fetch;
   return { api: new Client('http://127.0.0.1:7420', 't'), calls };
 }
@@ -80,4 +80,34 @@ it('requires a new review when another client changed the scope', async () => {
   const reviewed = { scope: { harnesses: 'all' as const, agents: {} } };
   await assert.rejects(patchMcpServer(api, 'shared', { scope: { harnesses: [], agents: {} } }, reviewed), /changed/);
   assert.deepEqual(calls.map((call) => call.method), ['GET']);
+});
+
+describe('agent tool policy', () => {
+  const path = '/mcp-servers/shared';
+
+  it('rejects a draft after another client revokes the agent’s tools', async () => {
+    const { api, calls } = daemon({ [`GET ${path}`]: [{ json: { tools_allowed: { rhea: [] } } }] });
+    await assert.rejects(setAgentTools(api, 'shared', 'rhea', ['write'], ['search', 'write']), /tool policy changed/);
+    assert.deepEqual(calls.map((call) => call.method), ['GET']);
+  });
+
+  it('rejects a tool update without an ETag', async () => {
+    const { api, calls } = daemon({ [`GET ${path}`]: [{ json: { tools_allowed: {} }, versioned: false }] });
+    await assert.rejects(setAgentTools(api, 'shared', 'rhea', [], undefined), /did not return a version/);
+    assert.deepEqual(calls.map((call) => call.method), ['GET']);
+  });
+
+  it('preserves the latest choices for other agents and writes with If-Match', async () => {
+    const { api, calls } = daemon({
+      [`GET ${path}`]: [{ json: { tools_allowed: { rhea: ['search', 'write'], kai: [] } } }],
+      [`PATCH ${path}`]: [{}],
+    });
+    await setAgentTools(api, 'shared', 'rhea', ['write'], ['search', 'write']);
+    assert.deepEqual(calls[1], {
+      method: 'PATCH',
+      path,
+      body: { tools_allowed: { rhea: ['write'], kai: [] } },
+      ifMatch: '"v1"',
+    });
+  });
 });
