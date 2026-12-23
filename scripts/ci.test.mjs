@@ -166,20 +166,36 @@ for (const { name, changed, installs } of packages) {
   });
 }
 
-test('Ctrl-C stops both parts', async () => {
-  const wait = (name) => `echo $$ > "$CARGO_TARGET_DIR/${name}"; exec sleep 30`;
-  const box = sandbox({ commands: { cargo: wait('cargo'), node: wait('node') } });
-  const run = spawn(box.path('scripts/check.sh'), { env: box.env, detached: true, stdio: 'ignore' });
+// Presses Ctrl-C once all named fake commands run, and returns which of them are still alive.
+async function interrupt(box, args, names) {
+  const run = spawn(box.path('scripts/check.sh'), args, { env: box.env, detached: true, stdio: 'ignore' });
   const ended = new Promise((done) => run.on('exit', done));
   const pid = (name) => existsSync(box.path(`target/${name}`)) && Number(readFileSync(box.path(`target/${name}`), 'utf8'));
-  for (let i = 0; i < 100 && !(pid('cargo') && pid('node')); i++) await sleep(50);
-  const started = [pid('cargo'), pid('node')];
+  for (let i = 0; i < 100 && !names.every(pid); i++) await sleep(50);
+  const started = names.map(pid);
   process.kill(-run.pid, 'SIGINT');
   await ended;
   await sleep(200);
   const alive = started.filter((id) => { try { return process.kill(id, 0); } catch { return false; } });
   for (const id of alive) process.kill(id);
+  assert.ok(started.every(Boolean), 'every command started');
+  return alive;
+}
+
+const wait = (name) => `echo $$ > "$CARGO_TARGET_DIR/${name}"; exec sleep 30`;
+
+test('Ctrl-C stops both parts', async () => {
+  const box = sandbox({ commands: { cargo: wait('cargo'), node: wait('node') } });
+  const alive = await interrupt(box, [], ['cargo', 'node']);
   box.remove();
-  assert.ok(started.every(Boolean), 'both parts started');
   assert.deepEqual(alive, []);
+});
+
+test('Ctrl-C during a trial app build keeps an own server binary', async () => {
+  const box = sandbox({ commands: { npm: wait('npm') } });
+  box.put('src-tauri/binaries/studio-fake-host', 'old');
+  const alive = await interrupt(box, ['app'], ['npm']);
+  const binary = readFileSync(box.path('src-tauri/binaries/studio-fake-host'), 'utf8');
+  box.remove();
+  assert.deepEqual({ alive, binary }, { alive: [], binary: 'old' });
 });

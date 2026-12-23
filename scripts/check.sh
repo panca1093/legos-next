@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/usr/bin/env bash
+# bash, because the sh of Ubuntu cannot stop or clean up everything after Ctrl-C.
 # The checks of this repo, the same on your computer and on GitHub.
 # Usage: scripts/check.sh          server and web together
 #        scripts/check.sh server|web
@@ -47,6 +48,7 @@ throw_away_afterwards() {
   out=$(mktemp -d)
   [ ! -e "$sidecar" ] || cp -p "$sidecar" "$out/sidecar"
   trap 'rm -rf "$sidecar" ${bundle:+"$bundle"}; [ ! -e "$out/sidecar" ] || mv "$out/sidecar" "$sidecar"; rm -rf "$out"' EXIT
+  trap 'exit 130' INT TERM
 }
 
 app_linux() {
