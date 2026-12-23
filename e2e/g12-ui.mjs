@@ -389,8 +389,10 @@ try {
       headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': etag },
     });
     assert(response.ok);
+    const refreshed = page.waitForResponse(r => r.url().endsWith('/mcp-servers') && r.request().method() === 'GET');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.getByRole('heading', { name: changes.name, exact: true }).waitFor();
+    await (await refreshed).finished();
+    if (changes.name) await page.getByRole('heading', { name: changes.name, exact: true }).waitFor();
   }
 
   const beforeConflict = mutations;
@@ -406,6 +408,35 @@ try {
     await button('Cancel', detail).click();
   }
   pass('G13 stale Resume and Pause confirmations never reverse another device’s change');
+
+  await button('Edit connection', detail).click();
+  await detail.getByLabel('Name', { exact: true }).fill('Label only');
+  const remoteEndpoint = 'http://127.0.0.1:9/second';
+  await concurrentUpdate({ endpoint: remoteEndpoint, authorization: 'synthetic-fixture' });
+  await button('Review changes', detail).click();
+  assert.equal(await detail.getByText(/Changing the endpoint/).count(), 0);
+  const rename = page.waitForRequest(r => r.url().endsWith(path) && r.method() === 'PATCH');
+  await button('Save changes', detail).click();
+  assert.deepEqual((await rename).postDataJSON(), { name: 'Label only' });
+  await page.getByRole('heading', { name: 'Label only' }).waitFor();
+  const renamed = await api(path);
+  assert.equal(renamed.endpoint, remoteEndpoint);
+  assert.equal(renamed.has_authorization, true);
+  pass('G13 rename preserves another device’s endpoint and credential');
+
+  await button('Edit connection', detail).click();
+  const endpointInput = detail.getByLabel('Endpoint or command');
+  const draftEndpoint = 'http://127.0.0.1:9/local';
+  await endpointInput.fill(draftEndpoint);
+  await button('Review changes', detail).click();
+  await concurrentUpdate({ name: 'Remote edit', endpoint: 'http://127.0.0.1:9/third' });
+  await detail.getByRole('alert').filter({ hasText: /saved endpoint changed/ }).waitFor();
+  assert(await button('Save changes', detail).isDisabled());
+  await button('Cancel', detail).click();
+  assert.equal(await endpointInput.inputValue(), draftEndpoint);
+  await button('Cancel', detail).click();
+  assert.equal(mutations, beforeConflict + 1);
+  pass('G13 conflicting endpoint edit blocks save and retains the local draft');
 
   await button('Remove connection', detail).click();
   await button('Confirm removal', detail).click();
