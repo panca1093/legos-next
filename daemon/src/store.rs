@@ -70,6 +70,10 @@ pub async fn migrate(config: &Config) -> Result<()> {
             10,
             include_str!("../database/migrations/0010_external_sessions.sql"),
         ),
+        (
+            11,
+            include_str!("../database/migrations/0011_import_baselines.sql"),
+        ),
     ] {
         let applied = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?)",

@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
@@ -563,6 +564,7 @@ pub(crate) async fn select(
             item["reason"] = json!(reason);
         }
         let policy = tool_policy(&srv, agent);
+        item["tool_policy"] = policy.as_ref().map_or(json!("all"), |list| json!(list));
         if let (Some(list), "gateway_http" | "gateway_stdio") = (&policy, delivery) {
             item["tools"] = json!(list);
         }
@@ -742,26 +744,168 @@ async fn agent_capabilities(
             "chat_kind must be agent_chat, home, session or issue",
         ));
     }
+    let home = harness::default_home();
+    Ok(json_response(
+        StatusCode::OK,
+        capability_report(&daemon, home, &agent_id, &chat_kind).await?,
+    ))
+}
+
+/// The launch selection plus what the agent's harness holds on its own. Observations never change the selection.
+pub(crate) async fn capability_report(
+    daemon: &Daemon,
+    home: anyhow::Result<PathBuf>,
+    agent_id: &str,
+    chat_kind: &str,
+) -> Result<Value> {
     let mut db = store::connection().await?;
-    let (agent, _) = store::get(&mut db, "agent", &agent_id).await?;
+    let (agent, _) = store::get(&mut db, "agent", agent_id).await?;
     let engine = daemon.engine(field(&agent, "engine_id"))?;
-    let selection = select(
+    let mut items = select(
         &mut db,
         &daemon.config.data,
         &engine.key,
-        &agent_id,
-        &chat_kind,
+        agent_id,
+        chat_kind,
         negotiated(&engine.key),
     )
-    .await?;
+    .await?
+    .items;
     let mut out = json!({
-        "agent_id": agent_id, "engine_id": engine.id(),
-        "chat_kind": chat_kind, "items": selection.items,
+        "agent_id": agent_id, "engine_id": engine.id(), "chat_kind": chat_kind,
     });
     if let Some(harness) = harness_of(&engine.key) {
         out["harness"] = json!(harness);
+        match home.as_deref().map(harness::scan) {
+            Ok(scan) => {
+                out["native_observation"] = scan.observation(Some(harness));
+                observe(daemon, &mut db, &home, &scan, harness, agent_id, &mut items).await?;
+            }
+            Err(_) => {
+                out["native_observation"] =
+                    json!({"status": "unavailable", "observed_at": chrono::Utc::now().to_rfc3339()})
+            }
+        }
     }
-    Ok(json_response(StatusCode::OK, out))
+    out["items"] = json!(items);
+    Ok(out)
+}
+
+async fn observe(
+    daemon: &Daemon,
+    db: &mut SqliteConnection,
+    home: &anyhow::Result<PathBuf>,
+    scan: &harness::DiscoveryScan,
+    harness: &str,
+    agent: &str,
+    items: &mut Vec<Value>,
+) -> Result<()> {
+    let mut servers = HashMap::new();
+    for server in store::list(db, "mcp_server", None).await? {
+        servers.insert(field(&server, "id").to_owned(), server);
+    }
+    let skills: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT v.slug, v.hash, s.provenance FROM skill_versions v LEFT JOIN skill_settings s ON s.slug = v.slug
+         WHERE v.seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug) AND (s.owner_agent IS NULL OR s.owner_agent = ?)",
+    )
+    .bind(agent)
+    .fetch_all(&mut *db)
+    .await?;
+    let skills: HashMap<_, _> = skills
+        .into_iter()
+        .map(|(slug, hash, provenance)| {
+            let provenance: Value = provenance
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            (slug, (hash, provenance))
+        })
+        .collect();
+    let mut attached = Vec::new();
+    for item in items.iter_mut() {
+        let kind = field(&item["managed"], "kind").to_owned();
+        let id = field(&item["managed"], "id").to_owned();
+        let (provenance, state) =
+            if let Some(server) = servers.get(&id).filter(|_| kind == "server") {
+                let state = harness::supported(harness)
+                    .then(|| server_install_state(daemon, home, server, harness));
+                (&server["provenance"], state)
+            } else if let Some((hash, provenance)) = skills.get(&id).filter(|_| kind == "skill") {
+                let states = skill_install_states(daemon, db, home, &id, hash).await?;
+                let state = states.into_iter().find(|state| state["harness"] == harness);
+                (provenance, state)
+            } else {
+                continue;
+            };
+        if let Some(mut state) = state {
+            let gone = || {
+                home.as_ref().is_ok_and(|home| {
+                    harness::install_missing(home, harness, &kind, &id).unwrap_or(false)
+                })
+            };
+            if state["enabled"] == true && state["status"] == "drift" && gone() {
+                state["status"] = json!("missing");
+            }
+            let reason = match (state["status"].as_str(), state["enabled"] == true) {
+                (Some("drift"), false) => {
+                    "Removal is pending. The entry may still be in the harness"
+                }
+                (Some("drift"), _) => "The managed entry changed outside Studio",
+                (Some("missing"), _) => "The managed entry is gone from the harness",
+                (Some("unavailable"), _) => {
+                    "The entry could not be checked or the resource is not active in Studio"
+                }
+                _ => "",
+            };
+            if !reason.is_empty() {
+                state["reason"] = json!(reason);
+            }
+            item["installation"] = state;
+        }
+        if let Some(source) =
+            harness::recorded_source(&kind, provenance).filter(|source| source.harness == harness)
+        {
+            let mut observation = scan.source_observation(&source);
+            observation["confidence"] = json!("verified");
+            item["source_observation"] = observation;
+            attached.push(source);
+        }
+    }
+    for found in scan
+        .items
+        .iter()
+        .filter(|found| found.source.harness == harness && !attached.contains(&found.source))
+    {
+        let mut observation = scan.source_observation(&found.source);
+        let id = observation["source_id"].clone();
+        let slug = crate::skills::slug_of(&found.name);
+        let imported = servers
+            .values()
+            .map(|server| &server["provenance"])
+            .chain(skills.values().map(|(_, provenance)| provenance))
+            .any(|provenance| provenance["source_id"] == id);
+        let similar = match observation["kind"].as_str() {
+            Some("server") => servers
+                .values()
+                .any(|server| field(server, "name").eq_ignore_ascii_case(&found.name)),
+            Some("skill") => skills.contains_key(&slug),
+            _ => false,
+        };
+        observation["confidence"] = json!(match (imported, similar) {
+            (true, _) => "verified",
+            (_, true) => "possible",
+            _ => "unmatched",
+        });
+        items.push(json!({
+            "kind": observation["kind"],
+            "name": found.name,
+            "origin": "native",
+            "delivery": if found.inherited { "inherited" } else { "uncertain" },
+            "source_id": id,
+            "reason": "Found in the harness. Studio cannot confirm that the harness loads it",
+            "source_observation": observation,
+        }));
+    }
+    Ok(())
 }
 
 async fn list_servers(req: Request) -> Result<Response> {
@@ -1249,6 +1393,10 @@ async fn delete_server(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM import_baselines WHERE kind = 'server' AND id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
     store::record_activity(
         &mut tx,
         "",
@@ -1510,6 +1658,61 @@ fn harness_state(
     json!({"harness":name,"enabled":enabled,"status":status})
 }
 
+fn server_install_state(
+    daemon: &Daemon,
+    home: &anyhow::Result<PathBuf>,
+    server: &Value,
+    name: &str,
+) -> Value {
+    if harness::supported(name) && server["harness_sync"][name] == false {
+        return json!({"harness":name,"enabled":false,"status":"drift"});
+    }
+    harness_state(
+        name,
+        server["harness_sync"][name].is_string(),
+        gateway_revision(server, name).is_some(),
+        || {
+            harness::server_status(
+                home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                name,
+                field(server, "id"),
+                daemon.config.port,
+                &daemon.config.data,
+            )
+        },
+    )
+}
+
+async fn skill_install_states(
+    daemon: &Daemon,
+    db: &mut SqliteConnection,
+    home: &anyhow::Result<PathBuf>,
+    slug: &str,
+    hash: &str,
+) -> Result<Vec<Value>> {
+    let source = daemon.config.data.join("skills").join(slug).join(hash);
+    let on: Vec<String> = sqlx::query_scalar(
+        "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=? UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
+    )
+    .bind(slug)
+    .fetch_all(&mut *db)
+    .await?;
+    let enabled = crate::skills::skill_enabled(db, slug).await?;
+    Ok(harness::HARNESSES
+        .into_iter()
+        .map(|name| {
+            harness_state(name, on.iter().any(|h| h == name), enabled, || {
+                harness::skill_status(
+                    home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
+                    name,
+                    slug,
+                    &source,
+                )
+            })
+        })
+        .collect())
+}
+
 async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     device::auth(req.headers()).await?;
     let mut db = store::connection().await?;
@@ -1519,28 +1722,8 @@ async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response
     let mut servers = serde_json::Map::new();
     for server in store::list(&mut tx, "mcp_server", None).await? {
         let id = field(&server, "id");
-        let states: Vec<_> = harness::HARNESSES
-            .into_iter()
-            .map(|name| {
-                if harness::supported(name) && server["harness_sync"][name] == false {
-                    return json!({"harness":name,"enabled":false,"status":"drift"});
-                }
-                harness_state(
-                    name,
-                    server["harness_sync"][name].is_string(),
-                    gateway_revision(&server, name).is_some(),
-                    || {
-                        harness::server_status(
-                            home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
-                            name,
-                            id,
-                            daemon.config.port,
-                            &daemon.config.data,
-                        )
-                    },
-                )
-            })
-            .collect();
+        let states =
+            harness::HARNESSES.map(|name| server_install_state(&daemon, &home, &server, name));
         servers.insert(id.into(), json!(states));
     }
     let mut skills = serde_json::Map::new();
@@ -1548,28 +1731,7 @@ async fn gateway_status(daemon: Inject<Daemon>, req: Request) -> Result<Response
         "SELECT slug,hash FROM skill_versions WHERE seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug)"
     ).fetch_all(&mut *tx).await?;
     for (slug, hash) in versions {
-        let source = daemon.config.data.join("skills").join(&slug).join(hash);
-        let on: Vec<String> =
-            sqlx::query_scalar(
-                "SELECT harness FROM harness_ledger WHERE kind='skill' AND id=? UNION SELECT harness FROM skill_harness_sync WHERE slug=?1",
-            )
-            .bind(&slug)
-                .fetch_all(&mut *tx)
-                .await?;
-        let enabled = crate::skills::skill_enabled(&mut tx, &slug).await?;
-        let states: Vec<_> = harness::HARNESSES
-            .into_iter()
-            .map(|name| {
-                harness_state(name, on.iter().any(|h| h == name), enabled, || {
-                    harness::skill_status(
-                        home.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?,
-                        name,
-                        &slug,
-                        &source,
-                    )
-                })
-            })
-            .collect();
+        let states = skill_install_states(&daemon, &mut tx, &home, &slug, &hash).await?;
         skills.insert(slug, json!(states));
     }
     Ok(snapshot(

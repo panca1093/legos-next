@@ -181,6 +181,14 @@ fn existing_entry(home: &Path, harness: &str, server: &str) -> Result<Option<Val
         .cloned())
 }
 
+/// True when nothing at all is left at a managed install's destination, as opposed to an edited entry.
+pub fn install_missing(home: &Path, harness: &str, kind: &str, id: &str) -> Result<bool> {
+    Ok(match kind {
+        "skill" => metadata(&skill_path(home, harness, id)?)?.is_none(),
+        _ => existing_entry(home, harness, id)?.is_none(),
+    })
+}
+
 pub fn server_status(
     home: &Path,
     harness: &str,
@@ -1553,7 +1561,179 @@ async fn studio_matches(item: &DiscoveredItem) -> HttpResult<Vec<Value>> {
     Ok(out)
 }
 
-pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
+fn source_hash(item: &DiscoveredItem) -> Result<String> {
+    match item.source.kind {
+        DiscoveryKind::Skill => Ok(owned_tree_hash(&source_tree(&item.source.path)?, None)),
+        _ => Ok(entry_hash(
+            item.entry
+                .as_ref()
+                .context("source has no server definition")?,
+        )),
+    }
+}
+
+fn stored_credentials(data: &Path, server: &Value) -> Result<Value> {
+    let id = store::field(server, "id");
+    let mut stored = json!({});
+    if let Some(sealed) = server["sealed_authorization"].as_str() {
+        stored["authorization"] = json!(mcp::open_authorization(data, id, sealed)?);
+    }
+    for kind in ["env", "headers"] {
+        if let Some(sealed) = server[format!("sealed_{kind}")].as_str() {
+            stored[kind] = serde_json::from_str(&mcp::open_secret(data, kind, id, sealed)?)?;
+        }
+    }
+    Ok(stored)
+}
+
+fn server_hash(data: &Path, server: &Value) -> Result<String> {
+    Ok(entry_hash(&json!([
+        server["name"],
+        server["transport"],
+        server["endpoint"],
+        stored_credentials(data, server)?,
+    ])))
+}
+
+/// `replace` only when the import stored new content; a repeated confirmation keeps the first baseline.
+async fn record_baseline(
+    db: &mut Db,
+    kind: &str,
+    id: &str,
+    item: &DiscoveredItem,
+    studio_hash: &str,
+    replace: bool,
+) -> HttpResult<()> {
+    let source_hash = source_hash(item).map_err(|_| HttpError::internal())?;
+    laravel::db::sqlx::query(
+        "INSERT INTO import_baselines(kind,id,source_id,harness,path,key,source_hash,studio_hash) VALUES(?,?,?,?,?,?,?,?)
+         ON CONFLICT(kind,id,source_id) DO UPDATE SET source_hash=excluded.source_hash, studio_hash=excluded.studio_hash WHERE ?",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(source_id(&item.source))
+    .bind(item.source.harness)
+    .bind(item.source.path.to_string_lossy())
+    .bind(&item.source.key)
+    .bind(source_hash)
+    .bind(studio_hash)
+    .bind(replace)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The exact source an import recorded, or `None` when the record does not reproduce its own identity.
+pub(crate) fn recorded_source(kind: &str, provenance: &Value) -> Option<DiscoverySource> {
+    let source = DiscoverySource {
+        harness: DISCOVERY_HARNESSES
+            .into_iter()
+            .find(|name| provenance["harness"] == *name)?,
+        path: PathBuf::from(provenance["path"].as_str()?),
+        key: provenance["key"].as_str()?.to_owned(),
+        kind: match kind {
+            "skill" => DiscoveryKind::Skill,
+            _ => DiscoveryKind::Server,
+        },
+    };
+    (provenance["source_id"] == source_id(&source)).then_some(source)
+}
+
+/// Compares every imported resource with the state recorded when its import was verified. Never writes.
+async fn comparisons(data: &Path, scan: &DiscoveryScan) -> HttpResult<Vec<Value>> {
+    let mut db = store::connection().await?;
+    let mut managed = Vec::new();
+    for server in store::list(&mut db, "mcp_server", None).await? {
+        managed.push((
+            "server",
+            store::field(&server, "id").to_owned(),
+            server["provenance"].clone(),
+            server_hash(data, &server).ok(),
+        ));
+    }
+    let skills: Vec<(String, String, Option<String>)> = laravel::db::sqlx::query_as(
+        "SELECT v.slug, v.hash, s.provenance FROM skill_versions v LEFT JOIN skill_settings s ON s.slug = v.slug
+         WHERE v.seq IN (SELECT max(seq) FROM skill_versions GROUP BY slug) ORDER BY v.slug",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    for (slug, hash, provenance) in skills {
+        let provenance = provenance
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        managed.push(("skill", slug, provenance, Some(hash)));
+    }
+    let mut out = Vec::new();
+    for (kind, id, provenance, current) in managed {
+        let baselines: Vec<(String, String, String, String, String, String)> =
+            laravel::db::sqlx::query_as(
+                "SELECT source_id,harness,path,key,source_hash,studio_hash FROM import_baselines WHERE kind=? AND id=? ORDER BY source_id",
+            )
+            .bind(kind)
+            .bind(&id)
+            .fetch_all(&mut *db)
+            .await?;
+        let mut imports: Vec<(Value, Option<(String, String)>)> = baselines
+            .into_iter()
+            .map(|(source, harness, path, key, original, studio)| {
+                (
+                    json!({"source_id": source, "harness": harness, "path": path, "key": key}),
+                    Some((original, studio)),
+                )
+            })
+            .collect();
+        if provenance["source_id"].is_string()
+            && !imports
+                .iter()
+                .any(|(source, _)| source["source_id"] == provenance["source_id"])
+        {
+            imports.push((provenance, None));
+        }
+        for (record, baseline) in imports {
+            let Some(source) = recorded_source(kind, &record) else {
+                out.push(json!({
+                    "managed": {"kind": kind, "id": id}, "original": "unknown", "studio": "unknown",
+                }));
+                continue;
+            };
+            let mut observation = scan.source_observation(&source);
+            observation["confidence"] = json!("verified");
+            let (original, studio) = match &baseline {
+                None => ("unknown", "unknown"),
+                Some((original, studio)) => (
+                    match observation["status"].as_str() {
+                        Some("missing") => "missing",
+                        Some("observed") => match scan
+                            .items
+                            .iter()
+                            .find(|item| item.source == source)
+                            .and_then(|item| source_hash(item).ok())
+                        {
+                            Some(hash) if hash == *original => "unchanged",
+                            Some(_) => "changed",
+                            None => "unavailable",
+                        },
+                        _ => "unavailable",
+                    },
+                    match &current {
+                        Some(hash) if hash == studio => "unchanged",
+                        Some(_) => "changed",
+                        None => "unavailable",
+                    },
+                ),
+            };
+            out.push(json!({
+                "managed": {"kind": kind, "id": id},
+                "original": original,
+                "studio": studio,
+                "source": observation,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) async fn discovery(data: &Path, home: &Path) -> HttpResult<Value> {
     let mut groups: BTreeMap<String, Value> = BTreeMap::new();
     let scan = scan(home);
     for item in &scan.items {
@@ -1621,6 +1801,7 @@ pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
     Ok(json!({
         "items": groups.into_values().collect::<Vec<_>>(),
         "observation": scan.observation(None),
+        "comparisons": comparisons(data, &scan).await?,
     }))
 }
 
@@ -1667,7 +1848,7 @@ pub(crate) async fn import_verified(
     if item.source.kind == DiscoveryKind::Skill {
         let source =
             source_tree(&item.source.path).map_err(|e| HttpError::invalid(e.to_string()))?;
-        let (view, _) = skills::save_skill(
+        let (view, created) = skills::save_skill(
             daemon,
             &item.source.path,
             json!({"kind": "folder", "path": item.source.path.to_string_lossy()}),
@@ -1687,9 +1868,13 @@ pub(crate) async fn import_verified(
         if skill_tree(&stored).ok().as_ref() != Some(&source) {
             return Err(conflict("The stored skill does not match the source"));
         }
+        let slug = store::field(&view, "slug");
+        let mut db = store::connection().await?;
+        let hash = store::field(&view, "hash");
+        record_baseline(&mut db, "skill", slug, &item, hash, created).await?;
         return Ok(Imported {
             kind: "skill",
-            id: view["slug"].as_str().unwrap_or_default().to_owned(),
+            id: slug.to_owned(),
         });
     }
     let input = server_input(&item).map_err(|e| HttpError::invalid(e.to_string()))?;
@@ -1729,13 +1914,22 @@ pub(crate) async fn import_verified(
     {
         return Err(conflict("The Studio copy could not be verified"));
     }
+    if credentials_match(daemon, &id, &input).await? {
+        let mut db = store::connection().await?;
+        let (server, _) = store::get(&mut db, "mcp_server", &id).await?;
+        let hash = server_hash(&daemon.config.data, &server).map_err(|_| HttpError::internal())?;
+        record_baseline(&mut db, "server", &id, &item, &hash, false).await?;
+    }
     Ok(Imported { kind: "server", id })
 }
 
-async fn found(req: Request) -> HttpResult<Response> {
+async fn found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
     device::auth(req.headers()).await?;
     let home = default_home().map_err(|_| HttpError::internal())?;
-    Ok(json_response(StatusCode::OK, discovery(&home).await?))
+    Ok(json_response(
+        StatusCode::OK,
+        discovery(&daemon.config.data, &home).await?,
+    ))
 }
 
 async fn copy_found(daemon: Inject<Daemon>, req: Request) -> HttpResult<Response> {
@@ -1850,22 +2044,13 @@ async fn check_destination(item: &DiscoveredItem, id: &str) -> HttpResult<()> {
 async fn credentials_match(daemon: &Daemon, id: &str, input: &Value) -> HttpResult<bool> {
     let mut db = store::connection().await?;
     let (server, _) = store::get(&mut db, "mcp_server", id).await?;
-    let authorization = server["sealed_authorization"]
-        .as_str()
-        .and_then(|sealed| mcp::open_authorization(&daemon.config.data, id, sealed).ok());
-    if authorization.as_deref() != input["authorization"].as_str() {
-        return Ok(false);
-    }
-    for kind in ["env", "headers"] {
-        let got = server[format!("sealed_{kind}")]
-            .as_str()
-            .and_then(|sealed| mcp::open_secret(&daemon.config.data, kind, id, sealed).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        if got.as_ref() != input.get(kind) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(
+        stored_credentials(&daemon.config.data, &server).is_ok_and(|stored| {
+            ["authorization", "env", "headers"]
+                .into_iter()
+                .all(|kind| stored.get(kind) == input.get(kind))
+        }),
+    )
 }
 
 enum Removal {
@@ -2246,7 +2431,14 @@ mod tests {
                 let (apikeys, _) = crate::apikey::ApiKeys::new_memory("node_test".into());
                 app.instance(Daemon {
                     config: svc.clone(),
-                    engines: vec![],
+                    engines: vec![crate::acp::Engine {
+                        key: "codex".into(),
+                        name: "Codex".into(),
+                        command: "/usr/bin/false".into(),
+                        args: vec![],
+                        read_only: Some(true),
+                        custom: true,
+                    }],
                     changed: tokio::sync::watch::channel(()).0,
                     pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
                     local_pairing_attempts: std::sync::Mutex::new((std::time::Instant::now(), 0)),
@@ -2353,7 +2545,7 @@ mod tests {
 
         let (app, daemon) = test_app(data.path());
         app.scope(async || {
-            let view = discovery(home.path()).await.unwrap();
+            let view = discovery(data.path(), home.path()).await.unwrap();
             let items = view["items"].as_array().unwrap();
             let server = items
                 .iter()
@@ -2440,7 +2632,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!((copied.kind, copied.id.as_str()), ("skill", "review"));
-            let after = discovery(home.path()).await.unwrap();
+            let after = discovery(data.path(), home.path()).await.unwrap();
             let matched = after["items"]
                 .as_array()
                 .unwrap()
@@ -2469,7 +2661,7 @@ mod tests {
 
         let (app, _) = test_app(data.path());
         app.scope(async || {
-            let partial = discovery(home.path()).await.unwrap();
+            let partial = discovery(data.path(), home.path()).await.unwrap();
             assert_eq!(partial["items"][0]["name"], "kept");
             assert_eq!(partial["observation"]["status"], "partial");
             assert!(
@@ -2479,13 +2671,13 @@ mod tests {
                 .is_ok()
             );
             assert_eq!(snapshot_dir(home.path()), before);
-            let unavailable = discovery(&server).await.unwrap();
+            let unavailable = discovery(data.path(), &server).await.unwrap();
             assert_eq!(unavailable["observation"]["status"], "unavailable");
             assert_eq!(unavailable["items"], json!([]));
 
             let empty_home = tempfile::tempdir().unwrap();
             write_fixture(empty_home.path(), ".claude.json", br#"{"mcpServers":{}}"#);
-            let empty = discovery(empty_home.path()).await.unwrap();
+            let empty = discovery(data.path(), empty_home.path()).await.unwrap();
             assert_eq!(empty["observation"]["status"], "complete");
             assert_eq!(empty["items"], json!([]));
         })
@@ -3571,6 +3763,273 @@ mod tests {
                 home.path()
                     .join(".claude/skills/neighbor/extra.md")
                     .exists()
+            );
+        })
+        .await;
+    }
+
+    async fn compared(data: &Path, home: &Path, id: &str) -> (String, String) {
+        let view = discovery(data, home).await.unwrap();
+        for private in ["_hash", "fixture-secret", "rotated"] {
+            assert!(!view.to_string().contains(private), "{private} in {view}");
+        }
+        let found = view["comparisons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["managed"]["id"] == id)
+            .unwrap();
+        (
+            store::field(found, "original").to_owned(),
+            store::field(found, "studio").to_owned(),
+        )
+    }
+
+    async fn rename_studio_server(id: &str, name: &str) {
+        let mut db = store::connection().await.unwrap();
+        let (mut server, _) = store::get(&mut db, "mcp_server", id).await.unwrap();
+        server["name"] = json!(name);
+        store::save(&mut db, &server).await.unwrap();
+    }
+
+    fn state(original: &str, studio: &str) -> (String, String) {
+        (original.to_owned(), studio.to_owned())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn comparison_classifies_both_sides_of_an_imported_server_across_restart() {
+        let (home, data) = move_fixture();
+        let config = home.path().join(".claude.json");
+        let rotated = String::from_utf8_lossy(SAME).replace("fixture-secret", "rotated");
+        let (app, daemon) = test_app(data.path());
+        let id = app
+            .scope(async || {
+                let (source, _) = pick(home.path(), "claude", "same");
+                let id = import_verified(&daemon, home.path(), &source, "copy")
+                    .await
+                    .unwrap()
+                    .id;
+                let look = async || compared(data.path(), home.path(), &id).await;
+                assert_eq!(look().await, state("unchanged", "unchanged"));
+                fs::write(&config, &rotated).unwrap();
+                assert_eq!(look().await, state("changed", "unchanged"));
+                let again = import_verified(&daemon, home.path(), &source, "copy")
+                    .await
+                    .unwrap();
+                assert_eq!(again.id, id);
+                assert_eq!(look().await, state("changed", "unchanged"));
+                rename_studio_server(&id, "renamed").await;
+                assert_eq!(look().await, state("changed", "changed"));
+                fs::write(&config, SAME).unwrap();
+                assert_eq!(look().await, state("unchanged", "changed"));
+                assert_eq!(fs::read(&config).unwrap(), SAME);
+                id
+            })
+            .await;
+
+        let (app, _) = test_app(data.path());
+        app.scope(async || {
+            let look = async || compared(data.path(), home.path(), &id).await;
+            assert_eq!(look().await, state("unchanged", "changed"));
+            fs::write(&config, "{broken").unwrap();
+            assert_eq!(look().await, state("unavailable", "changed"));
+            fs::write(&config, br#"{"mcpServers":{}}"#).unwrap();
+            assert_eq!(look().await, state("missing", "changed"));
+            fs::write(data.path().join("secret.key"), [1_u8; 32]).unwrap();
+            assert_eq!(look().await, state("missing", "unavailable"));
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn comparison_classifies_both_sides_of_an_imported_skill() {
+        let (home, data) = move_fixture();
+        let review = home.path().join(".claude/skills/review");
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (source, _) = pick(home.path(), "claude", "review");
+            import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            let look = async || compared(data.path(), home.path(), "review").await;
+            assert_eq!(look().await, state("unchanged", "unchanged"));
+            fs::write(review.join("refs/a.md"), "b").unwrap();
+            assert_eq!(look().await, state("changed", "unchanged"));
+
+            let edit = home.path().join("edit");
+            write_fixture(
+                &edit,
+                "SKILL.md",
+                b"---\nname: Review\ndescription: mine\n---\n",
+            );
+            let policy = skills::SkillPolicy::default();
+            skills::save_skill(&daemon, &edit, json!({"kind":"edit"}), policy)
+                .await
+                .unwrap();
+            assert_eq!(look().await, state("changed", "changed"));
+
+            import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            assert_eq!(look().await, state("unchanged", "unchanged"));
+
+            std::os::unix::fs::symlink("a.md", review.join("refs/link.md")).unwrap();
+            assert_eq!(look().await, state("unavailable", "unchanged"));
+            fs::remove_dir_all(&review).unwrap();
+            assert_eq!(look().await, state("missing", "unchanged"));
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn comparison_needs_a_verified_baseline_and_survives_a_retried_move() {
+        let (home, data) = move_fixture();
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (source, _) = pick(home.path(), "codex", "same");
+            let item = discover(home.path())
+                .into_iter()
+                .find(|item| source_id(&item.source) == source)
+                .unwrap();
+            let legacy = json!({"source_id": source, "harness": "codex", "key": "same",
+                "path": item.source.path.to_string_lossy(), "action": "copy"});
+            let mut input = server_input(&item).unwrap();
+            input["env"]["TOKEN"] = json!("other");
+            let old = mcp::save_server(&daemon, &input, None, Some(legacy))
+                .await
+                .unwrap();
+            let old = store::field(&old, "id");
+            assert_eq!(
+                compared(data.path(), home.path(), old).await,
+                state("unknown", "unknown")
+            );
+            let repeated = import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            assert_eq!(repeated.id, old);
+            assert_eq!(
+                compared(data.path(), home.path(), old).await,
+                state("unknown", "unknown")
+            );
+
+            let (source, _) = pick(home.path(), "claude", "same");
+            let id = import_verified(&daemon, home.path(), &source, "move")
+                .await
+                .unwrap()
+                .id;
+            let edited = String::from_utf8_lossy(SAME).replace("fixture-secret", "rotated");
+            fs::write(home.path().join(".claude.json"), edited).unwrap();
+            let token = token_of(home.path(), "claude", "same");
+            move_source(&daemon, home.path(), &source, &token)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                compared(data.path(), home.path(), &id).await,
+                state("changed", "unchanged")
+            );
+            let twin = discovery(data.path(), home.path()).await.unwrap();
+            assert_eq!(twin["comparisons"].as_array().unwrap().len(), 2);
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn capability_report_separates_studio_grant_install_and_native_evidence() {
+        let (home, data) = move_fixture();
+        let codex = home.path().join(".codex/config.toml");
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let agent =
+                json!({"id": "agt_a", "name": "Rhea", "engine_id": "eng_codex", "skills": []});
+            let mut db = store::connection().await.unwrap();
+            store::add(&mut db, "agent", "", &agent).await.unwrap();
+            let report = async || {
+                let home = Ok(home.path().to_owned());
+                let report = mcp::capability_report(&daemon, home, "agt_a", "agent_chat")
+                    .await
+                    .unwrap();
+                assert!(!report.to_string().contains("fixture-secret"));
+                report
+            };
+            let named = |report: &Value, origin: &str, name: &str| {
+                report["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["origin"] == origin && item["name"] == name)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let (source, _) = pick(home.path(), "codex", "same");
+            let before = report().await;
+            assert_eq!(before["native_observation"]["status"], "complete");
+            assert_eq!(
+                named(&before, "native", "same")["source_id"],
+                source.as_str()
+            );
+            assert_eq!(
+                named(&before, "native", "same")["source_observation"]["confidence"],
+                "unmatched"
+            );
+
+            let id = import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap()
+                .id;
+            let (mut server, _) = store::get(&mut db, "mcp_server", &id).await.unwrap();
+            server["scope"] = json!({"harnesses": [], "agents": {"agt_a": "exclude"}});
+            server["tools_allowed"] = json!({"agt_a": []});
+            server["confirmed"] = json!(true);
+            server["harness_sync"] = json!({"codex": "rev"});
+            store::save(&mut db, &server).await.unwrap();
+            let twin = json!({"name": "keep", "transport": "stdio", "endpoint": "/bin/other"});
+            mcp::save_server(&daemon, &twin, None, None).await.unwrap();
+
+            let view = report().await;
+            let row = named(&view, "managed", "same");
+            assert_eq!(row["delivery"], "omitted");
+            assert_eq!(row["reason"], "Not allowed for this agent or harness");
+            assert_eq!(row["tool_policy"], json!([]));
+            assert_eq!(row["source_observation"]["status"], "observed");
+            assert_eq!(row["source_observation"]["confidence"], "verified");
+            assert_eq!(row["installation"]["status"], "missing");
+            assert!(row["installation"]["reason"].is_string());
+            assert_eq!(named(&view, "native", "same"), Value::Null);
+            assert_eq!(named(&view, "managed", "keep")["tool_policy"], "all");
+            assert_eq!(
+                named(&view, "native", "keep")["source_observation"]["confidence"],
+                "possible"
+            );
+
+            let mut edited = fs::read_to_string(&codex).unwrap();
+            edited.push_str(&format!("[mcp_servers.studio-{id}]\ncommand = 'edited'\n"));
+            fs::write(&codex, &edited).unwrap();
+            let view = report().await;
+            assert_eq!(
+                named(&view, "managed", "same")["installation"]["status"],
+                "drift"
+            );
+
+            fs::write(&codex, "[broken").unwrap();
+            let view = report().await;
+            assert_eq!(view["native_observation"]["status"], "partial");
+            assert_eq!(
+                named(&view, "managed", "same")["source_observation"]["status"],
+                "unavailable"
+            );
+            fs::write(&codex, "").unwrap();
+            let view = report().await;
+            assert_eq!(view["native_observation"]["status"], "complete");
+            assert_eq!(
+                named(&view, "managed", "same")["source_observation"]["status"],
+                "missing"
+            );
+            assert!(
+                view["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|item| item["origin"] != "native")
             );
         })
         .await;
