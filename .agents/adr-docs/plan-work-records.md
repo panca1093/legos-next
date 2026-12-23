@@ -1,6 +1,6 @@
 # Plan: Work records
 
-Status: part 1 done, parts 2 and 3 after PR #74 and its follow-up · Started 2026-12-23 · PRs: none yet
+Status: part 1 done, wiki started with the standards, parts 2 and 3 after PR #74 and PR #77 · Started 2026-12-23 · PRs: none yet
 
 ## Decisions
 
@@ -8,7 +8,7 @@ Status: part 1 done, parts 2 and 3 after PR #74 and its follow-up · Started 202
 - One pair per feature, not per PR.
 - `docs/` has two folders, `architecture/` and `wiki/`, and no version folders. Git keeps the old versions (owner, 2026-12-23).
 - One architecture page leads to one or more pairs of spec and plan (owner, 2026-12-23).
-- The guide is its own page, [work-records.md](../refs/work-records.md). The development workflow becomes two other pages: a short one in `refs/` and the details in `docs/wiki/` (owner, 2026-12-23).
+- The guide is its own page, [work-records.md](../refs/work-records.md). The development workflow gets three documents: a short page in `refs/`, the knowledge and history behind it in `docs/wiki/`, and the skill `zone-dev` that agents run (owner, 2026-12-23).
 
 ## Part 1: done with this change
 
@@ -21,7 +21,7 @@ Status: part 1 done, parts 2 and 3 after PR #74 and its follow-up · Started 202
 
 The text was moved word for word. A script compared every line; only old titles and status headers were left out, and git still has them.
 
-## Part 2: after PR #74 and its follow-up
+## Part 2: after PR #74 and PR #77
 
 That PR changes `docs/v0.3.0/plan.md` and adds the `g13` files, so these wait.
 
@@ -52,7 +52,7 @@ After part 2, in its own PR with only documentation. The targets below come from
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | Create `wiki/` and `architecture/`, each with an index | Both open from `README.md` |
+| 1 | Create `architecture/` with an index. `wiki/` exists since 2026-12-24, with the standards | Both open from `README.md` |
 | 2 | Move the files as in the table. Compare each statement with the code; what is no longer true is corrected or left out | Every old section is listed in the PR as moved, merged or dropped, with the reason |
 | 3 | A small check in CI: each wiki page has a header with `type`, and no link in `docs/` or `.agents/` is broken | A broken test link turns CI red |
 | 4 | Change every link to the old folders: `AGENTS.md`, `README.md`, `design/`, `prototype/`, `spikes/`, `api/openapi.yaml` (then regenerate `schema.ts`), the `verify-legos` skill, `e2e/` and the work records | A search for `docs/v0.2.0` and `docs/v0.3.0` finds only the history in this file |

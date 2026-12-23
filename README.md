@@ -23,6 +23,7 @@ Every running daemon is a **node**. The desktop app (Tauri 2) and the phone app 
 |---|---|
 | [Work records](.agents/adr-docs/README.md) | Spec and plan of each feature: decisions, behaviour, acceptance, progress |
 | [docs/v0.3.0/plan.md](docs/v0.3.0/plan.md) | Status of each row |
+| [Wiki](docs/wiki/index.md) | Our standards: workflow, review and merge, Rust, testing |
 | [docs/v0.2.0/01-prd.md](docs/v0.2.0/01-prd.md) | Problem, concepts, requirements, flows, risks |
 | [docs/v0.2.0/02-architecture.md](docs/v0.2.0/02-architecture.md) | Decisions, components, state machines, engines and ACP, data model |
 | [docs/v0.2.0/03-api-spec.md](docs/v0.2.0/03-api-spec.md) | Conventions, endpoints, message and card model, WebSocket events, Studio MCP tools |

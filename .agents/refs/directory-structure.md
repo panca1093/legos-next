@@ -11,7 +11,7 @@ prototype/           screens with sample data
 design/              copy of the design system, agent characters
 e2e/                 user journeys
 scripts/             app build and design checks
-docs/                about the product
+docs/                about the product; docs/wiki/ is the knowledge base
 .agents/             about the work
 ```
 
@@ -47,4 +47,4 @@ docs/                about the product
 |---|---|
 | `refs/` | How to work here, in short |
 | `adr-docs/` | Spec and plan of each feature |
-| `skills/` | Step-by-step skills, such as `verify-legos` |
+| `skills/` | Step-by-step skills, such as `zone-dev` and `verify-legos`. `.claude/skills` links here |

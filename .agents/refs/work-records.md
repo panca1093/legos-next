@@ -40,4 +40,4 @@ All features and their status: [adr-docs](../adr-docs/README.md).
 
 ## Until the move
 
-`docs/architecture/` and `docs/wiki/` do not exist yet. Until [the move](../adr-docs/plan-work-records.md) is done, a brainstorm is a `spec-` file and rule 4 does not apply.
+The wiki has only the [standards](../../docs/wiki/standards/index.md) so far. Until [the move](../adr-docs/plan-work-records.md) is done, how the app works is still in `docs/v0.2.0/`; update it there. `docs/architecture/` starts with the first new big idea.

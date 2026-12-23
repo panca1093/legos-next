@@ -4,7 +4,7 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## Read first
 
-New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`), where things are (`directory-structure.md`), how we test (`tdd.md`) and what to write down where (`work-records.md`).
+New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`), where things are (`directory-structure.md`), how we test (`tdd.md`), how work gets to `main` (`development-workflow.md`) and what to write down where (`work-records.md`).
 
 1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path. `docs/v0.3.0/plan.md` still holds the status of each row.
 2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (decisions and words for the whole app), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
@@ -23,13 +23,15 @@ New here? `.agents/refs/` explains in short how to run the app (`quick-start.md`
 
 ## How to work
 
+- **Every change follows `.agents/refs/development-workflow.md`,** run with the `zone-dev` skill: understand, prove with red tests, build, review.
 - **One feature row = one branch = one PR.** Branch `<agent>/<feature-id>-<slug>`, e.g. `codex/f1-goals-pr`.
 - **Own git worktree per feature.** Never work in another agent's checkout.
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
 - The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
+- **Use only the skills in `.agents/skills/`.** Never invoke a skill from outside this repo (plugins, personal or built-in skills) unless the user asks for it. Subagents follow the same rule.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
-- Update your row's status in `docs/v0.3.0/plan.md` §1 and your feature's `plan-<feature>.md` in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
-- Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
+- Update every document the change affects in the same PR, before the merge: your spec, plan, `.agents/refs/`, `docs/wiki/`, and your row in `docs/v0.3.0/plan.md` §1 until that file is split. If the spec is wrong, missing or contradicts itself, ask the owner and don't decide it yourself.
+- Never push to `main`, never force-push someone else's branch. Merge a PR only when every condition under "Who merges?" in `.agents/refs/development-workflow.md` is met; otherwise the owner merges. Releases and tags are always the owner's.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
 - Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
 
@@ -45,7 +47,7 @@ The code is organized by module as in `docs/v0.2.0/04-skeleton.md`, **not by fea
 
 ## Rust rules (`daemon/`)
 
-From `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
+How we write and test Rust: `docs/wiki/standards/rust.md` and `rust-testing.md`. In addition, from `daemon/SPIKE.md` and `docs/v0.2.0/rust-spike/laravel-rust-notes.md`:
 
 - Background work uses `laravel::task::spawn` (or `Context::scope` for third-party spawners). Raw `tokio::spawn` panics on the first DB call and is banned by clippy `disallowed_methods`.
 - ACP engines use raw `tokio::process` (Laravel's process wrapper has no interactive stdin). Engine environments drop `GH_TOKEN`, `GITHUB_TOKEN` and gh config.

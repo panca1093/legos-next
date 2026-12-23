@@ -1,0 +1,6 @@
+# Standards
+
+* [Development workflow](development-workflow.md) - Why the workflow has four steps, what good work looks like in each, and how we got here.
+* [Review and merge standard](review-and-merge.md) - Why some work waits for the owner, what the review page looks like, and how a pull request is merged.
+* [Rust standard](rust.md) - How we write clean Rust in this repo, explained for someone who knows Go.
+* [Rust testing standard](rust-testing.md) - Test-driven development in Rust with table tests, compared with Go.

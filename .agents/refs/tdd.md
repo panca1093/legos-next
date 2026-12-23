@@ -1,5 +1,7 @@
 # How we test
 
+Details and table test examples: [Rust testing standard](../../docs/wiki/standards/rust-testing.md).
+
 Short version: **write the failing test first for new behaviour. When you move code, lock the old behaviour first.**
 
 ## Which way for which work
