@@ -4,8 +4,7 @@ import { ENGINES } from '../data/initialData';
 import { FOUND_IN_HARNESSES, type FoundItem, type FoundSource } from '../data/agentHome';
 import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
-import { allApps, useConnectors } from '../data/connectors';
-import { ConnectorCatalog } from './ConnectorCatalog';
+import { AppTile, ConnectorCatalog } from './ConnectorCatalog';
 import { BTN, FOCUS } from './OnboardingV3';
 
 const ENGINE_IDS = Object.keys(ENGINES) as EngineId[];
@@ -26,16 +25,19 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
 export type SourceOutcome = 'conflict' | 'partial' | 'moved';
 
 export function FoundInHarnesses({
-  kind, studioIds, outcomes, onOutcome, onImport,
+  kind, studioIds, outcomes, onOutcome, onImport, inlineReview, studioMatches = [],
 }: {
   kind: FoundItem['kind'];
+  inlineReview?: boolean;
+  studioMatches?: string[];
   studioIds: string[];
   outcomes: Record<string, SourceOutcome>;
   onOutcome: (sourceId: string, outcome: SourceOutcome) => void;
-  onImport: (item: FoundItem, source: FoundSource) => void;
+  onImport: (item: FoundItem, source: FoundSource, mode: 'copy' | 'move') => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const returnFocus = useRef<{ button: HTMLButtonElement; heading: HTMLHeadingElement | null }>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const detailId = useId();
   const [action, setAction] = useState<{
@@ -44,25 +46,30 @@ export function FoundInHarnesses({
     sources: FoundSource[];
     source?: FoundSource;
   }>();
+  const [harnessFilter, setHarnessFilter] = useState<EngineId | 'all'>('all');
   const items = FOUND_IN_HARNESSES.filter((item) => item.kind === kind);
+  const visibleItems = harnessFilter === 'all' ? items : items
+    .map((item) => ({ ...item, sources: item.sources.filter((entry) => entry.harness === harnessFilter) }))
+    .filter((item) => item.sources.length > 0);
   const [selectedId, setSelectedId] = useState('');
   const source = action?.source;
   const retry = source && outcomes[source.id] === 'partial';
 
   useEffect(() => {
+    if (inlineReview && action) reviewHeading.current?.focus();
     const modal = dialog.current;
     if (!action || !modal) return;
     if (!modal.open) modal.showModal();
     if (action.source) modal.querySelector('button')?.focus();
-  }, [action]);
+  }, [action, inlineReview]);
 
   const finish = (item: FoundItem, selected: FoundSource, mode: 'copy' | 'move') => {
     const previous = outcomes[selected.id];
-    if (mode === 'move' && selected.moveResult === 'conflict') {
+    if (mode === 'move' && selected.moveResult === 'conflict' && previous !== 'conflict') {
       onOutcome(selected.id, 'conflict');
       return;
     }
-    if (!studioIds.includes(item.id)) onImport(item, selected);
+    if (!studioIds.includes(item.id)) onImport(item, selected, mode);
     if (mode === 'move') {
       onOutcome(selected.id, selected.moveResult === 'partial' && previous !== 'partial' ? 'partial' : 'moved');
     }
@@ -77,7 +84,7 @@ export function FoundInHarnesses({
   const start = (button: HTMLButtonElement, item: FoundItem, mode: 'copy' | 'move', sources: FoundSource[]) => {
     returnFocus.current = { button, heading: button.closest('li')?.querySelector('h4') ?? null };
     const singleSource = sources.length === 1 ? sources[0] : undefined;
-    if (mode === 'copy' && singleSource) {
+    if (mode === 'copy' && singleSource && !inlineReview) {
       finish(item, singleSource, mode);
       requestAnimationFrame(restoreFocus);
       return;
@@ -89,23 +96,35 @@ export function FoundInHarnesses({
   const close = () => {
     dialog.current?.close();
     setAction(undefined);
+    if (inlineReview) requestAnimationFrame(restoreFocus);
   };
 
+  const Review = inlineReview ? 'section' : 'dialog';
   return (
-    <section aria-label="Found in your harnesses" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+    <section aria-label="Found in your harnesses" className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
       <div>
-        <h3 className="text-body font-semibold text-[var(--ink)]">Found in your harnesses</h3>
-        <p className="text-label text-[var(--ink-muted)]">Copy keeps the original in its harness. Move imports one source and removes that original after confirmation.</p>
+        <h3 className="sr-only">Found in your harnesses</h3>
+        <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
       </div>
-      <ul className="divide-y divide-[var(--border-subtle)]">
-        {items.map((item) => {
+      {inlineReview && !action ? (
+        <div className="flex flex-wrap gap-2" aria-label="Filter by harness">
+          <Chip label={`All sources (${items.reduce((count, item) => count + item.sources.filter((entry) => outcomes[entry.id] !== 'moved').length, 0)})`} on={harnessFilter === 'all'} onClick={() => setHarnessFilter('all')} />
+          {ENGINE_IDS.map((engineId) => {
+            const count = items.reduce((total, item) => total + item.sources.filter((entry) => entry.harness === engineId && outcomes[entry.id] !== 'moved').length, 0);
+            return count ? <Chip key={engineId} label={`${ENGINES[engineId].name} (${count})`} on={harnessFilter === engineId} onClick={() => setHarnessFilter(engineId)} /> : null;
+          })}
+        </div>
+      ) : null}
+      <ul hidden={inlineReview && Boolean(action)} className="divide-y divide-[var(--border-subtle)]">
+        {visibleItems.map((item) => {
           const inStudio = studioIds.includes(item.id);
           const sources = item.sources.filter((entry) => outcomes[entry.id] !== 'moved');
           return (
-            <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 py-2">
-              <div className="min-w-0 space-y-1">
-                <h4 tabIndex={-1} className={`text-body text-[var(--ink)] ${FOCUS}`}>{item.name}</h4>
-                <p className="text-label text-[var(--ink-muted)]">{item.detail}</p>
+            <li key={item.id} className="flex flex-wrap items-start gap-3 py-4">
+              {kind === 'mcp' && <AppTile name={item.name.replace(/ MCP$/, '')} />}
+              <div className="min-w-0 flex-1 basis-48 space-y-1 break-words">
+                <h4 tabIndex={-1} className={`text-body font-semibold text-[var(--ink)] ${FOCUS}`}>{item.name}</h4>
+                <p className="text-body-sm text-[var(--ink-secondary)]">{item.detail}</p>
                 <ul aria-label={`Sources for ${item.name}`} className="space-y-1">
                   {item.sources.map((entry) => {
                     const outcome = outcomes[entry.id];
@@ -122,6 +141,7 @@ export function FoundInHarnesses({
                   })}
                 </ul>
                 {item.inherited ? <p className="text-label text-[var(--ink-muted)]">Native access is managed by the harness.</p> : null}
+                {!inStudio && studioMatches.includes(item.id) ? <p className="text-label text-[var(--ink-muted)]">Possible Studio match</p> : null}
                 {inStudio && sources.length > 0 ? <p className="text-label text-[var(--ink-muted)]">Harness originals retain native access independently of Studio scope.</p> : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -151,19 +171,20 @@ export function FoundInHarnesses({
           );
         })}
       </ul>
-      <dialog
-        ref={dialog}
+      <Review
+        hidden={inlineReview && !action}
+        ref={inlineReview ? undefined : dialog}
         aria-labelledby={titleId}
         aria-describedby={detailId}
         onClose={() => {
           setAction(undefined);
           restoreFocus();
         }}
-        className="m-auto w-full max-w-md space-y-4 rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60"
+        className={inlineReview ? 'space-y-4 border-t border-[var(--border-subtle)] pt-4' : 'm-auto w-full max-w-md space-y-4 rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[var(--shadow-pop)] backdrop:bg-[var(--canvas)]/60'}
       >
         {action ? (
           <>
-            <h3 id={titleId} className="text-heading font-semibold">{action.mode === 'copy' ? 'Copy' : retry ? 'Retry move of' : 'Move'} {action.item.name}</h3>
+            <h3 id={titleId} ref={reviewHeading} tabIndex={-1} className="text-heading font-semibold">{action.mode === 'copy' ? 'Copy' : retry ? 'Retry move of' : 'Move'} {action.item.name}</h3>
             {source ? (
               <div id={detailId} className="space-y-2 text-body">
                 <p>{ENGINES[source.harness].name}</p>
@@ -171,7 +192,7 @@ export function FoundInHarnesses({
                 {action.mode === 'move' ? (
                   <p>Studio will {retry ? 'verify its saved copy again' : 'verify its copy'} before removing this original. {ENGINES[source.harness].name} will lose native access from this source.</p>
                 ) : (
-                  <p>The original will remain available in {ENGINES[source.harness].name}.</p>
+                  <p>Initial Studio scope: {ENGINES[source.harness].name}. The original stays in the harness.</p>
                 )}
               </div>
             ) : (
@@ -191,7 +212,7 @@ export function FoundInHarnesses({
                 event.preventDefault();
                 if (!source) {
                   const selected = action.sources.find((entry) => entry.id === selectedId);
-                  if (selected && action.mode === 'copy') {
+                  if (selected && action.mode === 'copy' && !inlineReview) {
                     finish(action.item, selected, action.mode);
                     close();
                   } else if (selected) {
@@ -204,11 +225,11 @@ export function FoundInHarnesses({
               }}
             >
               <button type="button" className={BTN.quiet} onClick={close}>Cancel</button>
-              <button type="submit" disabled={!source && !selectedId} className={BTN.accent}>{action.mode === 'copy' ? 'Copy' : source ? 'Confirm move' : 'Continue'}</button>
+              <button type="submit" disabled={!source && !selectedId} className={BTN.accent}>{source ? (action.mode === 'copy' ? 'Confirm copy' : 'Confirm move') : 'Continue'}</button>
             </form>
           </>
         ) : null}
-      </dialog>
+      </Review>
     </section>
   );
 }
@@ -301,44 +322,5 @@ export function AddAppsButton({ agents }: { agents: AgentProfile[] }) {
       <button type="button" className={BTN.accent} onClick={() => setOpen(true)}><Plus className="h-4 w-4" aria-hidden /> Add apps</button>
       {open ? <ConnectorCatalog agents={agents} onClose={() => setOpen(false)} /> : null}
     </>
-  );
-}
-
-/** Agent drawer connectors list, in D63 order: allowed, available in Studio, inherited read-only. */
-export function AgentConnectors({ agent, agents, inherited }: { agent: AgentProfile; agents: AgentProfile[]; inherited: string }) {
-  const store = useConnectors();
-  const [adding, setAdding] = useState(false);
-  const apps = allApps(store.custom).filter((a) => store.connected.includes(a.id));
-  const allowed = apps.filter((a) => store.allowed[a.id]?.includes(agent.id));
-  const available = apps.filter((a) => !store.allowed[a.id]?.includes(agent.id));
-  const row = (a: (typeof apps)[number], on: boolean) => (
-    <li key={a.id} className="flex items-center justify-between gap-3 px-3 py-2">
-      <span>
-        <span className="block text-body text-[var(--ink)]">{a.name}</span>
-        <span className="block text-label text-[var(--ink-muted)]">{on ? `${a.tools.length} tools` : a.line}</span>
-      </span>
-      <input type="checkbox" aria-label={`${a.name} for ${agent.name}`} checked={on} onChange={() => (on ? store.revoke(a.id, agent.id) : store.allow(a.id, [agent.id]))} className="h-4 w-4 accent-[var(--accent-bright)]" />
-    </li>
-  );
-  const group = (title: string, list: typeof apps, on: boolean) => (
-    <section className="space-y-2">
-      <h3 className="text-label font-medium text-[var(--ink-muted)]">{title}</h3>
-      {list.length ? <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{list.map((a) => row(a, on))}</ul> : <p className="text-label text-[var(--ink-muted)]">None</p>}
-    </section>
-  );
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-label font-medium text-[var(--ink-muted)]">Connectors</h3>
-        <button type="button" className={BTN.quiet} onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden /> Add apps</button>
-      </div>
-      {group(`Allowed for ${agent.name}`, allowed, true)}
-      {group('Available in Studio', available, false)}
-      <section className="space-y-2">
-        <h3 className="text-label font-medium text-[var(--ink-muted)]">Inherited from {inherited}</h3>
-        <p className="flex items-center gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3 text-label text-[var(--ink-muted)]"><Lock className="h-4 w-4" aria-hidden /> Managed by the harness; Studio shows them, it does not hand them over.</p>
-      </section>
-      {adding ? <ConnectorCatalog agents={agents} agent={agent} onClose={() => setAdding(false)} /> : null}
-    </div>
   );
 }

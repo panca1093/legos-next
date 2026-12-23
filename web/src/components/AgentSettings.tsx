@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Button, Field, Icon } from 'virtual:legos-design-system';
 import { errorText, type Client, type Page, type Schema } from '../lib/client';
 import { AccessPicker } from './AccessPicker';
 import { AgentIcon, CharacterPicker, characterFor } from './AgentIcon';
-import { EngineSetup, type EngineSelection } from './FirstAgent';
-import { Markdown } from './Markdown';
 import { HarnessIcon, HarnessModelPicker } from './HarnessModelPicker';
 
 type Agent = Schema['Agent'];
 type Routine = Schema['Routine'];
-export type AgentSettingsTarget = 'soul' | 'instructions' | 'memory' | 'tools' | 'skills';
+export type AgentSettingsTarget = 'overview' | 'soul' | 'skillFile' | 'instructions' | 'memory' | 'tools' | 'skills';
 export type AgentTransition = 'archive' | 'restore' | 'delete';
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
@@ -21,9 +19,9 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   </section>;
 }
 
-function Row({ label, value, onClick }: { label: string; value?: React.ReactNode; onClick: () => void }) {
-  return <button type="button" onClick={onClick} data-ds-raw="full-width settings navigation row"
-    className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+function Row({ label, value, onClick, accessibleLabel }: { label: string; value?: React.ReactNode; onClick: () => void; accessibleLabel?: string }) {
+  return <button type="button" onClick={onClick} aria-label={accessibleLabel} data-ds-raw="full-width settings navigation row"
+    className="flex w-full flex-wrap items-center justify-between gap-3 px-3 py-2 text-left text-body text-[var(--ink)] hover:bg-[var(--surface-hover)]">
     <span>{label}</span>
     <span className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]">
       {value}
@@ -64,30 +62,14 @@ export function AgentProfileEditor({ api, agent, onReload }: {
   const [name, setName] = useState(agent.name);
   const [role, setRole] = useState(agent.role);
   const [character, setCharacter] = useState(characterFor(agent).id);
-  const [modelId, setModelId] = useState<string>();
-  const [selection, setSelection] = useState<EngineSelection | null>(null);
-  const [baseModel, setBaseModel] = useState<string>();
-  const armed = useRef(false);
-  const [preview, setPreview] = useState<{ role: string; text: string; hash: string }>();
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const onReady = useCallback((value: EngineSelection | null) => { if (value) { armed.current = true; setBaseModel((prev) => prev ?? value.modelId); } setSelection(value); }, []);
   const editedName = name.trim() !== agent.name;
   const editedRole = role.trim() !== agent.role;
   const editedCharacter = character !== characterFor(agent).id;
-  const editedEngine = Boolean(selection && selection.id !== agent.engine_id);
-  const editedModel = Boolean(selection && selection.modelId && (editedEngine || selection.modelId !== baseModel));
-  const changed = editedName || editedRole || editedCharacter || editedEngine || editedModel;
+  const changed = editedName || editedRole || editedCharacter;
   const path = `/agents/${agent.id}`;
-  const file = `${path}/files/SOUL.md`;
-
-  useEffect(() => {
-    let active = true;
-    api.request<Schema['ChatModels']>(`${path}/chat/model`)
-      .then(({ data }) => { if (active) setModelId(data.current_model_id ?? ''); }, () => { if (active) setModelId(''); });
-    return () => { active = false; };
-  }, [api, path, agent.engine_id]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -104,73 +86,29 @@ export function AgentProfileEditor({ api, agent, onReload }: {
       ...(editedName ? { name: name.trim() } : {}),
       ...(editedRole ? { role: role.trim() } : {}),
       ...(editedCharacter || (editedRole && !agent.character) ? { character } : {}),
-      ...(editedEngine && selection ? { engine_id: selection.id } : {}),
     }, etag ? { 'If-Match': etag } : undefined);
-    if (editedModel && selection) { await api.request(`${path}/chat/model`, 'POST', { model_id: selection.modelId }); setBaseModel(selection.modelId); }
     await onReload();
     setStatus('Profile saved');
   }
 
-  async function previewSoul() {
-    const [{ data: template }, { data: current }] = await Promise.all([
-      api.request<{ role: string; text: string }>(`${path}/soul-template`),
-      api.request<Schema['AgentFile']>(file),
-    ]);
-    if (!current.hash) throw new Error('Could not read the current Soul version.');
-    if (current.text === template.text) {
-      setStatus('Soul already uses this template.');
-      return;
-    }
-    setPreview({ ...template, hash: current.hash });
-  }
-
-  async function applySoul() {
-    if (!preview) return;
-    setPreview(undefined);
-    const { data: current } = await api.request<Agent>(path);
-    if (current.role !== preview.role) throw new Error('Role changed. Preview the new template before applying it.');
-    await api.request(file, 'PUT', { text: preview.text }, { 'If-Match': preview.hash });
-    await onReload();
-    setStatus('Soul updated');
-  }
-
   return <div className="space-y-5">
     <section className="flex flex-col items-center gap-4" aria-label="Edit profile">
-      <CharacterPicker size="sm" value={character} onChange={value => { setCharacter(value); setPreview(undefined); }} />
+      <CharacterPicker size="sm" value={character} onChange={setCharacter} />
       <fieldset disabled={busy} className="grid w-full gap-4 text-left">
         <Field id={nameId} label="Agent name" maxLength={40} value={name}
           onChange={(event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value)} />
         <Field id={roleId} label="Role" maxLength={48} value={role}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => { setRole(event.target.value); setPreview(undefined); }} />
-        {modelId !== undefined && <EngineSetup api={api} onboarding initial={{ engineId: agent.engine_id, modelId }} onReady={onReady} />}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setRole(event.target.value)} />
       </fieldset>
-      <Button size="lg" variant="accent" className="w-full" disabled={busy || !changed || !role.trim() || !name.trim() || (armed.current && !selection)}
+      <Button size="lg" variant="accent" className="w-full" disabled={busy || !changed || !role.trim() || !name.trim()}
         onClick={() => void run(saveProfile)}>Save changes</Button>
-    </section>
-    <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4" aria-label="Role Soul">
-      <h3 className="text-heading">Soul</h3>
-      <p className="text-body text-[var(--ink-muted)]">A role change keeps your current Soul. You can preview and apply the default for the saved role here.</p>
-      {!preview ? <Button variant="quiet" size="sm" disabled={busy || changed} onClick={() => void run(previewSoul)}>Preview role Soul</Button>
-        : <>
-          <div className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
-            <p className="text-heading">Proposed SOUL.md</p>
-            <Markdown document text={preview.text} />
-          </div>
-          <p className="text-body-sm text-[var(--ink-muted)]">Applying this template replaces the current SOUL.md.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" disabled={busy || changed} onClick={() => void run(applySoul)}>
-              Use {preview.role} Soul
-            </Button>
-            <Button variant="quiet" size="sm" disabled={busy} onClick={() => setPreview(undefined)}>Cancel</Button>
-          </div>
-        </>}
     </section>
     {status && <p role="status" className="text-body-sm">{status}</p>}
     {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
 }
 
-export function AgentSettings({ modelPage, onOpenModel, onEditProfile, onOpenOrganization, api, agent, agents, engines, routineList, archived, protectedAgent, onOpen, onReload, onTransition }: {
+export function AgentSettings({ modelPage, onOpenModel, onEditProfile, onOpenOrganization, onOpenBudget, api, agent, agents, engines, routineList, archived, protectedAgent, onReload, onTransition }: {
   api: Client;
   agent: Agent;
   agents: Agent[];
@@ -182,15 +120,30 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, onOpenOrg
   onOpenModel: () => void;
   onEditProfile: () => void;
   onOpenOrganization?: () => void;
-  onOpen: (target: AgentSettingsTarget) => void;
+  onOpenBudget?: () => void;
   onReload: () => Promise<void>;
   onTransition: (action: AgentTransition) => Promise<void>;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<AgentTransition>();
+  const [models, setModels] = useState<Schema['ChatModels']>();
   const engine = engines.find((item) => item.id === agent.engine_id);
   const path = `/agents/${agent.id}`;
+
+  useEffect(() => {
+    if (archived || modelPage) return;
+    let active = true;
+    setModels(undefined);
+    api.request<Schema['ChatModels']>(`${path}/chat/model`).then(({ data }) => {
+      if (active) setModels(data);
+    }, () => { if (active) setModels({}); });
+    return () => { active = false; };
+  }, [api, path, archived, modelPage, agent.engine_id]);
+
+  const model = models?.items?.find(item => item.id === models.current_model_id)?.name ?? models?.current_model_id;
+  const effort = models?.efforts?.find(item => item.id === models.current_effort_id)?.name ?? models?.current_effort_id;
+  const harness = [engine?.name || agent.engine_id, model ?? (models ? 'Model unavailable' : 'Loading model…'), effort].filter(Boolean).join(' · ');
 
   async function update(action: () => Promise<unknown>) {
     setSaving(true);
@@ -222,68 +175,77 @@ export function AgentSettings({ modelPage, onOpenModel, onEditProfile, onOpenOrg
   </section>;
 
   return <div className="space-y-5">
-    {!archived && <button type="button" aria-label="Edit profile" onClick={onEditProfile}
-      className="flex w-full items-center gap-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-3 text-left hover:bg-[var(--surface-hover)]">
-      <AgentIcon agent={agent} size="lg" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-title">{agent.name}</span>
-        <span className="block truncate text-body-sm text-[var(--ink-muted)]">{agent.role}</span>
-      </span>
-      <Icon name="chevronRight" size={14} />
-    </button>}
-    {!archived && <>
-      <Group title="Agent">
-        <Row label="Harness and model" value={<><HarnessIcon id={agent.engine_id} />{engine?.name}</>} onClick={onOpenModel} />
-        {onOpenOrganization && <Row label="Organization" onClick={onOpenOrganization} />}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 text-body text-[var(--ink)]">
+    {agent.soul && <p className="line-clamp-2 whitespace-pre-line text-body-sm text-[var(--ink-secondary)]">{agent.soul.split('\n').find(line => line.trim() && !line.startsWith('#'))}</p>}
+    <Group title="Agent">
+      {archived ? <div className="flex items-center gap-2 px-3 py-2 text-body"><AgentIcon agent={agent} size="sm" />{agent.name} · {agent.role}</div>
+        : <Row label="Edit profile" accessibleLabel="Edit profile" value={<><AgentIcon agent={agent} size="sm" />{agent.name} · {agent.role}</>} onClick={onEditProfile} />}
+      {archived ? <div className="px-3 py-2 text-body">Harness · {engine?.name || agent.engine_id}</div>
+        : <Row label="Harness and model" value={<><HarnessIcon id={agent.engine_id} />{harness}</>} onClick={onOpenModel} />}
+      {!archived && <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-body text-[var(--ink)]">
           Home chat access
           <AccessPicker key={engine?.id} api={api} activeEngine={engine} accessPath={`${path}/chat/access`} />
-        </div>
-      </Group>
-      <Group title="Schedule">
+      </div>}
+    </Group>
+    <Group title="Schedule">
         {routineList.error ? <div className="px-3 py-2 text-body-sm text-[var(--danger)]">
           <p role="alert">{routineList.error}</p><Button variant="quiet" size="sm" onClick={routineList.reload}>Retry</Button>
         </div> : routineList.routines?.length ? routineList.routines.map((item) =>
-          <label key={item.id} className="settings-toggle-row cursor-pointer items-center justify-between gap-3 px-3 py-2">
-            <span><span className="block text-body text-[var(--ink)]">{item.title}</span>
-              <span className="block text-mono font-mono text-[var(--ink-muted)]">{item.cron}</span></span>
-            <input type="checkbox" checked={item.enabled} disabled={saving} className="settings-checkbox"
-              onChange={(e) => {
-                const enabled = e.target.checked;
-                void update(async () => { await patchCurrent(`/routines/${item.id}`, { enabled }); routineList.reload(); });
-              }} />
-          </label>) : <p className="px-3 py-2 text-body-sm text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
-      </Group>
-    </>}
-    <Group title="Soul and memory">
-      <Row label="Soul" onClick={() => onOpen('soul')} />
-      <Row label="Instructions" onClick={() => onOpen('instructions')} />
-      <Row label="Memory" onClick={() => onOpen('memory')} />
+          <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-body text-[var(--ink)]">{item.title}</div>
+              <div className="text-body-sm text-[var(--ink-secondary)]">{describeSchedule(item.cron)} · Daemon local time</div>
+              <details className="text-body-sm text-[var(--ink-secondary)]">
+                <summary>Original expression</summary>
+                <code className="break-words font-mono text-mono">{item.cron}</code>
+              </details>
+            </div>
+            <label className="settings-toggle-row gap-2 text-body-sm">
+              <span>{item.enabled ? 'On' : 'Off'}</span>
+              <input type="checkbox" aria-label={`Enable ${item.title}`} checked={item.enabled} disabled={saving || archived} className="settings-checkbox"
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  void update(async () => { await patchCurrent(`/routines/${item.id}`, { enabled }); routineList.reload(); });
+                }} />
+            </label>
+          </div>) : <p className="px-3 py-2 text-body-sm text-[var(--ink-muted)]">{routineList.routines ? 'No routines yet' : 'Loading routines…'}</p>}
     </Group>
-    {!archived && <Group title="Access">
-      <Row label="Tools" onClick={() => onOpen('tools')} />
-      <Row label="Skills" onClick={() => onOpen('skills')} />
+    {!archived && (onOpenOrganization || onOpenBudget) && <Group title="Organization and budget">
+      {onOpenOrganization && <Row label="Organization" value={agents.find(item => item.id === agent.reports_to)?.name ?? (agent.reports_to === 'human' ? 'Human Board' : undefined)} onClick={onOpenOrganization} />}
+      {onOpenBudget && <Row label="Manage profile limits" value={agent.budget_monthly_usd == null ? 'No monthly cap' : `${agent.budget_monthly_usd} USD per month`} onClick={onOpenBudget} />}
     </Group>}
-    <Group title="Archive">
+    <Group title="Agent status">
       <div className="space-y-2 px-3 py-2">
+        {archived && <p className="text-body-sm text-[var(--ink-secondary)]">Identity files and memory are read-only.</p>}
         {confirming ? <>
           <p className="text-body-sm text-[var(--ink-muted)]">{confirming === 'delete'
             ? `Permanently delete ${agent.name}, its identity files and private memory? Shared memory and historical attribution are kept.`
+            : confirming === 'restore' ? `Restore access to ${agent.name} so it can accept new work?`
             : `Archive ${agent.name} and stop it from accepting new work? You can restore it at any time.`}</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming(undefined)}>Cancel</Button>
-            <Button variant="danger" size="sm" disabled={saving}
+            <Button variant={confirming === 'restore' ? 'accent' : 'danger'} size="sm" disabled={saving}
               onClick={() => void update(() => onTransition(confirming)).then((ok) => { if (ok) setConfirming(undefined); })}>
-              {confirming === 'delete' ? 'Confirm permanent deletion' : 'Confirm archive'}
+              {confirming === 'delete' ? 'Confirm permanent deletion' : confirming === 'restore' ? 'Confirm restore' : 'Confirm archive'}
             </Button>
           </div>
         </> : archived ? <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" size="sm" disabled={saving} onClick={() => void update(() => onTransition('restore'))}>Restore</Button>
-          <Button variant="danger" size="sm" disabled={saving} onClick={() => setConfirming('delete')}>Delete permanently</Button>
-        </div> : protectedAgent ? <p className="text-body-sm text-[var(--ink-muted)]">This agent is protected from archiving.</p>
+          <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming('restore')}>Restore</Button>
+          {!protectedAgent && <Button variant="danger" size="sm" disabled={saving} onClick={() => setConfirming('delete')}>Delete permanently</Button>}
+        </div> : protectedAgent ? <p className="text-body-sm text-[var(--ink-muted)]">This agent is protected from archiving and deletion.</p>
           : <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming('archive')}>Archive agent</Button>}
       </div>
     </Group>
     {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
+}
+
+export function describeSchedule(cron: string) {
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = cron.trim().split(/\s+/);
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || dayOfMonth !== '*' || month !== '*') return 'Cron schedule';
+  const time = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+  if (dayOfWeek === '*') return `Daily at ${time}`;
+  if (dayOfWeek === '1-5') return `Weekdays at ${time}`;
+  if (/^[0-6]$/.test(dayOfWeek)) return `Every ${days[Number(dayOfWeek)]} at ${time}`;
+  return 'Cron schedule';
 }

@@ -258,6 +258,37 @@ async fn get_skill(Params(slug): Params<String>, req: Request) -> Result<Respons
     ))
 }
 
+fn apply_scope_change(mut current: Value, change: &Value) -> Result<Value> {
+    let before = mcp::validate_scope(&change["before"])?;
+    let after = mcp::validate_scope(&change["after"])?;
+    let conflict =
+        || Error::conflict("Skill access changed. Review the latest grants and try again.");
+    if before["harnesses"] != after["harnesses"] {
+        if current["harnesses"] != before["harnesses"] && current["harnesses"] != after["harnesses"]
+        {
+            return Err(conflict());
+        }
+        current["harnesses"] = after["harnesses"].clone();
+    }
+    let agents = current["agents"].as_object_mut().ok_or_else(conflict)?;
+    let old = before["agents"].as_object().unwrap();
+    let new = after["agents"].as_object().unwrap();
+    for id in old.keys().chain(new.keys()) {
+        if old.get(id) == new.get(id) || agents.get(id) == new.get(id) {
+            continue;
+        }
+        if agents.get(id) != old.get(id) {
+            return Err(conflict());
+        }
+        if let Some(grant) = new.get(id) {
+            agents.insert(id.clone(), grant.clone());
+        } else {
+            agents.remove(id);
+        }
+    }
+    Ok(current)
+}
+
 async fn update_skill(
     daemon: Inject<Daemon>,
     Params(slug): Params<String>,
@@ -265,9 +296,13 @@ async fn update_skill(
 ) -> Result<Response> {
     auth(req.headers()).await?;
     let input = body(&req)?;
+    let change = input.get("scope_change");
+    if change.is_some() && input.get("scope").is_some() {
+        return Err(Error::invalid("Choose either scope or scope_change"));
+    }
     let enabled = match input.get("enabled") {
         Some(Value::Bool(flag)) => Some(*flag),
-        None if input.get("scope").is_some() => None,
+        None if input.get("scope").is_some() || change.is_some() => None,
         _ => return Err(Error::invalid("enabled must be a boolean")),
     };
     let scope = input.get("scope").map(mcp::validate_scope).transpose()?;
@@ -281,6 +316,12 @@ async fn update_skill(
     .await?;
     let Some(hash) = latest_hash else {
         return Err(Error::not_found());
+    };
+    let scope = if let Some(change) = change {
+        let mut policy = skill_policy(&mut tx, &slug).await?;
+        Some(apply_scope_change(policy["scope"].take(), change)?)
+    } else {
+        scope
     };
     if enabled == Some(false) {
         let records: Vec<(String, String, String, String)> = sqlx::query_as(

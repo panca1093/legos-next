@@ -14,7 +14,7 @@ export function ConnectorSteps({ app, agents, agent, onBack, onDone }: {
   agents: AgentProfile[];
   agent?: AgentProfile;
   onBack: () => void;
-  onDone: () => void;
+  onDone: (agents: string[], tools: string[]) => void;
 }) {
   const store = useConnectors();
   const signedIn = store.connected.includes(app.id) && !store.expired.includes(app.id);
@@ -27,7 +27,7 @@ export function ConnectorSteps({ app, agents, agent, onBack, onDone }: {
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const finish = () => {
     if (picked.length) store.allow(app.id, picked);
-    onDone();
+    onDone(picked, tools);
   };
 
   return (

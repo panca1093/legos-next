@@ -117,10 +117,10 @@ precmd() {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
   const socketPaths = [];
-  async function studioPage(device) {
+  async function studioPage(device, kind = 'local') {
     const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
     await context.addInitScript((pairing) => sessionStorage.setItem('legos.pairing', pairing),
-      JSON.stringify({ origin, token: device.token, deviceId: device.device.id }));
+      JSON.stringify({ id: 'f2-node', origin, token: device.token, deviceId: device.device.id, kind }));
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     page.on('pageerror', (error) => errors.push(error.message));
@@ -141,10 +141,10 @@ precmd() {
   const guestPage = await studioPage(guest);
   const toggle = (page) => page.getByRole('button', { name: 'Toggle terminal' });
   const account = (page) => page.getByRole('button', { name: 'Account menu' });
-  const settings = async () => {
-    await account(ownerPage).click();
-    await ownerPage.getByRole('button', { name: 'Settings, MCP & skills' }).click();
-    await ownerPage.getByRole('region', { name: 'Terminal permissions' }).waitFor();
+  const settings = async (page = ownerPage) => {
+    await account(page).click();
+    await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
+    await page.getByRole('region', { name: 'Terminal permissions' }).waitFor();
   };
   await toggle(ownerPage).waitFor();
   assert.equal(await toggle(guestPage).count(), 0);
@@ -379,9 +379,77 @@ precmd() {
   await eventually(async () => (await api('/terminals')).items.length === 2, 'revoking device closes only the guest terminal');
   await ownerPage.getByRole('checkbox', { name: 'Enable terminals on this node' }).click();
   await toggle(ownerPage).waitFor({ state: 'hidden' });
+  assert.equal((await api('/terminals', 'GET', undefined, 403)).detail, 'terminal_disabled');
+
+  const remotePage = await studioPage(pair, 'remote');
+  await settings(remotePage);
+  assert(await remotePage.getByRole('checkbox', { name: 'Enable terminals on this node' }).isDisabled());
+  await remotePage.getByText('studio config set terminal.enabled true', { exact: true }).waitFor();
+  await remotePage.close();
+  await settings(guestPage);
+  assert(await guestPage.getByRole('checkbox', { name: 'Enable terminals on this node' }).isDisabled());
+  assert(await guestPage.getByRole('checkbox', { name: 'Terminal permission for F2 owner' }).isDisabled());
+  assert(await guestPage.getByRole('button', { name: 'Revoke F2 owner' }).isDisabled());
+  assert.equal(await guestPage.getByRole('region', { name: 'Pending approvals' }).count(), 0);
+  await guestPage.getByRole('button', { name: 'Back from settings' }).click();
+
   await api('/node/settings', 'PATCH', { terminal: { enabled: true } });
   await toggle(ownerPage).waitFor();
   assert.deepEqual((await api('/terminals')).items, []);
+  step('General closes terminals when either gate is disabled, and honors remote and device authorization');
+
+  const general = ownerPage.getByRole('region', { name: 'General', exact: true });
+  const policy = general.getByRole('combobox', { name: 'Chat access' });
+  const defaultPolicy = (await api('/workspace/settings')).default_policy;
+  assert.equal(await policy.inputValue(), defaultPolicy);
+  await policy.selectOption('full-access');
+  await general.getByRole('button', { name: 'Cancel access change' }).click();
+  assert.equal(await policy.inputValue(), defaultPolicy);
+  assert.equal((await api('/workspace/settings')).default_policy, defaultPolicy);
+  await policy.selectOption('full-access');
+  await general.getByRole('button', { name: 'Confirm access change' }).click();
+  await eventually(async () => (await api('/workspace/settings')).default_policy === 'full-access', 'confirmed broader default saved');
+  await policy.selectOption(defaultPolicy);
+  await eventually(async () => (await api('/workspace/settings')).default_policy === defaultPolicy, 'narrower default saved immediately');
+  await general.getByText('Auto-save space memory', { exact: true }).waitFor();
+  assert.equal(await general.getByText('Unavailable · Runtime support is unverified.', { exact: true }).count(), 2);
+  const system = general.getByRole('region', { name: 'System' });
+  await system.getByText(origin, { exact: true }).waitFor();
+  await system.getByText((await api('/node')).version, { exact: false }).waitFor();
+  await system.getByText('Connected', { exact: true }).waitFor();
+  for (const theme of ['light', 'dark']) {
+    const themeLabel = theme[0].toUpperCase() + theme.slice(1);
+    const switchTheme = general.getByRole('button', { name: `Switch to ${theme}`, exact: true });
+    if (await switchTheme.count()) await switchTheme.click();
+    await general.getByText(themeLabel, { exact: true }).waitFor();
+    await general.getByRole('heading', { name: 'Workspace defaults' }).scrollIntoViewIfNeeded();
+    await ownerPage.screenshot({ path: join(shots, `g13-general-${theme}.png`), animations: 'disabled' });
+  }
+  step('General confirms broader workspace access, saves narrower access directly, and shows theme and system details');
+
+  const organization = general.getByRole('button', { name: 'View organization' });
+  await organization.click();
+  await ownerPage.getByRole('heading', { name: 'Org chart & structured A2A' }).waitFor();
+  await ownerPage.getByRole('button', { name: 'Back to Settings' }).click();
+  await organization.waitFor();
+  assert(await organization.evaluate((button) => document.activeElement === button));
+  const requested = await api('/pair-requests', 'POST', { device_name: 'F2 disposable', platform: 'macos' }, 201, '');
+  await general.getByRole('region', { name: 'Pending approvals' }).getByRole('button', { name: 'Approve', exact: true }).click();
+  const approval = await fetch(`${origin}/api/v1/pair-requests/${requested.id}`, { headers: { 'X-Pair-Secret': requested.secret } });
+  assert.equal(approval.status, 200);
+  const disposable = await approval.json();
+  assert.equal(disposable.state, 'approved');
+  const revoke = general.getByRole('button', { name: 'Revoke F2 disposable' });
+  await revoke.click();
+  await general.getByRole('button', { name: 'Cancel revocation' }).click();
+  const remainsPaired = await api('/devices', 'GET', undefined, 200, disposable.token);
+  assert(remainsPaired.items.some(({ id, revoked_at }) => id === disposable.device.id && !revoked_at));
+  await revoke.click();
+  await general.getByRole('button', { name: 'Confirm revocation' }).click();
+  await revoke.waitFor({ state: 'hidden' });
+  await api('/devices', 'GET', undefined, 401, disposable.token);
+  step('General approves a disposable device, cancels revocation, then confirms revocation and invalidates its token');
+
   const emptyPage = await studioPage(pair);
   await emptyPage.getByRole('button', { name: 'New session in Empty Space' }).click();
   await emptyPage.keyboard.press('Meta+j');

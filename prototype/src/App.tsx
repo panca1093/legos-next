@@ -26,6 +26,8 @@ import {
 import { AddSpaceModal } from './components/AddSpaceModal';
 import { SpaceSettingsDialog } from './components/SpaceSettingsDialog';
 import { AgentIcon } from './components/AgentIcon';
+import { AgentPage, AGENT_TABS, type PanelTab } from './components/AgentPage';
+import { AGENT_FILES } from './data/agentHome';
 import { AgentsView } from './components/AgentsView';
 import { ChatThread } from './components/ChatThread';
 import { CodeViewer } from './components/CodeViewer';
@@ -141,12 +143,19 @@ export default function App() {
   const [view, setView] = useState<NavView>(TOUR_PARAM ? 'sessions' : (['settings', 'agents'] as const).find((v) => v === new URLSearchParams(window.location.search).get('view')) ?? 'home');
   const update = useAppUpdate();
   const openWorkerRef = useRef(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    const section = new URLSearchParams(window.location.search).get('section');
+    return section === 'mcp' || section === 'skills' ? section : 'general';
+  });
+  const [openCatalog, setOpenCatalog] = useState(false);
+  const [fromStudio, setFromStudio] = useState(false);
+  const [settingsCaller, setSettingsCaller] = useState<NavView>('home');
+  const [settingsAgent, setSettingsAgent] = useState<{ agentId: string; capabilityId?: string }>();
   const [activityOpen, setActivityOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [tour, setTour] = useState(TOUR_PARAM);
-  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3' || (localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM));
+  const [onboardingV3, setOnboardingV3] = useState(() => new URLSearchParams(window.location.search).get('onboarding') === 'v0.3' || (localStorage.getItem(ONBOARDED_KEY) !== 'true' && !TOUR_PARAM && view !== 'settings' && view !== 'agents'));
   const [layout, setLayout] = useState<PaneLayout>(loadLayout);
   const [chatPrefs, setChatPrefs] = useState<ChatPrefs>(loadChatPrefs);
   useEffect(() => {
@@ -162,6 +171,15 @@ export default function App() {
   // Core workspace collections
   const [spaces, setSpaces] = useState<WorkspaceSpace[]>(INITIAL_SPACES);
   const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
+  const [agentPanel, setAgentPanel] = useState<{ id: string; tab: PanelTab }>();
+  const [agentFiles, setAgentFiles] = useState<Record<string, Record<string, string>>>({});
+  const filesFor = (agent: AgentProfile) => agentFiles[agent.id] ?? {
+    ...AGENT_FILES,
+    'SOUL.md': `# ${agent.name}\n\n${agent.soul}\n`,
+  };
+  const saveAgentFile = (agent: AgentProfile, name: string, content: string) => {
+    setAgentFiles((prev) => ({ ...prev, [agent.id]: { ...filesFor(agent), ...prev[agent.id], [name]: content } }));
+  };
   const [agents, setAgents] = useState<AgentProfile[]>(INITIAL_AGENTS);
   const [a2aPackets, setA2aPackets] = useState<A2APacket[]>(INITIAL_A2A_PACKETS);
   const [mcpServers, setMcpServers] = useState<McpServer[]>(INITIAL_MCP_SERVERS);
@@ -307,9 +325,17 @@ export default function App() {
   }, []);
 
   const navigateView = useCallback((nextView: NavView, nextSettingsTab?: SettingsTab) => {
+    if (nextView !== 'settings' || view !== 'settings') {
+      setSettingsAgent(undefined);
+      setFromStudio(false);
+    }
+    if (nextView === 'settings' && view !== 'settings') {
+      setSettingsCaller(view);
+      setOpenCatalog(view === 'home' && nextSettingsTab === 'mcp');
+    }
     setView(nextView);
     if (nextSettingsTab) setSettingsTab(nextSettingsTab);
-  }, []);
+  }, [view]);
 
   // Tabs belong to a space; the strip shows the active space's tabs plus the global ones (new, terminal).
   const scopeOf = useCallback(
@@ -1131,7 +1157,12 @@ export default function App() {
 
   const agentById = (id: string) => agents.find((a) => a.id === id) || agents[0];
 
+  const agentTab = agentPanel?.id === activeTab ? agentPanel.tab : 'home';
+  const setAgentTab = (tab: PanelTab) => setAgentPanel({ id: activeTab, tab });
   const activeSession = sessions.find((s) => s.id === activeTab);
+  const chatAgent = activeSession?.spaceId === 'direct'
+    ? agents.find((agent) => agent.id === activeSession.leadAgentId)
+    : undefined;
   const activeFilePath = activeTab.startsWith('file:') ? activeTab.slice(5) : null;
   const activeFile = activeFilePath
     ? files.find((f) => f.path === activeFilePath) || files[0]
@@ -1482,19 +1513,17 @@ export default function App() {
   return (
     <div className="h-screen w-screen text-[var(--ink)]">
       <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--surface)]">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="prototype-shell relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* 1. Icon rail: one panel together with the sidebar */}
       <NavRail
         view={view}
-        onChangeView={(v) => { setActivityOpen(false); setView(v); if (v === 'sessions') setSidebarOpen(true); }}
+        onChangeView={(v) => { setActivityOpen(false); navigateView(v); if (v === 'sessions') setSidebarOpen(true); }}
         activityOpen={activityOpen && sidebarOpen && (isStudioPage || view === 'sessions')}
         onActivity={() => {
           if (!isStudioPage) setView('sessions');
           setSidebarOpen(true);
           setActivityOpen(true);
         }}
-        onTheme={() => setDark(d => !d)}
-        dark={dark}
         needsCount={needsCount}
         accountOpen={accountOpen}
         onToggleAccount={() => setAccountOpen((v) => !v)}
@@ -1503,7 +1532,7 @@ export default function App() {
       {/* Account Popover */}
       {accountOpen ? (
         <div
-          className="fixed bottom-12 left-[3.25rem] z-40 w-64 rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]"
+          className="fixed bottom-12 left-[var(--prototype-rail-width)] z-40 w-64 rounded-ds-lg border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)]"
           role="dialog"
           aria-label="Account profile"
         >
@@ -1830,14 +1859,14 @@ export default function App() {
                     className="flex items-center gap-1"
                   >
                     {(
-                      [
+                      chatAgent ? AGENT_TABS : [
                         { id: 'explorer' as const, label: 'Explorer', icon: FolderTree },
                         { id: 'memory' as const, label: 'Space memory', icon: Brain },
                         { id: 'history' as const, label: 'Session history', icon: History },
                       ] as const
                     ).map((item) => {
                       const Icon = item.icon;
-                      const isSelected = inspectorTab === item.id;
+                      const isSelected = (chatAgent ? agentTab : inspectorTab) === item.id;
                       return (
                         <button
                           key={item.id}
@@ -1846,7 +1875,10 @@ export default function App() {
                           aria-selected={isSelected}
                           aria-label={item.label}
                           title={item.label}
-                          onClick={() => setInspectorTab(item.id)}
+                          onClick={() => {
+                            if (item.id === 'explorer' || item.id === 'memory' || item.id === 'history') setInspectorTab(item.id);
+                            else setAgentTab(item.id);
+                          }}
                           className={`relative flex h-7 w-7 items-center justify-center rounded-ds-sm transition-colors ${
                             isSelected
                               ? 'bg-[var(--surface)] text-[var(--accent)] shadow-[var(--shadow-frame)] ring-1 ring-[var(--border-subtle)]'
@@ -2135,7 +2167,35 @@ export default function App() {
                 onChange={setPane('inspector')}
               />
             ) : null}
-            {inspectorOpen ? (
+            {inspectorOpen && chatAgent ? (
+              <AgentPage
+                key={chatAgent.id}
+                sessions={sessions}
+                spaces={spaces}
+                onChat={openTab}
+                agent={chatAgent}
+                agents={agents}
+                archived={false}
+                mcpServers={mcpServers}
+                inspector={{
+                  width: layout.inspector,
+                  tab: agentTab,
+                  onTab: setAgentTab,
+                  activeId: activeTab,
+                }}
+                files={filesFor(chatAgent)}
+                onSaveFile={(name, value) => saveAgentFile(chatAgent, name, value)}
+                onSave={(patch) => handleSaveAgent({ ...chatAgent, ...patch }, false)}
+                onOpenSettings={(tab, target) => {
+                  setSettingsCaller('sessions');
+                  setFromStudio(false);
+                  setOpenCatalog(false);
+                  setSettingsAgent(target);
+                  setSettingsTab(tab);
+                  setView('settings');
+                }}
+              />
+            ) : inspectorOpen ? (
               <RightInspector
                 spaces={spaces}
                 width={layout.inspector}
@@ -2170,6 +2230,11 @@ export default function App() {
 
       {view === 'agents' ? (
         <AgentsView
+          sessions={sessions}
+          spaces={spaces}
+          onChat={openTab}
+          filesFor={filesFor}
+          saveAgentFile={saveAgentFile}
           agents={agents}
           a2aPackets={a2aPackets}
           healthzState={healthzState}
@@ -2178,8 +2243,17 @@ export default function App() {
           onSaveAgent={handleSaveAgent}
           onDispatchA2A={handleDispatchA2A}
           mcpServers={mcpServers}
-          onOpenSettings={(tab) => { setSettingsTab(tab); setView('settings'); }}
-          initialAgentId={new URLSearchParams(window.location.search).get('agent') ?? undefined}
+          onOpenSettings={(tab, target) => {
+            if (!fromStudio) setSettingsCaller('agents');
+            setOpenCatalog(false);
+            setSettingsAgent(target);
+            setSettingsTab(tab);
+            setView('settings');
+          }}
+          initialAgentSettings={settingsAgent ? settingsTab === 'skills' ? 'skills' : 'tools' : undefined}
+          onBackFromAgentSettings={fromStudio ? () => setView('settings') : undefined}
+          onChangeMcpServer={(server) => setMcpServers((prev) => prev.map((m) => m.id === server.id ? server : m))}
+          initialAgentId={settingsAgent?.agentId ?? new URLSearchParams(window.location.search).get('agent') ?? undefined}
         />
       ) : null}
 
@@ -2187,9 +2261,17 @@ export default function App() {
 
       {view === 'metrics' ? <MetricsView agents={agents} /> : null}
 
-      {view === 'settings' ? (
+      <div className={view === 'settings' ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
         <SettingsView
-          onOrganization={() => setView('agents')}
+          onBack={() => setView(settingsCaller)}
+          openCatalog={openCatalog}
+          initialServerId={settingsAgent?.capabilityId}
+          onViewAgent={(agentId, capabilityId) => {
+            setFromStudio(true);
+            setSettingsAgent({ agentId, capabilityId });
+            setView('agents');
+          }}
+          onOrganization={() => navigateView('agents')}
           update={update}
           activeTab={settingsTab}
           onChangeTab={setSettingsTab}
@@ -2251,7 +2333,7 @@ export default function App() {
           }
           onAddSkill={(skill) => setPluginSkills((prev) => [skill, ...prev])}
         />
-      ) : null}
+      </div>
 
       </div>
 

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -26,13 +26,19 @@ const pass = (m) => console.log('PASS', m);
 
 // Temporary fake HOME written by the harness (state_dir/home): never the real home.
 const home = join(state.state_dir, 'home');
-assert(home.startsWith(tmpdir()) || home.includes('legos-verify-'), 'fake home must be the isolated one');
+assert.match(realpathSync(home), /\/legos-verify-[\w.-]+\/home$/);
+const skillsDir = join(home, '.claude/skills');
+const skillPath = join(skillsDir, 'review-helper/SKILL.md');
+const codex = join(home, '.codex/config.toml');
+mkdirSync(join(home, '.codex'), { recursive: true });
+appendFileSync(codex, "\n[mcp_servers.harness-demo]\ncommand = '/usr/bin/true'\n");
 const claudeJson = join(home, '.claude.json');
 mkdirSync(join(home, '.claude/skills/review-helper'), { recursive: true });
-writeFileSync(claudeJson, JSON.stringify({ mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
-writeFileSync(join(home, '.claude/skills/review-helper/SKILL.md'), '---\nname: Review Helper\ndescription: Fixture skill\n---\nReview.\n');
+writeFileSync(claudeJson, JSON.stringify({ claudeAiMcpServers: { 'Fixture connector': { url: 'http://127.0.0.1:9/mcp' } }, mcpServers: { 'harness-demo': { type: 'stdio', command: '/usr/bin/true', args: [] } } }, null, 2));
+writeFileSync(skillPath, '---\nname: Review Helper\ndescription: Fixture skill\n---\nReview.\n');
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const before = sha(claudeJson);
+const beforeCodex = sha(codex);
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -52,19 +58,193 @@ try {
   await page.addInitScript((v) => sessionStorage.setItem('legos.pairing', v), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
   await page.goto(state.web_url);
 
-  // CP-8/CP-11: Settings > MCP Connections
+  const rail = page.getByRole('navigation', { name: 'Primary navigation' });
+  const settings = button('Settings', rail);
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  const back = button('Back from settings');
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  await composer.click();
+  await page.keyboard.insertText('Unsent settings draft');
+  if (process.argv.includes('--home-intro')) {
+    const connect = button('Connect an app');
+    await connect.click();
+    const dialog = page.getByRole('dialog', { name: 'Add apps' });
+    await button('Close', dialog).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert(await connect.evaluate((el) => document.activeElement === el));
+    assert.equal(await composer.textContent(), 'Unsent settings draft');
+    pass('G13 Home opens Add apps and close restores focus and draft');
+  }
+  const filter = page.getByRole('searchbox', { name: 'Filter workspace' });
+  await filter.fill('Rhea');
+  const toggle = button('Toggle inspector');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  const tools = page.getByRole('tablist', { name: 'Agent inspector' }).getByRole('tab', { name: 'Tools' });
+  const prediction = (kind) => page.waitForResponse((r) => r.url().endsWith('/agents/' + lead + '/capabilities?chat_kind=' + kind));
+  const homePrediction = prediction('home');
+  await tools.click();
+  assert.equal((await (await homePrediction).json()).chat_kind, 'home');
+  const found = page.getByRole('region', { name: 'Found in your harnesses' });
+  await page.route('**/api/v1/harness/found', (route) => route.abort('failed'), { times: 1 });
+  for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
+    const caller = button(entry);
+    await caller.click();
+    assert.equal(await button(section, sections).getAttribute('aria-current'), 'page');
+    if (section === 'Apps & MCP') {
+      await found.getByText(/Could not scan harnesses/).waitFor();
+      assert.equal(await found.getByText(/Nothing found/).count(), 0);
+      await button('Retry scan', found).click();
+      await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+      pass('G13 scan failure and retry');
+    }
+    await back.click();
+    assert(await caller.evaluate((el) => document.activeElement === el));
+    assert.equal(await tools.getAttribute('aria-selected'), 'true');
+    assert.equal(await filter.inputValue(), 'Rhea');
+    assert.equal(await composer.textContent(), 'Unsent settings draft');
+  }
+  pass('G13 inspector destinations preserve the selected tab, focus, filter and draft');
+  const usage = '**/api/v1/workspace/settings';
+  const withoutSpend = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    delete data.spend;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(usage, withoutSpend);
+  await settings.click();
+  assert.equal(await sections.count(), 1, 'Settings provides persistent section navigation');
+  for (const label of ['General', 'Apps & MCP', 'Skills']) {
+    await button(label, sections).click();
+    assert.equal(await button(label, sections).getAttribute('aria-current'), 'page');
+    if (label === 'General') {
+      await page.getByText(/USD spent: Unknown · Unpriced tokens used: Unknown · Resets: Unknown/).waitFor();
+      await page.unroute(usage, withoutSpend);
+      pass('G13 missing usage and reset information stays unknown');
+    }
+  }
+  await button('Back from settings').click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Settings');
+  pass('G13 rail navigation and return focus');
+
+  // CP-8/CP-11: Settings > Apps & MCP
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
-  const found = page.getByRole('region', { name: 'Found in your harnesses' });
-  await found.getByRole('heading', { name: /harness-demo/ }).waitFor();
+  await button('Apps & MCP', sections).click();
+  const apps = page.getByRole('navigation', { name: 'Apps & MCP sections' });
+  await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
   await found.getByText(home, { exact: false }).first().waitFor();
-  pass('CP-4/8 Found in your harnesses lists the fake-HOME server');
-  await page.getByRole('tab', { name: /Plugin Skills/ }).click();
-  await page.getByRole('region', { name: 'Found in your harnesses' }).getByRole('heading', { name: /Review Helper/ }).waitFor();
-  pass('CP-4/8 Found in your harnesses lists the fake-HOME skill');
-  await page.getByRole('tab', { name: /MCP Connections/ }).click();
-
+  await found.getByText('Inherited', { exact: true }).waitFor();
+  assert.equal(await button(/^(Copy|Move) Fixture connector/, found).count(), 0);
+  await shot('g13-discovery');
+  await button('Move harness-demo', found).click();
+  await button('Cancel', found).click();
+  await button('Copy harness-demo', found).click();
+  assert.equal(await found.getByRole('radio').count(), 2);
+  await found.getByRole('radio', { name: /Claude/ }).check();
+  await button('Continue', found).click();
+  await found.getByText('Initial Studio scope: Claude.').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot('g13-copy-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Confirm copy', found).click();
+  await found.getByText(/Copied harness-demo/).waitFor();
+  const copies = (await servers()).filter((s) => s.name === 'harness-demo');
+  assert.equal(copies.length, 1);
+  assert.deepEqual(copies[0].scope.harnesses, ['claude']);
+  assert.equal(sha(claudeJson), before);
+  assert.equal(sha(codex), beforeCodex);
+  pass('G13 inherited access, duplicate chooser, cancel and scoped Copy preserve both files');
+  await button('Studio managed', apps).click();
+  await button('Review harness-demo').click();
+  await page.getByText(/Claude original detected/).waitFor();
+  await button('Agent access').click();
+  const agentDialog = page.getByRole('dialog', { name: 'Rhea settings' });
+  const viewAgent = button('View Rhea’s tools');
+  const demo = agentDialog.getByRole('region', { name: 'harness-demo', exact: true });
+  const manageDemo = button('Manage harness-demo in Studio', demo);
+  const studioGrant = page.getByLabel('Studio grant for Rhea', { exact: true });
+  const agentGrant = demo.getByLabel('Studio grant for harness-demo');
+  const focused = async locator => locator.evaluate(el => document.activeElement === el);
+  await viewAgent.click();
+  await manageDemo.waitFor();
+  assert(await focused(manageDemo));
+  await demo.getByText(/Claude original detected/).waitFor();
+  await agentGrant.selectOption('include');
+  await demo.getByText(/All tools via Studio · Agent override/).waitFor();
+  await manageDemo.click();
+  await agentDialog.waitFor({ state: 'hidden' });
+  assert(await focused(viewAgent));
+  assert.equal(await studioGrant.inputValue(), 'include');
+  await page.getByLabel('Tools for Rhea').selectOption('none');
+  await page.getByText('No tools via Studio', { exact: true }).waitFor();
+  await viewAgent.click();
+  await demo.getByText(/No tools via Studio/).waitFor();
+  await agentGrant.selectOption('exclude');
+  await demo.getByText(/Excluded from Studio sessions · Agent override/).waitFor();
+  await demo.getByText(/Claude original detected/).waitFor();
+  await shot('g13-agent-exclusion');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await agentDialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth));
+  await shot('g13-agent-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Close agent settings', agentDialog).click();
+  assert.equal(await studioGrant.inputValue(), 'exclude');
+  await page.route('**/api/v1/harness/found', route => route.abort(), { times: 1 });
+  await viewAgent.click();
+  await demo.getByText('Native access unknown').waitFor();
+  await button('Retry apps and skills', agentDialog).click();
+  await demo.getByText(/Claude original detected/).waitFor();
+  await agentGrant.selectOption('default');
+  await demo.getByText(/Default harness scope/).waitFor();
+  await page.keyboard.press('Escape');
+  await agentDialog.waitFor({ state: 'hidden' });
+  assert.equal(await studioGrant.inputValue(), 'default');
+  pass('G13 Studio → Rhea restores focus, matches grants and keeps independent native evidence after exclusion');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await shot('g13-scope-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button('Back to Apps & MCP').click();
+  await button('Skills', sections).click();
+  await button('Add skill').click();
+  await button('Discover in harnesses').click();
+  const confirmMove = async () => {
+    const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
+    await button('Confirm move', found).click();
+    return response;
+  };
+  await button('Move Review Helper', found).click();
+  appendFileSync(skillPath, 'Changed after review.\n');
+  assert.equal((await confirmMove()).status(), 409);
+  await found.getByText(/Move conflict/).waitFor();
+  assert(existsSync(skillPath));
+  await button('Move Review Helper', found).click();
+  const mode = statSync(skillsDir).mode & 0o777;
+  let partial;
+  try {
+    chmodSync(skillsDir, 0o555);
+    partial = await (await confirmMove()).json();
+    assert.equal(partial.status, 'partial');
+    assert(existsSync(skillPath));
+  } finally {
+    chmodSync(skillsDir, mode);
+  }
+  await found.getByText(/Saved in Studio, original still present/).waitFor();
+  await shot('g13-partial');
+  await button('Apps & MCP', sections).click();
+  await button('Skills', sections).click();
+  await button('Retry move of Review Helper from Claude', found).click();
+  const moved = await (await confirmMove()).json();
+  assert.equal(moved.status, 'moved');
+  assert.deepEqual(moved.destination, partial.destination);
+  assert(!existsSync(skillPath));
+  await found.getByText(/Moved Review Helper/).waitFor();
+  pass('G13 stale confirmation rejected, partial Move recovers to same destination');
+  await button('Apps & MCP', sections).click();
+  assert.equal(await button('Studio managed', apps).getAttribute('aria-current'), 'page');
+  await button('Add app', apps).click();
   await button('Add apps').click();
   const catalog = page.getByRole('dialog', { name: 'Add apps' });
   await catalog.getByRole('searchbox', { name: 'Search apps' }).or(catalog.getByLabel('Search apps')).first().waitFor();
@@ -72,29 +252,272 @@ try {
   await button('Add by URL', catalog).click();
   await catalog.getByLabel('Server URL').waitFor();
   await shot('20-catalog-settings');
+  const fixture = { id: 'expiry-fixture', name: '127.0.0.1:9', transport: 'http', sign_in: 'needs_sign_in' };
+  const serverRoute = '**/api/v1/mcp-servers';
+  const fixtureRoute = serverRoute + '/' + fixture.id;
+  const createFixture = route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: fixture }) : route.fallback();
+  await page.route(serverRoute, createFixture);
+  await page.route(fixtureRoute, route => route.fulfill({ json: fixture }));
+  await page.route(fixtureRoute + '/sign-in', route => route.fulfill({ json: {
+    authorization_url: 'about:blank', expires_at: new Date(1).toISOString(),
+  } }));
+  await catalog.getByLabel('Server URL').fill('http://127.0.0.1:9/mcp');
+  await button('Continue', catalog).click();
+  await button('Sign in with ' + fixture.name, catalog).click();
+  const callback = catalog.getByLabel('Callback address');
+  await callback.fill('http://127.0.0.1/fixture');
+  await catalog.getByText('Sign-in expired. Start sign-in again.').waitFor();
+  assert.equal(await callback.count(), 0);
+  await button('Sign in again', catalog).click();
+  assert.equal(await callback.inputValue(), '');
+  await button('Back to apps', catalog).click();
+  await page.unroute(fixtureRoute + '/sign-in');
+  await page.unroute(fixtureRoute);
+  await page.unroute(serverRoute, createFixture);
+  pass('G13 simulated sign-in expiry clears the callback before retry');
   await button('Add by URL', catalog).click();
   await catalog.getByLabel('Search apps').fill('Context7');
   await catalog.getByText('Context7', { exact: true }).waitFor();
   await button('Add', catalog).click();
+  await catalog.getByText(/No agents are granted access by default/).waitFor();
   await button('Skip for now', catalog).click();
   await catalog.waitFor({ state: 'detached' });
   const server = await context7();
   assert(server, 'Context7 server created');
   assert.deepEqual(allowed(server), []);
+  assert.deepEqual(server.scope.harnesses, []);
   pass('CP-11 Settings add creates a server allowed to no agent');
   assert.equal(sha(claudeJson), before);
   pass('CP-4 harness file byte-identical after discovery and add');
+
+  await button('Add MCP server').click();
+  await page.getByText(/Initial Studio scope: all harnesses/).waitFor();
+  await page.getByLabel('Server name').fill('Probe fixture');
+  await page.getByLabel('Endpoint URL').fill('http://127.0.0.1:9/mcp');
+  await button('Connect server').click();
+  const detail = page.getByRole('region', { name: 'Connection', exact: true });
+  await detail.getByText('Untested').waitFor();
+  const manual = (await servers()).find((s) => s.name === 'Probe fixture');
+  assert.equal(manual.scope.harnesses, 'all');
+  let mutations = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/mcp-servers/' + manual.id) && request.method() !== 'GET') mutations++;
+  });
+  for (const name of ['Pause', 'Remove connection']) {
+    await button(name, detail).click();
+    await detail.getByText(/Agents in scope/).waitFor();
+    await button('Cancel', detail).click();
+  }
+  assert.equal(mutations, 0);
+  await button('Test connection', detail).click();
+  await detail.getByText('Test failed', { exact: true }).waitFor();
+  await shot('g13-probe-failed');
+
+  const managedRoute = serverRoute + '/' + manual.id;
+  let managedSignIn = 'sign_in_again';
+  let started = 0;
+  const managedList = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const item = data.items.find(s => s.id === manual.id);
+    if (item) item.sign_in = managedSignIn;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(serverRoute, managedList);
+  await page.route(managedRoute, route => route.fulfill({ json: { ...manual, sign_in: managedSignIn } }));
+  await page.route(managedRoute + '/sign-in', route => {
+    assert.equal(route.request().method(), 'POST');
+    managedSignIn = 'waiting';
+    const expires = ++started === 1 ? 1 : Date.now() + 60_000;
+    return route.fulfill({ json: { authorization_url: 'about:blank', expires_at: new Date(expires).toISOString() } });
+  });
+  const redirect = 'http://127.0.0.1/oauth/callback?state=fixture&code=fixture';
+  await page.route(managedRoute + '/sign-in/finish', route => {
+    assert.equal(route.request().method(), 'POST');
+    assert.deepEqual(route.request().postDataJSON(), { callback_url: redirect });
+    if (started === 2) {
+      managedSignIn = 'sign_in_again';
+      return route.fulfill({ status: 400, json: { detail: 'The sign-in was declined' } });
+    }
+    managedSignIn = 'signed_in';
+    return route.fulfill({ json: { ...manual, sign_in: managedSignIn } });
+  });
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await button('Sign in again', detail).click();
+  const managedCallback = detail.getByLabel('Callback address');
+  assert.equal(await managedCallback.getAttribute('type'), 'password');
+  assert.equal(await page.getByText('error sending request for url', { exact: false }).count(), 0);
+  await managedCallback.fill(redirect);
+  await detail.getByRole('alert').filter({ hasText: 'Sign-in expired. Start sign-in again.' }).waitFor();
+  assert.equal(await managedCallback.count(), 0);
+  await button('Sign in again', detail).click();
+  assert.equal(await managedCallback.inputValue(), '');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await detail.getByText('Waiting for sign-in', { exact: true }).waitFor();
+  await shot('g13-managed-sign-in');
+  await managedCallback.fill(' ' + redirect + ' ');
+  await button('Finish sign-in', detail).click();
+  await detail.getByText('The sign-in was declined', { exact: false }).waitFor();
+  assert.equal(await managedCallback.inputValue(), '');
+  assert(await button('Sign in again', detail).isEnabled(), 'allow a new attempt after the callback was consumed');
+  await button('Sign in again', detail).click();
+  await managedCallback.fill(redirect);
+  await button('Finish sign-in', detail).click();
+  await detail.getByText('Signed in', { exact: true }).waitFor();
+  assert.equal(await managedCallback.count(), 0);
+
+  await page.unroute(managedRoute + '/sign-in/finish');
+  await page.unroute(managedRoute + '/sign-in');
+  await page.unroute(managedRoute);
+  await page.unroute(serverRoute, managedList);
+  pass('G13 managed OAuth expiry clears the callback and remote retry completes sign-in');
+  await button('Pause', detail).click();
+  await button('Confirm change', detail).click();
+  await button('Resume', detail).waitFor();
+  assert(await button('Test connection', detail).isDisabled());
+
+  const path = '/mcp-servers/' + manual.id;
+  async function concurrentUpdate(changes, refresh = true) {
+    const url = origin + '/api/v1' + path;
+    const headers = { authorization: 'Bearer ' + token };
+    const etag = (await fetch(url, { headers })).headers.get('etag');
+    assert(etag);
+    const response = await fetch(url, {
+      method: 'PATCH', body: JSON.stringify(changes),
+      headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': etag },
+    });
+    assert(response.ok);
+    if (!refresh) return;
+    const refreshed = page.waitForResponse(r => r.url().endsWith('/mcp-servers') && r.request().method() === 'GET');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await (await refreshed).finished();
+    if (changes.name) await page.getByRole('heading', { name: changes.name, exact: true }).waitFor();
+  }
+
+  const beforeConflict = mutations;
+  for (const action of ['Resume', 'Pause']) {
+    const enabled = action === 'Resume';
+    await button(action, detail).click();
+    await concurrentUpdate({ name: 'Remote ' + action, enabled });
+    await detail.getByRole('heading', { name: action + ' connection' }).waitFor();
+    await button('Confirm change', detail).click();
+    await page.getByRole('alert').filter({ hasText: /saved enabled changed/ }).waitFor();
+    assert.equal((await api(path)).enabled, enabled);
+    assert.equal(mutations, beforeConflict);
+    await button('Cancel', detail).click();
+    await button('Remove connection', detail).click();
+    await detail.getByRole('heading', { name: 'Remove connection' }).waitFor();
+    assert.equal(await page.getByRole('alert').filter({ hasText: /saved enabled changed/ }).count(), 0,
+      'canceling a stale connection review clears its alert before opening removal');
+    await button('Cancel', detail).click();
+    assert.equal(mutations, beforeConflict, 'canceling either review sends no mutation');
+  }
+  pass('G13 stale Resume and Pause confirmations never reverse another device’s change');
+
+  await button('Edit connection', detail).click();
+  await detail.getByLabel('Name', { exact: true }).fill('Label only');
+  const remoteEndpoint = 'http://127.0.0.1:9/second';
+  await concurrentUpdate({ endpoint: remoteEndpoint, authorization: 'synthetic-fixture' });
+  await button('Review changes', detail).click();
+  assert.equal(await detail.getByText(/Changing the endpoint/).count(), 0);
+  const rename = page.waitForRequest(r => r.url().endsWith(path) && r.method() === 'PATCH');
+  await button('Save changes', detail).click();
+  assert.deepEqual((await rename).postDataJSON(), { name: 'Label only' });
+  await page.getByRole('heading', { name: 'Label only' }).waitFor();
+  const renamed = await api(path);
+  assert.equal(renamed.endpoint, remoteEndpoint);
+  assert.equal(renamed.has_authorization, true);
+  pass('G13 rename preserves another device’s endpoint and credential');
+
+  await button('Edit connection', detail).click();
+  const endpointInput = detail.getByLabel('Endpoint or command');
+  const draftEndpoint = 'http://127.0.0.1:9/local';
+  await endpointInput.fill(draftEndpoint);
+  await button('Review changes', detail).click();
+  await concurrentUpdate({ name: 'Remote edit', endpoint: 'http://127.0.0.1:9/third' });
+  await detail.getByRole('alert').filter({ hasText: /saved endpoint changed/ }).waitFor();
+  assert(await button('Save changes', detail).isDisabled());
+  await button('Cancel', detail).click();
+  assert.equal(await endpointInput.inputValue(), draftEndpoint);
+  await button('Cancel', detail).click();
+  assert.equal(mutations, beforeConflict + 1);
+  pass('G13 conflicting endpoint edit blocks save and retains the local draft');
+
+  const access = page.getByRole('group', { name: 'Agent access', exact: true });
+  const policy = access.getByLabel('Tools for Rhea');
+  const saveTools = button('Save tools', access);
+  const initialTools = { [lead]: ['search', 'write'] };
+  await button('Agent access').click();
+  for (const timing of ['focus', 'before read', 'after read']) {
+    const beforeTools = mutations;
+    await concurrentUpdate({ enabled: true, tools_allowed: initialTools });
+    await button('Edit tools', access).click();
+    await access.getByRole('checkbox', { name: 'search', exact: true }).uncheck();
+    const revoke = { tools_allowed: { [lead]: [] } };
+    const afterRead = timing === 'after read';
+    if (timing === 'focus') {
+      await concurrentUpdate(revoke);
+    } else {
+      await page.route(managedRoute, async route => {
+        assert.equal(route.request().method(), 'GET');
+        const snapshot = afterRead ? await route.fetch() : undefined;
+        await concurrentUpdate(revoke, false);
+        if (snapshot) await route.fulfill({ response: snapshot });
+        else await route.continue();
+      }, { times: 1 });
+      const rejected = afterRead && page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'PATCH');
+      await saveTools.click();
+      if (rejected) assert.equal((await rejected).status(), 412);
+    }
+    await access.getByText('No tools via Studio', { exact: true }).waitFor();
+    await access.getByRole('alert').filter({ hasText: /tool policy changed/ }).waitFor();
+    assert(await saveTools.isDisabled());
+    assert(await policy.isDisabled());
+    assert(await access.getByRole('checkbox', { name: 'write', exact: true }).isChecked());
+    assert.equal(await access.getByRole('alert').count(), 1);
+    if (afterRead) await shot('g13-tool-policy-conflict');
+    assert.equal(mutations, beforeTools + Number(afterRead));
+    assert.deepEqual((await api(path)).tools_allowed[lead], []);
+    await button('Cancel', access).click();
+    assert.equal(await policy.inputValue(), 'none');
+    assert(await policy.isEnabled());
+    assert.equal(await access.getByRole('alert').count(), 0);
+  }
+  pass('G13 stale tool drafts cannot restore revoked access with or without a focus refresh');
+
+  const beforeFreshSave = mutations;
+  await concurrentUpdate({ tools_allowed: initialTools });
+  await button('Edit tools', access).click();
+  await access.getByRole('checkbox', { name: 'write', exact: true }).uncheck();
+  await concurrentUpdate({ tools_allowed: { ...initialTools, other: ['read'] } }, false);
+  await saveTools.click();
+  await access.getByText('1 selected tool via Studio', { exact: true }).waitFor();
+  assert.deepEqual((await api(path)).tools_allowed, { [lead]: ['search'], other: ['read'] });
+  assert.equal(mutations, beforeFreshSave + 1);
+  pass('G13 fresh tool edits preserve another agent’s concurrent grant');
+  await button('Connection').click();
+
+  await button('Remove connection', detail).click();
+  await button('Confirm removal', detail).click();
+  await detail.waitFor({ state: 'detached' });
+  assert(!(await servers()).some((s) => s.id === manual.id));
+  pass('G13 manual default, cancellation, failed probe, pause and removal');
 
   // Agent drawer Tools: same catalog, allow this agent only
   await page.reload();
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
-  await button('Org chart & A2A').click();
+  await button('View organization').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button('Open Rhea').click();
   const panel = page.getByLabel('Rhea inspector', { exact: true });
   await panel.waitFor();
+  const reopenedHome = prediction('home');
   await page.getByRole('tab', { name: 'Tools', exact: true }).click();
+  assert.equal((await (await reopenedHome).json()).chat_kind, 'home');
+  assert.equal((await api('/agents/' + lead + '/capabilities?chat_kind=session')).chat_kind, 'session');
   await button('Add apps', panel).click();
   const drawer = page.getByRole('dialog', { name: 'Add apps to Rhea' });
   await drawer.getByLabel('Search apps').fill('Context7');
@@ -113,6 +536,31 @@ try {
   await panel.getByText(/context7/i).first().waitFor();
   await shot('tools-capabilities');
   pass('CP-8 capabilities list shows the allowed item');
+  await composer.click();
+  await page.keyboard.insertText('Draft for the Studio round trip');
+  const draft = await composer.textContent();
+  const manageApps = button('Manage apps & skills', panel);
+  const forecast = prediction('home');
+  await manageApps.click();
+  assert.equal((await (await forecast).json()).agent_id, lead);
+  await button('Add apps', agentDialog).click();
+  await drawer.waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  await button('Close', drawer).click();
+  await agentDialog.waitFor();
+  await manageDemo.click();
+  await studioGrant.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Studio grant for Rhea');
+  await page.getByRole('heading', { name: 'harness-demo', exact: true }).waitFor();
+  await shot('g13-managed-agent');
+  await back.click();
+  await manageDemo.waitFor();
+  assert(await focused(manageDemo));
+  await button('Close agent settings', agentDialog).click();
+  assert(await focused(manageApps));
+  assert.equal(await composer.textContent(), draft);
+  assert.equal(await tools.getAttribute('aria-selected'), 'true');
+  pass('G13 Rhea → specific connection → Rhea restores tools, focus and draft with a single catalog');
   console.log('G12 e2e OK; screenshots in ' + evidence);
 } finally {
   await browser.close();

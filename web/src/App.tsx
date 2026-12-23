@@ -3,8 +3,9 @@ import { ArrowLeft, ChevronLeft, CircleAlert, CircleCheck, Compass, MessagesSqua
 import { Icon } from 'virtual:legos-design-system';
 import { AppUpdateCard, useAppUpdate, type AppUpdate } from './components/AppUpdate';
 import { AddSpaceModal } from './components/AddSpaceModal';
-import { AgentInspector } from './components/AgentInspector';
-import { AgentFileEditor } from './components/AgentFiles';
+import { AgentApps } from './components/AgentApps';
+import { ConnectorCatalog } from './components/ConnectorCatalog';
+import { AgentInspector, AgentSettingsPanel } from './components/AgentInspector';
 import type { AgentSettingsTarget, AgentTransition } from './components/AgentSettings';
 import { AgentsView } from './components/AgentsView';
 import { MemoryPanel, type MemorySource, type MemoryScope } from './components/MemoryPanel';
@@ -46,7 +47,7 @@ import {
   type PairedNode,
   type Schema,
 } from './lib/client';
-import { applyDelta, endpoint, isCodeTab, isIdentityTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
+import { applyDelta, endpoint, isCodeTab, isCustomAgent, isVisibleAgent, isConversationTab, mergeMessage, topic, type Message, type SessionTarget, type Tab } from './lib/conversations';
 import { previewUrl, usePreview, type Worktree, type WorktreeDiff } from './lib/code';
 import { column, needsText, continueLimit, upsert, type Goal } from './lib/goals';
 import { isPhone, usePhone } from './lib/pwa';
@@ -242,11 +243,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [packetsCursor, setPacketsCursor] = useState<string | null>(null);
   const [focusPacketId, setFocusPacketId] = useState<string | undefined>();
   const packetSeqRef = useRef(0);
-  const [view, setView] = useState<View>(() => isPhone() ? 'home' : 'sessions');
+  const [view, setView] = useState<Exclude<View, 'settings'>>(() => isPhone() ? 'home' : 'sessions');
   const [home, setHome] = useState<Schema['Home']>();
   const [drafts, setDrafts] = useState<Schema['Draft'][]>([]);
   const [showWork, setShowWork] = useState(false);
-  const [tour, setTour] = useState<{ view: View; active: string; left: boolean; right: boolean }>();
+  const [tour, setTour] = useState<{ view: typeof view; active: string; left: boolean; right: boolean }>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
@@ -288,7 +289,71 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [pairTick, setPairTick] = useState(0);
   const desktopPanels = useRef<[boolean, boolean] | null>(null);
   const [right, setRight] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('view') !== 'settings') return 'general';
+    if (query.has('app')) return 'mcp';
+    const section = query.get('section');
+    return section === 'mcp' || section === 'skills' ? section : 'general';
+  });
+  type Resource = Schema['ManagedCapabilityRef'];
+  type Panel = { agent: Schema['Agent']; target: AgentSettingsTarget; trigger?: HTMLElement; resource?: Resource };
+  const [settingsEntry, setSettingsEntry] = useState<{
+    openCatalog?: boolean; initialServerId?: string; returnToOrganization?: boolean;
+    initialSkillSlug?: string; initialAgentId?: string; caller?: Panel;
+  } | undefined>(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('view') !== 'settings') return undefined;
+    const app = query.get('app');
+    return app === 'add' ? { openCatalog: true } : { initialServerId: app || undefined };
+  });
+  const settingsTrigger = useRef<HTMLElement | null>(null);
+  const [organizationCaller, setOrganizationCaller] = useState<{ view: typeof view; trigger: HTMLElement | null }>();
+  const settingsOpen = Boolean(settingsEntry);
+
+  function viewOrganization() {
+    const trigger = settingsTrigger.current;
+    navigateRail('agents');
+    setOrganizationCaller({ view, trigger });
+  }
+
+  function backToSettings() {
+    if (!organizationCaller) return;
+    setView(organizationCaller.view);
+    setOrganizationCaller(undefined);
+    settingsTrigger.current = organizationCaller.trigger;
+    setSettingsTab('general');
+    setSettingsEntry({ returnToOrganization: true });
+  }
+
+  useLayoutEffect(() => {
+    if (settingsOpen || !settingsTrigger.current) return;
+    settingsTrigger.current.focus({ preventScroll: true });
+    settingsTrigger.current = null;
+  }, [settingsOpen]);
+
+  function openSettings(tab: SettingsTab, trigger?: HTMLElement, openCatalog = false) {
+    if (settingsOpen) return;
+    settingsTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSettingsTab(tab);
+    setSettingsEntry({ openCatalog });
+  }
+
+  function navigateRail(next: View, trigger?: HTMLButtonElement) {
+    if (next === 'settings') {
+      openSettings(settingsTab, trigger);
+      return;
+    }
+    settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
+    setSettingsEntry(undefined);
+    setProfile(undefined);
+    if (!phone) {
+      setActivity(false);
+      if (next === 'sessions') setLeft(true);
+    }
+    setView(next);
+  }
   const [terminalAccess, setTerminalAccess] = useState<{ enabled: boolean; devices: Schema['Device'][] }>();
   const terminalRequest = useRef(0);
   const refreshTerminal = useCallback(async () => {
@@ -319,7 +384,38 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const [account, setAccount] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('explorer');
   const [agentHeader, setAgentHeader] = useState<HTMLDivElement | null>(null);
-  const [profile, setProfile] = useState<{ agent: Schema['Agent']; target?: AgentSettingsTarget }>();
+  const [organizationAgent, setOrganizationAgent] = useState<Schema['Agent']>();
+  const [panel, setPanel] = useState<Panel>();
+  const [addingApp, setAddingApp] = useState(false);
+  const panelAgent = panel && (agents.find(item => item.id === panel.agent.id) ?? panel.agent);
+
+  function manageResource(resource: Resource) {
+    if (!panel) return;
+    closePanel();
+    if (settingsOpen && panel.resource?.id === resource.id && panel.resource.kind === resource.kind) return;
+    setSettingsTab(resource.kind === 'server' ? 'mcp' : 'skills');
+    setSettingsEntry({
+      initialServerId: resource.kind === 'server' ? resource.id : undefined,
+      initialSkillSlug: resource.kind === 'skill' ? resource.id : undefined,
+      initialAgentId: panel.agent.id,
+      caller: settingsOpen ? settingsEntry?.caller : { ...panel, target: 'tools', resource },
+    });
+  }
+
+  const panelTrigger = useRef<HTMLElement | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (panel) panelTrigger.current = panel.trigger;
+    else {
+      panelTrigger.current?.focus({ preventScroll: true });
+      panelTrigger.current = undefined;
+    }
+  }, [panel]);
+
+  function closePanel() {
+    setPanel(undefined);
+  }
+
+  const [profile, setProfile] = useState<{ agent: Schema['Agent'] }>();
   const [memoryLink, setMemoryLink] = useState<{scope: string; id: string}>();
   const [memoryTick, setMemoryTick] = useState(0);
   const [codeTick, setCodeTick] = useState(0);
@@ -401,7 +497,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
 
   function toggleTerminal() {
     if (!terminalAvailable) return;
-    if (view === 'sessions' && fullTerminal) {
+    if (!settingsOpen && view === 'sessions' && fullTerminal) {
       if (lastNonTerminal.current) {
         setActive(lastNonTerminal.current);
       } else {
@@ -411,6 +507,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       return;
     }
     if (!terminalOpen && terminalBlocked) return;
+    settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
+    setSettingsEntry(undefined);
     setView('sessions');
     setTabs((items) => items.some((item) => item.key === terminalTab.key) ? items : [...items, terminalTab]);
     setActive(terminalTab.key);
@@ -427,9 +526,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     return () => window.removeEventListener('keydown', shortcut, true);
   }, [terminalAvailable]);
 
-  const origin = isCodeTab(tab) || isIdentityTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
-  const fileOwner = isIdentityTab(tab) && (agents.find(agent => agent.id === tab.id) ?? (profile?.agent.id === tab.id ? profile.agent : undefined));
-  const activeConversation = origin ?? (fileOwner ? agentTab(fileOwner) : tab);
+  const origin = isCodeTab(tab) ? tabs.find(({ key }) => key === tab.origin) : undefined;
+  const activeConversation = origin ?? tab;
   const conversation = isConversationTab(activeConversation) ? activeConversation : undefined;
   const channel = conversation && topic(conversation);
   const path = conversation && endpoint(conversation);
@@ -625,7 +723,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const scopeOf = useCallback((item: Tab): string | null => {
     if (item.kind === 'terminal') return null;
     if (item.kind === 'new') return item.target.spaceId;
-    if (item.kind === 'agent' || item.kind === 'identity') return 'direct';
+    if (item.kind === 'agent') return 'direct';
     if (item.kind === 'session') return item.spaceId || sessions.find((s) => s.id === item.id)?.space_id || null;
     return item.spaceId || worktrees.find((w) => w.worktree.id === item.id)?.spaceId || null;
   }, [sessions, worktrees]);
@@ -945,6 +1043,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const goalNeeds = goals.filter((goal) => column(goal) === 'needs' && !(goal.status === 'running' && goal.id && packetGoalIds.has(goal.id)));
   const needsTotal = needs.length + goalNeeds.length + budgetCards.length + packetQuestions.length + pendingHandoffs.length;
   const openNeeds = () => {
+    settingsTrigger.current = null;
+    setOrganizationCaller(undefined);
+    setSettingsEntry(undefined);
     if (phone || (view !== 'home' && view !== 'board')) setView('sessions');
     if (phone) {
       setRight(true);
@@ -1006,7 +1107,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       .filter((tree) => tree.loose_sessions?.some((item) => item.id === conversation.id) || tree.repos?.some((repo) => repo.worktrees?.some((worktree) => worktree.sessions?.some((item) => item.id === conversation.id))))
       .map((tree) => ({ scope: 'space' as const, id: tree.space?.id || '', label: 'Space memory' }))[0] : undefined;
   const homeCtx: HomeContext | undefined = home && conversation?.kind === 'agent' && conversation.id === home.agent_id
-    ? { api, home, drafts, showWork, onApps: () => { setSettingsTab('mcp'); setView('settings'); }, onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
+    ? { api, home, drafts, showWork, onApps: (trigger) => openSettings('mcp', trigger, true), onName: saveName, onEntry: chooseEntry, onTour: startTour, onWork: () => setShowWork(true), onDraft: draftAction, onStudio: openStudio,
         chooseFolder: isTauri() && node.kind === 'local' ? chooseFolder : undefined, onRemote: remoteCheck }
     : undefined;
   const customAgents = agents.filter(isCustomAgent);
@@ -1120,33 +1221,25 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   }, [reviewGoal, reviewPath, agents, fixReviewNote]);
 
   const spaces = trees.flatMap(({ space }) => space ? [space] : []);
-  function showAgent(agent: Schema['Agent'], target?: AgentSettingsTarget) {
-    setProfile({ agent, target });
+  function showAgent(agent: Schema['Agent']) {
+    setProfile({ agent });
     setView('sessions');
     setRight(true);
     const chat = agentTab(agent);
     open(chat);
-    if (chat && (target === 'soul' || target === 'instructions')) {
-      openIdentityFile(target === 'soul' ? 'SOUL.md' : 'AGENTS.md', chat);
-    }
   }
   const inspectedAgent = conversation?.kind === 'agent'
     ? agents.find((item) => item.id === conversation.id) ?? (profile?.agent.id === conversation.id ? profile.agent : undefined) : undefined;
   const workspaceInspectorTab = !phone && inspectorTab === 'now' ? 'explorer' : inspectorTab;
   const showAgentInspector = Boolean(inspectedAgent) && !(inspectorTab === 'history' && Boolean(historyTarget)) && !(phone && inspectorTab === 'now');
-  function openIdentityFile(file: 'SOUL.md' | 'AGENTS.md', chat: Tab | undefined = conversation) {
-    if (chat?.kind !== 'agent') return;
-    open({ kind: 'identity', id: chat.id, key: `identity:${chat.id}:${file}`, label: file, file, origin: chat.key });
-  }
-
   async function transition(agent: Schema['Agent'], action: AgentTransition) {
     if (action === 'delete') await api.request(`/agents/${agent.id}?confirm=true`, 'DELETE');
     else await api.request(`/agents/${agent.id}/${action}`, 'POST');
     setProfile(undefined);
     if (action !== 'restore') {
       const key = agentTab(agent)?.key;
-      setTabs(items => items.filter(item => item.key !== key && !(isIdentityTab(item) && item.id === agent.id)));
-      if (active === key || (isIdentityTab(tab) && tab.id === agent.id)) setActive('');
+      setTabs(items => items.filter(item => item.key !== key));
+      if (active === key) setActive('');
     }
     await loadWorkspace();
   }
@@ -1154,7 +1247,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   function showMemory(scope: string, id: string) {
     setMemoryLink({ scope, id });
     const owner = agents.find(a => scope === 'agent:' + a.id);
-    if (owner) showAgent(owner, 'memory');
+    if (owner) showAgent(owner);
     else if (scope === 'space:' + memoryTarget?.id) {
       setView('sessions');
       setRight(true);
@@ -1204,7 +1297,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   const isStudioPage = view === 'home' || view === 'board';
   const showPageLibrary = isStudioPage && !phone && left;
   const resizeSidebar = (value: number) => { setWidth(value); localStorage.setItem('legos.sidebar', String(value)); };
-  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={view === 'sessions' ? conversation?.key ?? active : undefined} width={width} needs={needsSessions} visible={view === 'sessions' || showPageLibrary}
+  const library = <WorkspaceSidebar api={api} trees={trees} agents={agents} active={view === 'sessions' ? conversation?.key ?? active : undefined} width={width} needs={needsSessions} visible={!settingsOpen && (view === 'sessions' || showPageLibrary)}
                 page={isStudioPage ? view : undefined} onDashboard={() => setView('home')} onBoard={() => setView('board')}
                 onOpen={(next) => { setView('sessions'); open(next); if (!phone && next?.kind === 'agent') setRight(true); if (phone) setLeft(false); }} onNew={(target) => { openNewSession(target); if (phone) setLeft(false); }}
                 onSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })}
@@ -1281,15 +1374,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   return <main className="studio-frame">
     <div className="workbench">
       <div className="workbench-body">
-        {!phone && <NavRail view={view} onTheme={toggleTheme} dark={dark}
-          activityOpen={activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account} onChangeView={(next) => {
-            setProfile(undefined);
-            setActivity(false);
-            if (next === 'sessions') setLeft(true);
-            setView(next);
-          }} onToggleAccount={() => setAccount(!account)} />}
+        {!phone && <NavRail view={settingsOpen ? 'settings' : view}
+          activityOpen={!settingsOpen && activity && left && (isStudioPage || view === 'sessions')} onActivity={openNeeds} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={account}
+          onChangeView={navigateRail} onToggleAccount={() => setAccount(!account)} />}
         {account && !phone && <div className="account-menu" onKeyDown={(event) => { if (event.key === 'Escape') setAccount(false); }}>
-          <button className="account-action" type="button" onClick={() => { setView('settings'); setAccount(false); }}>
+          <button className="account-action" type="button" onClick={(event) => {
+            const avatar = event.currentTarget.closest('.workbench-body')?.querySelector<HTMLButtonElement>('.account-avatar');
+            openSettings(settingsTab, avatar ?? undefined);
+            setAccount(false);
+          }}>
             <Settings size={15} aria-hidden />
             Settings, MCP &amp; skills
             {pair.items.length > 0 && <span className="nav-badge" aria-label={`${pair.items.length} pending device approval`}>{pair.items.length}</span>}
@@ -1309,8 +1402,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             Forget paired node
           </button>
         </div>}
-        {view !== 'sessions' && !isStudioPage && <div className="view-drag" data-tauri-drag-region />}
-        {showPageLibrary && <>
+        {(settingsOpen || (view !== 'sessions' && !isStudioPage)) && <div className="view-drag" data-tauri-drag-region />}
+        {showPageLibrary && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <div className="page-library">
             <header className="studio-page-bar">
               <span className="text-body font-semibold tracking-tight">{activity ? 'Activity' : 'Legos Studio'}</span>
@@ -1321,8 +1414,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           </div>
           <ResizeHandle orientation="vertical" value={width || defaultWidth('--sidebar-width')} min={180} max={360}
             defaultValue={defaultWidth('--sidebar-width')} label="Resize page sidebar" onChange={resizeSidebar} />
-        </>}
-        {isStudioPage && <div className="studio-page">
+        </div>}
+        {isStudioPage && <div className="studio-page" style={{ display: settingsOpen ? 'none' : undefined }}>
           <header className="studio-page-bar" data-tauri-drag-region>
             {!showPageLibrary && !phone && <button type="button" className="icon-button panel-toggle" aria-label="Toggle sidebar"
               aria-expanded={false} title="Toggle sidebar (⌘B)" onClick={() => setLeft(true)}><PanelLeft size={14} aria-hidden /></button>}
@@ -1333,8 +1426,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
           onAddSpace={(defaultSpaceId) => setSpaceModal({ defaultSpaceId })} onNewSession={newHomeSession} onOpenSpace={openHomeSpace} onBudget={setBudgetEditor} onHistory={openHistory} onReload={refreshBudgets} />
           : <BoardView goals={goals} spaces={trees.flatMap(({ space }) => space ? [space] : [])} agents={agents} onOpen={openGoal} />}
         </div>}
-        {view === 'agents' ? (
+        {view === 'agents' && <div className={settingsOpen ? 'hidden' : 'contents'}>
           <AgentsView
+            onBackToSettings={organizationCaller ? backToSettings : undefined}
             api={api}
             agents={agents.filter(isVisibleAgent)}
             engines={engines}
@@ -1344,8 +1438,9 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             hasMorePackets={Boolean(packetsCursor)}
             focusPacketId={focusPacketId}
             onClearFocusPacket={() => setFocusPacketId(undefined)}
-            onOpenAgent={showAgent} onTransition={transition} onMemorySource={showSource}
-            refresh={homeTick} homeAgentId={home?.agent_id}
+            onOpenAgent={(agent, target, _archived, trigger) => target ? setPanel({ agent, target, trigger }) : showAgent(agent)}
+            organizationAgent={organizationAgent} onOrganizationHandled={() => setOrganizationAgent(undefined)}
+            refresh={homeTick}
             onReload={async () => { await loadWorkspace(); }}
             onPacketsChanged={async (updated?: Schema['Packet']) => {
               if (updated?.id) {
@@ -1375,10 +1470,17 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               setPacketsCursor(data.next_cursor ?? null);
             }}
           />
-        )
-        : view === 'settings' ? (
-          <SettingsView
-            onOrganization={() => setView('agents')}
+        </div>}
+        {settingsEntry && (
+          <SettingsView key={JSON.stringify([settingsEntry.initialServerId, settingsEntry.initialSkillSlug])}
+            initialAgentId={settingsEntry.initialAgentId} initialSkillSlug={settingsEntry.initialSkillSlug}
+            onViewAgent={(agent, resource, trigger) => setPanel({ agent, resource, target: 'tools', trigger })}
+            onBack={() => { setPanel(settingsEntry.caller); setSettingsEntry(undefined); }}
+            openCatalog={settingsEntry.openCatalog}
+            initialServerId={settingsEntry.initialServerId}
+            returnToOrganization={settingsEntry.returnToOrganization}
+            onOrganization={viewOrganization}
+            daemonConnection={connection}
             api={api}
             daemonOrigin={node.origin}
             update={update}
@@ -1395,8 +1497,8 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             onTerminalChanged={refreshTerminal}
             pairRequests={pair}
           />
-        ) : null}
-        <div className="workbench-main" hidden={view !== 'sessions'}>
+        )}
+        <div className="workbench-main" hidden={settingsOpen || view !== 'sessions'}>
           <WorkbenchBar
             sidebarTitle={activity && !phone ? 'Activity' : 'Legos Studio'}
             onNewSession={() => {
@@ -1423,7 +1525,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
             <div className="conversation">
               {error && <div role="alert" className="error-banner"><span>{error}</span><button aria-label="Dismiss error" className="icon-button" onClick={() => setError('')}><X size={15} /></button></div>}
               {tabs.map((item) => item.kind === 'new' && <NewSessionView key={item.key} api={api} trees={trees} agents={agents} engines={engines}
-                visible={view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
+                visible={!settingsOpen && view === 'sessions' && tab?.key === item.key} target={item.target} onTerminalTarget={setDraftTarget} onAddSpace={() => setSpaceModal({})}
                 onClose={() => close(item.key)} onCreated={(next) => handleSessionCreated(item.key, next)} />)}
               {isCodeTab(tab) && worktree && <Suspense fallback={<p className="code-preview-state code-view-message" role="status">Loading preview…</p>}>
                 {tab.kind === 'file' ? <CodeViewer key={tab.key} api={api} worktree={worktree} path={tab.path}
@@ -1431,18 +1533,14 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                 : <CandidateDiff key={tab.key} title={codeGoal?.title || 'Candidate diff'} worktree={worktree}
                   diff={diff?.data} error={diff?.error} onBack={origin && (() => open(origin))} />}
               </Suspense>}
-              {tabs.filter(isIdentityTab).map(item => <div key={item.key} className="workbench-main" hidden={tab?.key !== item.key}>
-                <AgentFileEditor api={api} id={item.id} archived={!agents.some(a => a.id === item.id && !a.archived)}
-                  file={item.file} refresh={tab?.key === item.key ? `${codeTick}:${homeTick}` : ''} onSaved={async () => { await loadWorkspace(); }} />
-              </div>)}
-              {conversation && <div className="conversation" hidden={isCodeTab(tab) || isIdentityTab(tab)}>
+              {conversation && <div className="conversation" hidden={isCodeTab(tab)}>
                 {chatThread}
               </div>}
               {!tab && <div className="startup">Open a conversation from the workspace tree.</div>}
               {terminalOpen && <div className="terminal-layout" hidden={!fullTerminal}>
                 <Suspense fallback={<p role="status">Opening terminal…</p>}>
                   <TerminalWorkspace api={api} targets={terminalTargets} preferred={terminalEntryTarget}
-                    visible={view === 'sessions' && fullTerminal} dark={dark} />
+                    visible={!settingsOpen && view === 'sessions' && fullTerminal} dark={dark} />
                 </Suspense>
               </div>}
             </div>
@@ -1471,15 +1569,15 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     selectedNoteId={memoryLink?.scope === memoryTarget.scope + ':' + memoryTarget.id ? memoryLink.id : undefined} /> : <p>Open a conversation to see its memory.</p>
                   : pendingWork}
                 </div>
-                {showAgentInspector && inspectedAgent && <AgentInspector header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents} engines={engines}
+                {showAgentInspector && inspectedAgent && <AgentInspector chatKind={homeCtx ? 'home' : 'agent_chat'} header={agentHeader} lastRequest={messages.slice().reverse().find(message => message.author.kind === 'user')?.parts.find(part => part.text)?.text} key={inspectedAgent.id} api={api} agent={inspectedAgent} agents={agents}
                   spaces={spaces} sessions={sessions} refresh={homeTick} memoryRefresh={memoryTick} local={isTauri() && node.kind === 'local'}
-                  archived={Boolean(inspectedAgent.archived)} protectedAgent={Boolean(inspectedAgent.implicit_engine || inspectedAgent.id === home?.agent_id)}
-                  initialTarget={profile?.agent.id === inspectedAgent.id ? profile.target : undefined}
+                  archived={Boolean(inspectedAgent.archived)}
+                  onOpenAgentSettings={(target = 'overview', trigger) => setPanel({ agent: inspectedAgent, target, trigger })}
                   selectedMemoryNote={memoryLink?.scope === 'agent:' + inspectedAgent.id ? memoryLink.id : undefined}
-                  activeFile={isIdentityTab(tab) ? tab.file : undefined} needs={profileNeeds}
-                  onReload={async () => { await loadWorkspace(); }} onTransition={action => transition(inspectedAgent, action)}
-                  onSettings={next => { setSettingsTab(next); setView('settings'); }}
-                  onOpenOrganization={() => setView('agents')} onHomeChat={() => open(agentTab(inspectedAgent))} onFile={openIdentityFile}
+                  needs={profileNeeds}
+                  onReload={async () => { await loadWorkspace(); }}
+                  onSettings={openSettings}
+                  onHomeChat={() => open(agentTab(inspectedAgent))}
                   onSession={session => open(sessionTab(session))}
                   onRun={run => showSource({ chat_id: run.session_id || '', chat_kind: run.session_id ? 'session' : 'agent',
                     agent_id: inspectedAgent.id, turn_id: run.id || '', goal_id: run.goal_id })}
@@ -1500,11 +1598,27 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         onAddNode={onAddNode}
         needsCount={needsTotal}
         onOpenNeeds={openNeeds}
-        terminalOpen={fullTerminal && view === 'sessions'}
+        terminalOpen={!settingsOpen && fullTerminal && view === 'sessions'}
         onToggleTerminal={terminalAvailable ? toggleTerminal : undefined}
       />
-      {phone && <NavRail phone view={view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={(next) => { setProfile(undefined); setView(next); }} onToggleAccount={() => undefined} />}
+      {phone && <NavRail phone view={settingsOpen ? 'settings' : view} needsCount={needsTotal} pairPending={pair.items.length} accountOpen={false} onChangeView={navigateRail} onToggleAccount={() => undefined} />}
     </div>
+    {addingApp && panelAgent && <ConnectorCatalog api={api} agents={agents} agent={panelAgent}
+      onChanged={() => setSettingsRevision(value => value + 1)} onClose={() => setAddingApp(false)} />}
+    {panel && panelAgent && !addingApp && !budgetEditor && <AgentSettingsPanel key={panelAgent.id}
+      api={api} agent={panelAgent} agents={agents} engines={engines} spaces={spaces}
+      refresh={homeTick} memoryRefresh={memoryTick} initialTarget={panel.target}
+      archived={Boolean(panelAgent.archived)} protectedAgent={Boolean(panelAgent.implicit_engine || panelAgent.id === home?.agent_id)}
+      selectedMemoryNote={memoryLink?.scope === 'agent:' + panelAgent.id ? memoryLink.id : undefined}
+      onReload={async () => { await loadWorkspace(); }}
+      onTransition={async action => { await transition(panelAgent, action); closePanel(); }}
+      onCloseSettings={closePanel} onError={setError}
+      onMemorySource={source => { closePanel(); setSettingsEntry(undefined); showSource(source); }}
+      onOpenOrganization={() => { closePanel(); setSettingsEntry(undefined); setView('agents'); setOrganizationAgent(panelAgent); }}
+      onOpenBudget={() => setBudgetEditor({ scope: 'agent', scope_id: panelAgent.id!, name: panelAgent.name! })}
+      appsAndSkills={<AgentApps api={api} agent={panelAgent} refresh={settingsRevision} resource={panel.resource}
+        chatKind={panelAgent.id === home?.agent_id ? 'home' : 'agent_chat'} onManage={manageResource}
+        onAdd={() => { setPanel({ ...panel, target: 'tools' }); setAddingApp(true); }} />} />}
     {tour && <StudioTour onDone={endTour} />}
     {budgetEditor && <BudgetEditor key={budgetEditor.scope_id} api={api} target={budgetEditor}
       onClose={() => setBudgetEditor(undefined)} onSaved={refreshBudgets} />}

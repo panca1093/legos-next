@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { exerciseSkillLibrary } from './skills-settings.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'web/package.json'))('playwright-core');
@@ -169,23 +170,31 @@ function start(command, args, options) {
 
 async function openSettings(page, origin) {
   await page.goto(origin);
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  await page.getByRole('button', { name: 'Settings, MCP & skills' }).click();
-  await page.getByRole('heading', { name: 'Workspace settings' }).waitFor();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
 }
 
-const selectTab = (page, tab) => page.getByRole('tab', { name: tab }).click();
+const selectSection = (page, name) => page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true }).click();
+async function openManagedApps(page) {
+  await selectSection(page, 'Apps & MCP');
+  const back = namedButton(page, 'Back to Apps & MCP');
+  if (await back.isVisible()) await back.click();
+  await page.getByRole('navigation', { name: 'Apps & MCP sections' }).getByRole('button', { name: 'Studio managed', exact: true }).click();
+}
+const namedButton = (within, name) => within.getByRole('button', { name, exact: true });
 const harnessGroup = (page, name) => page.getByRole('group', { name: `${name} harnesses`, exact: true });
-const harnessButton = (group, name) => group.getByRole('button', { name, exact: true });
-async function waitStatus(group, status) {
-  const claude = harnessButton(group, 'Claude');
-  if (status === 'Off' || status === 'Synced') {
-    await claude.and(group.locator(`[aria-pressed="${status === 'Synced'}"]:not([aria-describedby])`)).waitFor();
-  } else {
-    await claude.and(group.locator('[aria-describedby]')).waitFor();
-    const id = await claude.getAttribute('aria-describedby');
-    await group.locator(`[id=${JSON.stringify(id)}]`).getByText(status, { exact: true }).waitFor();
-  }
+const harnessRow = (group, name) => group.getByRole('group', { name, exact: true });
+async function waitStatus(group, status, harness = 'Claude') {
+  await harnessRow(group, harness).getByRole('status').getByText(status, { exact: true }).waitFor();
+}
+async function openAppDetail(page, name, section = 'Connection') {
+  await namedButton(page, `Review ${name}`).click();
+  if (section !== 'Connection') await namedButton(page, section).click();
+}
+async function changeHarness(group, action, cancel = false) {
+  await namedButton(group, action).click();
+  const review = group.getByRole('region', { name: action, exact: true });
+  await namedButton(review, cancel ? 'Cancel' : 'Confirm').click();
 }
 const initParams = {
   protocolVersion: '2025-03-26',
@@ -252,7 +261,7 @@ async function compare(comparison, prototype, studioPage, screen, theme) {
   for (const page of [prototype, studioPage]) {
     assert.equal(await page.locator('html').evaluate((node) => node.classList.contains('dark')), theme === 'dark');
   }
-  await checkChipContrast(studioPage);
+  if (screen !== 'skills') await checkChipContrast(studioPage);
   const capture = (page) => page.screenshot({ animations: 'disabled' });
   const [reference, actual] = await Promise.all([capture(prototype), capture(studioPage)]);
   await comparison.setContent(`<!doctype html><style>
@@ -275,7 +284,8 @@ try {
   const protoOrigin = `http://127.0.0.1:${protoPort}`;
   const code = execFileSync(studio, ['init', '--port', String(daemonPort)], { env, encoding: 'utf8' })
     .match(/Pairing code \(10 minutes\): ([A-Z0-9]{6})/)[1];
-  const daemon = start(studio, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+  const startDaemon = () => start(studio, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+  let daemon = startDaemon();
   for (const [workspace, port] of [['web', webPort], ['prototype', protoPort]]) {
     const cwd = join(root, workspace);
     start(join(cwd, 'node_modules/.bin/vite'), ['--port', String(port), '--strictPort', '--host', '127.0.0.1'],
@@ -307,7 +317,7 @@ try {
     return content ? JSON.parse(content) : undefined;
   };
   const space = await api('/spaces', 'POST', { name: 'Payments platform' });
-  await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', space_ids: [space.id], can_lead: true });
+  const rhea = await api('/agents', 'POST', { name: 'Rhea', role: 'Lead', engine_id: 'eng_codex', space_ids: [space.id], can_lead: true });
   const engine = await api('/engines/eng_codex/test', 'POST', {});
   assert.equal(engine.ok, true, 'start fake engine');
   const grafana = await api('/mcp-servers', 'POST', {
@@ -341,14 +351,31 @@ try {
     sessionStorage.setItem('legos.pairing', JSON.stringify({ origin, token, deviceId }));
   }, { origin, token, deviceId: device.id });
   await openSettings(page, webOrigin);
-  await selectTab(page, /MCP Connections/);
-  const group = harnessGroup(page, grafana.name);
-  const claudeAssignment = harnessButton(group, 'Claude');
-  await waitStatus(group, 'Off');
-  assert.equal(await claudeAssignment.getAttribute('aria-pressed'), 'false');
-  const stdioAssignment = harnessButton(harnessGroup(page, stdio.name), 'Claude');
+  await openManagedApps(page);
+  await openAppDetail(page, stdio.name, 'Harness sync');
+  const stdioAssignment = namedButton(harnessGroup(page, stdio.name), 'Install in Claude');
   await stdioAssignment.waitFor();
   assert.equal(await stdioAssignment.isDisabled(), true);
+  await namedButton(page, 'Back to Apps & MCP').click();
+  await openAppDetail(page, grafana.name, 'Harness sync');
+  const group = harnessGroup(page, grafana.name);
+  const claudeAssignment = namedButton(group, 'Install in Claude');
+  await waitStatus(group, 'Off');
+  await changeHarness(group, 'Install in Claude', true);
+  assert.deepEqual(config().mcpServers, { personal: foreign }, 'Cancel leaves all entries untouched');
+  await group.getByText('OpenCode, Kimi and Copilot support discovery only.', { exact: false }).waitFor();
+  saveConfig({ ...config(), mcpServers: { ...config().mcpServers, [key]: foreign } });
+  const [collision] = await Promise.all([
+    page.waitForResponse((res) => res.request().method() === 'PUT' && res.url().endsWith(syncPath(grafana, 'claude'))),
+    changeHarness(group, 'Install in Claude'),
+  ]);
+  assert.equal(collision.status(), 409);
+  await group.getByRole('alert').waitFor();
+  assert.deepEqual(config().mcpServers, { personal: foreign, [key]: foreign }, 'A foreign destination entry survives the conflict');
+  await namedButton(group, 'Cancel').click();
+  saveConfig({ ...config(), mcpServers: { personal: foreign } });
+  pass('cancel and conflicting install preserve the harness configuration');
+
   await api(syncPath(stdio, 'claude'), 'PUT', { enabled: true }, 'refused');
   assert.equal(existsSync(sentinel), false);
   assert.deepEqual(config().mcpServers, { personal: foreign });
@@ -361,10 +388,8 @@ try {
   pass('unconfirmed stdio and unknown harnesses refuse writes');
 
   const agyConfig = join(home, '.gemini/config/mcp_config.json');
-  const agyAssignment = harnessButton(group, 'Antigravity');
-  const agySettled = (on) => agyAssignment.and(group.locator(`[aria-pressed="${on}"]:not([aria-describedby])`)).waitFor();
-  await agyAssignment.click();
-  await agySettled(true);
+  await changeHarness(group, 'Install in Antigravity');
+  await waitStatus(group, 'Synced', 'Antigravity');
   const agyEntry = JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key];
   assert.equal(agyEntry.command, realpathSync(studio));
   assert.deepEqual(agyEntry.args, ['mcp-proxy', grafana.id]);
@@ -372,8 +397,8 @@ try {
   assert.equal(agyEntry.env.STUDIO_MCP_HARNESS, 'antigravity');
   assert(!readFileSync(agyConfig, 'utf8').includes(authorization), 'no upstream credential in Antigravity config');
   assert.deepEqual(config().mcpServers, { personal: foreign }, 'Claude config untouched');
-  await agyAssignment.click();
-  await agySettled(false);
+  await changeHarness(group, 'Remove from Antigravity');
+  await waitStatus(group, 'Off', 'Antigravity');
   assert.equal(JSON.parse(readFileSync(agyConfig, 'utf8')).mcpServers[key], undefined);
   pass('Antigravity ON writes only the Studio proxy entry and OFF removes it');
 
@@ -383,8 +408,9 @@ try {
   assert(await claudeAssignment.evaluate((toggle) => toggle.matches(':focus-visible')
     && getComputedStyle(toggle).outlineStyle !== 'none'), 'assignment chip has visible keyboard focus');
   await page.keyboard.press('Space');
+  await namedButton(group.getByRole('region', { name: 'Install in Claude', exact: true }), 'Confirm').click();
   await waitStatus(group, 'Synced');
-  assert.equal(await harnessButton(group, 'Codex').getAttribute('aria-pressed'), 'false');
+  await waitStatus(group, 'Off', 'Codex');
   const { mcpServers } = config();
   const entry = mcpServers[key];
   assert.equal(entry.command, realpathSync(studio));
@@ -417,6 +443,23 @@ try {
     assert.equal(await runClaude(), 'fixture: 42');
     pass('standalone Claude session called the installed tool with a loopback model fixture');
   }
+  const changed = config();
+  changed.mcpServers[key].command = '/usr/bin/false';
+  saveConfig(changed);
+  const beforeRestart = readFileSync(claudeConfig, 'utf8');
+  const exited = once(daemon, 'exit');
+  daemon.kill();
+  await exited;
+  daemon = startDaemon();
+  await ready(`${origin}/api/v1/health`);
+  assert.equal(readFileSync(claudeConfig, 'utf8'), beforeRestart, 'Startup preserves the edited entry for explicit review');
+  await waitStatus(group, 'Drift · managed entry changed');
+  assert(await namedButton(group, 'Re-sync Claude').isEnabled(), 'enabled drift still offers Re-sync');
+  assert(await namedButton(group, 'Remove from Claude').isEnabled({ timeout: 2000 }), 'enabled drift offers direct Remove');
+  await changeHarness(group, 'Re-sync Claude');
+  await waitStatus(group, 'Synced');
+  assert.deepEqual(config().mcpServers[key], entry);
+  pass('restart preserves drift and explicit Re-sync restores only the managed entry');
   const proxy = openProxy(entry);
   assert((await proxy.call('initialize', initParams)).result?.capabilities.tools);
   proxy.notify('notifications/initialized');
@@ -426,46 +469,74 @@ try {
   assert.equal(toolCalls, allowedCalls);
   pass('external MCP client listed and called the Grafana fixture through the installed entry');
 
-  const changed = config();
-  changed.mcpServers[key].command = '/usr/bin/false';
-  saveConfig(changed);
-  await waitStatus(group, 'Drift');
-  await group.getByRole('button', { name: 'Re-sync Claude' }).click();
-  await waitStatus(group, 'Synced');
-  assert.deepEqual(config().mcpServers[key], entry);
-  pass('edited harness entry shows drift and Re-sync restores it');
-  await page.getByRole('button', { name: 'Test', exact: true }).first().click();
+  await namedButton(page, 'Connection').click();
+  await namedButton(page, 'Test connection').click();
   await page.getByText('query_metrics', { exact: true }).waitFor();
+  await namedButton(page, 'Agent access').click();
+  const grant = page.getByLabel('Studio grant for Rhea', { exact: true });
+  const policy = page.getByLabel('Tools for Rhea', { exact: true });
+  const patch = (action) => Promise.all([
+    page.waitForRequest((req) => req.method() === 'PATCH' && req.url().endsWith(`/mcp-servers/${grafana.id}`)),
+    action(),
+  ]).then(([req]) => req.postDataJSON());
+  assert.equal((await patch(() => grant.selectOption('exclude'))).scope.agents[rhea.id], 'exclude');
+  await page.getByText('Excluded from Studio sessions', { exact: true }).waitFor();
+  assert.deepEqual((await patch(() => grant.selectOption('default'))).scope.agents, {});
+  assert.deepEqual((await patch(() => policy.selectOption('none'))).tools_allowed[rhea.id], []);
+  await page.getByText('No tools via Studio', { exact: true }).waitFor();
+  await policy.selectOption('some');
+  await namedButton(page, 'Save tools').click();
+  await page.getByText('1 selected tool via Studio', { exact: true }).waitFor();
+  await namedButton(page, 'View Rhea’s tools').click();
+  const agentTools = page.getByRole('dialog', { name: 'Rhea settings' });
+  const selectedApp = agentTools.getByRole('region', { name: grafana.name, exact: true });
+  await selectedApp.getByText(/1 selected tool via Studio/).waitFor();
+  await selectedApp.getByText('query_metrics', { exact: true }).waitFor();
+  await namedButton(agentTools, 'Manage Grafana Telemetry in Studio').click();
+  await agentTools.waitFor({ state: 'hidden' });
+  assert.equal(await policy.inputValue(), 'some');
+  pass('Rhea and Studio agree on the selected Grafana tool');
+  assert.equal((await patch(() => policy.selectOption('all'))).tools_allowed[rhea.id], 'all');
+  pass('explicit exclusion and restore default differ, with all, selected and zero tool grants');
+  await namedButton(page, 'Harness sync').click();
+
 
   const proto = await context.newPage();
   await proto.addInitScript(() => localStorage.setItem('legos.onboarded.v1', 'true'));
   await openSettings(proto, protoOrigin);
   const comparison = await browser.newPage({ viewport: { width: 2888, height: 1000 } });
-  await selectTab(proto, /MCP Connections/);
+  await openManagedApps(proto);
+  await openAppDetail(proto, grafana.name, 'Harness sync');
   await compare(comparison, proto, page, 'mcp', 'light');
 
-  await selectTab(page, /Plugin Skills/);
-  await selectTab(proto, /Plugin Skills/);
+  await selectSection(page, 'Skills');
+  await selectSection(proto, 'Skills');
+  await exerciseSkillLibrary({ page, api, temp, pass });
+  await namedButton(page, skill.name).click();
   const skillGroup = harnessGroup(page, skill.name);
-  const skillAssignment = harnessButton(skillGroup, 'Claude');
-  await skillAssignment.click();
+  await changeHarness(skillGroup, 'Install in Claude');
   await waitStatus(skillGroup, 'Synced');
   const installedSkill = join(home, '.claude/skills', skill.slug, 'SKILL.md');
   assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
   writeFileSync(installedSkill, 'Edited outside Studio\n');
-  await waitStatus(skillGroup, 'Drift');
-  await skillGroup.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await waitStatus(skillGroup, 'Drift · managed entry changed');
+  await changeHarness(skillGroup, 'Re-sync Claude');
   await waitStatus(skillGroup, 'Synced');
   assert.equal(readFileSync(installedSkill, 'utf8'), files['SKILL.md']);
+  await checkChipContrast(page);
+  await namedButton(page, 'Back to skills').click();
   await compare(comparison, proto, page, 'skills', 'light');
 
   for (const target of [page, proto]) {
-    await selectTab(target, /General & Guardrails/);
-    await target.getByRole('button', { name: 'Switch to Dark' }).click();
-    await selectTab(target, /Plugin Skills/);
+    await selectSection(target, 'General');
+    await target.getByRole('button', { name: /^Switch to dark$/i }).click();
+    await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
-  await skillAssignment.click();
+  await namedButton(page, skill.name).click();
+  await waitStatus(skillGroup, 'Synced');
+  await checkChipContrast(page);
+  await changeHarness(skillGroup, 'Remove from Claude');
   await waitStatus(skillGroup, 'Off');
   assert.equal(existsSync(installedSkill), false);
   assert.equal(readFileSync(personalSkill, 'utf8'), 'Personal skill\n');
@@ -484,17 +555,23 @@ try {
   assert.equal(existsSync(sharedSkill), false);
   pass('Gemini and Antigravity share one skill copy that stays until both are OFF');
 
-  await selectTab(page, /MCP Connections/);
-  await selectTab(proto, /MCP Connections/);
+  await openManagedApps(page);
+  await openManagedApps(proto);
+  await openAppDetail(proto, grafana.name, 'Harness sync');
+  await openAppDetail(page, grafana.name, 'Harness sync');
   const removed = config();
   delete removed.mcpServers[key];
   saveConfig(removed);
-  await waitStatus(group, 'Drift');
+  await waitStatus(group, 'Drift · managed entry changed');
   await compare(comparison, proto, page, 'mcp', 'dark');
-  await group.getByRole('button', { name: 'Re-sync Claude' }).click();
-  await waitStatus(group, 'Synced');
   pass('captured four side-by-side Settings comparisons in light and dark');
-  await claudeAssignment.click();
+  await changeHarness(group, 'Remove from Claude', true);
+  await waitStatus(group, 'Drift · managed entry changed');
+  const [removal] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(syncPath(grafana, 'claude'))),
+    changeHarness(group, 'Remove from Claude'),
+  ]);
+  assert.deepEqual(removal.postDataJSON(), { enabled: false });
   await waitStatus(group, 'Off');
   assert.deepEqual(config().mcpServers, { personal: foreign });
   assert((await proxy.call('tools/call', { name: 'query_metrics', arguments: {} })).error,
@@ -506,7 +583,7 @@ try {
     [...Array(allowedCalls).fill(true), false]);
   assert(!JSON.stringify(audit).includes(authorization), 'activity contains no upstream secret');
   proxy.close();
-  await claudeAssignment.click();
+  await changeHarness(group, 'Install in Claude');
   await waitStatus(group, 'Synced');
   await api(`/mcp-servers/${grafana.id}`, 'DELETE');
   assert.deepEqual(config().mcpServers, { personal: foreign });
@@ -518,6 +595,32 @@ try {
   });
   const offlinePath = syncPath(offlineServer, 'claude');
   const offlineKey = `studio-${offlineServer.id}`;
+  await api(offlinePath, 'PUT', { enabled: true });
+  await openManagedApps(page);
+  await openAppDetail(page, offlineServer.name);
+  await namedButton(page, 'Pause').click();
+  await namedButton(page, 'Confirm change').click();
+  await namedButton(page, 'Resume').waitFor();
+  const offlineGroup = harnessGroup(page, offlineServer.name);
+  const driftedConfig = config();
+  delete driftedConfig.mcpServers[offlineKey];
+  saveConfig(driftedConfig);
+  await namedButton(page, 'Harness sync').click();
+  await waitStatus(offlineGroup, 'Drift · managed entry changed');
+  assert(await namedButton(offlineGroup, 'Re-sync Claude').isDisabled(), 'paused connection blocks Re-sync');
+  assert(await namedButton(offlineGroup, 'Remove from Claude').isEnabled(), 'paused connection allows direct Remove');
+  const [pausedRemoval] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(offlinePath)),
+    changeHarness(offlineGroup, 'Remove from Claude'),
+  ]);
+  assert.deepEqual(pausedRemoval.postDataJSON(), { enabled: false });
+  await waitStatus(offlineGroup, 'Off');
+  pass('paused connection allows guarded removal of an enabled drifted installation');
+
+  await namedButton(page, 'Connection').click();
+  await namedButton(page, 'Resume').click();
+  await namedButton(page, 'Confirm change').click();
+  await namedButton(page, 'Pause').waitFor();
   await api(offlinePath, 'PUT', { enabled: true });
   const validConfig = config();
   const running = openProxy(validConfig.mcpServers[offlineKey]);
@@ -536,12 +639,18 @@ try {
   running.close();
 
   saveConfig(validConfig);
-  const offlineGroup = harnessGroup(page, offlineServer.name);
-  await waitStatus(offlineGroup, 'Drift');
-  await offlineGroup.getByRole('button', { name: 'Re-sync Claude' }).click();
+  await openSettings(page, webOrigin);
+  await openManagedApps(page);
+  await openAppDetail(page, offlineServer.name, 'Harness sync');
+  await waitStatus(offlineGroup, 'Drift · cleanup pending');
+  const [cleanup] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith(offlinePath)),
+    changeHarness(offlineGroup, 'Retry cleanup in Claude'),
+  ]);
+  assert.deepEqual(cleanup.postDataJSON(), { enabled: false });
   await waitStatus(offlineGroup, 'Off');
   assert.deepEqual(config().mcpServers, { personal: foreign });
-  pass('OFF revokes access despite malformed config and Re-sync retries cleanup while staying OFF');
+  pass('OFF revokes access despite malformed config and Retry cleanup keeps it off');
 
   await api(offlinePath, 'PUT', { enabled: true });
   const offline = openProxy(config().mcpServers[offlineKey]);

@@ -590,6 +590,7 @@ paths:
         "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/SkillVersion"}}}}
         "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
     put:
       tags: [skills]
       operationId: editSkill
@@ -3379,6 +3380,13 @@ components:
       properties:
         enabled: {type: boolean}
         scope: {$ref: "#/components/schemas/CapabilityScope"}
+        scope_change:
+          description: Apply only changed agent overrides and harness selection against current scope. Mutually exclusive with scope. A conflicting change to the same override or harness selection returns 409 without writing.
+          type: object
+          required: [before, after]
+          properties:
+            before: {$ref: "#/components/schemas/CapabilityScope"}
+            after: {$ref: "#/components/schemas/CapabilityScope"}
     McpServerDefinition:
       type: object
       properties:

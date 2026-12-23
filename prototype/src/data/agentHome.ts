@@ -1,4 +1,4 @@
-import type { EngineId } from '../types/studio';
+import type { AgentProfile, EngineId, McpServer } from '../types/studio';
 
 /** Models per harness for the harness and model picker (mock). */
 export const HARNESS_MODELS: Record<EngineId, string[]> = {
@@ -21,21 +21,6 @@ export const HARNESS_EFFORTS: Record<EngineId, string[]> = {
 export const EFFORTS = ['Low', 'Med', 'High', 'XHigh', 'Max'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-export interface AgentRoutine {
-  id: string;
-  title: string;
-  schedule: string;
-  space: string;
-  on: boolean;
-}
-
-export const AGENT_ROUTINES: Record<string, AgentRoutine[]> = {
-  rhea: [
-    { id: 'r1', title: 'Morning PR digest', schedule: 'Weekdays 08:00', space: 'Payments platform', on: true },
-    { id: 'r2', title: 'Flaky test report', schedule: 'Mondays 09:00', space: 'Payments platform', on: false },
-  ],
-};
-
 export interface AgentNeed {
   id: string;
   kind: 'approval' | 'question' | 'blocked';
@@ -45,24 +30,10 @@ export interface AgentNeed {
 
 export const AGENT_NEEDS: Record<string, AgentNeed[]> = {
   rhea: [
-    { id: 'n1', kind: 'approval', title: 'Run `npm test` in payments-api', detail: 'Approval · Healthz goal' },
-    { id: 'n2', kind: 'blocked', title: 'Goal paused at its token limit', detail: '86k of 80k · Continue adds 80k' },
+    { id: 'n1', kind: 'approval', title: 'Approve npm test', detail: 'payments-api · Healthz goal' },
+    { id: 'n2', kind: 'blocked', title: 'Token limit reached', detail: '86k of 80k · Resume adds 80k' },
   ],
 };
-
-export interface AgentChatRow {
-  id: string;
-  kind: 'home' | 'session' | 'job' | 'routine';
-  title: string;
-  detail: string;
-}
-
-export const AGENT_CHATS: AgentChatRow[] = [
-  { id: 'c1', kind: 'home', title: 'Home chat', detail: 'Pinned · always here' },
-  { id: 'c2', kind: 'session', title: 'payments-api · main', detail: 'Session · 2h ago' },
-  { id: 'c3', kind: 'job', title: 'Review PR #71', detail: 'Goal job · running' },
-  { id: 'c4', kind: 'routine', title: 'Morning PR digest', detail: 'Routine run · today 08:00' },
-];
 
 /** The agent's own folder, ~/.legos/agents/<agent id>/ (G11). */
 export const AGENT_FILES: Record<string, string> = {
@@ -105,19 +76,19 @@ export const FOUND_IN_HARNESSES: FoundItem[] = [
     id: 'mcp-f1', kind: 'mcp', name: 'sentry', detail: 'stdio · env SENTRY_TOKEN',
     sources: [
       { id: 'sentry-claude', harness: 'claude', location: '~/.claude.json · mcpServers.sentry' },
-      { id: 'sentry-antigravity', harness: 'antigravity', location: '~/.gemini/antigravity/mcp_config.json · mcpServers.sentry' },
+      { id: 'sentry-antigravity', harness: 'antigravity', location: '~/.gemini/antigravity/mcp_config.json · mcpServers.sentry', moveResult: 'conflict' },
     ],
   },
   {
-    id: 'mcp-f2', kind: 'mcp', name: 'linear', detail: 'HTTP · header Authorization',
-    sources: [{ id: 'linear-claude', harness: 'claude', location: '~/.claude.json · mcpServers.linear', moveResult: 'conflict' }],
+    id: 'mcp-f2', kind: 'mcp', name: 'Linear', detail: 'HTTP · credential present',
+    sources: [{ id: 'linear-codex', harness: 'codex', location: '~/.codex/config.toml · mcp_servers.linear', moveResult: 'partial' }],
   },
   {
     id: 'notion', kind: 'mcp', name: 'Notion', detail: 'Signed in through Claude', inherited: true,
     sources: [{ id: 'notion-claude', harness: 'claude', location: 'claude.ai connector' }],
   },
   {
-    id: 'mcp-github', kind: 'mcp', name: 'GitHub MCP', detail: 'HTTP · header Authorization',
+    id: 'mcp-found-github', kind: 'mcp', name: 'GitHub MCP', detail: 'HTTP · header Authorization',
     sources: [{ id: 'github-codex', harness: 'codex', location: '~/.codex/config.toml · mcp_servers.github' }],
   },
   {
@@ -142,3 +113,23 @@ export const HARNESS_LIMITS: Partial<Record<EngineId, string>> = {
   pi: 'Pi does not take MCP servers per session',
   gemini: 'Gemini does not take skills per session; skills use Install in Gemini',
 };
+
+export function appliesToAgent(server: McpServer, agent: AgentProfile) {
+  return !server.agentsOff?.includes(agent.id) &&
+    (server.agentsOn?.includes(agent.id) || !server.harnesses || server.harnesses.includes(agent.engine));
+}
+
+export function agentAppAccess(server: McpServer, agent: AgentProfile) {
+  const excluded = server.agentsOff?.includes(agent.id);
+  const included = server.agentsOn?.includes(agent.id);
+  const applies = appliesToAgent(server, agent);
+  const granted = server.toolsAllowed?.[agent.id] ?? server.tools;
+  const scope = excluded ? 'Explicit exclusion' : included ? 'Agent override' : 'Harness default';
+  const tools = !granted.length ? 'No tools via Studio' : granted.length === server.tools.length ? 'All tools via Studio' : granted.length === 1 && granted[0] === 'search' ? 'Search only via Studio' : `${granted.length} tools via Studio`;
+  const result = !server.enabled ? 'Paused' : !applies ? 'Excluded from Studio sessions'
+    : server.transport === 'stdio' && server.commandConfirmed === false ? 'Awaiting command confirmation'
+    : server.signIn === 'needs_sign_in' ? 'Sign-in required'
+    : server.installedIn?.includes(agent.engine) ? 'Shared proxy · individual tool restrictions may not apply'
+    : !server.testedAt && !server.tools.length ? 'Tools not tested' : tools;
+  return { scope, result, granted, active: applies && server.enabled };
+}

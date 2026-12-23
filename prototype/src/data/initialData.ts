@@ -155,6 +155,10 @@ export const INITIAL_AGENTS: AgentProfile[] = [
     fg: '#ffffff',
     soul: 'Turn a goal into the fewest jobs that prove it is done.',
     skills: ['Planning', 'Go', 'Git'],
+    routines: [
+      { id: 'r1', title: 'Morning PR digest', schedule: 'Weekdays 08:00', space: 'Payments platform', on: true },
+      { id: 'r2', title: 'Flaky test report', schedule: 'Mondays 09:00', space: 'Payments platform', on: false },
+    ],
     spaces: ['Payments platform', 'Launch research', 'Personal site'],
     budgetMonthlyUsd: 200,
     spentMonthlyUsd: 54.6,

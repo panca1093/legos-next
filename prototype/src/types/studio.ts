@@ -23,7 +23,16 @@ export interface EngineInfo {
 /** Which lineup character draws the agent (design/agent-lineup). */
 export type FigureOutfit = 'mechanic' | 'planner' | 'flyer' | 'maker';
 
+export interface AgentRoutine {
+  id: string;
+  title: string;
+  schedule: string;
+  space: string;
+  on: boolean;
+}
+
 export interface AgentProfile {
+  routines?: AgentRoutine[];
   id: string;
   name: string;
   role: string;
@@ -234,7 +243,7 @@ export interface A2APacket {
 export interface McpServer {
   id: string;
   name: string;
-  transport: 'stdio' | 'sse';
+  transport: 'stdio' | 'sse' | 'http';
   endpoint: string;
   status: 'connected' | 'paused' | 'error';
   latencyMs: number;
@@ -252,6 +261,12 @@ export interface McpServer {
   source?: string;
   /** Harnesses where Studio installed a stub for use outside Studio (G12). */
   installedIn?: EngineId[];
+  installDrift?: EngineId[];
+  testedAt?: number;
+  commandConfirmed?: boolean;
+  credentialPresent?: boolean;
+  signIn?: 'signed_in' | 'needs_sign_in' | 'sign_in_again';
+  probeTools?: string[];
 }
 
 export interface PluginSkill {

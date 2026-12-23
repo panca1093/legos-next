@@ -10,7 +10,9 @@ Owners can inspect an agent alongside its standing chat, edit identity files, ma
 
 ## How to get to it (user POV)
 
-Open a direct chat or use Org chart & A2A → Agent roster → Open. Use Home → gear for in-place agent settings, or Edit from the Agent Manager. Both entry points share the Settings drawer. The roster drawer adds an Organization section for reporting, budgets and assignments. In the inspector, verify Soul and Instructions open in Read mode, Edit saves without leaving the drawer, avatar and role are edited through Profile, and replacing SOUL.md requires a separate preview and confirmation, and the divider can grow beyond 420 pixels. Expand Files → skills/ to inspect assigned skills in place. In the inspector, open Harness and model, expand the current selection, search across harnesses, choose a model and adjust effort. Escape closes the picker and the back arrow returns to Settings. Open Files → memory/ for private lessons or a workspace session → Space memory for shared notes. Restore or delete from Archived → Open → gear.
+Open Settings → General → View organization → Agent roster → Edit, or open a direct chat and select the inspector gear. Both entries open the same agent settings panel. Check Overview, Instructions, Memory and Apps & skills. Edit the profile from both entries and verify model and effort persist. Escape closes the model picker first. Compare a routine's readable schedule with its original expression and daemon time basis. Cancel a role preview and verify both identity files remain unchanged. Exercise external changes during review.
+
+In Files, open SOUL.md, AGENTS.md and skills/ in the wide panel. Expand memory/ to inspect private lessons. Switch between personal and selected-space notes in Memory, then open the original message. Compare with Space memory in the workspace inspector. Check that the home agent is protected and Archived → Open is read-only before restoring or deleting.
 
 ## Driving it with verify-legos
 
@@ -30,4 +32,34 @@ export LEGOS_FAKE_PROMPT_LOG="$(node -p 'require("os").tmpdir()')/legos-verify-$
 
 ## Gotchas
 
-Use a fresh run for each verification. The positive Tools case uses an explicit G12 contract fixture. The missing-endpoint case uses the actual daemon. The fake engine echoes MCP replies and checks plumbing only. It cannot establish live model behavior. Native Finder reveal requires a local desktop connection.
+Use a fresh run for each verification. Legacy and missing capability responses need separate fixture evidence. Report the agent and chat kind alongside each Tools result. The fake engine echoes MCP replies and checks plumbing only. It cannot establish live model behavior. Native Finder reveal requires a local desktop connection.
+
+## G13 Phase A verification
+
+Use the Phase A worktree and its prototype. Capture launch, doctor, browser output and cleanup for the isolated run. Retain screenshots after cleanup. The expected outcomes below are checks to run and record.
+
+| Requirements and design check | Fixture, action and expected evidence | Driver |
+| --- | --- | --- |
+| A01–A02, check 1 | Open Rhea from the roster and the direct chat. Compare the same wide Overview, Instructions, Memory and Apps & skills panel alongside the compact inspector. Open Settings from rail, Home and Tools. Verify destination, selected resource, focus, roster scroll, filter, tab and unsent draft after returning. Confirm chat reading size and width stay local to chat. | `g11-ui.mjs`, `g12-ui.mjs`; compare frame and chat settings in both themes. |
+| A03, check 8 | Use Rhea, a protected agent and an archived agent. Verify profile, model/effort, Home policy, organization and budget links, routine expression and displayed daemon time basis. Cancel role preview and compare both identity files and their hashes. Review each file separately and exercise stale file saves. Check protected actions, read-only archived view and lifecycle confirmations. | `g11-ui.mjs`, `g11-identity.py`; capture visible state and versioned file read-back. |
+| A04, check 8 | Start with empty personal memory, pending review and saved notes in Payments. Switch scopes and verify separation, retry a failed read and trace recall to provenance or the fake-turn prompt. Keep task reviews in task history. | `g11-memory.mjs` and `g11-ui.mjs`; use fake prompt trace for inclusion claims. |
+| A13, check 2 | Compare Plan, Accept edits and Full access, including chat overrides and goal inheritance. Cancel and confirm broader access and verify versioned settings read-back. Check both unavailable automation controls, theme, organization/A2A, status and update entry. | `f2-ui.mjs`, daemon access tests; inspect explicit inheritance copy. |
+| A14/A17, check 2 | Hold the initial GET; inspect nulls, Tab, blur, cancel, invalid/unchanged input and count zero PATCHes. Compare zero and clear payloads, spend, reset, unknown usage and reached-limit warning. Delay success, inject 503 and a 412 with a concurrent change to the other limit, then retry with the fresh version and retain both limits. | `f6-ui.mjs` and `budgetLimits.test.ts`; preserve request bodies and version evidence. |
+| A15, check 2 | Pair a disposable device; identify the current device. Cancel revocation and verify the device remains paired, then confirm revocation. Toggle each terminal gate independently and check live terminal closure. Compare local, remote and unauthorized UI and check the CLI instruction. | `f2-ui.mjs` and daemon terminal tests. |
+| A16, check 1 | Compare the accepted prototype and web in light/dark at desktop and narrow widths. Exercise keyboard traversal, visible focus, accessible names, single-column Back, wrapping, contrast and one active dialog. Record screenshot pairs and contrast measurements. | Prototype acceptance is recorded in `docs/v0.3.0/g13-phase-a.md`. Production evidence combines the browser drivers, web lint/typecheck/build/API lint, UI inventory and render diff. Also check surfaces outside the scripted focus and contrast assertions. |
+
+Run the standalone `f2-ui.mjs` and `f6-ui.mjs` with `--shots "$EVIDENCE_DIR"` so they retain screenshots outside disposable state. Use the evidence directory reported by launch. See [Apps & MCP and Skills](mcp-connectors.md) for A05–A12, the remaining recovery checks and the Phase B access handoff.
+
+### Phase A run · 2026-12-23
+
+- Passed 75 browser checkpoints with disposable state and fakeengine. F2, F6, F8 and F12 passed 12, 10, 8 and 17 respectively. G11 UI, G11 memory and G12 UI passed 9, 4 and 15 with separate launch, doctor and cleanup runs. Screenshots survived cleanup. Pending review, missing usage and expired sign-in used simulated responses.
+- Passed identity and promotion journeys, two budget unit tests, 51 targeted Rust connector, harness and skill tests, and seven access and terminal tests. Web lint, typecheck, build and API lint passed. The build warned about chunk size.
+- Initial failures involved Dashboard timing, outdated access controls, multiline identity templates and Hire form focus during engine loading. Reruns passed with current selectors, prompt assertions and readiness checks. Early typing in Hire can still lose focus to Name.
+- Compared 16 prototype/web pairs per theme. Keyboard and return-focus checks passed on the exercised paths. Across 20 sampled settings views including narrow Studio layouts, minimum measured text contrast was 5.42:1 with no horizontal overflow or unnamed controls detected. This was a sample, not a full accessibility audit.
+- Inventory reported hand-built ApprovalCard, GoalCard and StatusBar. Render diff completed with differences in the onboarding switch, selected Home chat and agent org chart. Home and Board had no matched style differences. Visual review remains open.
+- Skipped live providers, real model turns and the full Rust suite. Phase B must verify effective access using the [handoff matrix](mcp-connectors.md) before A+B release checks.
+
+### Automation flags
+
+- `auto_memory` travels from Auto-save space memory to `PATCH /workspace/settings`, then through boolean validation and persistence in `daemon/src/budget.rs`. A repository search in `daemon/src` finds no runtime reader of the field. Reusable lesson saving uses the reflection prompt and explicit `memory_save` with access, provenance and pending-goal gates in `daemon/src/memory.rs`. Successful goal settlement processes pending notes independently of the flag (`daemon/src/goal/mod.rs`, `daemon/src/goal/deliver.rs`).
+- `auto_clean_worktrees` follows the same settings write path. No runtime code reads the field. PR-open completion calls `cleanup_delivered(..., true)` from `daemon/src/goal/deliver.rs`. Terminal exit calls it with `false` from `daemon/src/term.rs`. Worktree state and safety guards live in `daemon/src/http/worktree.rs`. A boolean round-trip establishes persistence only.

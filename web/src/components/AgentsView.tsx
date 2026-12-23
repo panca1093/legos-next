@@ -8,9 +8,7 @@ import {
 } from 'lucide-react';
 import { Button, Field, IconButton } from 'virtual:legos-design-system';
 import { EngineSetup, type EngineSelection } from './FirstAgent';
-import { suggestedAccess, type AgentSettingsTarget, type AgentTransition } from './AgentSettings';
-import { AgentInspector } from './AgentInspector';
-import type { MemorySource } from './MemoryPanel';
+import { suggestedAccess, type AgentSettingsTarget } from './AgentSettings';
 import { shortTime } from '../lib/conversations';
 import { AgentIcon, CharacterPicker, characterFor, type CharacterId } from './AgentIcon';
 import { ACCESS_LEVELS, accessLabel, type AccessLevel } from '../lib/accessLevels';
@@ -27,6 +25,7 @@ type Skill = Schema['SkillVersion'];
 type MemoryNote = Schema['MemoryNote'];
 
 interface AgentsViewProps {
+  onBackToSettings?: () => void;
   api: Client;
   agents: Agent[];
   engines: Engine[];
@@ -36,12 +35,11 @@ interface AgentsViewProps {
   hasMorePackets?: boolean;
   focusPacketId?: string;
   onClearFocusPacket?: () => void;
-  homeAgentId?: string;
   refresh: number;
-  onOpenAgent: (agent: Agent, target?: AgentSettingsTarget, archived?: boolean) => void;
-  onTransition: (agent: Agent, action: AgentTransition) => Promise<void>;
+  onOpenAgent: (agent: Agent, target?: AgentSettingsTarget, archived?: boolean, trigger?: HTMLElement) => void;
+  organizationAgent?: Agent;
+  onOrganizationHandled?: () => void;
   onReload: () => Promise<void>;
-  onMemorySource: (source: MemorySource) => void;
   onPacketsChanged: (updated?: Packet) => Promise<void>;
   onLoadMorePackets?: () => Promise<void>;
 }
@@ -146,6 +144,7 @@ function toDraft(ag: Agent, fallbackEngine: string): DraftAgent {
 }
 
 export function AgentsView({
+  onBackToSettings,
   api,
   agents,
   engines,
@@ -155,12 +154,11 @@ export function AgentsView({
   hasMorePackets = false,
   focusPacketId,
   onClearFocusPacket,
-  homeAgentId,
   refresh,
   onOpenAgent,
-  onTransition,
+  organizationAgent,
+  onOrganizationHandled,
   onReload,
-  onMemorySource,
   onPacketsChanged,
   onLoadMorePackets,
 }: AgentsViewProps) {
@@ -168,13 +166,10 @@ export function AgentsView({
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'awaiting' | 'completed'>('all');
   const [editing, setEditing] = useState<EditingState | null>(null);
-  const editedAgent = !editing?.isNew ? agents.find((item) => item.id === editing?.draft.id) : undefined;
   const hiringEngine = editing?.isNew ? engines.find((engine) => engine.id === editing.draft.engine_id) : undefined;
   const suggestedLevel = editing?.isNew ? suggestedAccess(editing.draft.role) : undefined;
   const unsupportedPlan = hiringEngine?.capabilities?.read_only_mode === false;
   const blockedPlan = unsupportedPlan && (editing?.draft.access_level ?? suggestedLevel) === 'plan';
-  const [editingOrganization, setEditingOrganization] = useState(false);
-  const settingsDrawerRef = useRef<HTMLDivElement>(null);
   const [archived, setArchived] = useState<Agent[]>();
   const [archiveError, setArchiveError] = useState('');
   const [archiveAttempt, setArchiveAttempt] = useState(0);
@@ -310,8 +305,7 @@ export function AgentsView({
 
   useEffect(() => {
     if (!editing) return;
-    if (editing.isNew || editingOrganization) drawerNameRef.current?.focus();
-    else settingsDrawerRef.current?.focus();
+    drawerNameRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -320,17 +314,10 @@ export function AgentsView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, editingOrganization]);
-
-  const backToSettings = () => {
-    if (editing) setEditing({ ...editing, draft: editing.initial });
-    setDrawerError('');
-    setEditingOrganization(false);
-  };
+  }, [editing]);
 
   const closeDrawer = () => {
     setEditing(null);
-    setEditingOrganization(false);
     setDrawerError('');
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
@@ -445,22 +432,15 @@ export function AgentsView({
     setEditing({ isNew: true, draft, initial: draft, etag: null });
   };
 
-  const openEditDrawer = useCallback(async (ag: Agent) => {
-    if (!ag.id) return;
+  useEffect(() => {
+    if (!organizationAgent?.id) return;
+    const agent = organizationAgent;
     triggerRef.current = document.activeElement as HTMLElement | null;
     setDrawerError('');
-    const fallbackEngine = engines[0]?.id || 'eng_codex';
-    try {
-      const { data, etag } = await api.request<Agent>(`/agents/${ag.id}`);
-      const fresh = toDraft(data, fallbackEngine);
-      setEditing({ isNew: false, draft: fresh, initial: fresh, etag });
-    } catch (err) {
-      const optimistic = toDraft(ag, fallbackEngine);
-      setEditing({ isNew: false, draft: optimistic, initial: optimistic, etag: null });
-      setDrawerError(errorText(err));
-    }
-  }, [api, engines]);
-
+    const draft = toDraft(agent, engines[0]?.id || 'eng_codex');
+    setEditing({ isNew: false, draft, initial: draft, etag: null });
+    onOrganizationHandled?.();
+  }, [organizationAgent, engines, onOrganizationHandled]);
 
   useEffect(() => {
     if (subView !== 'archived') return;
@@ -529,11 +509,7 @@ export function AgentsView({
         }
       }
       await onReload();
-      if (isNew) closeDrawer();
-      else {
-        setEditing({ ...editing, draft, initial: draft });
-        setEditingOrganization(false);
-      }
+      closeDrawer();
     } catch (err) {
       setDrawerError(errorText(err));
     } finally {
@@ -691,7 +667,7 @@ export function AgentsView({
             </button>
             <button
               type="button"
-              onClick={() => void openEditDrawer(agent)}
+              onClick={event => onOpenAgent(agent, 'overview', false, event.currentTarget)}
               className="text-label text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               Edit
@@ -727,6 +703,7 @@ export function AgentsView({
   return (
     <main className="home-dashboard relative flex-1 overflow-y-auto bg-[var(--canvas)] px-6 py-5">
       <div className="home-content">
+        {onBackToSettings && <Button variant="ghost" icon="arrowLeft" onClick={onBackToSettings}>Back to Settings</Button>}
         <header className="home-header">
           <div className="home-header-title">
             <h1>Org chart &amp; structured A2A</h1>
@@ -760,7 +737,7 @@ export function AgentsView({
               className="home-card flex items-center justify-between gap-3">
               <div className="flex items-center gap-3"><AgentIcon agent={agent} size="sm" />
                 <span className="text-body text-[var(--ink)]">{agent.name}</span></div>
-              <Button variant="quiet" onClick={() => onOpenAgent(agent, undefined, true)}>Open {agent.name}</Button>
+              <Button variant="quiet" onClick={(event?: React.MouseEvent<HTMLButtonElement>) => onOpenAgent(agent, 'overview', true, event?.currentTarget)}>Open {agent.name}</Button>
             </div>) : <p className="text-label text-[var(--ink-muted)]">No archived agents</p>
               : <p role="status" className="text-label text-[var(--ink-muted)]">Loading archived agents…</p>}
           </div>
@@ -1274,7 +1251,7 @@ export function AgentsView({
 
                   <div className="mt-5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
                     <Button variant="quiet" size="sm" icon="arrowRight" onClick={() => onOpenAgent(ag)}>Open {ag.name}</Button>
-                    <Button variant="ghost" size="sm" onClick={() => void openEditDrawer(ag)}>Edit</Button>
+                    <Button variant="ghost" size="sm" onClick={(event?: React.MouseEvent<HTMLButtonElement>) => onOpenAgent(ag, 'overview', false, event?.currentTarget)}>Edit</Button>
                   </div>
                 </section>
               );
@@ -1306,18 +1283,6 @@ export function AgentsView({
           className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
           onClick={closeDrawer}
         >
-          {editedAgent && !editingOrganization ? <div
-            ref={settingsDrawerRef} tabIndex={-1} onClick={event => event.stopPropagation()}
-            className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-strong)] bg-[var(--surface)] shadow-[var(--shadow-pop)]"
-          >
-            <AgentInspector api={api} agent={editedAgent} agents={agents} engines={engines} spaces={spaces}
-              refresh={refresh} memoryRefresh={refresh} protectedAgent={Boolean(editedAgent.implicit_engine || editedAgent.id === homeAgentId)}
-              onCloseSettings={closeDrawer} onOpenOrganization={() => setEditingOrganization(true)}
-              onTransition={async action => { await onTransition(editedAgent, action); closeDrawer(); }}
-              onReload={onReload} onError={setDrawerError}
-              onMemorySource={source => { closeDrawer(); onMemorySource(source); }} />
-            {drawerError && <p className="p-4 text-body-sm text-[var(--danger)]" role="alert">{drawerError}</p>}
-          </div> :
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleSaveAgent(e)}
@@ -1327,8 +1292,7 @@ export function AgentsView({
               <h2 className="text-title text-[var(--ink)]">
                 {editing.isNew ? 'Hire agent into org chart' : 'Organization'}
               </h2>
-              <IconButton icon={editing.isNew ? 'x' : 'arrowLeft'} label={editing.isNew ? 'Close drawer' : 'Back to settings'}
-                onClick={editing.isNew ? closeDrawer : backToSettings} />
+              <IconButton icon={editing.isNew ? 'x' : 'arrowLeft'} label="Close drawer" onClick={closeDrawer} />
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -1484,13 +1448,13 @@ export function AgentsView({
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-4">
               <div className="flex items-center gap-2">
-                <Button variant="quiet" onClick={editing.isNew ? closeDrawer : backToSettings}>Cancel</Button>
+                <Button variant="quiet" onClick={closeDrawer}>Cancel</Button>
                 <Button type="submit" variant="accent" disabled={saving || !editing.draft.engine_id || blockedPlan}>
                   {editing.isNew ? 'Hire agent' : 'Save changes'}
                 </Button>
               </div>
             </div>
-          </form>}
+          </form>
         </div>
       ) : null}
     </main>
