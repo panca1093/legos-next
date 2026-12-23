@@ -2293,6 +2293,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Checks the target again, creates or joins the agent if needed, and starts a session led by it with the brief as its first message. All or nothing: on an error the offer stays pending. */
         post: operations["acceptHandoff"];
         delete?: never;
         options?: never;
@@ -2311,6 +2312,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Marks a pending offer declined. Nothing else changes. */
         post: operations["declineHandoff"];
         delete?: never;
         options?: never;
@@ -3315,6 +3317,8 @@ export interface components {
             worktree_id?: string | null;
             participants?: string[];
             goal_id?: string | null;
+            /** @description The accepted handoff that started this session */
+            handoff_id?: string;
         };
         SessionPage: {
             items?: components["schemas"]["SessionSummary"][];
@@ -4359,16 +4363,29 @@ export interface components {
             from_engine_id?: string;
             engine_id: string;
             engine_name: string;
+            agent: {
+                /** @description Null until accepting creates the agent */
+                id: string | null;
+                name: string;
+                role: string;
+                engine_id: string;
+                engine_name: string;
+                character?: string;
+                /** @enum {string} */
+                placement: "in_space" | "join" | "new";
+            };
             model_id?: string | null;
             title: string;
+            summary?: string | null;
+            reason?: string | null;
             brief: string;
             /** @enum {string} */
             state: "pending" | "accepted" | "declined";
-            goal_id?: string | null;
-            issue_id?: string | null;
-            issue_status?: string | null;
-            summary?: string | null;
-            reason?: string | null;
+            /** @enum {string|null} */
+            status: "working" | "done" | "failed" | null;
+            session_id?: string | null;
+            result?: string | null;
+            error?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4377,14 +4394,28 @@ export interface components {
         HandoffList: {
             items: components["schemas"]["Handoff"][];
         };
+        /** @description Pass exactly one of agent_id, new_agent or engine_id. */
         HandoffCreate: {
             /** @enum {string} */
             chat_kind: "session" | "agent";
             /** @description Session id or agent id (for agent) */
             chat_id: string;
+            /** @description Agent chats only; defaults to the agent's first space */
             space_id?: string | null;
+            /** @description Existing agent id or name */
+            agent_id?: string;
+            new_agent?: {
+                name: string;
+                purpose: string;
+                /** @description Engine id, key, or name */
+                engine: string;
+            };
             /** @description Target engine id, key, or name */
-            engine_id: string;
+            engine_id?: string;
+            /** @description Alias of engine_id */
+            engine?: string;
+            summary?: string | null;
+            reason?: string | null;
             model_id?: string | null;
             title: string;
             brief: string;
@@ -8828,7 +8859,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Handoff accepted and delegated issue queued */
+            /** @description Accepted: a new session led by the target started in its own branch */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -8837,8 +8868,11 @@ export interface operations {
                     "application/json": components["schemas"]["Handoff"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["Problem"];
         };
     };
     declineHandoff: {
@@ -8852,7 +8886,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Handoff declined with no issue created */
+            /** @description Handoff declined */
             200: {
                 headers: {
                     [name: string]: unknown;

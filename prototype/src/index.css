@@ -226,3 +226,14 @@ body,
 }
 
 @keyframes effort-in { from { opacity: 0; transform: translateX(var(--space-4)); clip-path: inset(0 0 0 60%); } }
+
+.btn-morph { min-width: var(--control-sm); transition: padding 220ms ease-out, gap 220ms ease-out, opacity 150ms ease-out; }
+.btn-morph-icon { display: grid; }
+.btn-morph-icon > * { grid-area: 1 / 1; transition: opacity 180ms ease-out, scale 180ms ease-out; }
+.btn-morph-icon > :last-child { opacity: 0; scale: 0.4; }
+.btn-morph-label { display: grid; grid-template-columns: 1fr; transition: grid-template-columns 220ms ease-out, opacity 150ms ease-out; }
+.btn-morph-label > span { min-width: 0; overflow: hidden; }
+.btn-morph[aria-busy="true"] { gap: 0; padding-inline: calc((var(--control-sm) - var(--space-4)) / 2); cursor: default; }
+.btn-morph[aria-busy="true"] .btn-morph-label { grid-template-columns: 0fr; opacity: 0; }
+.btn-morph[aria-busy="true"] .btn-morph-icon > :first-child { opacity: 0; scale: 0.4; }
+.btn-morph[aria-busy="true"] .btn-morph-icon > :last-child { opacity: 1; scale: 1; }

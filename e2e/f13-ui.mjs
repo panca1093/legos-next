@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // F13 UI acceptance in system Chrome: engine & model picker (default-only + advertised models + ask-mode note),
-// handoff offer card (decline creates nothing; accept creates one issue on the other engine and reports back), light & dark screenshots.
+// handoff offer card (decline creates nothing; accept starts a session led by the chosen agent, for an agent in the space, one outside it and a new one;
+// the reply comes back to the card and the chat; a space with a repo gives the session its own branch), light & dark screenshots.
 // Usage: node e2e/f13-ui.mjs --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine [--shots e2e/screenshots] [--prototype http://127.0.0.1:3000]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -33,23 +34,27 @@ symlinkSync(fakeengine, join(dir, 'bin/codex-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/claude-agent-acp'));
 symlinkSync(fakeengine, join(dir, 'bin/agy'));
 
+const repo = join(dir, 'repo');
+const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+mkdirSync(repo);
+git('init', '-q', '-b', 'main');
+git('-c', 'user.name=f13', '-c', 'user.email=f13@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
+
+const BRIEF = 'Inspect auth middleware and summarize gaps.';
 writeFileSync(join(dir, 'turns.json'), JSON.stringify({
-  Codex: [[
-    {
-      mcp: 'issue_report',
-      args: {
-        status: 'done',
-        summary: 'Auth audit completed on Codex.',
-      },
-    },
-  ]],
+  Codex: [[{ text: 'Auth audit completed on Codex.' }]],
+  Scout: [[{ text: 'Scout checked the refunds.' }]],
+  Ledger: [[{ text: 'Ledger drafted the schema.' }]],
   'Claude Code': [[{ text: 'Welcome to Studio F13.' }], [
     {
       mcp: 'handoff',
+      quiet: true,
       args: {
-        engine: 'codex',
+        agent: 'Codex',
         title: 'Audit auth flow',
-        brief: 'Inspect auth middleware and summarize gaps.',
+        summary: 'Audit the auth middleware.',
+        reason: 'Codex works well on a separate audit.',
+        brief: BRIEF,
       },
     },
     { text: 'I prepared a handoff offer for Codex.' },
@@ -101,6 +106,7 @@ const api = async (path, method = 'GET', body) => {
 const paired = await api('/pair', 'POST', { code, device_name: 'F13 UI', platform: 'macos' });
 token = paired.token;
 const space = (await api('/spaces', 'POST', { name: 'Studio F13' })).id;
+await api(`/spaces/${space}/sources`, 'POST', { kind: 'repo', name: 'fixture', path: repo });
 // Probe all three engines so they are "ready" without creating any custom agents.
 const codexAgent = await api('/engines/eng_codex/agent', 'POST', { space_id: space });
 await api('/engines/eng_codex/test', 'POST', { agent_id: codexAgent.id, space_id: space });
@@ -162,28 +168,84 @@ try {
   await page.getByRole('tab', { name: /Claude Code/ }).waitFor({ timeout: 15000 });
   step('the sidebar opens another agent in its own home chat');
 
+  const sessionCount = async () => (await api(`/spaces/${space}/sessions`)).items.length;
+  const card = (title) => page.getByTestId('handoff-card').filter({ hasText: title });
+  // FR21: the brief and "Not now" never show, and the refusal is the right-most button.
+  const checkOffer = async (offer, brief, primary) => {
+    await offer.getByRole('button', { name: primary, exact: true }).waitFor({ timeout: 20000 });
+    const text = await offer.innerText();
+    assert(!text.includes(brief), 'the card must not show the brief');
+    assert(!text.includes('Not now'), 'no "Not now" on a handoff card');
+    const boxes = await offer.getByRole('button').evaluateAll((buttons) => buttons.map((b) => ({ text: b.textContent.trim(), right: b.getBoundingClientRect().right })));
+    assert.equal(boxes.sort((x, y) => y.right - x.right)[0].text, 'Decline', 'Decline is the right-most button');
+  };
+  const offer = (title, brief, target) => api('/handoffs', 'POST', { chat_kind: 'agent', chat_id: claudeAgent.id, space_id: space, title, brief, ...target });
+  const branches = () => git('branch', '--format=%(refname:short)').trim().split('\n');
+
   // 3. A handoff offer is declined from its card -> creates nothing.
-  await api('/handoffs', 'POST', { chat_kind: 'agent', chat_id: claudeAgent.id, space_id: space, engine_id: 'eng_codex', title: 'Declined task', brief: 'Should not create an issue.' });
-  const declinedCard = page.getByTestId('handoff-card').filter({ hasText: 'Declined task' });
-  await declinedCard.waitFor({ timeout: 15000 });
+  const sessionsBefore = await sessionCount();
+  await offer('Declined task', 'Secret brief that nobody runs.', { engine_id: 'eng_codex', model_id: 'codex-pro', summary: `Fix ${'daemon/src/goal/handoff'.repeat(6)}` });
+  const declinedCard = card('Declined task');
+  await checkOffer(declinedCard, 'Secret brief that nobody runs.', 'Start');
+  assert((await declinedCard.innerText()).includes('codex-pro'), 'the card names the requested model');
+  // A long file path must not push the buttons off a phone screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const edges = await declinedCard.evaluate((el) => [el, ...el.querySelectorAll('p, button')].map((n) => n.getBoundingClientRect().right));
+  assert(Math.max(...edges) <= 390, `the card fits a phone: ${edges}`);
+  await page.setViewportSize({ width: 1440, height: 860 });
   await declinedCard.getByRole('button', { name: 'Decline' }).click();
-  await declinedCard.getByText('Declined').waitFor({ timeout: 15000 });
-  const issuesAfterDecline = await api(`/spaces/${space}/issues`);
-  assert.equal(issuesAfterDecline.items.length, 0, 'declining handoff must create no issue');
+  await declinedCard.getByText('Declined', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await sessionCount(), sessionsBefore, 'declining a handoff must create no session');
+  assert.deepEqual(branches(), ['main']);
   step('declining a handoff offer creates nothing');
 
-  // 4. From Claude Code (not the home agent; the home chat is draft-only), the MCP handoff offers work to Codex; ACCEPT it and verify report-back.
+  // 4. From Claude Code (not the home agent; the home chat is draft-only), the MCP handoff offers work to the Codex agent.
   await page.getByRole('textbox', { name: 'Message' }).fill('Hand off auth audit to Codex');
   await page.getByRole('button', { name: 'Send message' }).click();
-  const offerCard = page.getByTestId('handoff-card').filter({ hasText: 'Audit auth flow' });
-  await offerCard.getByRole('button', { name: 'Accept' }).waitFor({ timeout: 20000 });
+  const offerCard = card('Audit auth flow');
+  await checkOffer(offerCard, BRIEF, 'Start');
   await shot('handoff-offer');
-  await offerCard.getByRole('button', { name: 'Accept' }).click();
-  await page.getByText('Auth audit completed on Codex.').first().waitFor({ timeout: 30000 });
-  const issuesAfterAccept = await api(`/spaces/${space}/issues`);
-  assert.equal(issuesAfterAccept.items.length, 1, 'accepting handoff must create exactly one issue');
+  await offerCard.getByRole('button', { name: 'Start', exact: true }).click();
+  await offerCard.getByText('Auth audit completed on Codex.').waitFor({ timeout: 30000 });
+  await offerCard.getByText('Done', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('tab', { name: /Claude Code/ }).getAttribute('aria-selected'), 'true', 'accepting keeps the original chat in front');
+  assert(!(await offerCard.innerText()).includes(BRIEF), 'the decided card must not show the brief');
+  await page.getByText(/Codex finished/).filter({ visible: true }).waitFor({ timeout: 15000 });
+  const chat = await api(`/agents/${claudeAgent.id}/chat/messages`);
+  const report = chat.items.find((m) => m.author.kind === 'system' && m.parts.some((p) => p.text?.startsWith('Codex finished')));
+  assert(report?.parts[0].text.includes('Auth audit completed on Codex.'), 'the original chat gets the reply');
+  assert.equal(await sessionCount(), sessionsBefore + 1);
+  assert.equal((await api(`/spaces/${space}/issues`)).items.length, 0, 'a handoff creates no issue');
+  assert.equal(branches().length, 2, 'the handoff session has its own branch');
   await shot('handoff-done');
-  step('accepting MCP handoff offer runs one issue on Codex and reports back');
+  await offerCard.getByRole('button', { name: 'Open session' }).click();
+  await page.getByText(BRIEF).filter({ visible: true }).waitFor({ timeout: 15000 });
+  await page.getByText('Auth audit completed on Codex.').filter({ visible: true }).first().waitFor();
+  step('Start runs a session led by Codex in its own branch, reports back, and Open session shows the brief and reply');
+
+  // 5. An agent outside the space joins it; a new agent is created. Each only on accept.
+  const scout = await api('/agents', 'POST', { name: 'Scout', role: 'Reviewer', engine_id: 'eng_codex', can_lead: true });
+  const members = async () => (await api(`/spaces/${space}`)).agent_ids;
+  const agentNames = async () => (await api('/agents')).items.map((a) => a.name);
+  await page.getByRole('button', { name: /^Claude Code\s*lead/ }).click();
+  for (const [title, target, primary, name, reply] of [
+    ['Check refunds', { agent_id: scout.id }, 'Add to space and start', 'Scout', 'Scout checked the refunds.'],
+    ['Draft schema', { new_agent: { name: 'Ledger', purpose: 'Owns the database', engine: 'codex' } }, 'Create and start', 'Ledger', 'Ledger drafted the schema.'],
+  ]) {
+    const brief = `Full brief for ${name}.`;
+    await offer(title, brief, target);
+    await checkOffer(card(title), brief, primary);
+    assert(!(await members()).includes(scout.id) || name !== 'Scout', 'an offer adds no member');
+    assert(!(await agentNames()).includes('Ledger'), 'an offer creates no agent');
+    await card(title).getByRole('button', { name: primary, exact: true }).click();
+    await card(title).getByText(reply).waitFor({ timeout: 30000 });
+    await card(title).getByText('Done', { exact: true }).waitFor();
+    const made = (await api('/agents')).items.find((a) => a.name === name);
+    assert((await members()).includes(made?.id), `${name} is a member of the space after accept`);
+  }
+  assert.equal(await sessionCount(), sessionsBefore + 3);
+  assert.equal(branches().length, 4);
+  step('Add to space and start joins the agent; Create and start creates it');
 
   if (prototype) {
     const proto = await browser.newPage({ viewport: { width: 1440, height: 860 } });

@@ -134,6 +134,25 @@ export interface HealthzLogEntry {
   agentId?: string;
 }
 
+/** The lead asks to give a piece of work to another agent; it starts its own session once accepted. */
+export interface HandoffOffer {
+  title: string;
+  /** What you get, in one sentence. */
+  summary: string;
+  /** Why this agent; its name, role and engine are already beside it. */
+  reason: string;
+  /** What the other agent is told: the first message of its session, never shown on the card. */
+  brief: string;
+  agentId: string;
+  /** Only when a specific model was asked for. */
+  model?: string;
+  newAgent?: Pick<AgentProfile, 'name' | 'role' | 'title' | 'engine' | 'character' | 'soul' | 'skills'>;
+  result: string;
+  state: 'open' | 'declined' | 'working' | 'done' | 'failed';
+  error?: string;
+  sessionId?: string;
+}
+
 export interface CustomChatMessage {
   id: string;
   sender: 'user' | 'agent' | 'system';
@@ -145,6 +164,7 @@ export interface CustomChatMessage {
     title: string;
     accepted: boolean;
   };
+  handoffs?: HandoffOffer[];
 }
 
 export interface SessionRecord {

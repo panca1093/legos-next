@@ -162,12 +162,8 @@ async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Resul
         )
         .await
     };
-    if result.is_err()
-        && let Some(source) = &source
-        && let Some(PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree)) = &prepared
-    {
-        let created = matches!(prepared, Some(PreparedWorktree::Branch(_)));
-        remove_new_worktree(Path::new(field(source, "path")), tree, created).await;
+    if result.is_err() {
+        discard_worktree(source.as_ref(), prepared.as_ref()).await;
     }
     if result.is_ok() {
         hub::notify(daemon);
@@ -175,7 +171,11 @@ async fn create_session(daemon: &Daemon, space_id: &str, input: &Value) -> Resul
     result
 }
 
-async fn repository(db: &mut SqliteConnection, space: &str, source: &str) -> Result<Value> {
+pub(crate) async fn repository(
+    db: &mut SqliteConnection,
+    space: &str,
+    source: &str,
+) -> Result<Value> {
     let (source, _) = store::get(db, "source", source).await?;
     if source["space_id"] != space || source["kind"] != "repo" {
         return Err(Error::new(
@@ -187,14 +187,14 @@ async fn repository(db: &mut SqliteConnection, space: &str, source: &str) -> Res
     Ok(source)
 }
 
-enum PreparedWorktree {
+pub(crate) enum PreparedWorktree {
     Reuse(String),
     Checkout(Value),
     Branch(Value),
     Existing(Value),
 }
 
-async fn prepare_worktree(
+pub(crate) async fn prepare_worktree(
     daemon: &Daemon,
     source: &Value,
     input: &Value,
@@ -322,6 +322,16 @@ async fn prepare_worktree(
     })
 }
 
+/// Undoes `prepare_worktree` when the session was not committed.
+pub(crate) async fn discard_worktree(source: Option<&Value>, prepared: Option<&PreparedWorktree>) {
+    if let Some(source) = source
+        && let Some(PreparedWorktree::Branch(tree) | PreparedWorktree::Existing(tree)) = prepared
+    {
+        let created = matches!(prepared, Some(PreparedWorktree::Branch(_)));
+        remove_new_worktree(Path::new(field(source, "path")), tree, created).await;
+    }
+}
+
 pub(crate) async fn remove_new_worktree(repo: &Path, tree: &Value, delete_branch: bool) {
     if git(repo, &["worktree", "remove", "--", field(tree, "path")])
         .await
@@ -346,9 +356,33 @@ async fn commit_session(
 ) -> Result<Value> {
     let mut db = store::connection().await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (mut space, _) = workspace::get_space(&mut tx, id).await?;
+    let session = insert_session(
+        &mut tx,
+        id,
+        session_id,
+        input,
+        source,
+        prepared,
+        &Value::Null,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// Writes a session inside the caller's transaction; `extra` fields are stored on it.
+pub(crate) async fn insert_session(
+    tx: &mut SqliteConnection,
+    id: &str,
+    session_id: &str,
+    input: &Value,
+    source: Option<&Value>,
+    prepared: Option<&PreparedWorktree>,
+    extra: &Value,
+) -> Result<Value> {
+    let (mut space, _) = workspace::get_space(tx, id).await?;
     let lead_agent_id = lead(&space, input["lead_agent_id"].as_str())?;
-    workspace::join_space(&mut tx, &mut space, &lead_agent_id).await?;
+    workspace::join_space(tx, &mut space, &lead_agent_id).await?;
     let title = field(input, "title").trim();
     let mode = field(input, "mode");
     let mut session = json!({"id":session_id,"space_id":id,"mode":mode,"lead_agent_id":lead_agent_id,
@@ -356,19 +390,21 @@ async fn commit_session(
         "title":if title.is_empty() {"New session"} else {title},"derived_title":title.is_empty(),"in_history":false});
     if let (Some(source), Some(prepared)) = (source, prepared) {
         let source_id = field(source, "id");
-        let current = repository(&mut tx, id, source_id).await?;
+        let current = repository(tx, id, source_id).await?;
         if current["path"] != source["path"] {
             return Err(Error::conflict(
                 "The repository path changed during session creation",
             ));
         }
-        let tree = persist_worktree(&mut tx, source_id, prepared).await?;
+        let tree = persist_worktree(tx, source_id, prepared).await?;
         session["worktree_id"] = tree["id"].clone();
         session["source_id"] = tree["source_id"].clone();
     }
-    store::add(&mut tx, "session", id, &session).await?;
-    hub::emit(&mut tx, &format!("space:{id}"), "session.created", &session).await?;
-    tx.commit().await?;
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        session[key] = value.clone();
+    }
+    store::add(tx, "session", id, &session).await?;
+    hub::emit(tx, &format!("space:{id}"), "session.created", &session).await?;
     Ok(session)
 }
 

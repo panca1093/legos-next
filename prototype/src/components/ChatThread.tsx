@@ -15,6 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { HandoffCard } from './HandoffCard';
 import { AgentMessageTime, Composer, ComposerChip, QueuedMessage, SentMessage, QuickReplies, AgentPicker, EffortPicker, WorkContext } from './Composer';
 import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
@@ -72,6 +73,9 @@ interface ChatThreadProps {
   // Custom & slow session handlers
   onSendCustomMessage: (sessionId: string, text: string) => void;
   onAcceptSlowGoal: (sessionId: string) => void;
+  spaceName: string;
+  onHandoff: (messageId: string, index: number, accept: boolean) => void;
+  onOpenSession: (sessionId: string) => void;
   onChangeLead: (agentId: string) => void;
 }
 
@@ -256,6 +260,9 @@ export function ChatThread({
   onResetHealthz,
   onSendCustomMessage,
   onAcceptSlowGoal,
+  spaceName,
+  onHandoff,
+  onOpenSession,
   onChangeLead,
   onStop,
 }: ChatThreadProps) {
@@ -1259,6 +1266,17 @@ export function ChatThread({
                       <p className="whitespace-pre-line text-body leading-6 text-[var(--ink-secondary)]">
                         {msg.text}
                       </p>
+                      {msg.handoffs?.map((offer, index) => (
+                        <HandoffCard
+                          key={offer.title}
+                          offer={offer}
+                          agent={agents.find((a) => a.id === offer.agentId) ?? { ...ag, ...offer.newAgent, id: offer.agentId, spaces: [] }}
+                          spaceName={spaceName}
+                          onAccept={() => onHandoff(msg.id, index, true)}
+                          onDecline={() => onHandoff(msg.id, index, false)}
+                          onOpen={() => offer.sessionId && onOpenSession(offer.sessionId)}
+                        />
+                      ))}
                       {msg.goalOffer ? (
                         <div className="rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4 flex flex-wrap items-center justify-between gap-3">
                           <div>

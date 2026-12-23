@@ -305,7 +305,11 @@ async fn make_goal(
     goal::create_goal(tx, space, None, agent, origin, &plan).await
 }
 
-async fn make_agent(tx: &mut SqliteConnection, daemon: &Daemon, spec: &Value) -> Result<Value> {
+pub(crate) async fn make_agent(
+    tx: &mut SqliteConnection,
+    daemon: &Daemon,
+    spec: &Value,
+) -> Result<Value> {
     let engine = daemon
         .engine(field(spec, "engine_id"))
         .map_err(|_| space_error("invalid_engine", "engine does not exist"))?;

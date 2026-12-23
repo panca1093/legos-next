@@ -260,7 +260,7 @@ struct IdlePeer {
     model: Value,
 }
 
-/// The chat's own choice (a handoff or job sets one), else the model in the agent's settings.
+/// The chat's own choice (a handoff sets one), else the model in the agent's settings.
 async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
     let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
     let mut model = if fits(&chat.data["model"]) {
@@ -272,10 +272,6 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
             .filter(fits)
             .unwrap_or(Value::Null)
     };
-    // A handoff or job asked for this model: running another one instead would be a silent swap.
-    if chat.kind == Kind::Issue && fits(&chat.data["model"]) {
-        model["required"] = json!(true);
-    }
     if fits(&chat.data["effort"]) {
         model["effort_id"] = chat.data["effort"]["id"].clone();
     }
@@ -375,7 +371,7 @@ pub async fn run(
     trigger: &str,
 ) -> Value {
     let agent = reservation.agent.clone();
-    let outcome = run_turn(daemon, &chat, &mut reservation, text, trigger).await;
+    let outcome = run_reported(daemon, &chat, &mut reservation, text, trigger).await;
     drop(reservation);
     let _ = status(daemon, &chat, &agent, false).await;
     if let Some((next_res, next_text, next_trigger)) = next_queued(daemon, &chat, &agent).await {
@@ -397,7 +393,7 @@ async fn run_loop(
 ) {
     loop {
         let agent = reservation.agent.clone();
-        let _ = run_turn(&daemon, &chat, &mut reservation, &text, &trigger).await;
+        let _ = run_reported(&daemon, &chat, &mut reservation, &text, &trigger).await;
         drop(reservation);
         let _ = status(&daemon, &chat, &agent, false).await;
         let Some((next_res, next_text, next_trigger)) = next_queued(&daemon, &chat, &agent).await
@@ -408,6 +404,21 @@ async fn run_loop(
         text = next_text;
         trigger = next_trigger;
     }
+}
+
+async fn run_reported(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    reservation: &mut Reservation,
+    task: &str,
+    trigger: &str,
+) -> Result<Value> {
+    let outcome = run_turn(daemon, chat, reservation, task, trigger).await;
+    if let Err(error) = &outcome {
+        let agent = &reservation.agent;
+        let _ = crate::goal::handoff::turn_failed(daemon, chat, agent, &error.to_string()).await;
+    }
+    outcome
 }
 
 pub async fn mark_queued(
@@ -486,6 +497,15 @@ pub(crate) async fn next_queued(
                 let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
             }
             mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
+            let _ = crate::goal::handoff::on_turn(
+                &mut tx,
+                chat,
+                agent_id,
+                "failed",
+                Some(&error.2),
+                "",
+            )
+            .await;
             let _ = tx.commit().await;
             hub::notify(daemon);
             None
@@ -653,6 +673,7 @@ async fn acquire(
     reservation: &Reservation,
     cwd: &Path,
     stats: Option<&Mutex<RunStats>>,
+    strict: bool,
 ) -> anyhow::Result<(IdlePeer, bool)> {
     let canonical_cwd = cwd.canonicalize()?;
     let identity_root = crate::identity::root(&daemon.config.data)?;
@@ -686,7 +707,11 @@ async fn acquire(
         .await?
         .revision
     };
-    let model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
+    let mut model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
+    // The model picker must still open when a required model is missing, or no other can be picked.
+    if !strict && model.is_object() {
+        model["required"] = json!(false);
+    }
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
         && cached.config_rev == config_rev
@@ -829,7 +854,7 @@ pub async fn configure_model(
 ) -> Result<Value> {
     let daemon = Arc::from(daemon.clone());
     let cwd = cwd(&daemon, chat, &reservation.agent).await?;
-    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None)
+    let (mut live, _) = acquire(&daemon, chat, reservation, &cwd, None, false)
         .await
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
@@ -887,6 +912,11 @@ async fn compose_prompt(
     memory_tools: bool,
 ) -> Result<(String, String, Value)> {
     let mut db = store::connection().await?;
+    let leads = match chat.kind {
+        Kind::Session => agent["can_lead"] == true,
+        Kind::Agent => !crate::home::is_home(&mut db, chat).await,
+        Kind::Issue => false,
+    };
     let mut static_preamble = String::new();
     static_preamble.push_str(&format!(
         "Agent: {} ({})\n{}",
@@ -904,7 +934,9 @@ async fn compose_prompt(
     if let Some(directive) = crate::home::directive(&mut db, chat).await? {
         static_preamble.push_str(&directive);
     }
-    if chat.kind == Kind::Session && agent["can_lead"] == true {
+    // The user already approved a handed-off brief, so its session does the work itself.
+    if chat.kind == Kind::Session && agent["can_lead"] == true && chat.data["handoff_id"].is_null()
+    {
         static_preamble.push_str(
             "Answer quick read-only requests (listing PRs, a status check, a lookup) directly with your tools. For multi-step work that changes files, work that ends in a PR, or a deep review, call `goal_propose` first and wait for the user to accept the proposal card before executing. A review goal is one issue of kind `review` with no extra `review` check. Propose only what the user asked: never add a write action or state change (marking a PR ready, pushing, merging, commenting) they did not request. Every issue and every `review` check runs a full agent session, so use the fewest issues. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
         );
@@ -941,6 +973,11 @@ async fn compose_prompt(
             ));
         }
     }
+    if leads {
+        let roster =
+            crate::goal::handoff::roster(&mut db, daemon, chat, field(agent, "id")).await?;
+        static_preamble.push_str(&roster);
+    }
     let learning = if !crate::memory::memory_on(&mut db, field(agent, "id")).await {
         "disabled"
     } else if !memory_tools {
@@ -973,6 +1010,9 @@ async fn compose_prompt(
                 ));
             }
         }
+    }
+    if leads {
+        prompt.push_str(&crate::goal::handoff::outcomes(&mut db, chat.id()).await?);
     }
     let (notes, retrieval) = crate::memory::recall(
         daemon,
@@ -1038,6 +1078,22 @@ pub(crate) async fn compose(
     )
     .await?;
     Ok((prompt, hash))
+}
+
+/// The reply's closing words: what it wrote after its last tool call, else before it.
+fn final_text(parts: &Value) -> String {
+    parts
+        .as_array()
+        .into_iter()
+        .flat_map(|parts| parts.rsplit(|part| part["type"] == "tool"))
+        .map(|run| {
+            run.iter()
+                .filter(|part| part["type"] == "text")
+                .map(|part| field(part, "text"))
+                .collect::<String>()
+        })
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or_default()
 }
 
 async fn run_turn(
@@ -1138,6 +1194,16 @@ async fn run_turn(
         }
     }
     chat::save_message(&mut tx, &msg).await?;
+    let answer = final_text(&msg["parts"]);
+    crate::goal::handoff::on_turn(
+        &mut tx,
+        chat,
+        &reservation.agent,
+        stop,
+        msg["error"].as_str(),
+        &answer,
+    )
+    .await?;
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
         .execute(&mut *tx)
         .await?;
@@ -1242,7 +1308,7 @@ async fn prompt(
     let cwd = cwd(daemon, chat, &reservation.agent).await?;
     let mut cancelled = reservation.stop.clone();
     let (mut live, resumed) = tokio::select! {
-        peer = acquire(daemon,chat,reservation,&cwd,Some(stats)) => peer?,
+        peer = acquire(daemon,chat,reservation,&cwd,Some(stats), true) => peer?,
         _ = cancelled.wait_for(|stop| *stop) => return Ok(TurnOutcome {
             stop_reason: "cancelled".into(),
             usage: None,
@@ -1652,6 +1718,25 @@ pub(crate) async fn file_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_text_is_what_follows_the_last_tool() {
+        let text = |text: &str| json!({"type":"text","text":text});
+        let (tool, thought) = (
+            json!({"type":"tool"}),
+            json!({"type":"thought","text":"hm"}),
+        );
+        let parts = json!([
+            text("Looking."),
+            tool,
+            text("Two bugs: A"),
+            thought,
+            text(" and B")
+        ]);
+        assert_eq!(final_text(&parts), "Two bugs: A and B");
+        assert_eq!(final_text(&json!([text("Fixed it."), tool])), "Fixed it.");
+        assert_eq!(final_text(&json!([tool])), "");
+    }
 
     #[test]
     fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {

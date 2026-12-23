@@ -6,7 +6,7 @@ import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, t
 import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
 import { ApprovalCard } from './ApprovalCard';
 import { ChatSettingsMenu, chatSurfaceStyle, loadChatPrefs, saveChatPrefs } from './ChatSettings';
-import type { Schema } from '../lib/client';
+import { morphed, type Schema } from '../lib/client';
 import type { Message, Tab } from '../lib/conversations';
 import type { Goal } from '../lib/goals';
 import { GoalCard, type GoalAction } from './GoalCard';
@@ -123,21 +123,31 @@ function Countdown({ until }: { until?: string }) {
 export function PermissionCard({ value, agents = [], onAnswer }: {
   value: Schema['PermissionRequest']; agents?: Schema['Agent'][]; onAnswer: (id: string, option: string, remember?: boolean) => Promise<void>;
 }) {
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string>();
   const title = typeof value.tool_call?.title === 'string' ? value.tool_call.title : undefined;
   const command = (value.tool_call?.rawInput as { command?: unknown } | undefined)?.command;
   const name = agents.find((agent) => agent.id === value.agent_id)?.name || 'the agent';
   const action = value.tool_call?.kind === 'execute' ? 'run a command' : title || 'continue';
+  const options = value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember) || [];
+  const button = (option: (typeof options)[number]) => {
+    const reject = Boolean(option.kind?.startsWith('reject'));
+    return <Button key={option.optionId} size="sm" variant={option.kind === 'allow_once' ? 'accent' : 'quiet'}
+      icon={reject ? 'x' : option.kind === 'allow_once' ? 'check' : 'shield'}
+      busy={pending !== undefined && pending === option.optionId}
+      disabled={!option.optionId || (pending !== undefined && pending !== option.optionId)}
+      onClick={() => {
+        const { optionId } = option;
+        if (!value.id || !optionId || pending) return;
+        setPending(optionId);
+        void morphed().then(() => onAnswer(value.id!, optionId, option.kind === 'allow_always')).finally(() => setPending(undefined));
+      }}>{option.name || 'Answer'}</Button>;
+  };
   return <ApprovalCard title={`Allow ${name} to ${action}?`} aside={<Countdown until={value.expires_at} />}
-    actions={value.options?.filter((option) => option.kind !== 'allow_always' || value.can_remember).map((option) =>
-      <button className={option.kind === 'allow_once' ? 'primary-button' : option.kind?.startsWith('reject') ? 'ghost-button' : 'secondary-button'}
-        key={option.optionId} type="button" disabled={pending || !option.optionId}
-        onClick={() => {
-          if (!value.id || !option.optionId) return;
-          setPending(true);
-          void onAnswer(value.id, option.optionId, option.kind === 'allow_always').finally(() => setPending(false));
-        }}>{option.kind === 'allow_once' && <Check size={14} aria-hidden />}{option.name || 'Answer'}</button>
-    )}>
+    actions={<>
+      {options.filter((option) => !option.kind?.startsWith('reject')).map(button)}
+      <span className="flex-1" />
+      {options.filter((option) => option.kind?.startsWith('reject')).map(button)}
+    </>}>
     {(typeof command === 'string' || title) && <code className="permission-command">
       <span>{typeof command === 'string' ? <><b>$</b> {command}</> : title}</span></code>}
   </ApprovalCard>;
@@ -214,12 +224,13 @@ type Props = {
   onGoal: (id: string, action: GoalAction) => Promise<void>;
   onAcceptHandoff: (id: string) => Promise<void>;
   onDeclineHandoff: (id: string) => Promise<void>;
+  onOpenSession: (id: string) => void;
 };
 
 // Outside the component, so switching tabs does not lose them before Edit.
 const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff, onOpenSession }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -496,6 +507,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   const text = run.map((item) => item.text?.trim()).filter(Boolean).join('\n\n');
                   return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
+                if (!archived && part.type === 'text' && message.parts[index + 1]?.card === 'handoff') return null;
                 if (part.type === 'text') return <Markdown key={index} text={part.text} />;
                 if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
                 if (archived && part.type === 'card') return null;
@@ -530,7 +542,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   return null;
                 }
                 if (part.type === 'card' && part.card === 'handoff') {
-                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} />;
+                  return <HandoffCard key={part.ref || `${message.id}:${index}`} handoff={handoffs.find((value) => value.id === part.ref)} onAccept={onAcceptHandoff} onDecline={onDeclineHandoff} onOpen={onOpenSession} />;
                 }
                 return null;
               })}

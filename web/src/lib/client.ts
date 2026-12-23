@@ -228,6 +228,9 @@ export async function clearPairing() {
   else sessionStorage.removeItem(PAIRING_KEY);
 }
 
+/** Holds a decision button's spinner long enough to see before the request goes out. */
+export const morphed = () => new Promise<void>((done) => setTimeout(done, 240));
+
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }

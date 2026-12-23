@@ -31,6 +31,8 @@ export const BTN = {
   primary: `${pill} h-control-lg px-5 text-body-sm bg-[var(--primary)] text-[var(--on-primary)] hover:opacity-90`,
   accent: `${pill} h-control-md px-4 text-body-sm bg-[var(--accent)] text-[var(--on-accent)] hover:opacity-90`,
   quiet: `${pill} h-control-md px-4 text-body-sm border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] hover:bg-[var(--surface-3)] hover:text-[var(--ink)]`,
+  accentSm: `${pill} h-control-sm px-3 text-body-sm bg-[var(--accent)] text-[var(--on-accent)] hover:opacity-90`,
+  quietSm: `${pill} h-control-sm px-3 text-body-sm border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] hover:bg-[var(--surface-3)] hover:text-[var(--ink)]`,
   ghost: `${pill} h-control-md px-3 text-body-sm text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-[var(--ink)]`,
   link: `rounded-ds-xs text-body-sm font-medium text-[var(--accent)] underline-offset-2 hover:underline ${FOCUS}`,
 };

@@ -1806,17 +1806,22 @@ paths:
     post:
       tags: [goals]
       operationId: acceptHandoff
+      description: "Checks the target again, creates or joins the agent if needed, and starts a session led by it with the brief as its first message. All or nothing: on an error the offer stays pending."
       responses:
-        "202": {description: Handoff accepted and delegated issue queued, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "202": {description: "Accepted: a new session led by the target started in its own branch", content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "400": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
   /handoffs/{handoff_id}/decline:
     parameters: [{name: handoff_id, in: path, required: true, schema: {type: string}}]
     post:
       tags: [goals]
       operationId: declineHandoff
+      description: Marks a pending offer declined. Nothing else changes.
       responses:
-        "200": {description: Handoff declined with no issue created, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
+        "200": {description: Handoff declined, content: {application/json: {schema: {$ref: "#/components/schemas/Handoff"}}}}
         "404": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
   /goals:
@@ -2702,6 +2707,7 @@ components:
             worktree_id: {type: [string, "null"]}
             participants: {type: array, items: {type: string}}
             goal_id: {type: [string, "null"]}
+            handoff_id: {type: string, description: "The accepted handoff that started this session"}
     SessionPage:
       type: object
       properties:
@@ -3550,7 +3556,7 @@ components:
         resolved_at: {type: [string, "null"], format: date-time}
     Handoff:
       type: object
-      required: [id, chat_id, chat_kind, chat_external_id, engine_id, engine_name, title, brief, state, created_at]
+      required: [id, chat_id, chat_kind, chat_external_id, engine_id, engine_name, agent, title, brief, state, status, created_at]
       properties:
         id: {type: string}
         chat_id: {type: string}
@@ -3561,15 +3567,27 @@ components:
         from_engine_id: {type: string}
         engine_id: {type: string}
         engine_name: {type: string}
+        agent:
+          type: object
+          required: [id, name, role, engine_id, engine_name, placement]
+          properties:
+            id: {type: [string, "null"], description: "Null until accepting creates the agent"}
+            name: {type: string}
+            role: {type: string}
+            engine_id: {type: string}
+            engine_name: {type: string}
+            character: {type: string}
+            placement: {type: string, enum: [in_space, join, new]}
         model_id: {type: [string, "null"]}
         title: {type: string}
-        brief: {type: string}
-        state: {type: string, enum: [pending, accepted, declined]}
-        goal_id: {type: [string, "null"]}
-        issue_id: {type: [string, "null"]}
-        issue_status: {type: [string, "null"]}
         summary: {type: [string, "null"]}
         reason: {type: [string, "null"]}
+        brief: {type: string}
+        state: {type: string, enum: [pending, accepted, declined]}
+        status: {type: [string, "null"], enum: [working, done, failed, null]}
+        session_id: {type: [string, "null"]}
+        result: {type: [string, "null"]}
+        error: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         resolved_at: {type: [string, "null"], format: date-time}
     HandoffList:
@@ -3581,12 +3599,24 @@ components:
           items: {$ref: "#/components/schemas/Handoff"}
     HandoffCreate:
       type: object
-      required: [chat_kind, chat_id, engine_id, title, brief]
+      required: [chat_kind, chat_id, title, brief]
+      description: "Pass exactly one of agent_id, new_agent or engine_id."
       properties:
         chat_kind: {type: string, enum: [session, agent]}
         chat_id: {type: string, description: "Session id or agent id (for agent)"}
-        space_id: {type: [string, "null"]}
+        space_id: {type: [string, "null"], description: "Agent chats only; defaults to the agent's first space"}
+        agent_id: {type: string, description: "Existing agent id or name"}
+        new_agent:
+          type: object
+          required: [name, purpose, engine]
+          properties:
+            name: {type: string, maxLength: 40}
+            purpose: {type: string, maxLength: 80}
+            engine: {type: string, description: "Engine id, key, or name"}
         engine_id: {type: string, description: "Target engine id, key, or name"}
+        engine: {type: string, description: "Alias of engine_id"}
+        summary: {type: [string, "null"], maxLength: 500}
+        reason: {type: [string, "null"], maxLength: 500}
         model_id: {type: [string, "null"]}
         title: {type: string, maxLength: 200}
         brief: {type: string, maxLength: 8000}

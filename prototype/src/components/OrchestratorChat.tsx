@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AlertCircle, ArrowRight, Check, Compass, ExternalLink, FolderGit2, FolderOpen, GitPullRequest, Lightbulb, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, TerminalSquare, X } from 'lucide-react';
 import { AgentFigure, FigureOutfitContext } from './AgentFigure';
 import { Composer, ComposerChip, ComposerMenu, QuickReplies } from './Composer';
+import { MorphButton } from './MorphButton';
 import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
@@ -573,7 +574,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function StatusChip({ status, done, other }: { status: Status; done: string; other: string }) {
+export function StatusChip({ status, done, other }: { status: Status; done: string; other: string }) {
   if (status === 'open' || status === 'revising') {
     return <span className="inline-flex shrink-0 items-center gap-2 text-label text-[var(--warn)]"><AlertCircle className="h-3.5 w-3.5" /> Needs you</span>;
   }
@@ -582,18 +583,31 @@ function StatusChip({ status, done, other }: { status: Status; done: string; oth
     : <span className="shrink-0 text-label text-[var(--muted)]">{other}</span>;
 }
 
-// Mirrors the design system's GoalCard/ApprovalCard: head, body, grey foot; warn border while it waits on you.
-function DecisionCard({ icon, title, status, chip, foot, children }: { icon: ReactNode; title: string; status: Status; chip: ReactNode; foot?: ReactNode; children: ReactNode }) {
+// One quiet block for every decision: no border or bands, the status chip alone says it waits on you.
+export function DecisionCard({ icon, title, status, chip, foot, children }: { icon?: ReactNode; title: string; status: Status; chip: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const needs = status === 'open' || status === 'revising';
   return (
-    <div className={`overflow-hidden rounded-ds-md border bg-[var(--surface)] ${needs ? 'border-[var(--warn)]' : 'border-[var(--line)]'} ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
-      <div className={`flex items-center gap-2 border-b px-3 py-3 ${needs ? 'border-transparent bg-[var(--warn-tint)]' : 'border-[var(--line)]'}`}>
-        <span className="flex shrink-0 text-[var(--muted)]">{icon}</span>
-        <span className="min-w-0 flex-1 text-heading text-[var(--ink)]">{title}</span>
+    <div className={`flex w-full max-w-[480px] flex-col gap-3 rounded-ds-md wrap-anywhere bg-[var(--surface-2)] p-4 text-body-sm ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
+      <div className="flex items-center gap-2">
+        {icon ? <span className="flex shrink-0 text-[var(--muted)]">{icon}</span> : null}
+        <span className="min-w-0 flex-1 font-semibold text-[var(--ink)]">{title}</span>
         {chip}
       </div>
-      <div className="flex flex-col gap-3 p-3">{children}</div>
-      {needs && foot ? <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] bg-[var(--surface-2)] px-3 py-3">{foot}</div> : null}
+      {children}
+      {needs && foot ? <div className="flex flex-wrap items-center gap-2">{foot}</div> : null}
+    </div>
+  );
+}
+
+/** The agent a card is about: who, what it does and runs on, and why this one. */
+export function AgentLine({ figure, name, detail, note }: { figure: ReactNode; name: string; detail: string; note: string }) {
+  return (
+    <div className="flex items-center gap-3 text-[var(--muted)]">
+      <span className="flex shrink-0">{figure}</span>
+      <div className="min-w-0">
+        <div><span className="font-medium text-[var(--ink)]">{name}</span> · {detail}</div>
+        <p>{note}</p>
+      </div>
     </div>
   );
 }
@@ -618,27 +632,27 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
         <input autoFocus value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="Leave the migration for a second goal" className={FIELD} />
       </label>
       <div className="flex gap-2">
-        <button type="submit" className={BTN.accent} disabled={!reason.trim()}>Send</button>
+        <button type="submit" className={BTN.accentSm} disabled={!reason.trim()}>Send</button>
         <button type="button" className={BTN.ghost} onClick={onCancelRevise}>Cancel</button>
       </div>
     </form>
   ) : (
     <>
-      <button type="button" className={BTN.accent} disabled={p.needsRepo && !repo} onClick={onAccept}><Check className="h-3.5 w-3.5" /> {plan ? 'Accept plan' : 'Accept'}</button>
-      <button type="button" className={BTN.quiet} onClick={onRevise}>Revise</button>
+      <MorphButton tone="accentSm" icon={Check} label={plan ? 'Accept plan' : 'Accept'} disabled={p.needsRepo && !repo} onClick={onAccept} />
+      <button type="button" className={BTN.quietSm} onClick={onRevise}>Revise</button>
       {p.needsRepo && !repo ? <span className="text-body-sm text-[var(--muted)]">Choose the repo to accept.</span> : null}
     </>
   );
   return (
     <DecisionCard icon={plan ? <ListChecks className="h-4 w-4" /> : <Target className="h-4 w-4" />} title={plan ? `Plan · ${plan.title}` : p.title} status={status} chip={<StatusChip status={status} done="Accepted" other="Revised below" />} foot={foot}>
-      <p className="text-body text-[var(--ink-2)]">{plan ? plan.outcome : p.outcome}</p>
+      <p className="text-body-sm text-[var(--ink-2)]">{plan ? plan.outcome : p.outcome}</p>
       {plan ? (
         <Section title="Goals, in order">
           <ol className="space-y-2">
             {plan.goals.map((g, i) => (
               <li key={g.title} className="flex items-start gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] font-mono text-mono-sm text-[var(--ink-2)]">{i + 1}</span>
-                <span className="text-body text-[var(--ink)]">{g.title}<span className="block text-body-sm text-[var(--muted)]">{g.outcome}{i === 0 ? ' · starts on Accept' : ' · waits for you'}</span></span>
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-3)] font-mono text-mono-sm text-[var(--ink-2)]">{i + 1}</span>
+                <span className="text-body-sm text-[var(--ink)]">{g.title}<span className="block text-body-sm text-[var(--muted)]">{g.outcome}{i === 0 ? ' · starts on Accept' : ''}</span></span>
               </li>
             ))}
           </ol>
@@ -646,12 +660,12 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
       ) : null}
       {plan ? null : <>
       <Section title="Scope">
-        <ul className="list-disc space-y-1 pl-5 text-body text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
+        <ul className="list-disc space-y-1 pl-5 text-body-sm text-[var(--ink-2)]">{p.scope.map((s) => <li key={s}>{s}</li>)}</ul>
       </Section>
       <Section title="Done when">
         <ul className="space-y-1">
           {p.done.map((d) => (
-            <li key={d} className="flex items-center gap-2 py-1 text-body text-[var(--ink)]">
+            <li key={d} className="flex items-center gap-2 py-1 text-body-sm text-[var(--ink)]">
               <span className="h-4 w-4 shrink-0 rounded-ds-xs border border-[var(--line-strong)]" aria-hidden="true" />
               {d}
             </li>
@@ -670,17 +684,17 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
             </div>
           ) : client === 'app' ? (
             <div className="flex flex-wrap items-center gap-3">
-              <p className="text-body text-[var(--ink-2)]">{plan ? 'This plan changes code.' : 'This goal changes code.'} Which folder is the repo?</p>
-              <button type="button" className={BTN.quiet} onClick={() => onRepo('~/code/billing-service')}>
+              <p className="text-body-sm text-[var(--ink-2)]">{plan ? 'This plan changes code.' : 'This goal changes code.'} Which folder is the repo?</p>
+              <button type="button" className={BTN.quietSm} onClick={() => onRepo('~/code/billing-service')}>
                 <FolderOpen className="h-3.5 w-3.5" /> Choose folder
               </button>
             </div>
           ) : (
             <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); if (path.trim()) onRepo(path.trim()); }}>
-              <p className="text-body text-[var(--ink-2)]">This goal changes code. Where is the repo?</p>
+              <p className="text-body-sm text-[var(--ink-2)]">This goal changes code. Where is the repo?</p>
               <div className="flex gap-2">
                 <input aria-label="Repo path" value={path} onChange={(ev) => setPath(ev.target.value)} placeholder="~/code/billing-service" className={`${FIELD} font-mono`} />
-                <button type="submit" className={BTN.quiet} disabled={!path.trim()}>Use path</button>
+                <button type="submit" className={BTN.quietSm} disabled={!path.trim()}>Use path</button>
               </div>
               <p className="text-label font-normal text-[var(--muted)]">A folder on the machine the daemon runs on.</p>
             </form>
@@ -692,34 +706,19 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
 }
 
 function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; meta: string; onAccept: () => void; onDecline: () => void }) {
-  const rows: [string, string][] = [
-    ['Name', 'Iris'],
-    ['Purpose', 'Reviews every pull request before it reaches you'],
-    ['Engine', meta.split(' · ')[0]],
-    ['Model', 'Default'],
-  ];
   const rhea = useContext(FigureOutfitContext);
   const iris = rhea === 'flyer' ? 'mechanic' : 'flyer';
   return (
     <DecisionCard
-      icon={<AgentFigure outfit={iris} size="sm" />}
-      title="Add a reviewer agent"
+      title="Add a reviewer"
       status={status}
       chip={<StatusChip status={status} done="Added" other="Not added" />}
       foot={<>
-        <button type="button" className={BTN.accent} onClick={onAccept}><Check className="h-3.5 w-3.5" /> Accept</button>
-        <button type="button" className={BTN.quiet} onClick={onDecline}>Not now</button>
+        <MorphButton tone="accentSm" icon={Check} label="Accept" onClick={onAccept} />
+        <MorphButton className="ml-auto" icon={X} label="Decline" onClick={onDecline} />
       </>}
     >
-      <p className="text-body text-[var(--ink-2)]">A separate reviewer would catch problems before the pull request reaches you.</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-[var(--muted)]">{k}</dt>
-            <dd className="text-[var(--ink)]">{v}</dd>
-          </div>
-        ))}
-      </dl>
+      <AgentLine figure={<AgentFigure outfit={iris} size="sm" />} name="Iris" detail={`Reviewer · ${meta.split(' · ')[0]}`} note="Checks every pull request before it reaches you." />
     </DecisionCard>
   );
 }
@@ -732,11 +731,11 @@ function ApprovalCard({ entry, name, onAllow, onReject }: { entry: Extract<Entry
       status={entry.status}
       chip={<StatusChip status={entry.status} done="Allowed" other="Rejected" />}
       foot={<>
-        <button type="button" className={BTN.accent} onClick={onAllow}><Check className="h-3.5 w-3.5" /> Allow once</button>
-        <button type="button" className={BTN.quiet} onClick={onReject}>Reject</button>
+        <MorphButton tone="accentSm" icon={Check} label="Allow once" onClick={onAllow} />
+        <MorphButton className="ml-auto" icon={X} label="Reject" onClick={onReject} />
       </>}
     >
-      <div className="flex items-center justify-between gap-3 rounded-ds-sm bg-[var(--surface-2)] px-3 py-2">
+      <div className="flex items-center justify-between gap-3 rounded-ds-sm bg-[var(--surface)] px-3 py-2">
         <span className="font-mono text-mono text-[var(--ink)]">$ {entry.command}</span>
         <span className="truncate font-mono text-mono-sm text-[var(--muted)]">{entry.where}</span>
       </div>
@@ -755,7 +754,7 @@ function ResultCard({ p, reviewer }: { p: Proposal; reviewer: boolean }) {
       <Section title="Done when">
         <ul className="space-y-1">
           {p.done.map((d) => (
-            <li key={d} className="flex items-center gap-2 py-1 text-body text-[var(--ink)]">
+            <li key={d} className="flex items-center gap-2 py-1 text-body-sm text-[var(--ink)]">
               <Check className="h-4 w-4 shrink-0 text-[var(--ok)]" aria-hidden="true" />
               {d}
             </li>
