@@ -290,13 +290,15 @@ function SkillDetail({
     } finally { setBusy(false); }
   }
 
-  async function toggleAgent(id: string) {
+  async function setAgentAssignment(id: string, shouldAssign: boolean) {
     await change(async () => {
       const fresh = await api.request<Schema['Agent']>(`/agents/${id}`);
       const current = fresh.data.skills ?? [];
       const belongs = (entry: string) => entry.split('@')[0] === slug;
-      const skills = current.some(belongs) ? current.filter((entry) => !belongs(entry)) : [...current, slug];
-      await api.request(`/agents/${id}`, 'PATCH', { skills }, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
+      if (current.some(belongs) !== shouldAssign) {
+        const skills = shouldAssign ? [...current, slug] : current.filter((entry) => !belongs(entry));
+        await api.request(`/agents/${id}`, 'PATCH', { skills }, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
+      }
       await onAgentsChanged();
     });
   }
@@ -372,7 +374,7 @@ function SkillDetail({
                     ? 'Execution approved for this hash.' : 'Fresh execution approval required.'}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="quiet" size="sm" disabled={busy} onClick={() => void toggleAgent(id)}>{isAssigned ? 'Unassign' : 'Assign'}</Button>
+              <Button variant="quiet" size="sm" disabled={busy} onClick={() => void setAgentAssignment(id, !isAssigned)}>{isAssigned ? 'Unassign' : 'Assign'}</Button>
               {enabled && isAssigned && current && resolved.trust === 'exec' && !resolved.confirmed && <Button
                 variant="quiet" size="sm" disabled={busy}
                 onClick={() => void change(() => api.request(`/agents/${id}/skills/${slug}/confirm`, 'POST', { hash }))}>

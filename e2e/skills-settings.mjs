@@ -85,6 +85,7 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   await access.getByText('Execution approval is unnecessary for text skills.').waitFor();
   await button('Unassign', access).waitFor();
   pass('Assigned text skill retains its agent through disable and re-enable');
+  await exerciseStaleSkillAssignment({ page, api, access, agent, pass });
   await back();
   assert(observedPrivate);
   assert.equal(await button('Private Owner Fixture').count(), 0);
@@ -95,6 +96,41 @@ export async function exerciseSkillLibrary({ page, api, temp, pass }) {
   await back();
   pass('Settings authored and imported skills, preserved exact-hash approval on restore, reviewed history and blocked invalid installs');
   await exerciseAssignedSkillLinks({ page, api, pass });
+}
+
+async function exerciseStaleSkillAssignment({ page, api, access, agent, pass }) {
+  const slug = 'imported-text-fixture';
+  const path = `/agents/${agent}`;
+  const agentRoute = `**/api/v1${path}`;
+  const { latest } = await api(`/skills/${slug}`);
+  const { skills } = await api(path);
+  const otherSkills = skills.filter((entry) => entry !== slug);
+  const pinnedSkills = [...otherSkills, `${slug}@${latest.hash}`];
+
+  async function clickWithConcurrentChange(action, nextSkills) {
+    await page.route(agentRoute, async (route) => {
+      const fresh = await route.fetch();
+      assert.equal(fresh.status(), 200);
+      const changed = await route.fetch({
+        method: 'PATCH',
+        headers: { ...await route.request().allHeaders(), 'If-Match': fresh.headers().etag, 'Content-Type': 'application/json' },
+        postData: { skills: nextSkills },
+      });
+      assert.equal(changed.status(), 200, 'apply concurrent skill assignment');
+      await route.continue();
+    }, { times: 1 });
+    await access.getByRole('button', { name: action, exact: true }).click();
+    await access.getByRole('button', { name: /^(Assign|Unassign)$/ }).and(page.locator(':enabled')).waitFor();
+    assert.deepEqual((await api(path)).skills, nextSkills, `stale ${action} preserves the current assignments`);
+  }
+
+  await clickWithConcurrentChange('Unassign', otherSkills);
+  await clickWithConcurrentChange('Assign', pinnedSkills);
+  await access.getByText(/Pinned to/).waitFor();
+  await access.getByRole('button', { name: 'Unassign', exact: true }).click();
+  await access.getByRole('button', { name: 'Assign', exact: true }).waitFor();
+  assert.deepEqual((await api(path)).skills, otherSkills, 'Unassign removes only the selected pinned skill');
+  pass('Stale skill actions preserve concurrent removals and pinned assignments');
 }
 
 async function exerciseAssignedSkillLinks({ page, api, pass }) {
