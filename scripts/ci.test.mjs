@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { scope } from './ci-scope.mjs';
 
@@ -53,43 +54,132 @@ test('GitHub runs the same script as the Mac', () => {
   assert.doesNotMatch(ci, /run: (cargo|npm run)/);
 });
 
-test('one final check decides, and runs even when a part failed', () => {
-  assert.match(read('.github/workflows/ci.yml'), /\n {2}ci:\n(?: {4}.*\n)*? {4}if: always\(\)/);
+test('one final check decides, and is red when any part failed or was cancelled', () => {
+  const job = read('.github/workflows/ci.yml').split(/\n {2}ci:\n/)[1];
+  assert.match(job, /needs: \[scope, server, web\]\n {4}if: always\(\)/);
+  assert.match(job, /if: contains\(needs\.\*\.result, 'failure'\) \|\| contains\(needs\.\*\.result, 'cancelled'\)\n {8}run: exit 1/);
 });
 
-test('the trial app build on a Mac keeps nothing and never touches dist/', () => {
-  const app = read('scripts/check.sh').match(/\napp_mac\(\) \{\n([\s\S]*?)\n\}/)?.[1] ?? '';
-  assert.match(app, /LEGOS_APP_OUT="\$out"/);
-  assert.match(app, /trap .*rm -rf/);
-  assert.match(read('scripts/build-app.sh'), /OUT=\$\{LEGOS_APP_OUT:-\$ROOT\/dist\}/);
+test('a broken scope rule fails instead of choosing nothing', () => {
+  // Only `shell: bash` makes GitHub stop when a command before the pipe fails.
+  assert.match(read('.github/workflows/ci.yml'), /- id: scope\n {8}shell: bash\n/);
 });
 
-// Runs the real script with fake system commands, so every system can be tested on any system.
-function trialBuildOn(system, machine) {
-  const dir = mkdtempSync(join(tmpdir(), 'check-'));
-  const fake = (name, body) => writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  fake('uname', `[ "$1" = -m ] && echo ${machine} || echo ${system}`);
-  fake('rustc', 'echo "host: fake-host"');
-  for (const name of ['cargo', 'npm']) fake(name, `echo "${name} $*"`);
-  mkdirSync(join(dir, 'target/debug'), { recursive: true });
-  writeFileSync(join(dir, 'target/debug/studio'), '');
-  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: join(dir, 'target') };
-  const result = spawnSync(fileURLToPath(new URL('./check.sh', import.meta.url)), ['app'], { env, encoding: 'utf8' });
+test('scope also answers through a linked folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scope-'));
+  symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(dir, 'link'));
+  const { stdout } = spawnSync(process.execPath, [join(dir, 'link/ci-scope.mjs')], { input: 'README.md\n', encoding: 'utf8' });
   rmSync(dir, { recursive: true });
-  return result;
+  assert.equal(stdout, 'server=false\nweb=false\napp=false\n');
+});
+
+// A small copy of the repo with fake commands, so every system can be tested on any system.
+function sandbox({ system = 'Linux', machine = 'x86_64', commands = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'check-'));
+  const path = (name) => join(dir, name);
+  const put = (name, text, mode) => {
+    mkdirSync(dirname(path(name)), { recursive: true });
+    writeFileSync(path(name), text, { mode });
+  };
+  const script = (name, body) => put(name, `#!/bin/sh\n${body}\n`, 0o755);
+  mkdirSync(path('scripts'));
+  copyFileSync(new URL('./check.sh', import.meta.url), path('scripts/check.sh'));
+  const defaults = {
+    uname: `[ "$1" = -m ] && echo ${machine} || echo ${system}`,
+    rustc: 'echo "host: fake-host"',
+    cargo: 'echo "cargo $*"',
+    npm: 'echo "npm $*"',
+    node: 'echo 1.2.3',
+    hdiutil: 'true',
+  };
+  for (const [name, body] of Object.entries({ ...defaults, ...commands })) script(`bin/${name}`, body);
+  script('daemon/scripts/build-fakeengine.sh', 'true');
+  // Stands in for the real app build: leaves an app and a .dmg where the real one does.
+  script('scripts/build-app.sh', `app="$CARGO_TARGET_DIR/debug/bundle/macos/Legos Studio.app/Contents/MacOS"
+mkdir -p "$app" "\${LEGOS_APP_OUT:-dist}" src-tauri/binaries
+printf '#!/bin/sh\\necho studio 1.2.3\\n' > "$app/studio"
+chmod +x "$app/studio"
+echo new > src-tauri/binaries/studio-aarch64-apple-darwin
+echo new > "\${LEGOS_APP_OUT:-dist}/legos-studio-aarch64-apple-darwin.dmg"`);
+  put('target/debug/studio', 'new');
+  put('dist/marker', 'old');
+  for (const project of ['web', 'prototype']) {
+    put(`${project}/package.json`, '{}');
+    put(`${project}/package-lock.json`, '{}');
+    put(`${project}/node_modules/.package-lock.json`, '{}');
+    utimesSync(path(`${project}/package.json`), 1, 1);
+    utimesSync(path(`${project}/package-lock.json`), 1, 1);
+  }
+  const env = { ...process.env, PATH: `${path('bin')}:${process.env.PATH}`, CARGO_TARGET_DIR: path('target') };
+  return { path, put, env, remove: () => rmSync(dir, { recursive: true }) };
 }
 
 const systems = [
-  { name: 'Linux compiles the app window, without an installer', system: 'Linux', machine: 'x86_64', says: /npm .*tauri -- build --debug --no-bundle/ },
-  { name: 'Windows is skipped', system: 'MINGW64_NT-10.0', machine: 'x86_64', says: /skipped/ },
-  { name: 'an Intel Mac is skipped', system: 'Darwin', machine: 'x86_64', says: /skipped/ },
+  { name: 'Mac with Apple Silicon', system: 'Darwin', machine: 'arm64', sidecar: 'studio-aarch64-apple-darwin', says: /trial app build 1\.2\.3: ok/ },
+  { name: 'Linux, without an installer', system: 'Linux', machine: 'x86_64', sidecar: 'studio-fake-host', says: /npm .*tauri -- build --debug --no-bundle/ },
+  { name: 'Windows is skipped', system: 'MINGW64_NT-10.0', machine: 'x86_64', sidecar: 'studio-fake-host', says: /skipped/ },
+  { name: 'Intel Mac is skipped', system: 'Darwin', machine: 'x86_64', sidecar: 'studio-fake-host', says: /skipped/ },
 ];
 
-for (const { name, system, machine, says } of systems) {
-  test(`trial app build: ${name}`, () => {
-    const { status, stdout, stderr } = trialBuildOn(system, machine);
-    assert.equal(status, 0, stderr);
-    assert.match(stdout, says);
-    assert.ok(!existsSync(new URL('../src-tauri/binaries/studio-fake-host', import.meta.url)), 'left the sidecar behind');
+for (const { name, system, machine, sidecar, says } of systems) {
+  for (const existing of [true, false]) {
+    test(`trial app build: ${name}, ${existing ? 'keeps an own' : 'leaves no'} server binary`, () => {
+      const box = sandbox({ system, machine });
+      const binary = `src-tauri/binaries/${sidecar}`;
+      if (existing) box.put(binary, 'old');
+      const { status, stdout, stderr } = spawnSync(box.path('scripts/check.sh'), ['app'], { env: box.env, encoding: 'utf8' });
+      const left = {
+        binary: existsSync(box.path(binary)) && readFileSync(box.path(binary), 'utf8'),
+        app: existsSync(box.path('target/debug/bundle/macos/Legos Studio.app')),
+        installer: existsSync(box.path('dist/legos-studio-aarch64-apple-darwin.dmg')),
+      };
+      box.remove();
+      assert.equal(status, 0, stderr);
+      assert.match(stdout, says);
+      assert.deepEqual(left, { binary: existing && 'old', app: false, installer: false });
+    });
+  }
+}
+
+test('both parts run from any folder', () => {
+  const box = sandbox();
+  const { status, stdout, stderr } = spawnSync('../scripts/check.sh', { cwd: box.path('web'), env: box.env, encoding: 'utf8' });
+  box.remove();
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /server and web: ok/);
+});
+
+const packages = [
+  { name: 'nothing changed', changed: [], installs: false },
+  { name: 'the lock file changed', changed: ['web/package-lock.json'], installs: true },
+  { name: 'package.json changed without the lock file', changed: ['web/package.json'], installs: true },
+];
+
+for (const { name, changed, installs } of packages) {
+  test(`packages: ${name}`, () => {
+    const box = sandbox();
+    const later = Date.now() / 1000 + 60;
+    for (const file of changed) utimesSync(box.path(file), later, later);
+    const { stdout } = spawnSync(box.path('scripts/check.sh'), ['web'], { env: box.env, encoding: 'utf8' });
+    box.remove();
+    assert.equal(/npm ci --prefix web/.test(stdout), installs);
   });
 }
+
+test('Ctrl-C stops both parts', async () => {
+  const wait = (name) => `echo $$ > "$CARGO_TARGET_DIR/${name}"; exec sleep 30`;
+  const box = sandbox({ commands: { cargo: wait('cargo'), node: wait('node') } });
+  const run = spawn(box.path('scripts/check.sh'), { env: box.env, detached: true, stdio: 'ignore' });
+  const ended = new Promise((done) => run.on('exit', done));
+  const pid = (name) => existsSync(box.path(`target/${name}`)) && Number(readFileSync(box.path(`target/${name}`), 'utf8'));
+  for (let i = 0; i < 100 && !(pid('cargo') && pid('node')); i++) await sleep(50);
+  const started = [pid('cargo'), pid('node')];
+  process.kill(-run.pid, 'SIGINT');
+  await ended;
+  await sleep(200);
+  const alive = started.filter((id) => { try { return process.kill(id, 0); } catch { return false; } });
+  for (const id of alive) process.kill(id);
+  box.remove();
+  assert.ok(started.every(Boolean), 'both parts started');
+  assert.deepEqual(alive, []);
+});

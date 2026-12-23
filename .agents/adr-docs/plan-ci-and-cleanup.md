@@ -1,13 +1,13 @@
 # Plan: Safety net, CI and clean-up
 
-Status: step 4 in progress, step 7 done, the rest starts after PR #74 and PR #77 · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: none yet
+Status: step 4 done, step 7 done, the rest starts after PR #74 and PR #77 · Spec for steps 3 and 4: [spec-ci.md](spec-ci.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79) (step 4)
 
 ## Progress of step 4
 
 - Way: owner review, because it changes CI and moves the macOS tests
 - [x] 1 Understand
 - [x] 2 Prove: red tests in `scripts/ci.test.mjs`; approved by the owner on 2026-12-24, with macOS tests on the Mac and at release, and a trial app build added
-- [ ] 3 Build: all parts work on the Mac. Not proven: the trial build on a real Linux, and a release run on GitHub
+- [x] 3 Build: all parts work on the Mac. Not proven: the trial build on a real Linux, and a release run on GitHub
 - [ ] 4 Review: results and merge are in the PR
 
 | Step | Work | Done when |
@@ -19,8 +19,6 @@ Status: step 4 in progress, step 7 done, the rest starts after PR #74 and PR #77
 | 5 | Remove the obsolete files listed in [plan-refactor.md](plan-refactor.md). Read each once more first | All checks pass |
 | 6 | Six API operations have no route in the server: remove them from the contract, or build them if a screen needs one | The API lint passes, and a test compares contract and routes |
 | 7 | Make the skills in `.agents/skills/` visible to Claude Code | Done on 2026-12-24 |
-
-Step 4 has an open question for the owner: Keychain and sign-in code would then be tested on the Mac before a PR and on GitHub at release, no longer on every PR.
 
 ### Step 4 in parts
 

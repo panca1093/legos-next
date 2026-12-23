@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Decides which checks a change needs. Usage: git diff --name-only --no-renames <base> | node scripts/ci-scope.mjs
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const NOTHING = /\.md$|^(docs|spikes|\.agents|\.claude)\//;
@@ -19,7 +19,7 @@ export function scope(files) {
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { server, web, app } = scope(readFileSync(0, 'utf8').split('\n').filter(Boolean));
   console.log(`server=${server}\nweb=${web}\napp=${app}`);
 }

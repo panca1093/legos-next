@@ -1,6 +1,6 @@
 # Spec: Checks on GitHub and on your computer
 
-Status: approved by the owner on 2026-12-24 · Started 2026-12-24 · Plan: [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) · PRs: none yet
+Status: approved by the owner on 2026-12-24 · Started 2026-12-24 · Plan: [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) · PRs: [#79](https://github.com/panca1093/legos-next/pull/79)
 
 ## Problem
 

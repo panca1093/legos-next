@@ -8,7 +8,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 packages() {
-  [ "$1/node_modules/.package-lock.json" -nt "$1/package-lock.json" ] || npm ci --prefix "$1"
+  installed=$1/node_modules/.package-lock.json
+  if [ ! "$installed" -nt "$1/package-lock.json" ] || [ ! "$installed" -nt "$1/package.json" ]; then
+    npm ci --prefix "$1"
+  fi
 }
 
 server() {
@@ -37,9 +40,17 @@ app() {
   esac
 }
 
+# Deletes what the trial build makes, and puts back a server binary that was already there.
+throw_away_afterwards() {
+  sidecar=$1
+  bundle=$2
+  out=$(mktemp -d)
+  [ ! -e "$sidecar" ] || cp -p "$sidecar" "$out/sidecar"
+  trap 'rm -rf "$sidecar" ${bundle:+"$bundle"}; [ ! -e "$out/sidecar" ] || mv "$out/sidecar" "$sidecar"; rm -rf "$out"' EXIT
+}
+
 app_linux() {
-  sidecar=src-tauri/binaries/studio-$(rustc -vV | sed -n 's/^host: //p')
-  trap 'rm -f "$sidecar"' EXIT
+  throw_away_afterwards "src-tauri/binaries/studio-$(rustc -vV | sed -n 's/^host: //p')" ""
   packages web
   cargo build --locked --manifest-path daemon/Cargo.toml
   mkdir -p src-tauri/binaries
@@ -52,10 +63,7 @@ app_mac() {
   version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
   target=${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}
   bundle="$target/debug/bundle/macos/Legos Studio.app"
-  sidecar=src-tauri/binaries/studio-aarch64-apple-darwin
-  out=$(mktemp -d)
-  [ ! -e "$sidecar" ] || cp "$sidecar" "$out/sidecar"
-  trap 'rm -rf "$bundle" "$sidecar"; [ ! -e "$out/sidecar" ] || mv "$out/sidecar" "$sidecar"; rm -rf "$out"' EXIT
+  throw_away_afterwards src-tauri/binaries/studio-aarch64-apple-darwin "$bundle"
   packages web
   cargo build --locked --manifest-path daemon/Cargo.toml
   STUDIO_BIN="${CARGO_TARGET_DIR:-$ROOT/daemon/target}/debug/studio" LEGOS_APP_DEBUG=1 LEGOS_APP_OUT="$out" scripts/build-app.sh
@@ -71,12 +79,18 @@ case "${1:-all}" in
   app) app ;;
   all)
     log=$(mktemp)
-    trap 'rm -f "$log"' EXIT
-    "$0" server >"$log" 2>&1 &
+    server=
+    trap 'rm -f "$log"; [ -z "$server" ] || kill -- "-$server" 2>/dev/null || kill "$server" 2>/dev/null || :' EXIT
+    trap 'exit 130' INT TERM
+    # set -m gives the server part its own process group, so that Ctrl-C can stop all of it.
+    set -m
+    "$ROOT/scripts/check.sh" server >"$log" 2>&1 &
     server=$!
+    set +m
     failed=
-    "$0" web || failed="web"
+    "$ROOT/scripts/check.sh" web || failed="web"
     wait "$server" || failed="$failed server"
+    server=
     cat "$log"
     [ -z "$failed" ] || { echo "failed: $failed" >&2; exit 1; }
     echo "server and web: ok"
