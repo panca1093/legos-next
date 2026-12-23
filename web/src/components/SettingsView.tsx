@@ -254,7 +254,7 @@ export function SettingsView({
   ] as const;
 
   return (
-    <section aria-label="Workspace settings" className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)] md:flex-row">
+    <section aria-label="Workspace settings" className="settings-frame flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)] md:flex-row">
       <aside className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 md:w-[var(--sidebar-width)] md:border-r md:border-b-0 md:p-4">
         <div className="mb-3 flex items-center gap-2 md:mb-6">
           <IconButton icon="arrowLeft" label="Back from settings" onClick={onBack} />

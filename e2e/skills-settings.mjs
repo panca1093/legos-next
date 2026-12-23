@@ -169,7 +169,7 @@ async function exerciseAssignedSkillLinks({ page, api, pass }) {
   const row = skills.getByRole('button', { name: new RegExp('^' + skillName + ',') });
   await row.click();
   await viewTools.click();
-  await skill.getByText(/Shared assignment/).waitFor();
+  await skill.getByText(/^Shared ·/).waitFor();
   await skill.getByText(version, { exact: true }).waitFor();
   await waitFocused(manage);
   await manage.click();

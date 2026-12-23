@@ -563,7 +563,7 @@ try {
   await namedButton(page, 'View Rhea’s tools').click();
   const agentTools = page.getByRole('dialog', { name: 'Rhea settings' });
   const selectedApp = agentTools.getByRole('region', { name: grafana.name, exact: true });
-  await selectedApp.getByText(/1 selected tool via Studio/).waitFor();
+  await selectedApp.getByText('1 selected tool', { exact: true }).waitFor();
   await selectedApp.getByText('query_metrics', { exact: true }).waitFor();
   await namedButton(agentTools, 'Manage Grafana Telemetry in Studio').click();
   await agentTools.waitFor({ state: 'hidden' });

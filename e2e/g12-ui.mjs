@@ -320,7 +320,12 @@ try {
   const demo = agentDialog.getByRole('region', { name: 'harness-demo', exact: true });
   const manageDemo = button('Manage harness-demo in Studio', demo);
   const studioGrant = page.getByLabel('Studio grant for Rhea', { exact: true });
-  const agentGrant = demo.getByLabel('Studio grant for harness-demo');
+  const grantOf = (root, name) => root.getByRole('button', { name: new RegExp('^Studio grant for ' + name + ' · ') });
+  const pick = async (root, name, option) => {
+    await grantOf(root, name).click();
+    await root.getByRole('menuitemradio', { name: new RegExp('^' + option) }).click();
+  };
+  const granted = (root, name, option) => root.getByRole('button', { name: `Studio grant for ${name} · ${option}`, exact: true }).waitFor();
   const focused = async locator => locator.evaluate(el => document.activeElement === el);
   await viewAgent.click();
   await manageDemo.waitFor();
@@ -328,8 +333,9 @@ try {
   const possible = 'Possible Codex source · same name, not verified as the original';
   await demo.getByText(possible).waitFor();
   assert.equal(await demo.getByText(/original detected/).count(), 0);
-  await agentGrant.selectOption('include');
-  await demo.getByText(/All tools via Studio · Agent override/).waitFor();
+  await pick(demo, 'harness-demo', 'Allowed');
+  await granted(demo, 'harness-demo', 'Allowed');
+  await demo.getByText('All tools', { exact: true }).waitFor();
   await manageDemo.click();
   await agentDialog.waitFor({ state: 'hidden' });
   assert(await focused(viewAgent));
@@ -337,9 +343,10 @@ try {
   await page.getByLabel('Tools for Rhea').selectOption('none');
   await page.getByText('No tools via Studio', { exact: true }).waitFor();
   await viewAgent.click();
-  await demo.getByText(/No tools via Studio/).waitFor();
-  await agentGrant.selectOption('exclude');
-  await demo.getByText(/Excluded from Studio sessions · Agent override/).waitFor();
+  await demo.getByText('No tools', { exact: true }).waitFor();
+  await pick(demo, 'harness-demo', 'Blocked');
+  await granted(demo, 'harness-demo', 'Blocked');
+  await demo.getByText('Not in Studio', { exact: true }).waitFor();
   await demo.getByText(possible).waitFor();
   await shot('g13-agent-exclusion');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -371,9 +378,10 @@ try {
   const card = name => agentDialog.getByRole('region', { name, exact: true });
   const verified = card('codex-only').getByText('Codex original detected · access may be broader');
   await verified.waitFor();
-  await card('studio-only').getByText('No Codex native source found').waitFor();
-  await card('codex-only').getByLabel('Studio grant for codex-only').selectOption('exclude');
-  await card('codex-only').getByText(/Excluded from Studio sessions/).waitFor();
+  await card('studio-only').getByText(/Next session/).waitFor();
+  assert.equal(await card('studio-only').getByText(/native source found|Native access unknown/).count(), 0);
+  await pick(card('codex-only'), 'codex-only', 'Blocked');
+  await card('codex-only').getByText('Not in Studio', { exact: true }).waitFor();
   await verified.waitFor();
   pass('G13 revoked grant keeps verified native evidence; same name stays possible; completed empty scan says none');
 
@@ -382,9 +390,9 @@ try {
   const synced = readFileSync(codex, 'utf8');
   assert(synced.includes('mcp-proxy'));
   writeFileSync(codex, synced.replaceAll('mcp-proxy', 'edited-proxy'));
-  await card('studio-only').getByLabel('Studio grant for studio-only').selectOption('exclude');
+  await pick(card('studio-only'), 'studio-only', 'Blocked');
   await card('studio-only').getByText(/Installation drift · The managed entry changed outside Studio/).waitFor();
-  await card('studio-only').getByText(/Excluded from Studio sessions/).waitFor();
+  await card('studio-only').getByText('Not in Studio', { exact: true }).waitFor();
   pass('G13 shared drift is reported independently of the agent grant');
 
   await button('Close agent settings', agentDialog).click();
@@ -422,11 +430,11 @@ try {
   release.resolve();
   await finished;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await card('codex-only').getByText('No tools via Studio').count(), 0, 'late report cannot replace a newer one');
+  assert.equal(await card('codex-only').getByText('No tools', { exact: true }).count(), 0, 'late report cannot replace a newer one');
   await page.unroute(report);
   pass('G13 late report from a superseded load is discarded');
-  await agentGrant.selectOption('default');
-  await demo.getByText(/Default harness scope/).waitFor();
+  await pick(demo, 'harness-demo', 'Default');
+  await granted(demo, 'harness-demo', 'Default');
   await page.keyboard.press('Escape');
   await agentDialog.waitFor({ state: 'hidden' });
   assert.equal(await studioGrant.inputValue(), 'default');
