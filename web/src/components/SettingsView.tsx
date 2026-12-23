@@ -281,7 +281,6 @@ export function SettingsView({
       <div className="mx-auto max-w-[844px] space-y-4 px-4 py-5 md:p-8">
         {activeTab !== 'skills' && <header className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-display font-semibold">{tabs.find((tab) => tab.id === activeTab)?.label}</h2>
-          {activeTab === 'general' && <p className="basis-full text-body-sm text-[var(--ink-muted)]">Set workspace defaults and manage this node.</p>}
         </header>}
         {!loaded && !error && <p role="status" className="text-body-sm text-[var(--ink-secondary)]">Loading settings…</p>}
         {!loaded && error && <Button variant="quiet" onClick={() => { setError(''); void loadAll(); }}>Retry settings</Button>}

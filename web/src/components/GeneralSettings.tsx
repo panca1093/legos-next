@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button } from 'virtual:legos-design-system';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Laptop, Lock, Moon, Network, Server, ShieldCheck, Smartphone, SquareTerminal, Sun } from 'lucide-react';
+import { Button, Segmented, Select, Switch } from 'virtual:legos-design-system';
 import { ACCESS_LEVELS, type AccessLevel } from '../lib/accessLevels';
 import { errorText, type Client, type Schema } from '../lib/client';
 import { UpdateRow, type AppUpdate } from './AppUpdate';
 import { PairRequestPrompt, type usePendingPairRequests } from './PairRequestPrompt';
+import { Reveal, SettingsGroup, SettingsRow } from './SettingsControls';
 
 type TerminalSettings = {
   enabled: boolean;
@@ -30,32 +32,31 @@ type GeneralSettingsProps = {
   pairRequests: ReturnType<typeof usePendingPairRequests>;
 };
 
-const section = 'space-y-3 border-t border-[var(--border-subtle)] pt-4';
-const heading = 'text-heading font-semibold';
-const muted = 'text-body-sm text-[var(--ink-muted)]';
-const warning = 'space-y-2 rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 text-body-sm';
+const notice = 'mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
+// The app's 44px touch rule would stretch a switch into a circle; the hit area grows instead.
 const connectionLabels = { connecting: 'Connecting', connected: 'Connected', offline: 'Offline' } as const;
+const connectionDots = { connecting: 'bg-[var(--warn)]', connected: 'bg-[var(--ok)]', offline: 'bg-[var(--danger)]' } as const;
+const accessNotes: Record<AccessLevel, string> = {
+  plan: 'Reads and plans, edits nothing',
+  'accept-edits': 'Edits files, asks before commands',
+  'full-access': 'Runs everything without asking',
+};
+const accessOptions = ACCESS_LEVELS.map(({ id, label }) => ({
+  id, label, note: id === 'plan' ? `${accessNotes[id]}. Engines without a read-only mode ask before each change.` : accessNotes[id],
+}));
 
-function Row({ label, detail, children }: { label: ReactNode; detail: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="text-body font-medium">{label}</div>
-        <div className={muted}>{detail}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+// last_seen_at is written once, at pairing.
+const paired = (device: Schema['Device']) => device.last_seen_at
+  ? `Paired ${new Date(device.last_seen_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+  : 'Paired date unknown';
+const deviceIcon = (device: Schema['Device']) => /ios|iphone|ipad|android/i.test(device.platform ?? '') ? Smartphone : Laptop;
 
 function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
   Pick<GeneralSettingsProps, 'api' | 'terminalSettings' | 'onTerminalChanged' | 'pairRequests'>) {
   const [revokingId, setRevokingId] = useState<string>();
+  const [showOthers, setShowOthers] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const devices = terminalSettings?.devices.filter((device) => device.id && !device.revoked_at) ?? [];
-  const revoking = devices.find((device) => device.id === revokingId);
-  const canRevoke = (device: Schema['Device']) => terminalSettings?.canGrant || device.id === terminalSettings?.currentDeviceId;
 
   async function updateTerminal(enabled: boolean, device?: string) {
     setSaving(true);
@@ -85,58 +86,94 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
     }
   }
 
-  return (
-    <section className={section} aria-label="Terminal permissions">
-      <h3 className={heading}>Devices and terminal</h3>
-      <p className={muted}>The node and the paired device must both allow terminal access. Turning either gate off closes affected terminals.</p>
-      {error && <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p>}
-      {!terminalSettings ? <p className={muted}>Device and terminal status unavailable.</p> : <>
-        <div className="divide-y divide-[var(--border-subtle)]">
-          <Row label="Terminal on this node" detail={`${terminalSettings.enabled ? 'Enabled' : 'Disabled'} · ${terminalSettings.remote ? 'Remote' : 'Local'} daemon`}>
-            <input type="checkbox" className="settings-checkbox" aria-label="Enable terminals on this node"
-              checked={terminalSettings.enabled}
-              disabled={saving || (!terminalSettings.enabled && (!terminalSettings.canGrant || terminalSettings.remote))}
-              onChange={(event) => void updateTerminal(event.target.checked)} />
-          </Row>
-          {devices.map((device) => {
-            const permitted = device.permissions?.includes('terminal') ?? false;
-            const terminalStatus = permitted
-              ? terminalSettings.enabled ? 'Terminal access enabled' : 'Permission granted, node disabled'
-              : 'Terminal permission off';
-            return (
-              <Row key={device.id} label={`${device.name}${device.id === terminalSettings.currentDeviceId ? ' (this device)' : ''}`}
-                detail={device.platform ? `${terminalStatus} · ${device.platform}` : terminalStatus}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input type="checkbox" className="settings-checkbox" aria-label={`Terminal permission for ${device.name}`}
-                    checked={permitted} disabled={saving || !terminalSettings.canGrant}
-                    onChange={(event) => void updateTerminal(event.target.checked, device.id)} />
-                  <Button variant="quiet" disabled={saving || !canRevoke(device)} onClick={() => setRevokingId(device.id)}>
-                    Revoke<span className="sr-only"> {device.name}</span>
-                  </Button>
-                </div>
-              </Row>
-            );
-          })}
+  if (!terminalSettings) {
+    return (
+      <SettingsGroup title="Devices and terminal">
+        <p className="p-4 text-body-sm text-[var(--ink-muted)]">Device and terminal status unavailable.</p>
+      </SettingsGroup>
+    );
+  }
+  const { enabled, remote, canGrant, currentDeviceId } = terminalSettings;
+  const devices = terminalSettings.devices.filter((device) => device.id && !device.revoked_at);
+  const current = devices.find((device) => device.id === currentDeviceId);
+  const others = devices.filter((device) => device !== current);
+  const terminalLabel = remote ? 'Terminal on this server' : 'Terminal on this Mac';
+  const permitted = (device: Schema['Device']) => device.permissions?.includes('terminal') ?? false;
+
+  const removeButton = (device: Schema['Device']) => (
+    <Button variant="quiet" size="sm" disabled={saving} onClick={() => setRevokingId(device.id)}>
+      Remove<span className="sr-only"> {device.name}, {paired(device).replace('Paired', 'paired')}</span>
+    </Button>
+  );
+  const confirmRemove = (device: Schema['Device']) => (
+    <Reveal open={revokingId === device.id}>
+      <div className={notice}>
+        <p>Remove this device? It is signed out and its terminals close.</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="quiet" size="sm" disabled={saving} onClick={() => setRevokingId(undefined)}>Keep</Button>
+          <Button variant="danger" size="sm" disabled={saving} onClick={() => void revokeDevice(device.id!)}>Remove device</Button>
         </div>
-        {revoking && revokingId && (
-          <div className={warning}>
-            <p>Revoke {revoking.name}? This disconnects the device and closes its terminals.</p>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="quiet" disabled={saving} onClick={() => setRevokingId(undefined)}>Cancel revocation</Button>
-              <Button variant="danger" disabled={saving || !canRevoke(revoking)} onClick={() => void revokeDevice(revokingId)}>Confirm revocation</Button>
+      </div>
+    </Reveal>
+  );
+
+  return (
+    <SettingsGroup title="Devices and terminal">
+      {error && <p role="alert" className="px-4 py-3 text-body-sm text-[var(--danger)]">{error}</p>}
+      <SettingsRow icon={SquareTerminal} label={terminalLabel} detail={<>
+        {enabled ? 'Devices you allow below can open a terminal' : 'Off for every device'}
+        {remote && !enabled && <span className="block">Enable terminals on the remote host with <code className="break-words font-mono">studio config set terminal.enabled true</code>.</span>}
+      </>}>
+        <Switch label={terminalLabel} checked={enabled} disabled={saving || (!enabled && (!canGrant || remote))}
+          onChange={(next) => void updateTerminal(next)} />
+      </SettingsRow>
+      {current && (
+        <div>
+          <SettingsRow icon={deviceIcon(current)} label="This device"
+            detail={`${current.name}${enabled ? permitted(current) ? ' · can open terminals' : ' · no terminal' : ''}`}>
+            {removeButton(current)}
+            {canGrant && <Switch label="Terminal for this device" checked={enabled && permitted(current)} disabled={saving || !enabled}
+              onChange={(next) => void updateTerminal(next, current.id)} />}
+          </SettingsRow>
+          {confirmRemove(current)}
+        </div>
+      )}
+      {(canGrant || others.length > 0) && (
+        <div>
+          {canGrant && (
+            <div className={pairRequests.items.length ? `p-4 ${others.length ? 'border-b border-[var(--border-subtle)]' : ''}` : 'sr-only has-[[role=alert]]:not-sr-only has-[[role=alert]]:p-4'}>
+              <PairRequestPrompt api={api} items={pairRequests.items}
+                onResolved={(id) => { pairRequests.remove(id); void onTerminalChanged(); }} onFailed={() => void pairRequests.reload()} />
             </div>
-          </div>
-        )}
-        {!terminalSettings.canGrant && (
-          <p className={muted}>This device lacks permission to grant terminal access or approve pairing.</p>
-        )}
-        {terminalSettings.remote && !terminalSettings.enabled && (
-          <p className={muted}>Enable terminals on the remote host with <code className="break-words font-mono">studio config set terminal.enabled true</code>.</p>
-        )}
-        {terminalSettings.canGrant && <PairRequestPrompt api={api} items={pairRequests.items}
-          onResolved={(id) => { pairRequests.remove(id); void onTerminalChanged(); }} onFailed={() => void pairRequests.reload()} />}
-      </>}
-    </section>
+          )}
+          {others.length > 0 && <>
+            <button type="button" data-ds-raw="full-width fold row" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}
+              className="flex w-full items-center gap-3 px-4 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+              <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showOthers ? '' : '-rotate-90'}`} /></span>
+              {others.length} other {others.length === 1 ? 'device' : 'devices'}
+            </button>
+            <Reveal open={showOthers}>
+              <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                {others.map((device) => (
+                  <li key={device.id}>
+                    <SettingsRow icon={deviceIcon(device)} label={device.name} detail={paired(device)}>
+                      {canGrant && <>
+                        {removeButton(device)}
+                        <Switch label={`Terminal for ${device.name}, ${paired(device).replace('Paired', 'paired')}`}
+                          checked={enabled && permitted(device)} disabled={saving || !enabled}
+                          onChange={(next) => void updateTerminal(next, device.id)} />
+                      </>}
+                    </SettingsRow>
+                    {confirmRemove(device)}
+                  </li>
+                ))}
+              </ul>
+            </Reveal>
+          </>}
+        </div>
+      )}
+      {!canGrant && <p className="flex items-center gap-2 px-4 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
+    </SettingsGroup>
   );
 }
 
@@ -144,9 +181,8 @@ export function GeneralSettings({
   api, daemonOrigin, daemonConnection, update, dark, onToggleDark, returnToOrganization, onOrganization,
   policy, onPolicyChange, limits, terminalSettings, onTerminalChanged, pairRequests,
 }: GeneralSettingsProps) {
-  const organization = useRef<HTMLElement>(null);
+  const organization = useRef<HTMLSpanElement>(null);
   useEffect(() => { if (returnToOrganization) organization.current?.querySelector('button')?.focus(); }, [returnToOrganization]);
-  const policyId = useId();
   const [pending, setPending] = useState<AccessLevel>();
   const [saving, setSaving] = useState(false);
   const [version, setVersion] = useState<string>();
@@ -158,7 +194,7 @@ export function GeneralSettings({
     return () => { live = false; };
   }, [api]);
 
-  const description = (value: AccessLevel) => ACCESS_LEVELS.find((level) => level.id === value)?.desc;
+  const rank = (value: AccessLevel) => ACCESS_LEVELS.findIndex(({ id }) => id === value);
   async function applyPolicy(next: AccessLevel) {
     setSaving(true);
     try {
@@ -167,66 +203,50 @@ export function GeneralSettings({
       setSaving(false);
     }
   }
+  const pendingLevel = accessOptions.find(({ id }) => id === pending);
 
   return (
     <div role="region" aria-label="General" className="space-y-6 text-[var(--ink)]">
-      <section className={section}>
-        <h3 className={heading}>Workspace defaults</h3>
-        <p className={muted}>Chats can override the default. A goal inherits the policy of its starting chat.</p>
-        <Row label={<label htmlFor={policyId}>Chat access</label>} detail={description(policy)}>
-          <select id={policyId} className="max-w-full rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface)] p-2 text-body-sm focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            value={pending ?? policy} disabled={saving} aria-describedby={`${policyId}-details`}
-            onChange={(event) => {
-              const next = event.target.value as AccessLevel;
-              if (ACCESS_LEVELS.findIndex(({ id }) => id === next) > ACCESS_LEVELS.findIndex(({ id }) => id === policy)) {
-                setPending(next);
-              } else {
-                setPending(undefined);
-                if (next !== policy) void applyPolicy(next);
-              }
-            }}>
-            {ACCESS_LEVELS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </Row>
-        <ul id={`${policyId}-details`} className={muted}>
-          {ACCESS_LEVELS.map(({ id, label, desc }) => <li key={id}><strong className="font-medium">{label}</strong> · {desc}</li>)}
-          <li>Engines that lack read-only mode ask before each change in Plan.</li>
-        </ul>
-        {pending && (
-          <div className={warning}>
-            <p>{description(pending)}. Apply this broader default to new chats?</p>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="quiet" disabled={saving} onClick={() => setPending(undefined)}>Cancel access change</Button>
-              <Button variant="accent" disabled={saving} onClick={() => void applyPolicy(pending)}>Confirm access change</Button>
+      <SettingsGroup title="New chats"><div>
+        <SettingsRow icon={ShieldCheck} label="Chat access" detail={`${accessNotes[policy]}. You can change it in each chat.`}>
+          <Select label="Chat access" value={pending ?? policy} options={accessOptions} disabled={saving} onChange={(id) => {
+            const next = id as AccessLevel;
+            if (rank(next) > rank(policy)) {
+              setPending(next);
+            } else {
+              setPending(undefined);
+              if (next !== policy) void applyPolicy(next);
+            }
+          }} />
+        </SettingsRow>
+        <Reveal open={pending !== undefined}>
+          <div className={notice}>
+            <p><strong className="font-medium">{pendingLevel?.label}</strong> gives agents more freedom in every new chat. {pending && accessNotes[pending]}.</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="quiet" size="sm" disabled={saving} onClick={() => setPending(undefined)}>Cancel<span className="sr-only"> access change</span></Button>
+              <Button variant="accent" size="sm" disabled={saving} onClick={() => { if (pending) void applyPolicy(pending); }}>Use for new chats</Button>
             </div>
           </div>
-        )}
-        <div className="divide-y divide-[var(--border-subtle)]">
-          <Row label="Auto-save space memory" detail="Unavailable · Runtime support is unverified." />
-          <Row label="Clean up worktrees after PR" detail="Unavailable · Runtime support is unverified." />
-        </div>
-      </section>
+        </Reveal>
+      </div></SettingsGroup>
       {limits}
       <Devices api={api} terminalSettings={terminalSettings} onTerminalChanged={onTerminalChanged} pairRequests={pairRequests} />
-      <section className={section}>
-        <h3 className={heading}>This device</h3>
-        <Row label="Studio theme" detail={dark ? 'Dark' : 'Light'}>
-          <Button variant="quiet" onClick={onToggleDark}>Switch to {dark ? 'light' : 'dark'}</Button>
-        </Row>
-      </section>
-      {onOrganization && <section ref={organization} className={section}>
-        <h3 className={heading}>Organization</h3>
-        <Row label="Org chart and A2A" detail="Reporting lines, delegation and agent handoffs.">
-          <Button variant="quiet" onClick={onOrganization}>View organization</Button>
-        </Row>
-      </section>}
-      <section className={section} aria-label="System">
-        <h3 className={heading}>System</h3>
-        <Row label="Daemon address" detail={<span className="break-all">{daemonOrigin}</span>} />
-        <Row label="Connection" detail={daemonConnection ? connectionLabels[daemonConnection] : 'Connection status unavailable'} />
-        <Row label="Daemon version" detail={version ?? 'Version unavailable'} />
+      <SettingsGroup title="Studio">
+        <SettingsRow icon={dark ? Moon : Sun} label="Appearance">
+          <Segmented label="Appearance" value={dark ? 'dark' : 'light'} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
+            onChange={(value) => { if ((value === 'dark') !== dark) onToggleDark(); }} />
+        </SettingsRow>
+        {onOrganization && <SettingsRow icon={Network} label="Organization" detail="Who reports to whom, and agent handoffs">
+          <span ref={organization}><Button variant="quiet" size="sm" onClick={onOrganization}>Open<span className="sr-only"> organization</span></Button></span>
+        </SettingsRow>}
+        <SettingsRow icon={Server} label="Server" detail={<span className="break-all">{daemonOrigin.replace(/^https?:\/\//, '')} · {version ? `version ${version}` : 'version unavailable'}</span>}>
+          <span className="flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]">
+            <span className={`h-2 w-2 rounded-full ${daemonConnection ? connectionDots[daemonConnection] : 'bg-[var(--ink-muted)]'}`} aria-hidden />
+            {daemonConnection ? connectionLabels[daemonConnection] : 'Connection status unavailable'}
+          </span>
+        </SettingsRow>
         <UpdateRow u={update} />
-      </section>
+      </SettingsGroup>
     </div>
   );
 }

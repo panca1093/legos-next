@@ -179,7 +179,7 @@ async function exerciseAssignedSkillLinks({ page, api, pass }) {
   pass('Studio → assigned skill in Rhea’s tools → Studio restores the same resource and agent row');
 
   await button('General', settingsNav).click();
-  await button('View organization').click();
+  await button('Open organization').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button('Open Rhea').click();
   const inspector = page.getByLabel('Rhea inspector', { exact: true });

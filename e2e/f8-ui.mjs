@@ -149,13 +149,17 @@ try {
   await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   step('opened Workspace settings from Account menu');
 
-  const policy = page.getByRole('combobox', { name: 'Chat access' });
+  const policy = page.getByRole('button', { name: /^Chat access ·/ });
+  const pick = async (name) => {
+    await policy.click();
+    await page.getByRole('menuitemradio', { name }).click();
+  };
   const savedPolicy = () => page.waitForResponse(response => response.url().endsWith('/workspace/settings')
     && response.request().method() === 'PATCH' && response.ok());
-  await Promise.all([savedPolicy(), policy.selectOption('plan')]);
+  await Promise.all([savedPolicy(), pick(/^Plan/)]);
   assert.equal((await api('/workspace/settings')).default_policy, 'plan');
-  await policy.selectOption('full-access');
-  await Promise.all([savedPolicy(), page.getByRole('button', { name: 'Confirm access change' }).click()]);
+  await pick(/^Full access/);
+  await Promise.all([savedPolicy(), page.getByRole('button', { name: 'Use for new chats' }).click()]);
   assert.equal((await api('/workspace/settings')).default_policy, 'full-access');
   await page.screenshot({ path: join(shots, 'f8-general-light.png') });
   step('General access level (plan + full access) persisted');
@@ -252,7 +256,7 @@ try {
 
   // Switch to Dark theme and capture dark screenshots of all 3 tabs
   await settingsSection(page, 'General').click();
-  await page.getByRole('button', { name: /^Switch to dark$/i }).click();
+  await page.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: 'Dark', exact: true }).click();
   await sleep(150);
   await page.screenshot({ path: join(shots, 'f8-general-dark.png') });
   await settingsSection(page, 'Apps & MCP').click();
@@ -277,7 +281,7 @@ try {
   await settingsSection(proto, 'Skills').click();
   await proto.screenshot({ path: join(shots, 'f8-proto-skills-light.png') });
   await settingsSection(proto, 'General').click();
-  await proto.getByRole('button', { name: 'Dark', exact: true }).click();
+  await proto.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: 'Dark', exact: true }).click();
   await sleep(150);
   await proto.screenshot({ path: join(shots, 'f8-proto-general-dark.png') });
   await settingsSection(proto, 'Apps & MCP').click();

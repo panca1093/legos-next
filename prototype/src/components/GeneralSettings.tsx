@@ -89,13 +89,13 @@ function MonthlyLimits() {
               <div className="flex flex-wrap justify-end gap-2">
                 <button type="button" className={BTN.quietSm} aria-label="Cancel limit edits" disabled={result === 'saving'}
                   onClick={() => { setDraft(toDraft(current)); setBaseline(current); setResult(undefined); }}>Cancel</button>
-                {result === 'stale' ? <button type="button" className={BTN.accentSm} onClick={() => {
+                {result === 'stale' ? <button key="keep" type="button" className={BTN.accentSm} onClick={() => {
                   const edits = Object.fromEntries(changedKeys.map((key) => [key, draft[key]]));
                   setDraft({ ...toDraft(current), ...edits });
                   setBaseline(current);
                   setResult(undefined);
                 }}>Keep my edits</button>
-                  : <button className={BTN.accentSm} disabled={!dirty || invalid || result === 'saving'}>{result === 'saving' ? 'Saving…' : 'Save limits'}</button>}
+                  : <button key="save" className={BTN.accentSm} disabled={!dirty || invalid || result === 'saving'}>{result === 'saving' ? 'Saving…' : 'Save limits'}</button>}
               </div>
             </div>
           </Reveal>

@@ -75,7 +75,7 @@ const settings = async () => {
 };
 const open = async (archived = false) => {
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await button('View organization').click();
+  await button('Open organization').click();
   await roster(archived ? 'Archived' : /^Agent roster/);
   await button('Open ' + name).click();
   await (archived ? agentSettings : panel).waitFor();
@@ -90,7 +90,7 @@ try {
   await page.addInitScript(value => sessionStorage.setItem('legos.pairing', value), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
   await page.goto(state.web_url);
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await button('View organization').click();
+  await button('Open organization').click();
   await button('Back to Settings').click();
   await page.getByRole('region', { name: 'General', exact: true }).waitFor();
   await button('Back from settings').click();
@@ -416,7 +416,7 @@ try {
   await shot('model');
   await button('Close agent settings', agentSettings).click();
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await button('View organization').click();
+  await button('Open organization').click();
   await roster(/^Agent roster/);
   const card = page.locator('section').filter({ has: button('Open ' + name) });
   await button('Edit', card).click();
