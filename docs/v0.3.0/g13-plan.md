@@ -8,7 +8,7 @@ Keep one plan. General, Apps & MCP, Skills and the agent inspector share the sam
 
 ## 1. Baseline and boundaries
 
-Use v0.4.1 (`14c7497`) as the implementation baseline. The [G11](g11-plan.md) and [G12](g12-plan.md) documents describe earlier proposals. Check the running code and contract before relying on their status labels.
+Use v0.4.1 (`14c7497`) as the implementation baseline. The [G11](../../.agents/adr-docs/plan-agent-manager.md) and [G12](../../.agents/adr-docs/plan-skills-and-mcp.md) documents describe earlier proposals. Check the running code and contract before relying on their status labels.
 
 | Existing behavior to preserve | Implementation |
 |---|---|
