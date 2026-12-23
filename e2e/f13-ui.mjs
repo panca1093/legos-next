@@ -184,9 +184,14 @@ try {
 
   // 3. A handoff offer is declined from its card -> creates nothing.
   const sessionsBefore = await sessionCount();
-  await offer('Declined task', 'Secret brief that nobody runs.', { engine_id: 'eng_codex' });
+  await offer('Declined task', 'Secret brief that nobody runs.', { engine_id: 'eng_codex', summary: `Fix ${'daemon/src/goal/handoff'.repeat(6)}` });
   const declinedCard = card('Declined task');
   await checkOffer(declinedCard, 'Secret brief that nobody runs.', 'Start');
+  // A long file path must not push the buttons off a phone screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const edges = await declinedCard.evaluate((el) => [el, ...el.querySelectorAll('p, button')].map((n) => n.getBoundingClientRect().right));
+  assert(Math.max(...edges) <= 390, `the card fits a phone: ${edges}`);
+  await page.setViewportSize({ width: 1440, height: 860 });
   await declinedCard.getByRole('button', { name: 'Decline' }).click();
   await declinedCard.getByText('Declined', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await sessionCount(), sessionsBefore, 'declining a handoff must create no session');

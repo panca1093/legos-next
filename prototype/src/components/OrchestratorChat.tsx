@@ -587,7 +587,7 @@ export function StatusChip({ status, done, other }: { status: Status; done: stri
 export function DecisionCard({ icon, title, status, chip, foot, children }: { icon?: ReactNode; title: string; status: Status; chip: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const needs = status === 'open' || status === 'revising';
   return (
-    <div className={`flex w-full max-w-[480px] flex-col gap-3 rounded-ds-md bg-[var(--surface-2)] p-4 text-body-sm ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
+    <div className={`flex w-full max-w-[480px] flex-col gap-3 rounded-ds-md wrap-anywhere bg-[var(--surface-2)] p-4 text-body-sm ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
       <div className="flex items-center gap-2">
         {icon ? <span className="flex shrink-0 text-[var(--muted)]">{icon}</span> : null}
         <span className="min-w-0 flex-1 font-semibold text-[var(--ink)]">{title}</span>

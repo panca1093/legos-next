@@ -17,7 +17,7 @@ export function HandoffCard({ offer, agent, spaceName, onAccept, onDecline, onOp
   if (offer.state !== 'open') {
     const note = { working: `${agent.name} is working on it`, done: offer.result, failed: offer.error, declined: 'Declined' }[offer.state];
     return (
-      <div className="flex w-full max-w-[480px] items-center gap-3 rounded-ds-md bg-[var(--surface-2)] px-4 py-3 text-body-sm">
+      <div className="flex w-full max-w-[480px] items-center gap-3 rounded-ds-md wrap-anywhere bg-[var(--surface-2)] px-4 py-3 text-body-sm">
         <AgentIcon agent={agent} size="md" working={offer.state === 'working'} />
         <span className="min-w-0 flex-1 font-semibold text-[var(--ink)]">
           {offer.title}
