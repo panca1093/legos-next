@@ -949,7 +949,12 @@ async fn a_queued_message_that_cannot_start_fails_the_handoff() {
             store::save(&mut db, &agent).await.unwrap();
         })
         .await;
-    idle(&env, target["id"].as_str().unwrap()).await;
+    // The agent is free before its queue is handled, so wait for the card itself.
+    wait_for(
+        || async { handoff(&env, &pending).await["status"] != "working" },
+        "handoff settled",
+    )
+    .await;
     let failed = handoff(&env, &pending).await;
     assert_eq!(failed["status"], "failed", "{failed}");
     let messages = items(&env, &format!("/sessions/{session}/messages")).await;
