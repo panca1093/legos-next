@@ -632,6 +632,112 @@ pub struct DiscoveredItem {
     pub description: String,
 }
 
+#[derive(Default)]
+struct ScanCoverage {
+    checked: BTreeSet<PathBuf>,
+    unreadable: BTreeSet<PathBuf>,
+    invalid_kinds: BTreeSet<(PathBuf, DiscoveryKind)>,
+    invalid_entries: BTreeSet<(PathBuf, String)>,
+}
+
+impl ScanCoverage {
+    fn record<T>(&mut self, path: &Path, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.checked.insert(path.to_owned());
+                Some(value)
+            }
+            Err(_) => {
+                self.unreadable.insert(path.to_owned());
+                None
+            }
+        }
+    }
+
+    fn invalid_mcp(&mut self, path: &Path) {
+        self.invalid_kinds.extend(
+            [DiscoveryKind::Server, DiscoveryKind::Connector].map(|kind| (path.to_owned(), kind)),
+        );
+    }
+
+    fn incomplete(&self) -> bool {
+        !self.unreadable.is_empty()
+            || !self.invalid_kinds.is_empty()
+            || !self.invalid_entries.is_empty()
+    }
+
+    fn covers_absence(&self, source: &DiscoverySource) -> bool {
+        if self
+            .unreadable
+            .iter()
+            .any(|path| source.path.starts_with(path))
+            || self
+                .invalid_kinds
+                .contains(&(source.path.clone(), source.kind))
+            || self
+                .invalid_entries
+                .contains(&(source.path.clone(), source.key.clone()))
+        {
+            return false;
+        }
+        let checked = match source.kind {
+            DiscoveryKind::Skill | DiscoveryKind::Plugin => source.path.parent(),
+            _ => Some(source.path.as_path()),
+        };
+        checked.is_some_and(|path| self.checked.contains(path))
+    }
+}
+
+pub(crate) struct DiscoveryScan {
+    pub(crate) items: Vec<DiscoveredItem>,
+    coverage: BTreeMap<&'static str, ScanCoverage>,
+    observed_at: String,
+}
+
+impl DiscoveryScan {
+    pub(crate) fn observation(&self, harness: Option<&str>) -> Value {
+        let coverage = || {
+            self.coverage
+                .iter()
+                .filter(|(name, _)| harness.is_none_or(|harness| harness == **name))
+                .map(|(_, coverage)| coverage)
+        };
+        let status = if !coverage().any(|coverage| !coverage.checked.is_empty()) {
+            "unavailable"
+        } else if coverage().any(ScanCoverage::incomplete) {
+            "partial"
+        } else {
+            "complete"
+        };
+        json!({"status": status, "observed_at": self.observed_at})
+    }
+
+    pub(crate) fn source_observation(&self, source: &DiscoverySource) -> Value {
+        let status = if self
+            .items
+            .binary_search_by(|item| item.source.cmp(source))
+            .is_ok()
+        {
+            "observed"
+        } else if self
+            .coverage
+            .get(source.harness)
+            .is_some_and(|coverage| coverage.covers_absence(source))
+        {
+            "missing"
+        } else {
+            "unavailable"
+        };
+        json!({
+            "source_id": source_id(source),
+            "harness": source.harness,
+            "kind": kind_name(source.kind),
+            "status": status,
+            "observed_at": self.observed_at,
+        })
+    }
+}
+
 pub const DISCOVERY_HARNESSES: [&str; 8] = [
     "claude",
     "codex",
@@ -664,9 +770,6 @@ fn discovery_paths(home: &Path, harness: &str) -> Vec<PathBuf> {
 }
 
 fn server_entry(harness: &str, mut entry: Value) -> Option<Value> {
-    if entry["env"]["STUDIO_MCP_OWNER"] == "studio" {
-        return None;
-    }
     if harness == "opencode" {
         if let Some(command) = entry["command"].as_array() {
             let (program, args) = command.split_first()?;
@@ -723,7 +826,7 @@ fn push_server(
     key: &str,
     value: Value,
     source_read_only: bool,
-) {
+) -> bool {
     if value["type"] == "claudeai-proxy" {
         found.push(discovered_item(
             harness,
@@ -732,10 +835,13 @@ fn push_server(
             DiscoveryKind::Connector,
             true,
         ));
-        return;
+        return true;
+    }
+    if value["env"]["STUDIO_MCP_OWNER"] == "studio" {
+        return true;
     }
     let Some(entry) = server_entry(harness, value) else {
-        return;
+        return false;
     };
     let inherited = source_read_only
         || entry
@@ -747,6 +853,7 @@ fn push_server(
     let mut item = discovered_item(harness, path, key, DiscoveryKind::Server, inherited);
     item.entry = Some(entry);
     found.push(item);
+    true
 }
 
 fn parse_jsonc(bytes: &[u8]) -> Option<Value> {
@@ -800,12 +907,18 @@ struct OAuthSource {
     executor_owned: bool,
 }
 
-fn codex_file_oauth(config_path: &Path) -> BTreeSet<(String, String)> {
+fn codex_file_oauth(config_path: &Path, coverage: &mut ScanCoverage) -> BTreeSet<(String, String)> {
     let credentials = config_path.with_file_name(".credentials.json");
-    read_config(&credentials)
-        .ok()
+    let parsed = read_config(&credentials).and_then(|bytes| {
+        bytes
+            .as_deref()
+            .map(serde_json::from_slice::<BTreeMap<String, OAuthSource>>)
+            .transpose()
+            .map_err(Into::into)
+    });
+    coverage
+        .record(&credentials, parsed)
         .flatten()
-        .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, OAuthSource>>(&bytes).ok())
         .into_iter()
         .flat_map(BTreeMap::into_values)
         .filter(|entry| !entry.executor_owned)
@@ -813,10 +926,15 @@ fn codex_file_oauth(config_path: &Path) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-fn discover_claude_connector_cache(home: &Path, found: &mut Vec<DiscoveredItem>) {
+fn discover_claude_connector_cache(
+    home: &Path,
+    found: &mut Vec<DiscoveredItem>,
+    coverage: &mut ScanCoverage,
+) {
     let path =
         user_config_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("mcp-needs-auth-cache.json");
-    if let Some(entries) = local_json(&path).as_object() {
+    let config = local_json(&path, coverage);
+    if let Some(entries) = config.as_object() {
         for key in entries.keys() {
             if let Some(name) = key
                 .strip_prefix("claude.ai ")
@@ -831,34 +949,58 @@ fn discover_claude_connector_cache(home: &Path, found: &mut Vec<DiscoveredItem>)
     }
 }
 
-fn discover_servers(home: &Path, harness: &'static str, found: &mut Vec<DiscoveredItem>) {
+fn discover_servers(
+    home: &Path,
+    harness: &'static str,
+    found: &mut Vec<DiscoveredItem>,
+    coverage: &mut ScanCoverage,
+) {
     for path in discovery_paths(home, harness) {
-        let Some(bytes) = read_config(&path).ok().flatten() else {
-            continue;
-        };
         if harness == "codex" {
-            let Ok(config) = codex_config(Some(&bytes)) else {
+            let parsed = read_config(&path).and_then(|bytes| codex_config(bytes.as_deref()));
+            let Some(config) = coverage.record(&path, parsed) else {
                 continue;
             };
             if let Some(servers) = config.get("mcp_servers").and_then(Item::as_table_like) {
-                let oauth = codex_file_oauth(&path);
+                let oauth = codex_file_oauth(&path, coverage);
                 for (key, _) in servers.iter() {
-                    if let Ok(Some(entry)) = codex_entry(&config, key) {
-                        let signed_in = entry["url"]
-                            .as_str()
-                            .is_some_and(|url| oauth.contains(&(key.to_owned(), url.to_owned())));
-                        push_server(found, harness, &path, key, entry, signed_in);
+                    let observed = match codex_entry(&config, key) {
+                        Ok(Some(entry)) => {
+                            let signed_in = entry["url"].as_str().is_some_and(|url| {
+                                oauth.contains(&(key.to_owned(), url.to_owned()))
+                            });
+                            push_server(found, harness, &path, key, entry, signed_in)
+                        }
+                        _ => false,
+                    };
+                    if !observed {
+                        coverage
+                            .invalid_entries
+                            .insert((path.clone(), key.to_owned()));
                     }
                 }
             }
-        } else if let Some(config) = if harness == "opencode" {
-            parse_jsonc(&bytes)
-        } else {
-            serde_json::from_slice::<Value>(&bytes).ok()
-        } {
-            if harness == "claude"
-                && let Some(connectors) = config["claudeAiMcpServers"].as_object()
-            {
+            continue;
+        }
+        let parsed = read_config(&path).and_then(|bytes| {
+            let Some(bytes) = bytes else {
+                return Ok(json!({}));
+            };
+            let config = if harness == "opencode" {
+                parse_jsonc(&bytes).context("invalid harness JSONC config")?
+            } else {
+                serde_json::from_slice(&bytes)?
+            };
+            ensure!(config.is_object(), "harness config must be an object");
+            Ok(config)
+        });
+        let Some(config) = coverage.record(&path, parsed) else {
+            continue;
+        };
+        if harness == "claude"
+            && let Some(connectors) = config.get("claudeAiMcpServers")
+        {
+            if let Some(connectors) = connectors.as_object() {
                 for key in connectors.keys() {
                     found.push(discovered_item(
                         harness,
@@ -868,42 +1010,85 @@ fn discover_servers(home: &Path, harness: &'static str, found: &mut Vec<Discover
                         true,
                     ));
                 }
-            }
-            let mcp = if harness == "opencode" {
-                config["mcp"].get("servers").unwrap_or(&config["mcp"])
             } else {
-                &config["mcpServers"]
-            };
-            if let Some(servers) = mcp.as_object() {
-                for (key, entry) in servers {
-                    let custom_config = harness == "opencode"
-                        && config_dir_override(home, "OPENCODE_CONFIG").as_ref() == Some(&path);
-                    push_server(found, harness, &path, key, entry.clone(), custom_config);
-                }
+                coverage
+                    .invalid_kinds
+                    .insert((path.clone(), DiscoveryKind::Connector));
             }
+        }
+        let mcp = if harness == "opencode" {
+            config
+                .get("mcp")
+                .map(|mcp| mcp.get("servers").unwrap_or(mcp))
+        } else {
+            config.get("mcpServers")
+        };
+        if let Some(mcp) = mcp {
+            let custom_config = harness == "opencode"
+                && config_dir_override(home, "OPENCODE_CONFIG").as_ref() == Some(&path);
+            discover_server_entries(&path, harness, mcp, custom_config, found, coverage);
         }
     }
 }
 
-fn directory_children(root: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            entry.file_type().ok()?.is_dir().then(|| entry.path())
-        })
-        .collect();
+fn discover_server_entries(
+    path: &Path,
+    harness: &'static str,
+    entries: &Value,
+    inherited: bool,
+    found: &mut Vec<DiscoveredItem>,
+    coverage: &mut ScanCoverage,
+) {
+    if let Some(servers) = entries.as_object() {
+        for (key, entry) in servers {
+            if !push_server(found, harness, path, key, entry.clone(), inherited) {
+                coverage
+                    .invalid_entries
+                    .insert((path.to_owned(), key.clone()));
+            }
+        }
+    } else {
+        coverage.invalid_mcp(path);
+    }
+}
+
+fn directory_children(root: &Path, coverage: &mut ScanCoverage) -> Vec<PathBuf> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    };
+    let mut dirs = Vec::new();
+    if let Some(Some(entries)) = coverage.record(root, entries) {
+        for entry in entries {
+            match entry {
+                Ok(entry) => match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => dirs.push(entry.path()),
+                    Ok(_) => {}
+                    Err(_) => {
+                        coverage.unreadable.insert(entry.path());
+                    }
+                },
+                Err(_) => {
+                    coverage.unreadable.insert(root.to_owned());
+                }
+            }
+        }
+    }
     dirs.sort();
     dirs
 }
 
-fn local_json(path: &Path) -> Value {
-    read_config(path)
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn local_json(path: &Path, coverage: &mut ScanCoverage) -> Value {
+    let parsed = read_config(path).and_then(|bytes| {
+        let Some(bytes) = bytes else {
+            return Ok(Value::Null);
+        };
+        let config: Value = serde_json::from_slice(&bytes)?;
+        ensure!(config.is_object(), "harness config must be an object");
+        Ok(config)
+    });
+    coverage.record(path, parsed).unwrap_or_default()
 }
 
 fn frontmatter_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -922,25 +1107,30 @@ fn discover_skills(
     harness: &'static str,
     inherited: bool,
     found: &mut Vec<DiscoveredItem>,
+    coverage: &mut ScanCoverage,
 ) {
-    for path in directory_children(root) {
-        if path.join(SKILL_MARKER).exists() {
-            continue;
+    for path in directory_children(root, coverage) {
+        match fs::metadata(path.join(SKILL_MARKER)) {
+            Ok(_) => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                coverage.unreadable.insert(path);
+                continue;
+            }
         }
         let Some(key) = path.file_name().and_then(|key| key.to_str()) else {
             continue;
         };
-        let Some(bytes) = read_config(&path.join("SKILL.md")).ok().flatten() else {
-            continue;
-        };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
+        let parsed = read_config(&path.join("SKILL.md"))
+            .and_then(|bytes| bytes.map(String::from_utf8).transpose().map_err(Into::into));
+        let Some(Some(text)) = coverage.record(&path, parsed) else {
             continue;
         };
         let mut item = discovered_item(harness, &path, key, DiscoveryKind::Skill, inherited);
-        if let Some(name) = frontmatter_field(text, "name").filter(|name| !name.is_empty()) {
+        if let Some(name) = frontmatter_field(&text, "name").filter(|name| !name.is_empty()) {
             item.name = name.to_owned();
         }
-        item.description = frontmatter_field(text, "description")
+        item.description = frontmatter_field(&text, "description")
             .unwrap_or_default()
             .to_owned();
         found.push(item);
@@ -968,36 +1158,60 @@ fn skills_roots(home: &Path, harness: &str) -> Vec<PathBuf> {
     roots
 }
 
-fn plugin_paths(home: &Path, harness: &str) -> Vec<(String, PathBuf)> {
+fn plugin_paths(home: &Path, harness: &str, coverage: &mut ScanCoverage) -> Vec<(String, PathBuf)> {
     match harness {
         "claude" => {
             let root = user_config_dir(home, "CLAUDE_CONFIG_DIR", ".claude");
-            let config = local_json(&root.join("plugins/installed_plugins.json"));
-            config["plugins"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .flat_map(|(name, installs)| {
-                    installs
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(move |install| {
-                            if install["scope"] != "user" {
-                                return None;
+            let path = root.join("plugins/installed_plugins.json");
+            let config = local_json(&path, coverage);
+            let Some(plugins) = config.get("plugins") else {
+                return Vec::new();
+            };
+            let Some(plugins) = plugins.as_object() else {
+                coverage.unreadable.insert(path);
+                return Vec::new();
+            };
+            let mut paths = Vec::new();
+            for (name, installs) in plugins {
+                let Some(installs) = installs.as_array() else {
+                    coverage.unreadable.insert(path.clone());
+                    continue;
+                };
+                for install in installs {
+                    match install["scope"].as_str() {
+                        Some("user") => {
+                            let install_path = install["installPath"]
+                                .as_str()
+                                .map(PathBuf::from)
+                                .filter(|path| path.is_absolute());
+                            if let Some(install_path) = install_path {
+                                paths.push((name.clone(), install_path));
+                            } else {
+                                coverage.unreadable.insert(path.clone());
                             }
-                            let path = PathBuf::from(install["installPath"].as_str()?);
-                            path.is_absolute().then(|| (name.clone(), path))
-                        })
-                })
-                .collect()
+                        }
+                        Some(_) => {}
+                        None => {
+                            coverage.unreadable.insert(path.clone());
+                        }
+                    }
+                }
+            }
+            paths
         }
         "codex" => {
             let root = user_config_dir(home, "CODEX_HOME", ".codex");
-            let config = read_config(&root.join("config.toml")).ok().flatten();
-            let Ok(config) = codex_config(config.as_deref()) else {
+            let path = root.join("config.toml");
+            let parsed = read_config(&path).and_then(|bytes| codex_config(bytes.as_deref()));
+            let Some(config) = coverage.record(&path, parsed) else {
                 return Vec::new();
             };
+            if config
+                .get("plugins")
+                .is_some_and(|value| !value.is_table_like())
+            {
+                coverage.invalid_kinds.insert((path, DiscoveryKind::Plugin));
+            }
             config
                 .get("plugins")
                 .and_then(Item::as_table_like)
@@ -1009,18 +1223,22 @@ fn plugin_paths(home: &Path, harness: &str) -> Vec<(String, PathBuf)> {
                         return None;
                     }
                     let root = root.join("plugins/cache").join(market).join(name);
-                    let versions = directory_children(&root);
+                    let versions = directory_children(&root, coverage);
                     versions.last().cloned().map(|path| (key.to_owned(), path))
                 })
                 .collect()
         }
-        "gemini" => named_paths(directory_children(&gemini_dir(home).join("extensions"))),
+        "gemini" => named_paths(directory_children(
+            &gemini_dir(home).join("extensions"),
+            coverage,
+        )),
         "copilot" => named_paths(
             directory_children(
                 &user_config_dir(home, "COPILOT_HOME", ".copilot").join("installed-plugins"),
+                coverage,
             )
             .iter()
-            .flat_map(|market| directory_children(market)),
+            .flat_map(|market| directory_children(market, coverage)),
         ),
         _ => Vec::new(),
     }
@@ -1043,16 +1261,24 @@ fn plugin_asset(root: &Path, config: &Value, key: &str, fallback: &str) -> Optio
         .then(|| root.join(path))
 }
 
-fn discover_plugins(home: &Path, harness: &'static str, found: &mut Vec<DiscoveredItem>) {
-    for (name, path) in plugin_paths(home, harness) {
+fn discover_plugins(
+    home: &Path,
+    harness: &'static str,
+    found: &mut Vec<DiscoveredItem>,
+    coverage: &mut ScanCoverage,
+) {
+    for (name, path) in plugin_paths(home, harness, coverage) {
         let manifest = match harness {
             "claude" => path.join(".claude-plugin/plugin.json"),
             "codex" => path.join(".codex-plugin/plugin.json"),
             "gemini" => path.join("gemini-extension.json"),
             _ => path.join("plugin.json"),
         };
-        let config = local_json(&manifest);
+        let config = local_json(&manifest, coverage);
         if harness == "gemini" && config.is_null() {
+            if coverage.unreadable.contains(&manifest) {
+                coverage.unreadable.insert(path);
+            }
             continue;
         }
         let mut item = discovered_item(harness, &path, &name, DiscoveryKind::Plugin, true);
@@ -1062,38 +1288,57 @@ fn discover_plugins(home: &Path, harness: &'static str, found: &mut Vec<Discover
         found.push(item);
 
         if let Some(skills) = plugin_asset(&path, &config, "skills", "skills") {
-            discover_skills(&skills, harness, true, found);
+            discover_skills(&skills, harness, true, found, coverage);
         }
-        let (server_path, server_config) = if config["mcpServers"].is_object() {
-            (manifest, config["mcpServers"].clone())
-        } else if let Some(file) = plugin_asset(&path, &config, "mcpServers", ".mcp.json") {
-            let mcp = local_json(&file);
-            let entries = mcp.get("mcpServers").cloned().unwrap_or(mcp);
-            (file, entries)
-        } else {
+        let embedded = config.get("mcpServers");
+        if let Some(entries) = embedded.filter(|entries| entries.is_object()) {
+            discover_server_entries(&manifest, harness, entries, true, found, coverage);
             continue;
-        };
-        if let Some(servers) = server_config.as_object() {
-            for (key, entry) in servers {
-                push_server(found, harness, &server_path, key, entry.clone(), true);
+        }
+        if embedded.is_some_and(|entries| !entries.is_string()) {
+            coverage.invalid_mcp(&manifest);
+        }
+        if let Some(file) = plugin_asset(&path, &config, "mcpServers", ".mcp.json") {
+            let mcp = local_json(&file, coverage);
+            if !mcp.is_null() {
+                let entries = mcp.get("mcpServers").unwrap_or(&mcp);
+                discover_server_entries(&file, harness, entries, true, found, coverage);
             }
         }
     }
 }
 
-pub fn discover(home: &Path) -> Vec<DiscoveredItem> {
-    let mut found = Vec::new();
-    discover_claude_connector_cache(home, &mut found);
+pub(crate) fn scan(home: &Path) -> DiscoveryScan {
+    let mut items = Vec::new();
+    let mut coverage = BTreeMap::new();
+    let home_available = fs::metadata(home).is_ok_and(|metadata| metadata.is_dir());
     for harness in DISCOVERY_HARNESSES {
-        discover_servers(home, harness, &mut found);
-        for root in skills_roots(home, harness) {
-            discover_skills(&root, harness, false, &mut found);
+        let mut checked = ScanCoverage::default();
+        if harness == "claude" {
+            discover_claude_connector_cache(home, &mut items, &mut checked);
         }
-        discover_plugins(home, harness, &mut found);
+        discover_servers(home, harness, &mut items, &mut checked);
+        for root in skills_roots(home, harness) {
+            discover_skills(&root, harness, false, &mut items, &mut checked);
+        }
+        discover_plugins(home, harness, &mut items, &mut checked);
+        if !home_available {
+            checked.checked.retain(|path| !path.starts_with(home));
+            checked.unreadable.insert(home.to_owned());
+        }
+        coverage.insert(harness, checked);
     }
-    found.sort_by(|a, b| a.source.cmp(&b.source));
-    found.dedup_by(|a, b| a.source == b.source);
-    found
+    items.sort_by(|a, b| a.source.cmp(&b.source));
+    items.dedup_by(|a, b| a.source == b.source);
+    DiscoveryScan {
+        items,
+        coverage,
+        observed_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+pub fn discover(home: &Path) -> Vec<DiscoveredItem> {
+    scan(home).items
 }
 
 use axum::http::StatusCode;
@@ -1310,10 +1555,11 @@ async fn studio_matches(item: &DiscoveredItem) -> HttpResult<Vec<Value>> {
 
 pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
     let mut groups: BTreeMap<String, Value> = BTreeMap::new();
-    for item in discover(home) {
-        let key = group_key(&item);
+    let scan = scan(home);
+    for item in &scan.items {
+        let key = group_key(item);
         let input = if item.source.kind == DiscoveryKind::Server {
-            server_input(&item).ok()
+            server_input(item).ok()
         } else {
             None
         };
@@ -1336,20 +1582,22 @@ pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
             _ if !supported(item.source.harness) => "Move is not available for this harness",
             _ => "",
         };
+        let observation = scan.source_observation(&item.source);
         let mut source = json!({
-            "source_id": source_id(&item.source),
+            "source_id": observation["source_id"],
             "harness": item.source.harness,
             "path": item.source.path.to_string_lossy(),
             "key": item.source.key,
             "access": access,
             "has_env": has_env,
             "has_headers": has_headers,
+            "observation": observation,
         });
         if !reason.is_empty() {
             source["reason"] = json!(reason);
         }
-        if movable(&item)
-            && let Ok(token) = snapshot_token(&item)
+        if movable(item)
+            && let Ok(token) = snapshot_token(item)
         {
             source["confirmation"] = json!(token);
         }
@@ -1361,7 +1609,7 @@ pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
                     "name": item.name,
                     "description": item.description,
                     "sources": [source],
-                    "studio_matches": studio_matches(&item).await?,
+                    "studio_matches": studio_matches(item).await?,
                 });
                 if let Some(entry) = &item.entry {
                     group["transport"] = json!(entry_transport(entry));
@@ -1370,7 +1618,10 @@ pub(crate) async fn discovery(home: &Path) -> HttpResult<Value> {
             }
         }
     }
-    Ok(json!({"items": groups.into_values().collect::<Vec<_>>()}))
+    Ok(json!({
+        "items": groups.into_values().collect::<Vec<_>>(),
+        "observation": scan.observation(None),
+    }))
 }
 
 pub(crate) struct Imported {
@@ -2199,6 +2450,192 @@ mod tests {
             assert_eq!(matched["studio_matches"][0]["id"], done.id.as_str());
         })
         .await;
+        assert_eq!(snapshot_dir(home.path()), before);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn discovery_keeps_positive_items_when_config_or_directory_cannot_be_read() {
+        let home = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let server = write_fixture(
+            home.path(),
+            ".claude.json",
+            br#"{"mcpServers":{"kept":{"command":"unchanged"}}}"#,
+        );
+        write_fixture(home.path(), ".codex/config.toml", b"[broken");
+        fs::create_dir_all(home.path().join(".pi/agent/mcp.json")).unwrap();
+        write_fixture(home.path(), ".gemini/skills", b"must be a directory");
+        let before = snapshot_dir(home.path());
+
+        let (app, _) = test_app(data.path());
+        app.scope(async || {
+            let partial = discovery(home.path()).await.unwrap();
+            assert_eq!(partial["items"][0]["name"], "kept");
+            assert_eq!(partial["observation"]["status"], "partial");
+            assert!(
+                chrono::DateTime::parse_from_rfc3339(
+                    partial["observation"]["observed_at"].as_str().unwrap()
+                )
+                .is_ok()
+            );
+            assert_eq!(snapshot_dir(home.path()), before);
+            let unavailable = discovery(&server).await.unwrap();
+            assert_eq!(unavailable["observation"]["status"], "unavailable");
+            assert_eq!(unavailable["items"], json!([]));
+
+            let empty_home = tempfile::tempdir().unwrap();
+            write_fixture(empty_home.path(), ".claude.json", br#"{"mcpServers":{}}"#);
+            let empty = discovery(empty_home.path()).await.unwrap();
+            assert_eq!(empty["observation"]["status"], "complete");
+            assert_eq!(empty["items"], json!([]));
+        })
+        .await;
+    }
+
+    #[test]
+    fn discovery_distinguishes_exact_missing_sources_from_unavailable_evidence() {
+        let home = tempfile::tempdir().unwrap();
+        let server = write_fixture(
+            home.path(),
+            ".claude.json",
+            br#"{"mcpServers":{"removed":{"command":"old"},"broken":{"command":"old"},"kept":{"command":"keep"},"inherited":{"type":"claudeai-proxy"}}}"#,
+        );
+        let skill = write_fixture(home.path(), ".claude/skills/check/SKILL.md", b"unchanged");
+        let first = scan(home.path());
+        assert_eq!(first.observation(Some("claude"))["status"], "complete");
+        let originals: BTreeMap<_, _> = first
+            .items
+            .into_iter()
+            .map(|item| (item.source.key.clone(), item.source))
+            .collect();
+        let status =
+            |scan: &DiscoveryScan, key| scan.source_observation(&originals[key])["status"].clone();
+
+        fs::write(
+            &server,
+            br#"{"mcpServers":{"broken":{},"kept":{"command":"keep"},"inherited":{}}}"#,
+        )
+        .unwrap();
+        fs::write(&skill, b"\xff").unwrap();
+        let before = snapshot_dir(home.path());
+        let partial = scan(home.path());
+        assert_eq!(status(&partial, "removed"), "missing");
+        assert_eq!(status(&partial, "kept"), "observed");
+        assert_eq!(status(&partial, "broken"), "unavailable");
+        assert_eq!(status(&partial, "inherited"), "unavailable");
+        assert_eq!(status(&partial, "check"), "unavailable");
+        assert_eq!(partial.observation(Some("claude"))["status"], "partial");
+        assert_eq!(partial.observation(Some("codex"))["status"], "complete");
+        assert_eq!(snapshot_dir(home.path()), before);
+
+        fs::write(&server, br#"{"mcpServers":[]}"#).unwrap();
+        let malformed_members = scan(home.path());
+        assert_eq!(status(&malformed_members, "removed"), "unavailable");
+        assert_eq!(status(&malformed_members, "inherited"), "unavailable");
+
+        fs::remove_file(&server).unwrap();
+        fs::create_dir(&server).unwrap();
+        assert_eq!(status(&scan(home.path()), "removed"), "unavailable");
+        fs::remove_dir(&server).unwrap();
+        fs::remove_file(&skill).unwrap();
+        let absent = scan(home.path());
+        assert_eq!(status(&absent, "removed"), "missing");
+        assert_eq!(status(&absent, "check"), "missing");
+
+        let unavailable = scan(&home.path().join("missing-home"));
+        assert_eq!(unavailable.observation(None)["status"], "unavailable");
+    }
+
+    #[test]
+    fn discovery_does_not_classify_invalid_plugin_manifest_evidence_as_missing() {
+        let home = tempfile::tempdir().unwrap();
+        let manifest = write_fixture(
+            home.path(),
+            ".gemini/extensions/local/gemini-extension.json",
+            br#"{"name":"Local","mcpServers":{"helper":{"command":"keep"}}}"#,
+        );
+        let original = scan(home.path());
+        let plugin = &original
+            .items
+            .iter()
+            .find(|item| item.source.kind == DiscoveryKind::Plugin)
+            .unwrap()
+            .source;
+        let embedded = &original
+            .items
+            .iter()
+            .find(|item| item.source.kind == DiscoveryKind::Server)
+            .unwrap()
+            .source;
+
+        fs::write(&manifest, b"{invalid").unwrap();
+        let malformed = scan(home.path());
+        assert_eq!(
+            malformed.source_observation(plugin)["status"],
+            "unavailable"
+        );
+        assert_eq!(
+            malformed.source_observation(embedded)["status"],
+            "unavailable"
+        );
+
+        fs::write(&manifest, br#"{"name":"Local","mcpServers":[]}"#).unwrap();
+        let malformed_members = scan(home.path());
+        assert_eq!(
+            malformed_members.source_observation(plugin)["status"],
+            "observed"
+        );
+        assert_eq!(
+            malformed_members.source_observation(embedded)["status"],
+            "unavailable"
+        );
+
+        let fallback = write_fixture(
+            home.path(),
+            ".gemini/extensions/local/.mcp.json",
+            br#"{"mcpServers":{"external":{"command":"keep"}}}"#,
+        );
+        let with_fallback = scan(home.path());
+        let external = &with_fallback
+            .items
+            .iter()
+            .find(|item| item.source.key == "external")
+            .unwrap()
+            .source;
+        fs::write(&fallback, br#"{"mcpServers":null}"#).unwrap();
+        assert_eq!(
+            scan(home.path()).source_observation(external)["status"],
+            "unavailable"
+        );
+
+        fs::remove_file(&manifest).unwrap();
+        let removed = scan(home.path());
+        assert_eq!(removed.source_observation(plugin)["status"], "missing");
+        assert_eq!(removed.source_observation(embedded)["status"], "missing");
+    }
+
+    #[test]
+    fn discovery_reports_malformed_plugin_registry_without_losing_valid_installs() {
+        let home = tempfile::tempdir().unwrap();
+        let plugin = home.path().join(".claude/plugins/cache/local/example/1");
+        fs::create_dir_all(&plugin).unwrap();
+        let installed = json!({
+            "plugins": {
+                "kept@local": [{"scope": "user", "installPath": plugin}],
+                "bad@local": {},
+                "no-path@local": [{"scope": "user"}],
+            }
+        });
+        write_fixture(
+            home.path(),
+            ".claude/plugins/installed_plugins.json",
+            installed.to_string().as_bytes(),
+        );
+        let before = snapshot_dir(home.path());
+        let report = scan(home.path());
+        assert_eq!(report.observation(Some("claude"))["status"], "partial");
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].name, "kept@local");
         assert_eq!(snapshot_dir(home.path()), before);
     }
 
