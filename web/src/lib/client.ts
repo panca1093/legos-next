@@ -268,10 +268,6 @@ export async function setAgentAccess(api: Client, server: Schema['McpServer'], a
   return api.request<Schema['McpServer']>(path, 'PATCH', { scope: { ...scope, agents } }, fresh.etag ? { 'If-Match': fresh.etag } : undefined);
 }
 
-export async function setAgentTools(api: Client, server: Schema['McpServer'], agentId: string, tools: string[] | 'all') {
-  return patchMcpServer(api, server.id!, { tools_allowed: { ...server.tools_allowed, [agentId]: tools } });
-}
-
 export const CONNECTOR_CATEGORIES: { id: Schema['ConnectorCategory']; label: string }[] = [
   { id: 'coding', label: 'Coding' }, { id: 'chat', label: 'Chat' }, { id: 'monitoring', label: 'Monitoring' }, { id: 'docs', label: 'Docs' },
   { id: 'mail', label: 'Mail' }, { id: 'sales', label: 'Sales' }, { id: 'design', label: 'Design' },
