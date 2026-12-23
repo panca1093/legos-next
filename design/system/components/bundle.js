@@ -190,7 +190,7 @@
 
   function ApprovalCard(p) {
     var decided = p.decision;
-    return h("div", { className: cx("lx-card", !decided && "lx-card-needs") },
+    return h("div", { className: "lx-card" },
       h("div", { className: "lx-card-head" },
         decided ? h(Status, { state: decided === "deny" ? "failed" : "done" }, decided === "deny" ? "Denied" : decided === "always" ? "Allowed for this goal" : "Allowed once") : h(Status, { state: "needs" }),
         h("span", { className: "lx-card-title" }, p.title || "Run a shell command"),
@@ -207,11 +207,12 @@
   }
 
   function GoalCard(p) {
-    return h("div", { className: cx("lx-card", p.needs && "lx-card-needs") },
+    var state = p.state || (p.needs && "needs");
+    return h("div", { className: "lx-card" },
       h("div", { className: "lx-card-head" },
         h(Icon, { name: "target", size: 15, className: "lx-muted" }),
         h("span", { className: "lx-card-title" }, p.title),
-        p.state && h(Status, { state: p.state }, p.stateLabel)),
+        state && h(Status, { state: state }, p.stateLabel)),
       h("div", { className: "lx-card-body" },
         p.summary && h("div", { style: { fontSize: 12.5, lineHeight: "18px", color: "var(--ink-2)" } }, p.summary),
         h("div", { className: "lx-field-label" }, "Done when"),

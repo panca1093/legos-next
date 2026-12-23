@@ -82,6 +82,7 @@ import type {
   AgentProfile,
   ApprovalPolicy,
   EngineId,
+  HandoffOffer,
   HealthzLogEntry,
   HealthzWorkflowState,
   InspectorTab,
@@ -849,6 +850,50 @@ export default function App() {
     );
   }, []);
 
+  const handleHandoff = (session: SessionRecord, messageId: string, index: number, accept: boolean) => {
+    const offer = session.messages.find((m) => m.id === messageId)?.handoffs?.[index];
+    if (!offer || offer.state !== 'open') return;
+    const update = (change: Partial<HandoffOffer>) =>
+      setSessions((prev) => prev.map((s) => (s.id !== session.id ? s : {
+        ...s,
+        messages: s.messages.map((m) => (m.id !== messageId ? m : {
+          ...m,
+          handoffs: m.handoffs?.map((h, i) => (i === index ? { ...h, ...change } : h)),
+        })),
+      })));
+    if (!accept) {
+      update({ state: 'declined' });
+      return;
+    }
+    const spaceName = spaces.find((s) => s.id === session.spaceId)?.name ?? '';
+    const created = offer.newAgent;
+    setAgents((prev) => created
+      ? [...prev, {
+          ...prev[0], ...created, id: offer.agentId, reportsTo: session.leadAgentId, spaces: [spaceName], spentMonthlyUsd: 0,
+          heartbeat: 'On task assignment', stats: { jobs7d: 0, successRate: '—', firstToken: '—' },
+        }]
+      : prev.map((a) => (a.id === offer.agentId && !a.spaces.includes(spaceName) ? { ...a, spaces: [...a.spaces, spaceName] } : a)));
+    const id = `ses-${Date.now()}`;
+    setSessions((prev) => [{
+      id,
+      title: offer.title,
+      spaceId: session.spaceId,
+      repoName: session.repoName,
+      branch: `legos/${offer.agentId}`,
+      leadAgentId: offer.agentId,
+      kind: 'custom',
+      createdAt: 'just now',
+      messages: [{ id: `${id}-1`, sender: 'agent', agentId: session.leadAgentId, text: offer.brief, time: nowTime() }],
+    }, ...prev]);
+    update({ state: 'working', sessionId: id });
+    schedule(4000, () => {
+      setSessions((prev) => prev.map((s) => (s.id !== id ? s : {
+        ...s, messages: [...s.messages, { id: `${id}-2`, sender: 'agent', agentId: offer.agentId, text: offer.result, time: nowTime() }],
+      })));
+      update({ state: 'done' });
+    });
+  };
+
   const handleCreateSession = useCallback(
     (config: {
       title: string;
@@ -1374,6 +1419,9 @@ export default function App() {
                   onResetHealthz={resetHealthz}
                   onSendCustomMessage={handleSendCustomMessage}
                   onAcceptSlowGoal={handleAcceptSlowGoal}
+                  spaceName={spaces.find((s) => s.id === session.spaceId)?.name ?? ''}
+                  onHandoff={(messageId, index, accept) => handleHandoff(session, messageId, index, accept)}
+                  onOpenSession={openTab}
                   onChangeLead={(agentId) => {
                     if (session.spaceId === 'direct') handleOpenDirectAgent(agentId);
                     else setSessions((prev) => prev.map((x) => (x.id === session.id ? { ...x, leadAgentId: agentId } : x)));
