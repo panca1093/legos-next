@@ -34,6 +34,7 @@ interface Props {
   agents: Schema['Agent'][];
   onAgentsChanged: () => Promise<void>;
   revision: number;
+  connected: boolean;
   gateway?: Schema['GatewayState'];
   loadGateway: () => Promise<void>;
   syncHarness: (resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) => Promise<void>;
@@ -47,11 +48,10 @@ function trustLabel(skill: SkillVersion) {
   return skill.trust === 'exec' || skill.requires_approval ? 'Executable' : 'Text only';
 }
 
-export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, api, agents, onAgentsChanged, revision, gateway, loadGateway, syncHarness }: Props) {
+export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, api, agents, onAgentsChanged, revision, connected, gateway, loadGateway, syncHarness }: Props) {
   const [library, setLibrary] = useState<{ skills: SkillVersion[]; agentSkills: Record<string, AgentSkill[]> }>();
   const [selectedSlug, setSelectedSlug] = useState(initialSkillSlug);
   const [addMode, setAddMode] = useState<AddMode>();
-  const [foundRefresh, setFoundRefresh] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -189,9 +189,9 @@ export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, ap
         </>}
         <Button variant="accent" type="submit" disabled={saving}>{addMode === 'folder' ? 'Import skill' : 'Create skill'}</Button>
       </form>}
-      {addMode === 'discover' && <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={foundRefresh}
+      {addMode === 'discover' && <FoundInHarnesses api={api} kinds={SKILL_KINDS} refresh={revision} connected={connected}
         importedSources={library?.skills.flatMap((skill) => skill.provenance ? [skill.provenance.source_id] : [])}
-        onChanged={() => { setFoundRefresh((value) => value + 1); void load(); void loadGateway(); }} />}
+        onChanged={() => { void load(); void loadGateway(); }} />}
     </> : selectedSlug ? <p className={muted}>This skill is unavailable in the shared library.</p> : <>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <p className={muted}>Review instructions, assign agents and approve executable versions.</p>
@@ -242,7 +242,7 @@ export function SkillLibrary({ initialSkillSlug, initialAgentId, onViewAgent, ap
 
 function SkillDetail({
   initialAgentId, onViewAgent, api, agents, gateway, revision, loadGateway, syncHarness, onAgentsChanged, onChanged, skill, heading, agentSkills,
-}: Props & {
+}: Omit<Props, 'connected'> & {
   skill: SkillVersion;
   heading: React.RefObject<HTMLHeadingElement | null>;
   onChanged: () => Promise<void>;

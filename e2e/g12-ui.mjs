@@ -56,6 +56,11 @@ const allowed = (s) => Object.entries(s.scope?.agents ?? {}).filter(([, v]) => v
 
 try {
   await page.addInitScript((v) => sessionStorage.setItem('legos.pairing', v), JSON.stringify({ origin, token, deviceId: 'verify', kind: 'remote' }));
+  let stream;
+  await page.routeWebSocket('**/api/v1/stream?*', socket => {
+    socket.connectToServer();
+    stream = socket;
+  });
   await page.goto(state.web_url);
 
   const rail = page.getByRole('navigation', { name: 'Primary navigation' });
@@ -85,17 +90,116 @@ try {
   await tools.click();
   assert.equal((await (await homePrediction).json()).chat_kind, 'home');
   const found = page.getByRole('region', { name: 'Found in your harnesses' });
-  await page.route('**/api/v1/harness/found', (route) => route.abort('failed'), { times: 1 });
+  const discovery = '**/api/v1/harness/found';
+  const refreshScan = button('Refresh scan', found);
+  const nextScan = () => page.waitForResponse(discovery);
+  let scans = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/harness/found')) scans++;
+  });
+
+  async function retryScan() {
+    const response = nextScan();
+    await button('Retry scan', found).click();
+    const data = await (await response).json();
+    await found.getByText(/Scanning harnesses/).waitFor({ state: 'hidden' });
+    await refreshScan.waitFor();
+    return data;
+  }
+
+  async function checkDiscoveryRefresh() {
+    await found.getByText(/Could not scan harnesses/).waitFor();
+    assert.equal(await found.getByText(/Nothing found/).count(), 0);
+    await retryScan();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    pass('G13 scan failure and retry');
+    const codexFilter = button(/^Codex /, found);
+    await codexFilter.click();
+    assert.equal(await refreshScan.count(), 1, 'discovery has a manual refresh action');
+    await page.route(discovery, route => route.abort('failed'), { times: 1 });
+    await refreshScan.click();
+    await found.getByText(/Last successful scan/).waitFor();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    await retryScan();
+    assert.equal(await codexFilter.getAttribute('aria-pressed'), 'true');
+    pass('G13 refresh failure retains previous discovery and retry recovers');
+
+    const original = readFileSync(codex);
+    try {
+      writeFileSync(codex, '[incomplete');
+      const result = nextScan();
+      await refreshScan.click();
+      const partial = await (await result).json();
+      assert.equal(partial.observation.status, 'partial');
+      assert(partial.items.some(item => item.sources.some(source => source.harness === 'claude')));
+      assert(!partial.items.some(item => item.sources.some(source => source.harness === 'codex')));
+      await button('Retry scan', found).waitFor();
+      assert.equal(await codexFilter.getAttribute('aria-pressed'), 'true');
+      assert.equal(await found.getByText(/Nothing found/).count(), 0);
+      assert(await button('Copy harness-demo', found).isDisabled());
+      assert(await button('Move harness-demo', found).isDisabled());
+      assert.equal(readFileSync(codex, 'utf8'), '[incomplete');
+      await shot('g13-partial-discovery');
+    } finally {
+      writeFileSync(codex, original);
+    }
+    const full = await retryScan();
+    assert.equal(full.observation.status, 'complete');
+    await button('Copy harness-demo', found).click();
+    await button('Confirm copy', found).waitFor();
+    await page.route(discovery, route => route.fulfill({ json: {
+      items: [], observation: { status: 'unavailable', observed_at: new Date().toISOString() },
+    } }), { times: 1 });
+    await refreshScan.click();
+    await button('Retry scan', found).waitFor();
+    assert.equal(await found.locator('time').getAttribute('datetime'), full.observation.observed_at);
+    assert(await button('Confirm copy', found).isDisabled());
+    await button('Cancel', found).click();
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    await retryScan();
+    await button(/^All sources/, found).click();
+    pass('G13 partial and unavailable scans retain context without treating unreadable sources as missing');
+
+    const idle = scans;
+    await page.waitForResponse('**/api/v1/gateway');
+    await page.waitForResponse('**/api/v1/gateway');
+    assert.equal(scans, idle, 'gateway health polling does not rescan discovery');
+
+    const delayed = Promise.withResolvers();
+    let held = false;
+    const overlap = async route => {
+      if (held) return route.fulfill({ json: { items: [] } });
+      held = true;
+      await delayed.promise;
+      await route.continue();
+    };
+    await page.route(discovery, overlap);
+    const pending = page.waitForRequest(discovery);
+    await refreshScan.click();
+    const first = await pending;
+    await refreshScan.click();
+    await found.getByText(/Nothing found/).waitFor();
+    const complete = page.waitForEvent('requestfinished', request => request === first);
+    delayed.resolve();
+    await complete;
+    await page.unroute(discovery, overlap);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await found.getByText(/Nothing found/).count(), 1, 'late scan cannot replace newer empty results');
+
+    const reconnected = nextScan();
+    await stream.close();
+    await reconnected;
+    await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
+    pass('G13 newest scan wins, reconnect refreshes and idle discovery stays quiet');
+  }
+
+  await page.route(discovery, route => route.abort('failed'), { times: 1 });
   for (const [entry, section] of [['MCP settings', 'Apps & MCP'], ['Skills settings', 'Skills']]) {
     const caller = button(entry);
     await caller.click();
     assert.equal(await button(section, sections).getAttribute('aria-current'), 'page');
     if (section === 'Apps & MCP') {
-      await found.getByText(/Could not scan harnesses/).waitFor();
-      assert.equal(await found.getByText(/Nothing found/).count(), 0);
-      await button('Retry scan', found).click();
-      await found.getByRole('heading', { name: 'harness-demo' }).waitFor();
-      pass('G13 scan failure and retry');
+      await checkDiscoveryRefresh();
     }
     await back.click();
     assert(await caller.evaluate((el) => document.activeElement === el));
@@ -148,7 +252,9 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shot('g13-copy-narrow');
   await page.setViewportSize({ width: 1440, height: 900 });
+  const afterCopy = nextScan();
   await button('Confirm copy', found).click();
+  await afterCopy;
   await found.getByText(/Copied harness-demo/).waitFor();
   const copies = (await servers()).filter((s) => s.name === 'harness-demo');
   assert.equal(copies.length, 1);
@@ -209,7 +315,15 @@ try {
   await button('Back to Apps & MCP').click();
   await button('Skills', sections).click();
   await button('Add skill').click();
+  const skillEntry = nextScan();
   await button('Discover in harnesses').click();
+  await skillEntry;
+  await button('Move Review Helper', found).waitFor();
+  const skillRefresh = nextScan();
+  await refreshScan.click();
+  await skillRefresh;
+  await button('Move Review Helper', found).waitFor();
+  pass('G13 Skills scans on entry and on demand');
   const confirmMove = async () => {
     const response = page.waitForResponse((r) => r.url().endsWith('/harness/found/move') && r.request().method() === 'POST');
     await button('Confirm move', found).click();

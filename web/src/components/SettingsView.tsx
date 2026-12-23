@@ -135,6 +135,7 @@ export function SettingsView({
   async function syncHarness(resource: string, harness: Schema['HarnessState']['harness'], enabled: boolean) {
     try {
       await api.request(`${resource}/sync/${harness}`, 'PUT', { enabled });
+      setFoundRefresh((value) => value + 1);
     } finally {
       await loadGateway();
     }
@@ -222,6 +223,7 @@ export function SettingsView({
       setMcpDesc('');
       setMcpAuthorization('');
       setAddingMcp(false);
+      setFoundRefresh((value) => value + 1);
       await loadGateway();
       if (data.transport === 'stdio' && !data.confirmed) {
         setNotice(`Added "${data.name}". Confirm its command before testing or starting.`);
@@ -316,7 +318,9 @@ export function SettingsView({
               })}
             </nav>}
             <div hidden={appSection !== 'Found in harnesses'}>
-              <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={foundRefresh} onChanged={reloadCapabilities}
+              <FoundInHarnesses api={api} kinds={MCP_KINDS} refresh={revision + foundRefresh}
+                mode={appSection === 'Found in harnesses' ? 'discovery' : selected?.provenance ? 'sources' : 'idle'}
+                connected={daemonConnection === 'connected'} onChanged={reloadCapabilities}
                 importedSources={mcpServers.flatMap((server) => server.provenance ? [server.provenance.source_id] : [])}
                 onCount={setFoundCount} onSources={setSources} />
             </div>
@@ -444,7 +448,7 @@ export function SettingsView({
         {loaded && <Activity mode={activeTab === 'skills' ? 'visible' : 'hidden'}>
           <SkillLibrary initialSkillSlug={initialSkillSlug} initialAgentId={initialAgentId}
             onViewAgent={(agent, id, trigger) => onViewAgent(agent, { kind: 'skill', id }, trigger)} api={api} agents={agents} onAgentsChanged={onAgentsChanged}
-            revision={revision} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
+            revision={revision} connected={daemonConnection === 'connected'} gateway={gateway} loadGateway={loadGateway} syncHarness={syncHarness} />
         </Activity>}
       </div>
       </div>

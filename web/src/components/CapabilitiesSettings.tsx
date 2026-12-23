@@ -7,17 +7,41 @@ import { AppTile } from './ConnectorSteps';
 type Item = Schema['HarnessFoundItem'];
 type Source = Schema['HarnessFoundSource'];
 type Outcome = { detail?: string };
-type Scan = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: Item[] };
+type Scan = {
+  status: 'loading' | 'ready' | 'error';
+  items: Item[];
+  observed: Map<string, Source>;
+  lastSuccessfulAt?: string;
+  message?: string;
+};
+type ScanMode = 'discovery' | 'sources' | 'idle';
 type Action = { item: Item; mode: 'copy' | 'move'; sources: Source[]; source?: Source };
+
+function includeUnobserved(items: Item[], previous: Item[], observed: ReadonlyMap<string, Source>): Item[] {
+  const result = items.map((item) => ({ ...item, sources: [...item.sources] }));
+  const currentGroups = new Map(result.flatMap((item) => item.sources.map((source) => [source.source_id, item] as const)));
+  for (const item of previous) {
+    const sources = item.sources.filter((source) => !observed.has(source.source_id));
+    if (!sources.length) continue;
+    const group = item.sources.map((source) => currentGroups.get(source.source_id)).find((current) => current?.name === item.name);
+    if (group) group.sources.push(...sources);
+    else result.push({ ...item, sources });
+  }
+  return result;
+}
 
 export const HARNESS_NAMES: Record<Schema['CapabilityHarness'], string> = {
   claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', pi: 'pi', opencode: 'OpenCode', kimi: 'Kimi', copilot: 'Copilot',
 };
 
-export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSources = [], onCount, onSources }: {
+export function FoundInHarnesses({
+  api, kinds, refresh, mode = 'discovery', connected, onChanged, importedSources = [], onCount, onSources,
+}: {
   api: Client;
   kinds: Item['kind'][];
   refresh: number;
+  mode?: ScanMode;
+  connected: boolean;
   onChanged: () => void;
   importedSources?: readonly string[];
   onCount?: (count: number) => void;
@@ -28,10 +52,8 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   const listHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<{ button: HTMLElement; heading: HTMLElement | null }>(null);
   const scanId = useRef(0);
-  const [scan, setScan] = useState<Scan>({ status: 'loading' });
-  useEffect(() => {
-    onSources?.(scan.status === 'ready' ? scan.items.flatMap(({ sources }) => sources) : []);
-  }, [onSources, scan]);
+  const trigger = useRef<{ api: Client; mode: ScanMode; refresh: number; connected: boolean }>(null);
+  const [scan, setScan] = useState<Scan>({ status: 'loading', items: [], observed: new Map() });
   const [harness, setHarness] = useState<Source['harness'] | 'all'>('all');
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [action, setAction] = useState<Action>();
@@ -41,19 +63,51 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
+    if (trigger.current?.api !== api) return;
     const id = ++scanId.current;
-    setScan({ status: 'loading' });
+    setScan((previous) => ({ ...previous, status: 'loading' }));
     try {
       const { data } = await api.request<Schema['HarnessDiscovery']>('/harness/found');
-      if (id === scanId.current) setScan({ status: 'ready', items: data.items });
+      if (id !== scanId.current) return;
+      const { observation, items } = data;
+      const sources = observation?.status === 'unavailable' ? [] : items.flatMap((item) => item.sources);
+      const observed = new Map(sources.map((source) => [source.source_id, source]));
+      if (observation?.status === 'unavailable') {
+        setScan((previous) => ({ ...previous, status: 'error', observed, message: undefined }));
+      } else if (observation?.status === 'partial') {
+        setScan((previous) => ({
+          ...previous, status: 'error', observed, items: includeUnobserved(items, previous.items, observed),
+          message: 'Some sources could not be read.',
+        }));
+      } else {
+        setScan({ status: 'ready', items, observed, lastSuccessfulAt: observation?.observed_at ?? new Date().toISOString() });
+      }
+      onSources?.(sources);
     } catch (reason) {
-      if (id === scanId.current) setScan({ status: 'error', message: errorText(reason) });
+      if (id !== scanId.current) return;
+      setScan((previous) => ({ ...previous, status: 'error', observed: new Map(), message: errorText(reason) }));
+      onSources?.([]);
     }
-  }, [api]);
+  }, [api, onSources]);
+
+  useEffect(() => () => {
+    trigger.current = null;
+    ++scanId.current;
+  }, []);
+
   useEffect(() => {
-    void load();
-    return () => { scanId.current++; };
-  }, [load, refresh]);
+    const previous = trigger.current;
+    if (mode === 'idle') {
+      trigger.current = null;
+      ++scanId.current;
+      return;
+    }
+    trigger.current = { api, mode, refresh, connected };
+    if (!previous || previous.api !== api || previous.mode !== mode
+      || previous.refresh !== refresh || (mode === 'discovery' && connected && !previous.connected)) {
+      void load();
+    }
+  }, [api, connected, load, mode, refresh]);
 
   useEffect(() => {
     if (action) reviewHeading.current?.focus();
@@ -110,7 +164,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
     setAction({ item, mode, sources, source: sources.length === 1 ? sources[0] : undefined });
   }
 
-  const items = scan.status === 'ready' ? scan.items.filter((item) => kinds.includes(item.kind)) : [];
+  const items = scan.items.filter((item) => kinds.includes(item.kind));
   const counts = new Map<Source['harness'], number>();
   const count = items.reduce((total, item) => {
     for (const entry of item.sources) counts.set(entry.harness, (counts.get(entry.harness) ?? 0) + 1);
@@ -123,22 +177,33 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
   const source = action?.source;
   const retry = source && outcomes[source.source_id];
 
+  function canTransfer(mode: Action['mode'], sourceId: string) {
+    const current = scan.observed.get(sourceId);
+    return mode === 'copy' ? current?.access === 'copyable' : Boolean(current?.confirmation);
+  }
+
   return (
     <section aria-label="Found in your harnesses" className="space-y-4 border-t border-[var(--border-subtle)] pt-4">
       <h3 ref={listHeading} tabIndex={-1} className="sr-only">Found in your harnesses</h3>
-      <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-body-sm text-[var(--ink-secondary)]">Copy keeps the original. Move removes it after you confirm and Studio verifies the copy.</p>
+        <Button variant="quiet" size="sm" onClick={() => void load()}>{scan.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>
+      </div>
       {notice ? <p role="status" className="text-body-sm text-[var(--ink)]">{notice}</p> : null}
       {error ? <p role="alert" className="text-body-sm text-[var(--danger)]">{error}</p> : null}
-      {!action && scan.status === 'loading' ? <p role="status" className="text-body-sm text-[var(--ink-muted)]">Scanning harnesses…</p> : null}
-      {!action && scan.status === 'error' ? (
-        <div className="flex flex-wrap items-center gap-2">
+      {scan.status === 'loading' ? <p role="status" className="text-body-sm text-[var(--ink-muted)]">Scanning harnesses…</p> : null}
+      {scan.status === 'error' ? (
+        <div className="space-y-1">
           <p role="alert" className="text-body-sm text-[var(--danger)]">Could not scan harnesses. {scan.message}</p>
-          <Button variant="quiet" size="sm" onClick={() => void load()}>Retry scan</Button>
+          {scan.lastSuccessfulAt && <p className="text-body-sm text-[var(--ink-muted)]">
+            Last successful scan: <time dateTime={scan.lastSuccessfulAt}>{new Date(scan.lastSuccessfulAt).toLocaleString()}</time>
+          </p>}
         </div>
       ) : null}
-      {!action && scan.status === 'ready' ? items.length === 0 ? (
+      {!action && scan.status === 'ready' && items.length === 0 && (
         <p className="text-body-sm text-[var(--ink-muted)]">Nothing found in the harnesses on this machine.</p>
-      ) : (
+      )}
+      {!action && items.length > 0 ? (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by harness">
           <Chip label={`All sources (${count})`} on={filter === 'all'} onClick={() => setHarness('all')} />
           {Array.from(counts.entries()).map(([id, total]) => (
@@ -153,6 +218,8 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
           const copyable = sources.filter((entry) => entry.access === 'copyable' && !importedSources.includes(entry.source_id) && !outcomes[entry.source_id]);
           const movable = sources.filter((entry) => entry.confirmation && !outcomes[entry.source_id]);
           const partial = sources.filter((entry) => entry.confirmation && outcomes[entry.source_id]);
+          const currentCopies = copyable.filter((entry) => canTransfer('copy', entry.source_id));
+          const currentMoves = movable.filter((entry) => canTransfer('move', entry.source_id));
           const inStudio = sources.some((entry) => importedSources.includes(entry.source_id) || outcomes[entry.source_id]);
           return (
             <li key={item.sources[0].source_id} className="flex flex-wrap items-start gap-3 py-4">
@@ -164,6 +231,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
                   {sources.map((entry) => (
                     <li key={entry.source_id} className="text-label text-[var(--ink-muted)]">
                       <span className="break-all">{HARNESS_NAMES[entry.harness]}{entry.path ? ` · ${entry.path}` : ''}{entry.key ? ` · ${entry.key}` : ''}</span>
+                      {!scan.observed.has(entry.source_id) && <div>Source unavailable in the latest scan.</div>}
                       {entry.access === 'inherited' ? <div className="flex items-center gap-1"><Lock className="h-4 w-4" aria-hidden /> <span>Inherited</span> · {entry.reason || 'Native access is managed by the harness.'}</div> : null}
                       {entry.access === 'copyable' && !entry.confirmation ? <div>{entry.reason || 'Move is unavailable for this source.'}</div> : null}
                       {outcomes[entry.source_id] ? <div role="status" className="text-[var(--ink)]">Saved in Studio, original still present. {outcomes[entry.source_id].detail}</div> : null}
@@ -178,10 +246,10 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
                 if (button) returnFocus.current = { button, heading: button.closest('li')?.querySelector('h4') ?? null };
               }}>
                 {inStudio ? <span className="flex items-center gap-1 text-label text-[var(--ink)]"><Check className="h-4 w-4" aria-hidden /> In Studio</span> : null}
-                {copyable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'copy', copyable)}><Copy className="h-4 w-4" aria-hidden /> Copy<span className="sr-only"> {item.name}</span></Button> : null}
-                {movable.length ? <Button variant="quiet" size="sm" onClick={() => start(item, 'move', movable)}>Move<span className="sr-only"> {item.name}</span></Button> : null}
+                {copyable.length ? <Button variant="quiet" size="sm" disabled={!currentCopies.length} onClick={() => start(item, 'copy', currentCopies)}><Copy className="h-4 w-4" aria-hidden /> Copy<span className="sr-only"> {item.name}</span></Button> : null}
+                {movable.length ? <Button variant="quiet" size="sm" disabled={!currentMoves.length} onClick={() => start(item, 'move', currentMoves)}>Move<span className="sr-only"> {item.name}</span></Button> : null}
                 {partial.map((entry) => (
-                  <Button key={entry.source_id} variant="quiet" size="sm" onClick={() => start(item, 'move', [entry])}>Retry move<span className="sr-only"> of {item.name} from {HARNESS_NAMES[entry.harness]}</span></Button>
+                  <Button key={entry.source_id} variant="quiet" size="sm" disabled={!canTransfer('move', entry.source_id)} onClick={() => start(item, 'move', [entry])}>Retry move<span className="sr-only"> of {item.name} from {HARNESS_NAMES[entry.harness]}</span></Button>
                 ))}
               </div>
             </li>
@@ -205,7 +273,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
               <legend className="pb-2">Choose one source</legend>
               {action.sources.map((entry) => (
                 <label key={entry.source_id} className="settings-toggle-row flex items-start gap-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
-                  <input data-ds-raw="radio" className="settings-checkbox mt-1 shrink-0" type="radio" name={titleId} value={entry.source_id} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
+                  <input data-ds-raw="radio" className="settings-checkbox mt-1 shrink-0" type="radio" name={titleId} value={entry.source_id} disabled={!canTransfer(action.mode, entry.source_id)} checked={selectedId === entry.source_id} onChange={() => setSelectedId(entry.source_id)} />
                   <span>{HARNESS_NAMES[entry.harness]}<span className="block break-all text-mono-sm text-[var(--ink-muted)]">{entry.path}{entry.key ? ` · ${entry.key}` : ''}</span></span>
                 </label>
               ))}
@@ -213,7 +281,7 @@ export function FoundInHarnesses({ api, kinds, refresh, onChanged, importedSourc
           )}
           <div className="flex justify-end gap-2">
             <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
-            <Button variant="accent" disabled={busy || (!source && !selectedId)} onClick={() => {
+            <Button variant="accent" disabled={busy || !canTransfer(action.mode, source?.source_id ?? selectedId)} onClick={() => {
               if (source) { void run(action.item, action.mode, source); return; }
               const selected = action.sources.find((entry) => entry.source_id === selectedId);
               if (selected) setAction({ ...action, source: selected });
