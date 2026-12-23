@@ -45,7 +45,7 @@ interface Props {
 
 const muted = 'text-body-sm text-[var(--ink-muted)]';
 const section = 'space-y-3 border-t border-[var(--border-subtle)] pt-4';
-const card = 'divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]';
+const card = 'divide-y divide-[var(--border-subtle)]';
 const input = 'w-full rounded-ds-md border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-body-sm text-[var(--ink)]';
 
 function trustLabel(skill: SkillVersion) {

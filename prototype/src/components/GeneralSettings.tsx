@@ -5,7 +5,7 @@ import { Reveal, SelectMenu, SettingsGroup, SettingsRow, Switch, type SelectOpti
 import { UpdateRow } from './UpdateCard';
 import type { SettingsViewProps } from './SettingsView';
 
-const notice = 'mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
+const notice = 'mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
 type Access = 'plan' | 'accept-edits' | 'full-access';
 const access: readonly SelectOption<Access>[] = [
   { id: 'plan', label: 'Plan', note: 'Reads and plans, edits nothing' },
@@ -79,7 +79,7 @@ function MonthlyLimits() {
             ))}
           </div>
           <Reveal open={dirty || result === 'saving' || result === 'stale'}>
-            <div className="space-y-3 border-t border-[var(--border-subtle)] px-4 py-3 text-body-sm">
+            <div className="space-y-3 border-t border-[var(--border-subtle)] px-1 py-3 text-body-sm">
               {invalid && <p role="alert" className="text-[var(--danger)]">Use a number of zero or more. Tokens must be whole.</p>}
               {reached && <p role="status" className="text-[var(--warn)]">Already reached. Saving pauses new work until the limit resets.</p>}
               {result === 'stale' && <>
@@ -136,7 +136,7 @@ function Devices() {
       {devices.length > 0 && (
         <div>
           <button type="button" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}
-            className={`flex w-full items-center gap-3 px-4 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+            className={`flex w-full items-center gap-3 px-1 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] ${FOCUS}`}>
             <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showOthers ? '' : '-rotate-90'}`} /></span>
             {devices.length} other {devices.length === 1 ? 'device' : 'devices'}
           </button>
@@ -164,7 +164,7 @@ function Devices() {
           </Reveal>
         </div>
       )}
-      {!here && <p className="flex items-center gap-2 px-4 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
+      {!here && <p className="flex items-center gap-2 px-1 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
     </SettingsGroup>
   );
 }

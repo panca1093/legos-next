@@ -20,7 +20,7 @@ const found = FOUND_IN_HARNESSES.filter(({ kind }) => kind === 'mcp');
 const sectionKey = 'legos.settings.apps.section';
 let simulatedSourceOutcomes: Record<string, SourceOutcome> = {};
 const activeSection = `rounded-ds-sm bg-[var(--accent-tint)] px-3 py-2 text-body-sm font-medium text-[var(--accent)] ${FOCUS}`;
-const panel = 'space-y-3 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] p-4';
+const panel = 'space-y-3 px-1';
 const field = `min-w-0 rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-2 py-2 text-body-sm ${FOCUS}`;
 
 export function McpSettings({
@@ -283,7 +283,7 @@ export function McpSettings({
                 setOutcomes(simulatedSourceOutcomes);
               }} onImport={importServer} />
           ) : section === 'Studio managed' ? (
-            <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+            <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)]">
               {mcpServers.map((server) => {
                 const reach = agents.filter((agent) => appliesToAgent(server, agent)).length;
                 const [state, tone] = !server.enabled ? ['Paused', 'bg-[var(--border-strong)]'] : server.status === 'error' ? ['Needs attention', 'bg-[var(--danger)]']
@@ -291,7 +291,7 @@ export function McpSettings({
                 return (
                   <li key={server.id}>
                     <button type="button" aria-label={`Review ${server.name}`} onClick={() => open(server.id)}
-                      className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+                      className={`group flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
                       <AppTile name={server.name} />
                       <span className="min-w-0 flex-1">
                         <span className="block break-words text-body font-medium">{server.name}</span>

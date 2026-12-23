@@ -7,16 +7,16 @@ export function SettingsTile({ icon: Icon, children }: { icon?: LucideIcon; chil
   return <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">{Icon ? <Icon size={16} aria-hidden /> : children}</span>;
 }
 
-/** `plain` drops the outline, for a surface that already has its own edge such as a dialog. */
-export function SettingsGroup({ title, note, label, plain, children }: { title?: string; note?: ReactNode; label?: string; plain?: boolean; children: ReactNode }) {
+/** Rows are separated by lines only: no box, and the text starts where the title does. */
+export function SettingsGroup({ title, note, label, children }: { title?: string; note?: ReactNode; label?: string; children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={label ? undefined : id} aria-label={label} className="space-y-2">
-      {title && <div className={`flex flex-wrap items-baseline justify-between gap-2 ${plain ? 'px-4' : 'px-1'}`}>
+      {title && <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
         <h3 id={id} className="text-heading font-semibold">{title}</h3>
         {note && <span className="text-label text-[var(--ink-muted)]">{note}</span>}
       </div>}
-      <div className={plain ? '[&_.settings-row]:py-2' : 'divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]'}>{children}</div>
+      <div className="divide-y divide-[var(--border-subtle)]">{children}</div>
     </section>
   );
 }
@@ -24,7 +24,7 @@ export function SettingsGroup({ title, note, label, plain, children }: { title?:
 /** One setting: icon or `media`, name, at most one line of detail, and its control at the right. */
 export function SettingsRow({ icon, media, label, detail, children }: { icon?: LucideIcon; media?: ReactNode; label: ReactNode; detail?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="settings-row flex flex-wrap items-center gap-3 px-4 py-3">
+    <div className="settings-row flex flex-wrap items-center gap-3 px-1 py-3">
       {media ?? <SettingsTile icon={icon} />}
       <div className="min-w-0 flex-1 basis-32">
         <div className="break-words text-body font-medium">{label}</div>
@@ -42,7 +42,7 @@ export function SettingsLink({ icon, media, label, detail, value, expanded, aria
 }) {
   return (
     <button type="button" data-ds-raw="full-width settings row" aria-label={ariaLabel} aria-expanded={expanded} disabled={disabled} onClick={(event) => onClick(event.currentTarget)}
-      className={`settings-row group flex w-full items-center gap-3 rounded-ds-md px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${focus}`}>
+      className={`settings-row group flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${focus}`}>
       {media ?? <SettingsTile icon={icon} />}
       <span className="min-w-0 flex-1">
         <span className="block break-words text-body font-medium">{label}</span>

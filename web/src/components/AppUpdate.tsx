@@ -298,7 +298,7 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
           </Button>
         )}
       </SettingsRow>
-      {busy || u.phase === 'failed' ? <div className="px-4 pb-3"><UpdateDetail u={u} /></div> : null}
+      {busy || u.phase === 'failed' ? <div className="px-1 pb-3"><UpdateDetail u={u} /></div> : null}
     </section>
   );
 }

@@ -315,7 +315,7 @@ export function InstructionReview({ api, id, proposal, onResolved }: {
     finally { setSaving(false); }
   }
 
-  return <details className="rounded-ds-md border border-[var(--border-subtle)] p-3">
+  return <details className="border-y border-[var(--border-subtle)] px-1 py-3">
     <summary className="cursor-pointer text-body text-[var(--ink)]">Review instructions change</summary>
     <div className="mt-2 space-y-2">
       <p className="whitespace-pre-wrap text-body-sm text-[var(--ink-muted)]">{proposal.reason}</p>

@@ -124,11 +124,11 @@ export function MonthlyLimits({ api, onSaved }: { api: Client; onSaved?: () => v
   return (
     <SettingsGroup title="Monthly limits" note={saved ? <span role="status">Limits saved</span> : baseline && resets}>
       {!baseline ? error ? (
-        <div className="space-y-2 p-4 text-body-sm">
+        <div className="space-y-2 px-1 py-3 text-body-sm">
           <p role="alert" className="text-[var(--danger)]">{error}</p>
           <Button variant="quiet" size="sm" onClick={() => { setError(''); setAttempt((n) => n + 1); }}>Retry loading limits</Button>
         </div>
-      ) : <p role="status" className="p-4 text-body-sm text-[var(--ink-muted)]">Loading limits…</p> : (
+      ) : <p role="status" className="px-1 py-3 text-body-sm text-[var(--ink-muted)]">Loading limits…</p> : (
         <form noValidate onSubmit={save}>
           <fieldset className="divide-y divide-[var(--border-subtle)]" disabled={pending || stale}>
             {fields.map(({ key, label, aria, icon, unit, inputMode }) => (
@@ -141,7 +141,7 @@ export function MonthlyLimits({ api, onSaved }: { api: Client; onSaved?: () => v
             ))}
           </fieldset>
           <Reveal open={dirty || Boolean(invalid) || pending || stale}>
-            <div className="space-y-3 border-t border-[var(--border-subtle)] px-4 py-3 text-body-sm">
+            <div className="space-y-3 border-t border-[var(--border-subtle)] px-1 py-3 text-body-sm">
               {error && <p role="alert" className="text-[var(--danger)]">{error}</p>}
               {invalid && <p role="alert" className="text-[var(--danger)]">Use a number of zero or more. Tokens must be whole.</p>}
               {(reachedUsd || reachedTokens) && <p role="status" className="text-[var(--warn)]">Already reached. Saving pauses new work until the limit resets.</p>}

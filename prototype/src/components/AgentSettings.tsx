@@ -137,28 +137,28 @@ export function AgentSettings({
                 <div className="flex justify-end gap-2"><button type="button" onClick={() => setProfile(null)} className={BTN.quietSm}>Cancel</button><button type="submit" disabled={!profile.name.trim() || !profile.role.trim()} className={BTN.accentSm}>Save</button></div>
               </form>
             ) : (
-              <div className="-mx-4 space-y-5">
-                <p className="px-4 text-body-sm text-[var(--ink-secondary)]">{agent.soul}</p>
-                <SettingsGroup label="Agent" plain>
+              <div className="space-y-5">
+                <p className="px-1 text-body-sm text-[var(--ink-secondary)]">{agent.soul}</p>
+                <SettingsGroup label="Agent">
                   {!archived && <SettingsLink icon={UserRound} label="Profile" detail={`${agent.name} · ${agent.role}`} onClick={() => setProfile(agent)} />}
                   <div>
                     <SettingsLink media={<span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm bg-[var(--surface-subtle)]"><HarnessIcon id={choice.engine} /></span>}
                       label="Model" detail={`${ENGINES[choice.engine].name} · ${choice.model} · ${choice.effort} effort`} expanded={picking} onClick={() => !archived && setPicking(!picking)} />
-                    <Reveal open={picking}><div className="px-4 pb-3 pt-1"><HarnessModelPicker value={choice} onChange={(next) => { setChoice(next); if (next.engine !== agent.engine) onSave({ engine: next.engine }); }} /></div></Reveal>
+                    <Reveal open={picking}><div className="px-1 pb-3 pt-1"><HarnessModelPicker value={choice} onChange={(next) => { setChoice(next); if (next.engine !== agent.engine) onSave({ engine: next.engine }); }} /></div></Reveal>
                   </div>
                   <SettingsRow icon={ShieldCheck} label="Home chat access" detail={ACCESS.find(({ id }) => id === access)!.note}>
                     <SelectMenu disabled={archived} label="Home chat access" value={access} options={ACCESS} onChange={setAccess} />
                   </SettingsRow>
                 </SettingsGroup>
-                <SettingsGroup title="Schedule" plain>
+                <SettingsGroup title="Schedule">
                   {routines.map((routine) => (
                     <SettingsRow key={routine.id} icon={Clock} label={routine.title} detail={`${routine.schedule}, Jakarta time`}>
                       <Switch label={routine.title} disabled={archived} checked={routine.on} onChange={(on) => onSave({ routines: routines.map((item) => item.id === routine.id ? { ...item, on } : item) })} />
                     </SettingsRow>
                   ))}
-                  {!routines.length && <p className="px-4 text-body-sm text-[var(--ink-muted)]">Nothing scheduled.</p>}
+                  {!routines.length && <p className="px-1 py-2 text-body-sm text-[var(--ink-muted)]">Nothing scheduled.</p>}
                 </SettingsGroup>
-                <SettingsGroup title="Team and budget" plain>
+                <SettingsGroup title="Team and budget">
                   {!archived && <>
                     <SettingsLink icon={Network} label="Reports to" value={manager} onClick={() => setProfile(agent)} />
                     <SettingsLink icon={Coins} label="Monthly limit" value={agent.budgetMonthlyUsd ? `$${agent.budgetMonthlyUsd}` : 'No limit'} onClick={() => setProfile(agent)} />
@@ -169,7 +169,7 @@ export function AgentSettings({
                       {archived && <button type="button" className={`${BTN.quietSm} text-[var(--danger)]!`} onClick={() => setLifecycle('delete')}>Delete</button>}
                     </SettingsRow>
                     <Reveal open={Boolean(lifecycle)}>
-                      <div role="group" aria-label="Confirm" className="mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm">
+                      <div role="group" aria-label="Confirm" className="mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm">
                         <p>{lifecycle === 'delete' ? 'Delete this agent and its files? This cannot be undone.' : lifecycle === 'archive' ? 'Archive this agent? You can restore it later.' : 'Restore this agent?'}</p>
                         <div className="flex justify-end gap-2">
                           <button type="button" className={BTN.quietSm} onClick={() => setLifecycle(undefined)}>Cancel</button>
@@ -229,7 +229,7 @@ function AgentMemory({ agent, archived }: { agent: AgentProfile; archived: boole
         </form>
       </Reveal>
       {shown.length ? (
-        <ul className="-mx-4 space-y-1">
+        <ul className="divide-y divide-[var(--border-subtle)]">
           {shown.map((note) => (
             <li key={note.id}>
               <SettingsRow icon={Brain} label={note.title} detail={note.body}>
@@ -272,14 +272,14 @@ function AgentAccess({ agent, archived, mcpServers, onStudio }: { agent: AgentPr
         {!archived && <HoverButton icon={Plus} label="Add apps" onClick={() => onStudio('mcp')} />}
       </div>
       {HARNESS_LIMITS[agent.engine] && <p className="flex items-center gap-2 text-body-sm text-[var(--ink-muted)]"><Info size={14} aria-hidden className="shrink-0" />{HARNESS_LIMITS[agent.engine]}</p>}
-      <div className="-mx-4 space-y-5">
-        <SettingsGroup title="Apps" plain>
+      <div className="space-y-5">
+        <SettingsGroup title="Apps">
           {mcpServers.map((server) => {
             const { result } = agentAppAccess(server, agent);
             const native = nativeEvidence(server, agent);
             const blocked = grant[server.id] === 'block';
             return (
-              <div key={server.id} className="group flex flex-wrap items-center gap-3 rounded-ds-md px-4 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+              <div key={server.id} className="group flex flex-wrap items-center gap-3 rounded-ds-sm px-1 py-3 transition-colors hover:bg-[var(--surface-hover)]">
                 <AppTile name={server.name} />
                 <div className="min-w-0 flex-1 basis-32">
                   <button type="button" onClick={() => onStudio('mcp', server.id)} aria-label={`Open ${server.name} in Settings`} className={`rounded-ds-xs text-left text-body font-medium hover:underline ${FOCUS}`}>{server.name}</button>
@@ -291,7 +291,7 @@ function AgentAccess({ agent, archived, mcpServers, onStudio }: { agent: AgentPr
           })}
           {!mcpServers.length && <Empty icon={Plug} title="No apps yet" detail={`Add one and ${agent.name} can use it.`} />}
         </SettingsGroup>
-        <SettingsGroup title="Skills" plain>
+        <SettingsGroup title="Skills">
           <SettingsRow icon={BookOpen} label="review-checklist" detail={`Only ${agent.name} has this`} />
           {agent.skills.map((skill) => <SettingsLink key={skill} icon={BookOpen} label={skill} detail="Shared" onClick={() => onStudio('skills')} />)}
         </SettingsGroup>

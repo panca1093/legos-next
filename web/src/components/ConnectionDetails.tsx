@@ -97,7 +97,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
     </nav>
     {error && <p role="alert" className="break-words text-body-sm text-[var(--danger)]">{error}</p>}
     {notice && <p role="status" className="text-body-sm">{notice}</p>}
-    {section === 'Connection' && <section aria-label="Connection" className="space-y-4 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+    {section === 'Connection' && <section aria-label="Connection" className="space-y-4 px-1 text-body-sm">
       {draftConflict && <p role="alert" className="text-[var(--danger)]">The saved {draftConflict} changed while you were editing. Reopen the editor to review the saved value.</p>}
       {review ? <>
         <h4 className="text-body font-semibold">{typeof review === 'object' ? review.enabled ? 'Resume connection' : 'Pause connection' : review === 'Confirm command' ? 'Review local command' : review === 'Save changes' ? 'Review connection changes' : review === 'Confirm removal' ? 'Remove connection' : 'Sign out'}</h4>

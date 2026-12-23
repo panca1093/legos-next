@@ -46,7 +46,7 @@ const sourceName = (source: Source, siblings: Source[]) => siblings.filter((othe
 
 const pill = 'flex items-center gap-1 rounded-ds-pill border px-3 py-1 text-label font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
 const pillState = (on: boolean) => on ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]';
-const card = 'divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]';
+const card = 'divide-y divide-[var(--border-subtle)]';
 
 export function FoundInHarnesses({
   api, kinds, refresh, mode = 'discovery', connected, remote, onChanged, importedSources = [], onSources, onScan,
@@ -237,11 +237,11 @@ export function FoundInHarnesses({
             </button>}
           </>}
         </SettingsRow>
-        {problem && !open && <p role="status" className="px-4 pb-3 text-body-sm text-[var(--warn)]">{saved(problem)
+        {problem && !open && <p role="status" className="px-1 pb-3 text-body-sm text-[var(--warn)]">{saved(problem)
           ? `Added to Studio, but still in ${HARNESS_NAMES[problem.harness]}.` : `Not added. ${outcomes[problem.source_id].conflict}`}</p>}
         <Reveal open={open}>
           {reviewed && <div ref={open ? panel : undefined} role="group" aria-label={`Add ${item.name}`}
-            className="mx-4 mb-3 space-y-3 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm"
+            className="mb-3 space-y-3 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm"
             onKeyDown={(event) => {
               if (event.key !== 'Escape') return;
               event.stopPropagation();
@@ -308,7 +308,7 @@ export function FoundInHarnesses({
       {readOnly.length > 0 && (
         <div className={card}>
           <button type="button" data-ds-raw="full-width fold row" aria-expanded={showReadOnly} onClick={() => setShowReadOnly(!showReadOnly)}
-            className="flex w-full items-center gap-3 rounded-ds-md px-4 py-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+            className="flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
             <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showReadOnly ? '' : '-rotate-90'}`} /></span>
             <span>
               <span className="block text-body font-medium">{readOnly.length} read-only</span>
@@ -425,7 +425,7 @@ export function SourceComparison({ resource, name, provenance, scan, onRefresh }
   }
 
   return (
-    <section aria-labelledby={titleId} className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+    <section aria-labelledby={titleId} className="space-y-3 border-y border-[var(--border-subtle)] px-1 py-4 text-body-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={titleId} ref={title} tabIndex={-1} className="text-body font-semibold">Changes since import</h4>
         <Button variant="quiet" size="sm" onClick={onRefresh}>{scan?.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>
@@ -502,7 +502,7 @@ export function AgentCapabilityList({ report, agentName, available = [], onAcces
   const scan = report?.native_observation?.status;
   const harness = report?.harness;
   const row = (item: Schema['AgentCapability'], index: number) => (
-    <li key={`${item.kind}:${item.managed?.id ?? item.source_id ?? item.name}:${item.delivery}:${index}`} className="space-y-1 px-3 py-2">
+    <li key={`${item.kind}:${item.managed?.id ?? item.source_id ?? item.name}:${item.delivery}:${index}`} className="space-y-1 px-1 py-2">
       <div className="flex items-center justify-between gap-2 text-body-sm text-[var(--ink)]">
         <span className="truncate">{item.name}</span>
         <span className="text-label text-[var(--ink-muted)]">{DELIVERY[item.delivery]}</span>
@@ -523,7 +523,7 @@ export function AgentCapabilityList({ report, agentName, available = [], onAcces
   const native = items.filter((item) => item.origin === 'native');
   const builtin = items.filter((item) => item.origin === 'builtin');
   const availableRows = [...new Map(available.map((entry) => [entry.server_id, entry.route === 'composio' ? { ...entry, name: 'Composio' } : entry])).values()];
-  const list = (rows: typeof items) => <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">{rows.map(row)}</ul>;
+  const list = (rows: typeof items) => <ul className="divide-y divide-[var(--border-subtle)]">{rows.map(row)}</ul>;
   return (
     <div className="space-y-3">
       <section className="space-y-2">
@@ -533,9 +533,9 @@ export function AgentCapabilityList({ report, agentName, available = [], onAcces
       {availableRows.length ? (
         <section className="space-y-2">
           <h3 className="text-body-sm font-semibold text-[var(--ink-muted)]">Available in Studio</h3>
-          <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)]">
+          <ul className="divide-y divide-[var(--border-subtle)]">
             {availableRows.map((entry) => (
-              <li key={entry.id} className="flex items-center justify-between gap-2 px-3 py-2 text-body-sm text-[var(--ink)]">
+              <li key={entry.id} className="flex items-center justify-between gap-2 px-1 py-2 text-body-sm text-[var(--ink)]">
                 <span className="truncate">{entry.name}</span>
                 {onAccess && entry.server_id ? <Button size="sm" variant="quiet" onClick={() => onAccess(entry.server_id!, true)}>Allow</Button> : null}
               </li>

@@ -63,7 +63,7 @@ export function SourceComparison({ name, resourceId, location, outcomes }: {
     requestAnimationFrame(() => trigger.current?.focus());
   };
   return (
-    <section aria-labelledby={titleId} className="space-y-3 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
+    <section aria-labelledby={titleId} className="space-y-3 border-y border-[var(--border-subtle)] px-1 py-4 text-body-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={titleId} className="text-body font-semibold">Changes since import</h4>
         <button type="button" className={BTN.quietSm} onClick={() => setObservedAt(Date.now())}>Refresh scan</button>
@@ -155,7 +155,7 @@ export function FoundInHarnesses({
     const keep = !open || adding.keep;
     return (
       <li key={item.id}>
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 px-1 py-3">
           {kind === 'mcp' ? <AppTile name={item.name} /> : <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-[var(--ink-secondary)]"><BookOpen size={16} aria-hidden /></span>}
           <div className="min-w-0 flex-1 basis-32">
             <h4 className="break-words text-body font-medium">{item.name}</h4>
@@ -166,10 +166,10 @@ export function FoundInHarnesses({
               : inStudio ? <span className="flex items-center gap-1 text-body-sm text-[var(--ok)]"><Check size={14} aria-hidden /> In Studio</span>
                 : <button type="button" aria-expanded={open} className={BTN.quietSm} onClick={() => setAdding(open ? undefined : { id: item.id, sourceId: item.sources[0].id, keep: true })}><Plus size={14} aria-hidden /> Add<span className="sr-only"> {item.name}</span></button>}
         </div>
-        {problem && !open && <p role="status" className="px-4 pb-3 text-body-sm text-[var(--warn)]">{problem === 'partial'
+        {problem && !open && <p role="status" className="px-1 pb-3 text-body-sm text-[var(--warn)]">{problem === 'partial'
           ? `Added to Studio, but still in ${harness}.` : `Not added. It changed in ${harness} while you were moving it.`}</p>}
         {!item.inherited && <Reveal open={open}>
-          <div ref={open ? panel : undefined} className="mx-4 mb-3 space-y-3 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm"
+          <div ref={open ? panel : undefined} className="mb-3 space-y-3 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm"
             onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setAdding(undefined); } }}>
             {item.sources.length > 1 && (
               <div role="group" aria-label="Add from" className="flex flex-wrap items-center gap-2">
@@ -199,7 +199,7 @@ export function FoundInHarnesses({
     );
   }
 
-  const card = 'divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]';
+  const card = 'divide-y divide-[var(--border-subtle)]';
   return (
     <section aria-label={`On this computer · ${noun}s`} className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +220,7 @@ export function FoundInHarnesses({
       {readOnly.length > 0 && (
         <div className={card}>
           <button type="button" aria-expanded={showReadOnly} onClick={() => setShowReadOnly(!showReadOnly)}
-            className={`flex w-full items-center gap-3 rounded-ds-md px-4 py-3 text-left hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+            className={`flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left hover:bg-[var(--surface-hover)] ${FOCUS}`}>
             <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showReadOnly ? '' : '-rotate-90'}`} /></span>
             <span><span className="block text-body font-medium">{readOnly.length} read-only</span><span className="block text-body-sm text-[var(--ink-muted)]">Built into a plugin or signed in elsewhere, so Studio cannot add them</span></span>
           </button>

@@ -195,24 +195,24 @@ export function AgentSettings({ onEditProfile, onOpenOrganization, onOpenBudget,
   }
 
   const soul = agent.soul?.split('\n').find(line => line.trim() && !line.startsWith('#'));
-  return <div className="-mx-4 space-y-5">
-    {soul && <p className="line-clamp-2 px-4 text-body-sm text-[var(--ink-secondary)]">{soul}</p>}
-    <SettingsGroup label="Agent" plain>
+  return <div className="space-y-5">
+    {soul && <p className="line-clamp-2 px-1 text-body-sm text-[var(--ink-secondary)]">{soul}</p>}
+    <SettingsGroup label="Agent">
       {archived ? <SettingsRow media={<AgentIcon agent={agent} size="md" />} label="Profile" detail={`${agent.name} · ${agent.role}`} />
         : <SettingsLink icon={UserRound} label="Profile" detail={`${agent.name} · ${agent.role}`} onClick={onEditProfile} />}
       {archived ? <SettingsRow media={harnessMark} label="Model" detail={engineName} /> : <div>
         <SettingsLink media={harnessMark} label="Model" detail={picking ? `Changes apply to ${agent.name}’s next message.` : harness}
           expanded={picking} onClick={() => setPicking(!picking)} />
         <Reveal open={picking}>
-          {picking && <div className="px-4 pb-3 pt-1">
+          {picking && <div className="px-1 pb-3 pt-1">
             <HarnessModelPicker dropdown api={api} agent={agent} agents={agents} engines={engines} onSwitch={(engineId) => patch({ engine_id: engineId })} />
           </div>}
         </Reveal>
       </div>}
       {!archived && <HomeAccess api={api} accessPath={`${path}/chat/access`} engine={engine} />}
     </SettingsGroup>
-    <SettingsGroup title="Schedule" plain>
-      {routineList.error ? <div className="px-4 text-body-sm text-[var(--danger)]">
+    <SettingsGroup title="Schedule">
+      {routineList.error ? <div className="px-1 py-2 text-body-sm text-[var(--danger)]">
         <p role="alert">{routineList.error}</p><Button variant="quiet" size="sm" onClick={routineList.reload}>Retry</Button>
       </div> : routineList.routines?.length ? routineList.routines.map((item) =>
         <SettingsRow key={item.id} icon={Clock} label={item.title} detail={<>
@@ -225,9 +225,9 @@ export function AgentSettings({ onEditProfile, onOpenOrganization, onOpenBudget,
           <Switch label={item.title ?? 'Routine'} checked={Boolean(item.enabled)} disabled={saving || archived}
             onChange={(enabled: boolean) => void update(async () => { await patchCurrent(`/routines/${item.id}`, { enabled }); routineList.reload(); })} />
         </SettingsRow>)
-        : <p className="px-4 text-body-sm text-[var(--ink-muted)]">{routineList.routines ? 'Nothing scheduled.' : 'Loading routines…'}</p>}
+        : <p className="px-1 py-2 text-body-sm text-[var(--ink-muted)]">{routineList.routines ? 'Nothing scheduled.' : 'Loading routines…'}</p>}
     </SettingsGroup>
-    <SettingsGroup title="Team and budget" plain>
+    <SettingsGroup title="Team and budget">
       {!archived && onOpenOrganization && <SettingsLink icon={Network} label="Reports to" value={manager} onClick={onOpenOrganization} />}
       {!archived && onOpenBudget && <SettingsLink icon={Coins} label="Monthly limit" value={agent.budget_monthly_usd == null ? 'No limit' : `$${agent.budget_monthly_usd}`} onClick={onOpenBudget} />}
       <div>
@@ -240,7 +240,7 @@ export function AgentSettings({ onEditProfile, onOpenOrganization, onOpenBudget,
           </> : !protectedAgent && <Button variant="quiet" size="sm" disabled={saving} onClick={() => setConfirming('archive')}>Archive</Button>}
         </SettingsRow>
         <Reveal open={Boolean(confirming)}>
-          {confirming && <div role="group" aria-label="Confirm" className="mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm">
+          {confirming && <div role="group" aria-label="Confirm" className="mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm">
             <p>{confirming === 'delete'
               ? `Permanently delete ${agent.name}, its identity files and private memory? Shared memory and historical attribution are kept.`
               : confirming === 'restore' ? `Restore access to ${agent.name} so it can accept new work?`
@@ -256,7 +256,7 @@ export function AgentSettings({ onEditProfile, onOpenOrganization, onOpenBudget,
         </Reveal>
       </div>
     </SettingsGroup>
-    {error && <p role="alert" className="px-4 text-body-sm text-[var(--danger)]">{error}</p>}
+    {error && <p role="alert" className="px-1 py-2 text-body-sm text-[var(--danger)]">{error}</p>}
   </div>;
 }
 

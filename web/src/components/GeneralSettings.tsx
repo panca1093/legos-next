@@ -32,7 +32,7 @@ type GeneralSettingsProps = {
   pairRequests: ReturnType<typeof usePendingPairRequests>;
 };
 
-const notice = 'mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
+const notice = 'mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
 const connectionLabels = { connecting: 'Connecting', connected: 'Connected', offline: 'Offline' } as const;
 const connectionDots = { connecting: 'bg-[var(--warn)]', connected: 'bg-[var(--ok)]', offline: 'bg-[var(--danger)]' } as const;
 const accessNotes: Record<AccessLevel, string> = {
@@ -118,7 +118,7 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
 
   return (
     <SettingsGroup title="Devices and terminal">
-      {error && <p role="alert" className="px-4 py-3 text-body-sm text-[var(--danger)]">{error}</p>}
+      {error && <p role="alert" className="px-1 py-3 text-body-sm text-[var(--danger)]">{error}</p>}
       <SettingsRow icon={SquareTerminal} label={terminalLabel} detail={<>
         {enabled ? 'Devices you allow below can open a terminal' : 'Off for every device'}
         {remote && !enabled && <span className="block">Enable terminals on the remote host with <code className="break-words font-mono">studio config set terminal.enabled true</code>.</span>}
@@ -140,14 +140,14 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
       {(canGrant || others.length > 0) && (
         <div>
           {canGrant && (
-            <div className={pairRequests.items.length ? `p-4 ${others.length ? 'border-b border-[var(--border-subtle)]' : ''}` : 'sr-only has-[[role=alert]]:not-sr-only has-[[role=alert]]:p-4'}>
+            <div className={pairRequests.items.length ? `px-1 py-4 ${others.length ? 'border-b border-[var(--border-subtle)]' : ''}` : 'sr-only has-[[role=alert]]:not-sr-only has-[[role=alert]]:px-1 has-[[role=alert]]:py-3'}>
               <PairRequestPrompt api={api} items={pairRequests.items}
                 onResolved={(id) => { pairRequests.remove(id); void onTerminalChanged(); }} onFailed={() => void pairRequests.reload()} />
             </div>
           )}
           {others.length > 0 && <>
             <button type="button" data-ds-raw="full-width fold row" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+              className="flex w-full items-center gap-3 px-1 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
               <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showOthers ? '' : '-rotate-90'}`} /></span>
               {others.length} other {others.length === 1 ? 'device' : 'devices'}
             </button>
@@ -171,7 +171,7 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
           </>}
         </div>
       )}
-      {!canGrant && <p className="flex items-center gap-2 px-4 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
+      {!canGrant && <p className="flex items-center gap-2 px-1 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
     </SettingsGroup>
   );
 }

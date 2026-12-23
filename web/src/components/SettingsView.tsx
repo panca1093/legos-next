@@ -445,7 +445,7 @@ export function SettingsView({
                 states={gateway?.servers[selected.id!]} syncHarness={syncHarness} onChange={capabilitiesChanged} onBack={() => openServer()} />
               : !mcpServers.length
                 ? <EmptyState icon={Blocks} title="No apps in Studio yet" detail={`Add one from this ${remote ? 'server' : 'computer'} or choose Add app.`} />
-                : <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+                : <ul aria-label="Studio managed connections" className="divide-y divide-[var(--border-subtle)]">
                   {mcpServers.map((server) => {
                     const count = agents.filter((agent) => scopeGrantsAgent(server.scope, agent)).length;
                     const health = connectionHealth(server);

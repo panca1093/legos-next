@@ -147,7 +147,7 @@ export function UpdateCard({ u }: { u: AppUpdate }) {
 export function UpdateRow({ u }: { u: AppUpdate }) {
   const busy = u.phase === 'installing' || u.phase === 'restarting';
   return (
-    <section aria-label="Legos Studio version" className="space-y-3 px-4 py-3">
+    <section aria-label="Legos Studio version" className="space-y-3 px-1 py-3">
       <div className="flex flex-wrap items-center gap-3">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"><Blocks size={16} aria-hidden /></span>
         <div className="min-w-0 flex-1 basis-40">

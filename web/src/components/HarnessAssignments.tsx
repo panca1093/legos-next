@@ -106,7 +106,7 @@ export function HarnessAssignments({ name, states, kind = 'server', blockEnable,
       }) : <Status state="failed">Harness status unavailable</Status>}
       <p className="text-body-sm text-[var(--ink-muted)]">OpenCode, Kimi and Copilot support discovery only. Installation is unavailable.</p>
       {review ? (
-        <section aria-labelledby={reviewId} className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] p-3">
+        <section aria-labelledby={reviewId} className="space-y-2 border-y border-[var(--border-subtle)] px-1 py-3">
           <h4 id={reviewId} tabIndex={-1} ref={reviewHeading} className="text-body font-semibold">{actionLabel(review.operation, review.target)}</h4>
           <p className="text-body-sm text-[var(--ink-secondary)]">{effects[review.operation]} Other harness entries and native originals stay in place.</p>
           {stale ? <p role="status" className="text-body-sm text-[var(--warn)]">The installation status changed. Review the current action before confirming.</p> : null}

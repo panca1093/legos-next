@@ -34,10 +34,10 @@ const addWays = [
 
 function AddWays({ onPick }: { onPick: (mode: AddWay) => void }) {
   return (
-    <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+    <ul className="divide-y divide-[var(--border-subtle)]">
       {addWays.map(({ mode, icon: Icon, label, detail }) => (
         <li key={mode}>
-          <button type="button" onClick={() => onPick(mode)} className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+          <button type="button" onClick={() => onPick(mode)} className={`group flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-[var(--ink-secondary)]"><Icon size={16} aria-hidden /></span>
             <span className="min-w-0 flex-1"><span className="block text-body font-medium">{label}</span><span className="block text-body-sm text-[var(--ink-muted)]">{detail}</span></span>
             <ChevronRight size={16} aria-hidden className="shrink-0 text-[var(--ink-muted)] transition-transform group-hover:translate-x-1" />
@@ -294,7 +294,7 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
           <AddWays onPick={(mode) => { focusHeading.current = true; setAddMode(mode); }} />
         </div>
       ) : (
-        <ul className="divide-y divide-[var(--border-subtle)] rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)]">
+        <ul className="divide-y divide-[var(--border-subtle)]">
           {library.map((skill) => {
             const version = versions[skill.id] ?? baseVersion(skill);
             const hash = hashes[version.instructions];
@@ -305,7 +305,7 @@ export function SkillSettings({ skills, agents, onToggleSkill, onToggleSkillAgen
             return (
               <li key={skill.id}>
                 <button type="button" aria-label={skill.name} onClick={(event) => open(event.currentTarget, skill.id)}
-                  className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+                  className={`group flex w-full items-center gap-3 rounded-ds-sm px-1 py-3 text-left transition-colors hover:bg-[var(--surface-hover)] ${FOCUS}`}>
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-[var(--ink-secondary)]" title={executable ? 'Can run commands' : 'Instructions only'}>
                     {executable ? <SquareTerminal size={16} aria-hidden /> : <BookOpen size={16} aria-hidden />}
                   </span>

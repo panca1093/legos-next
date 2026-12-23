@@ -145,7 +145,7 @@ export function AgentApps({ api, agent, chatKind: initialKind, refresh, resource
   function row(ref: Resource, name: string, media: ReactNode, detail: ReactNode, control?: ReactNode, privateSkill = false) {
     const selected = !privateSkill && ref.kind === resource?.kind && ref.id === resource.id;
     return <section key={`${ref.kind}:${ref.id}`} aria-label={name} ref={selected ? selectedRow : undefined}
-      className={`rounded-ds-md transition-colors ${selected ? 'bg-[var(--accent-tint)]' : 'hover:bg-[var(--surface-hover)]'}`}>
+      className={`rounded-ds-sm transition-colors ${selected ? 'bg-[var(--accent-tint)]' : 'hover:bg-[var(--surface-hover)]'}`}>
       <SettingsRow media={media} detail={detail} label={privateSkill ? name
         : <button type="button" data-ds-raw="name that opens Studio settings" aria-label={`Manage ${name} in Studio`} title={`Manage ${name} in Studio`} onClick={() => onManage(ref)}
           className="break-words rounded-ds-xs text-left font-medium hover:underline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">{name}</button>}>
@@ -177,8 +177,8 @@ export function AgentApps({ api, agent, chatKind: initialKind, refresh, resource
           <Button variant="quiet" size="sm" onClick={() => setRetry((count) => count + 1)}>Retry apps and skills</Button>
         </div>}
       {resource && !selectedAvailable && <p className={muted}>The selected resource is unavailable.</p>}
-      <div className="-mx-4 space-y-5">
-      <SettingsGroup title="Apps" plain>
+      <div className="space-y-5">
+      <SettingsGroup title="Apps">
       {evidence.servers && !servers.length && <EmptyState icon={Plug} title="No apps yet" detail={`Add one and ${agent.name} can use it.`} />}
       {servers.map((server) => {
         const serverId = server.id!;
@@ -200,8 +200,8 @@ export function AgentApps({ api, agent, chatKind: initialKind, refresh, resource
           onChange={(next: string) => void saveGrant(server, next as 'include' | 'exclude' | 'default')} />);
       })}
       </SettingsGroup>
-      <SettingsGroup title="Skills" plain>
-      {evidence.skills && !skills.length && <p className={`px-4 ${muted}`}>No skills assigned.</p>}
+      <SettingsGroup title="Skills">
+      {evidence.skills && !skills.length && <p className={`px-1 py-2 ${muted}`}>No skills assigned.</p>}
       {namedSkills.map(({ skill, resolved, name, owned }) => {
         const slug = skill.slug!;
         const ref = { kind: 'skill', id: slug } as const;

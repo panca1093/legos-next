@@ -160,7 +160,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
       <p className="text-body-sm text-[var(--danger)]">Could not load memory. {loadError}</p>
       <Button variant="quiet" size="sm" onClick={() => { setStatus('loading'); void load(); }}>Retry</Button>
     </div>}
-    {status === 'ready' && <ul className="space-y-1">
+    {status === 'ready' && <ul className="divide-y divide-[var(--border-subtle)]">
       {!visible.length && !reviews.length && <li><EmptyState icon={Brain} title="Nothing remembered yet"
         detail={target.scope === 'space' ? `Notes shared in ${target.label === 'Space memory' ? 'this space' : target.label} show up here.` : `${ownerName ?? 'This agent'} saves useful lessons here while it works.`} /></li>}
       {[...reviews, ...visible].map((note) => {
@@ -175,10 +175,10 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
         } : undefined;
         const destination = spaces.find((space) => `space:${space.id}` === note.scope_key);
         const canPin = !readOnly && !awaitingReview;
-        return <li key={note.id} className={`rounded-ds-md transition-colors ${isOpen ? 'bg-[var(--surface-subtle)]' : 'hover:bg-[var(--surface-hover)]'}`}>
+        return <li key={note.id} className={`rounded-ds-sm transition-colors ${isOpen ? 'bg-[var(--surface-subtle)]' : 'hover:bg-[var(--surface-hover)]'}`}>
           <div className="flex items-center gap-1 pr-2">
             <button type="button" data-ds-raw="memory note row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? '' : note.id)}
-              className="flex min-w-0 flex-1 items-center gap-3 rounded-ds-md p-2 text-left focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-ds-sm px-1 py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
               {author ? <AgentIcon agent={author} size="sm" /> : <SettingsTile icon={Brain} />}
               <span className="min-w-0 flex-1">
                 <span className={`block text-body font-medium text-[var(--ink)] ${move || isOpen ? 'break-words' : 'truncate'}`}>{displayedNote.title}</span>
@@ -195,7 +195,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
               <Pin size={16} aria-hidden className={note.pinned ? 'fill-current' : ''} />
             </button> : note.pinned && <Pin size={16} className="shrink-0 fill-current text-[var(--accent)]" aria-label="Pinned" />}
           </div>
-          {isOpen && <div className="animate-msg-rise space-y-3 px-3 pb-3 pt-1">
+          {isOpen && <div className="animate-msg-rise space-y-3 px-1 pb-3 pt-1">
             {editing?.id === note.id ? <NoteEditor note={note} onCancel={() => setEditing(undefined)}
               onSave={(title, body) => void patch(note, { title, body }, editing.etag).then((ok) => ok && setEditing(undefined))} /> : <>
               <p className="whitespace-pre-wrap break-words text-body-sm text-[var(--ink-secondary)]">{displayedNote.body}</p>
