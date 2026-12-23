@@ -1,6 +1,6 @@
 # Spec: Checks on GitHub and on this Mac
 
-Status: waiting for the owner's review · Started 2026-12-24 · Plan: [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) · PRs: none yet
+Status: approved by the owner on 2026-12-24 · Started 2026-12-24 · Plan: [plan-ci-and-cleanup.md](plan-ci-and-cleanup.md) · PRs: none yet
 
 ## Problem
 
@@ -19,10 +19,11 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 
 ## Decisions
 
-| Decision | Proposed | Rejected |
+| Decision | Chosen (owner, 2026-12-24) | Rejected |
 |---|---|---|
 | macOS tests | On the Mac before a PR, and on GitHub before the app is built for a release | On every PR: waits for machines that do not come. Never on GitHub: a release could ship untested |
-| App builds | Only for a release tag, or started by hand | On PRs |
+| App builds on GitHub | Only for a release tag, or started by hand | On PRs |
+| Does the Mac app still build? | A trial build on the Mac, thrown away afterwards | Finding out at release |
 | One definition | `scripts/check.sh`, used on the Mac and by GitHub | The same commands in two places |
 | What a PR runs | Only the parts it touches; when unsure, everything | Always everything |
 | Result | One final check, `ci`, that can be made required | Three checks to watch |
@@ -34,10 +35,14 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 | Format, clippy, server tests | Yes, with the Keychain tests | Ubuntu, if server code changed | macOS, before the app build |
 | Web and prototype lint, API contract, web build | Yes | If app code changed | - |
 | App in a browser (`verify-legos`, the matching journey) | Yes | Later, step 3 of the plan | - |
-| App builds, signing | No | No | Yes |
+| Trial build of the Mac app | If the app shell, its packages or its build changed | No | - |
+| Real app builds, signing | No | No | Yes |
 | Real engines | Only after the owner's OK | Never: costs tokens | Never |
 
 - `scripts/check.sh` runs everything, both parts at the same time. It installs the web packages first when they are out of date. `scripts/check.sh server` or `web` runs one part.
+- **Dependencies:** `cargo --locked` and `npm ci` stop when a lock file does not fit. Looking for known security problems in packages is not part of this.
+- **Build:** the server tests build the `studio` program, and the web check builds the app's screens. No installer is made.
+- **Trial build:** `scripts/check.sh app` builds the app in debug form, makes the `.dmg`, checks the signature and that the server inside answers with the right version, and deletes everything. It does not start the app and never touches `dist/`.
 - A change in `api/`, `.github/` or `scripts/`, or in a place the rule does not know, runs everything. Only documents and `spikes/` run nothing. `design/` runs the web checks, because the app is built from it.
 - A push to `main` never cancels the check of the push before it.
 
@@ -50,7 +55,8 @@ The commands are written twice, in `ci.yml` and in the quick start, so they can 
 5. No PR or push to `main` asks for a macOS machine or builds an app.
 6. A release runs the macOS tests, and builds no app if they fail.
 7. `scripts/check.sh` on the Mac runs the same commands as GitHub.
+8. `scripts/check.sh app` leaves no app, `.dmg` or changed file behind, and `dist/` stays as it was.
 
 ## Out of scope
 
-Browser journeys and web unit tests on GitHub (plan step 3); making `ci` required in the GitHub settings, which only the owner does.
+Browser journeys and web unit tests on GitHub (plan step 3); starting the trial app; making `ci` required in the GitHub settings, which only the owner does.

@@ -8,6 +8,6 @@ export function scope(files) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { server, web } = scope(readFileSync(0, 'utf8').split('\n').filter(Boolean));
-  console.log(`server=${server}\nweb=${web}`);
+  const { server, web, app } = scope(readFileSync(0, 'utf8').split('\n').filter(Boolean));
+  console.log(`server=${server}\nweb=${web}\napp=${app}`);
 }
