@@ -314,6 +314,10 @@ try {
   const tokenLimit = limits.getByLabel('Unpriced token limit');
   const saveLimits = limits.getByRole('button', { name: 'Save limits' });
   const cancelLimits = limits.getByRole('button', { name: 'Cancel limit edits' });
+  const cancelEdits = async () => {
+    await cancelLimits.click();
+    await waitFor(() => usdLimit.evaluate((field) => document.activeElement === field), Boolean, 'Cancel did not return focus to the USD limit');
+  };
   const saved = limits.getByText('Limits saved.', { exact: true });
   await limits.getByText('Loading limits…', { exact: true }).waitFor();
   assert.equal(await usdLimit.count(), 0);
@@ -335,7 +339,7 @@ try {
   await tokenLimit.fill('1.5');
   assert.equal(await saveLimits.isDisabled(), true);
   await limits.getByText(/whole number of tokens/).waitFor();
-  await cancelLimits.click();
+  await cancelEdits();
   assert.equal(await usdLimit.inputValue(), '');
   assert.equal(await tokenLimit.inputValue(), '');
   assert.equal(await saveLimits.isDisabled(), true);
