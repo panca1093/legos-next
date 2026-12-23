@@ -1148,6 +1148,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a new session with a copy of the chat up to and including one message. It keeps the lead, model, access level and worktree. Cards are not copied, and the engine starts fresh with the recent messages. */
+        post: operations["forkSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/queue/{message_id}": {
         parameters: {
             query?: never;
@@ -1868,6 +1887,25 @@ export interface paths {
         post?: never;
         /** @description Cancel a queued direct-chat message before it is dispatched to the engine. */
         delete: operations["cancelQueuedAgentChatMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{agent_id}/chat/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop the running direct-chat turn. Queued messages run next. */
+        post: operations["stopAgentChat"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3348,6 +3386,13 @@ export interface components {
             created_at?: string;
             /** @enum {string} */
             state?: "queued" | "streaming" | "completed" | "cancelled" | "failed";
+            /**
+             * Format: date-time
+             * @description When the agent finished this message. Missing while it is streaming and on older messages.
+             */
+            completed_at?: string;
+            /** @description The user took this queued message back before it was sent. Clients leave it out of the chat. */
+            withdrawn?: boolean;
             error?: string;
         };
         /** @enum {string} */
@@ -3852,6 +3897,13 @@ export interface components {
             created_at?: string;
             /** @enum {string} */
             state?: "queued" | "streaming" | "completed" | "cancelled" | "failed";
+            /**
+             * Format: date-time
+             * @description When the agent finished this message. Missing while it is streaming and on older messages.
+             */
+            completed_at?: string;
+            /** @description The user took this queued message back before it was sent. Clients leave it out of the chat. */
+            withdrawn?: boolean;
             error?: string;
         };
         ActivityRow: {
@@ -4396,9 +4448,9 @@ export interface components {
         ChatModel: {
             content: {
                 "application/json": {
-                    model_id: string;
+                    model_id?: string;
                     effort_id?: string;
-                };
+                } | unknown | unknown;
             };
         };
     };
@@ -6663,6 +6715,7 @@ export interface operations {
                     worktree_id?: string;
                     /** @description Optional title. Studio derives a title from the first message when omitted. */
                     title?: string;
+                    /** @description Any agent that can lead; one outside the space is added to it. Defaults to the space lead. */
                     lead_agent_id?: string;
                 };
             };
@@ -6799,6 +6852,37 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    forkSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    message_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     cancelQueuedSessionMessage: {
@@ -8081,6 +8165,27 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentChatMessage"];
                 };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    stopAgentChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopping */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["Problem"];
         };

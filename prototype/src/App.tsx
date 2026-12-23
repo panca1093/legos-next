@@ -1334,7 +1334,13 @@ export default function App() {
                   healthzState={healthzState}
                   healthzLog={healthzLog}
                   typing={typing}
+                  onStop={() => { clearScheduled(); setTyping(null); }}
                   onSendHealthz={sendHealthzMessage}
+                  onFork={(messages) => {
+                    const id = `fork-${Date.now()}`;
+                    setSessions((prev) => [{ ...session, id, kind: 'custom', title: `${session.title} (fork)`, createdAt: 'just now', messages }, ...prev]);
+                    openTab(id);
+                  }}
                   onStartProposal={() => {
                     pushLog({ kind: 'user', text: 'Start goal' });
                     startProposal();

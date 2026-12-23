@@ -5482,7 +5482,14 @@ async fn worktree_sync_and_removal_handles_stale_external_and_history_sessions()
     );
     assert_eq!(free_after["checked_out_elsewhere"], false);
 
-    // Reusing the deleted worktree fails with 409 Conflict.
+    // Forking a session whose worktree is gone, or reusing that worktree, fails with 409 Conflict.
+    env.call(
+        Method::POST,
+        &format!("/sessions/{}/fork", session2["id"].as_str().unwrap()),
+        Some(json!({"message_id": "msg_any"})),
+        409,
+    )
+    .await;
     env.call(
         Method::POST,
         &format!("/spaces/{space_id}/sessions"),
@@ -6583,6 +6590,7 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
         .await;
     assert_eq!(cancelled["id"], json!(msg_id));
     assert_eq!(cancelled["state"], json!("cancelled"));
+    assert_eq!(cancelled["withdrawn"], json!(true));
 
     // Cancelling again returns 404.
     let (st, _, _) = env
@@ -6615,6 +6623,157 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
         !msgs.to_string().contains("should not run"),
         "cancelled queued turn must not run: {msgs}"
     );
+
+    // Withdrawn text is gone everywhere: the session list, history search and a fresh engine's prompt.
+    let listed = env
+        .call(Method::GET, &format!("/sessions/{session_id}"), None, 200)
+        .await;
+    assert_eq!(listed["snippet"], json!("only first turn"), "{listed}");
+    assert_eq!(listed["messages"], json!(2));
+    let found = env
+        .call(Method::GET, "/history?q=cancel%20me", None, 200)
+        .await;
+    assert_eq!(found["items"], json!([]));
+    let prompt = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = crate::chat::ensure(&mut db, crate::chat::Kind::Session, &session_id)
+                .await
+                .unwrap();
+            let (agent, _) = store::get(&mut db, "agent", &kai_id).await.unwrap();
+            let engine = env.daemon.engine("eng_fake").unwrap();
+            crate::turn::compose(&env.daemon, &chat, &agent, engine, "next", "", false, None)
+                .await
+                .unwrap()
+                .0
+        })
+        .await;
+    assert!(
+        prompt.contains("run first") && !prompt.contains("cancel me"),
+        "{prompt}"
+    );
+
+    // A fork keeps the chat up to the chosen message and the access level, without withdrawn text, cards or links to other work.
+    env.call(
+        Method::POST,
+        &format!("/sessions/{session_id}/access"),
+        Some(json!({"level": "full-access"})),
+        200,
+    )
+    .await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let (mut source, _) = store::get(&mut db, "session", &session_id).await.unwrap();
+            source["handoff_id"] = json!("hnd_x");
+            source["model"] = json!({"id": "m1", "engine_id": "eng_fake", "agent_id": kai_id});
+            source["effort"] = json!({"id": "high", "engine_id": "eng_fake", "agent_id": kai_id});
+            store::save(&mut db, &source).await.unwrap();
+            sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES ('msg_card',?,?)")
+                .bind(&session_id)
+                .bind(json!({"id":"msg_card","session_id":session_id,"author":{"kind":"agent","agent_id":kai_id},"state":"completed",
+                    "parts":[{"type":"text","text":"see the plan"},{"type":"card","card":"goal_proposal","ref":"goal_x"}]}).to_string())
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+    let fork = |message: &str| {
+        let path = format!("/sessions/{session_id}/fork");
+        let body = json!({"message_id": message});
+        let env = &env;
+        async move { env.call(Method::POST, &path, Some(body), 201).await }
+    };
+    let whole = fork("msg_card").await;
+    assert_ne!(whole["id"], json!(session_id));
+    assert_eq!(whole["access"], json!("full-access"));
+    assert_eq!(whole["model"]["id"], json!("m1"));
+    assert_eq!(whole["effort"]["id"], json!("high"));
+    assert!(whole["handoff_id"].is_null(), "{whole}");
+    assert_eq!(whole["lead_agent_id"], json!(kai_id));
+    assert!(whole["title"].as_str().unwrap().ends_with(" (fork)"));
+    let copied = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{}/messages", whole["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    let text = copied.to_string();
+    assert_eq!(copied["items"].as_array().unwrap().len(), 3, "{copied}");
+    assert!(text.contains("run first") && text.contains("see the plan"));
+    assert!(!text.contains("cancel me") && !text.contains("goal_proposal"));
+    assert!(msgs["items"][1]["completed_at"].is_string(), "{msgs}");
+    let first = msgs["items"][0]["id"].as_str().unwrap();
+    let start = fork(first).await;
+    let copied = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{}/messages", start["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(copied["items"].as_array().unwrap().len(), 1, "{copied}");
+    env.call(
+        Method::POST,
+        &format!("/sessions/{}/fork", start["id"].as_str().unwrap()),
+        Some(json!({"message_id": first})),
+        404,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn g1_6_stop_in_a_direct_chat_runs_the_queued_message() {
+    let env = server().await;
+    let (_space_id, kai_id, _tess_id, _session_id) = setup_proposal_session(&env).await;
+    let _script = set_fake_script(json!({
+        "Kai": [[{"sleep_ms": 30000}, {"text": "never reached"}], [{"text": "never reached"}]]
+    }));
+    probe_proposal_engines(&env).await;
+    let stop = format!("/agents/{kai_id}/chat/stop");
+    let path = format!("/agents/{kai_id}/chat/messages");
+    env.call(Method::POST, "/agents/agt_missing/chat/stop", None, 404)
+        .await;
+    for (key, body) in [
+        ("g16-ds-1", json!({"text": "slow"})),
+        ("g16-ds-2", json!({"text": "after", "delivery": "queue"})),
+    ] {
+        let (st, res, _) = env
+            .call_raw(Method::POST, &path, Some(body), &[("Idempotency-Key", key)])
+            .await;
+        assert_eq!(st, 202, "{res}");
+    }
+    let (st, _, _) = env.call_raw(Method::POST, &stop, None, &[]).await;
+    assert_eq!(st, 202);
+    let states = || async {
+        let list = env.call(Method::GET, &path, None, 200).await;
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                format!(
+                    "{} {}",
+                    m["author"]["kind"].as_str().unwrap(),
+                    m["state"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    wait_for(
+        || async {
+            let states = states().await;
+            states.contains(&"agent cancelled".to_owned())
+                && !states.contains(&"user queued".to_owned())
+        },
+        "the turn stops and the queued message is sent",
+    )
+    .await;
+    env.call_raw(Method::POST, &stop, None, &[]).await;
 }
 
 #[tokio::test]

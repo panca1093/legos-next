@@ -218,6 +218,11 @@ button, input, textarea, select { font: inherit; color: inherit; }
   color: var(--on-accent);
 }
 
+.studio-composer .lx-send.lx-send-stop {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
 .studio-composer .lx-send:not(:disabled):hover { opacity: .9; }
 
 .studio-composer .attachment-toggle[aria-expanded="true"] {
@@ -253,6 +258,50 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-chip-icon { width: 28px; padding: 0; justify-content: center; }
 .lx-send { flex: none; margin-left: 4px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--primary); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .lx-send:disabled { background: var(--surface-3); color: var(--muted); cursor: default; }
+/* Morph: the arrow's stem widens into the stop square while the arrow lifts away. */
+.lx-send { position: relative; transition: background-color 180ms ease-out, color 180ms ease-out; }
+.lx-send svg, .lx-send-square { transition: transform 180ms ease-out, opacity 180ms ease-out; }
+.lx-send-square { position: absolute; inset: 0; margin: auto; width: 10px; height: 10px; border-radius: 2px; background: currentColor; opacity: 0; transform: scale(.2, 1.4); }
+.lx-send-stop { background: var(--danger-tint); color: var(--danger); }
+.lx-send-stop svg { opacity: 0; transform: translateY(-40%) scale(.6); }
+.lx-send-stop .lx-send-square { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .lx-send, .lx-send svg, .lx-send-square { transition: none; } }
+
+/* A message waiting for the running turn, at the end of the chat */
+.lx-queued { display: grid; justify-items: end; gap: var(--space-1); }
+.lx-queued-main { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); max-width: 78%; min-width: 0; }
+.lx-queued-state { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 11.5px; line-height: 16px; color: var(--muted); }
+.lx-queued-bubble { min-width: 0; font-size: 13.5px; line-height: 21px; color: var(--ink-2); overflow-wrap: anywhere; }
+.lx-queued-actions { display: flex; }
+.lx-queued-act { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius-pill); background: transparent; font: inherit; font-size: 11.5px; font-weight: 500; color: var(--muted); cursor: pointer; transition: transform 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out; }
+/* The label opens from zero to its own width; it stays in the page for screen readers. */
+.lx-queued-label { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns 160ms ease-out, opacity 160ms ease-out; }
+.lx-queued-label > span { min-width: 0; overflow: hidden; white-space: nowrap; }
+.lx-queued-label > span::before { content: ""; display: inline-block; width: var(--space-1); }
+.lx-queued-act:is(:hover, :focus-visible) { transform: translateY(-1px); background: var(--surface); box-shadow: var(--shadow-frame), 0 0 0 1px var(--line); color: var(--ink); }
+.lx-queued-act:is(:hover, :focus-visible) .lx-queued-label { grid-template-columns: 1fr; opacity: 1; }
+.lx-queued-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lx-queued-act:active { transform: none; }
+@media (hover: none) { .lx-queued-label { grid-template-columns: 1fr; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lx-queued-act, .lx-queued-label { transition: none; } .lx-queued-act:is(:hover, :focus-visible) { transform: none; } }
+
+/* Under a message: when, then what can be done with it */
+.lx-msg-actions { display: flex; align-items: center; justify-content: flex-end; color: var(--muted); }
+.lx-msg-time { margin-right: var(--space-1); font-size: 11.5px; line-height: 16px; }
+.lx-msg-act { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; }
+.lx-msg-act:is(:hover, :focus-visible) { background: var(--surface-3); color: var(--ink); }
+.lx-msg-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lx-msg-tip { position: absolute; z-index: 30; bottom: calc(100% + 6px); right: 0; display: grid; gap: 2px; width: max-content; max-width: 220px; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--primary); color: var(--on-primary); font-size: 11.5px; line-height: 16px; text-align: left; white-space: normal; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 120ms ease-out; }
+.lx-msg-actions-start { justify-content: flex-start; }
+/* Shown while the pointer or keyboard is on the message, in the gap below it, so the chat never shifts. Touch has no hover, so there it stays. */
+@media (hover: hover) {
+  .lx-msg, .lx-queued { position: relative; }
+  :is(.lx-msg .lx-msg-actions, .lx-queued-actions) { position: absolute; top: 100%; right: 0; opacity: 0; transition: opacity 120ms ease-out; }
+  .lx-msg .lx-msg-actions-start { right: auto; left: 0; }
+  :is(.lx-msg, .lx-queued):is(:hover, :has(:focus-visible)) :is(.lx-msg-actions, .lx-queued-actions) { opacity: 1; }
+}
+.lx-msg-tip strong { font-weight: 600; }
+.lx-msg-act:is(:hover, :focus-visible) .lx-msg-tip { opacity: 1; visibility: visible; transition-delay: 250ms; }
 
 /* Stepper */
 .lx-stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

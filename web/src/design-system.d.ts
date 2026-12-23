@@ -27,6 +27,9 @@ declare module 'virtual:legos-design-system' {
   export const ChatCorner: Component<import('../../design/system/components').ChatCornerProps>;
   export const Checklist: Component<import('../../design/system/components').ChecklistProps>;
   export const Composer: Component<import('../../design/system/components').ComposerProps>;
+  export const MessageActions: Component<import('../../design/system/components').MessageActionsProps>;
+  export const QueuedMessage: Component<import('../../design/system/components').QueuedMessageProps>;
+  export const SendButton: Component<import('../../design/system/components').SendButtonProps>;
   export const ComposerChip: Component<import('../../design/system/components').ComposerChipProps>;
   export const AgentPicker: Component<import('../../design/system/components').AgentPickerProps>;
   export const EffortPicker: Component<import('../../design/system/components').EffortPickerProps>;

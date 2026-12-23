@@ -1,4 +1,4 @@
-<!-- @dsCard group="Chat" height=380 -->
+<!-- @dsCard group="Chat" height=460 -->
 <!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Composer — preview</title></head>
@@ -9,7 +9,7 @@
   var agents = [{id:'rhea',name:'Rhea',avatar:h(L.AgentMark,{name:'Rhea',iconOnly:true,size:'sm'})},{id:'kai',name:'Kai',avatar:h(L.AgentMark,{name:'Kai',iconOnly:true,size:'sm'})}];
   var picker = h(L.AgentPicker,{agents:agents,value:'rhea',onChange:function(){}});
   var effort = h(L.EffortPicker,{options:[{id:'low'},{id:'medium'},{id:'high'},{id:'max'}],value:'medium',onChange:function(){}});
-  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:640,paddingTop:240}},h(L.Composer,{studio:true,placeholder:"Message Rhea…",context:h(React.Fragment,null,picker,h(L.WorkContext,{icon:'branch'},'billing-api / main')),model:effort,access:'Chat access level · Accept edits'})));
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{maxWidth:640,paddingTop:160,display:'grid',gap:16}},h('div',{style:{display:'grid',gap:16}},h('div',{className:'lx-msg',style:{justifySelf:'end',marginBottom:24}},h('div',{style:{padding:'8px 16px',borderRadius:'var(--radius-lg)',background:'var(--surface-3)'}},'Add a /healthz endpoint'),h(L.MessageActions,{time:'5 minutes ago',copyText:'Add a /healthz endpoint',onEdit:function(){},onFork:function(){}})),h(L.QueuedMessage,{onEdit:function(){},onSteer:function(){}},'Also cover timeouts'),h(L.Composer,{studio:true,placeholder:"Queue a follow-up…",onStop:function(){}})),h(L.Composer,{studio:true,placeholder:"Message Rhea…",context:h(React.Fragment,null,picker,h(L.WorkContext,{icon:'branch'},'billing-api / main')),model:effort,access:'Chat access level · Accept edits'})));
 </script>
 </body>
 </html>

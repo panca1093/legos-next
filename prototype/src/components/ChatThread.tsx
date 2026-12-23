@@ -15,7 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Composer, ComposerChip, QuickReplies, AgentPicker, EffortPicker, WorkContext } from './Composer';
+import { AgentMessageTime, Composer, ComposerChip, QueuedMessage, SentMessage, QuickReplies, AgentPicker, EffortPicker, WorkContext } from './Composer';
 import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
@@ -23,6 +23,7 @@ import type {
   AgentProfile,
   ApprovalPolicy,
   ContextSource,
+  CustomChatMessage,
   EngineId,
   HealthzLogEntry,
   HealthzWorkflowState,
@@ -48,7 +49,9 @@ interface ChatThreadProps {
   healthzState: HealthzWorkflowState;
   healthzLog: HealthzLogEntry[];
   typing: { agentId: string; verb: string } | null;
+  onStop: () => void;
   onSendHealthz: (text?: string) => void;
+  onFork: (messages: CustomChatMessage[]) => void;
   onStartProposal: () => void;
   onEditProposal: () => void;
   onApproveCommand: (always?: boolean) => void;
@@ -238,6 +241,7 @@ export function ChatThread({
   healthzLog,
   typing,
   onSendHealthz,
+  onFork,
   onStartProposal,
   onEditProposal,
   onApproveCommand,
@@ -253,6 +257,7 @@ export function ChatThread({
   onSendCustomMessage,
   onAcceptSlowGoal,
   onChangeLead,
+  onStop,
 }: ChatThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -289,11 +294,12 @@ export function ChatThread({
     return () => window.clearInterval(timer);
   }, [healthzState.approval]);
 
+  const [queued, setQueued] = useState<string[]>([]);
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [healthzLog.length, session.messages.length, typing, healthzState.diffOpen, session.id]);
+  }, [healthzLog.length, session.messages.length, typing, healthzState.diffOpen, session.id, queued]);
 
   const agentById = (id: string) => agents.find((a) => a.id === id) || agents[0];
   const isDirectChat = session.spaceId === 'direct';
@@ -357,6 +363,17 @@ export function ChatThread({
     }
   };
 
+  const editText = (text: string) => {
+    onDraftChange(draft.trim() ? `${text}\n\n${draft}` : text);
+    textareaRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (typing || !queued.length) return;
+    setQueued([]);
+    onSendHealthz(queued.join('\n'));
+  }, [typing, queued, onSendHealthz]);
+
   const handleSubmit = () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
@@ -370,7 +387,10 @@ export function ChatThread({
       onToggleDiff();
       return;
     }
-    if (isHealthz) {
+    if (isHealthz && typing) {
+      setQueued((items) => [...items, trimmed]);
+      onDraftChange('');
+    } else if (isHealthz) {
       onSendHealthz(trimmed);
     } else {
       onSendCustomMessage(session.id, trimmed);
@@ -449,13 +469,12 @@ export function ChatThread({
     'read-only': 'Read-only mode',
   };
 
-  const renderAgentHeader = (agentId: string, time?: string) => {
+  const renderAgentHeader = (agentId: string) => {
     const ag = agentById(agentId);
     return (
       <div className="flex items-baseline gap-2 text-label text-[var(--ink-muted)]">
         <span className="text-body-sm font-semibold text-[var(--ink)]">{ag.name}</span>
         <span className="truncate">{ag.role}</span>
-        {time ? <span className="ml-auto font-mono tabular-nums">{time}</span> : null}
       </div>
     );
   };
@@ -463,11 +482,14 @@ export function ChatThread({
   const renderHealthzEntry = (entry: HealthzLogEntry) => {
     if (entry.kind === 'user') {
       return (
-        <div key={entry.id} className="animate-msg-rise flex justify-end">
-          <div className="max-w-[78%] rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-body leading-6 text-[var(--ink)]">
-            {entry.text}
-          </div>
-        </div>
+        <SentMessage
+          key={entry.id}
+          text={entry.text || ''}
+          time={entry.time}
+          onEdit={() => editText(entry.text || '')}
+          onFork={() => onFork(healthzLog.slice(0, healthzLog.indexOf(entry) + 1).filter((item) => item.text)
+            .map((item) => ({ id: `f-${item.id}`, sender: item.kind === 'user' ? 'user' : 'agent', agentId: item.agentId, text: item.text!, time: item.time || '' })))}
+        />
       );
     }
 
@@ -510,12 +532,12 @@ export function ChatThread({
     return (
       <div
         key={entry.id}
-        className="animate-msg-rise flex items-start gap-3"
+        className="group/msg animate-msg-rise flex items-start gap-3"
       >
         <AgentIcon agent={ag} size="md" className="mt-1" />
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="relative min-w-0 flex-1 space-y-2">
           {entry.kind !== 'sources' && entry.kind !== 'approval' && entry.kind !== 'merged'
-            ? renderAgentHeader(agentId, entry.time)
+            ? renderAgentHeader(agentId)
             : null}
 
           {entry.kind === 'welcome' ? (
@@ -1192,6 +1214,7 @@ export function ChatThread({
                 'Noted. I added that context to this space’s shared memory so every agent sees it on their next turn.'}
             </p>
           ) : null}
+          {entry.time && !(typing && entry === healthzLog[healthzLog.length - 1]) ? <AgentMessageTime time={entry.time} /> : null}
         </div>
       </div>
     );
@@ -1214,11 +1237,8 @@ export function ChatThread({
             : session.messages.map((msg) => {
                 if (msg.sender === 'user') {
                   return (
-                    <div key={msg.id} className="animate-msg-rise flex justify-end">
-                      <div className="max-w-[78%] rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-2 text-body leading-6 text-[var(--ink)]">
-                        {msg.text}
-                      </div>
-                    </div>
+                    <SentMessage key={msg.id} text={msg.text} time={msg.time} onEdit={() => editText(msg.text)}
+                      onFork={() => onFork(session.messages.slice(0, session.messages.indexOf(msg) + 1))} />
                   );
                 }
                 if (msg.sender === 'system') {
@@ -1228,11 +1248,11 @@ export function ChatThread({
                 return (
                   <div
                     key={msg.id}
-                    className="animate-msg-rise flex items-start gap-3"
+                    className="group/msg animate-msg-rise flex items-start gap-3"
                   >
                     <AgentIcon agent={ag} size="md" className="mt-1" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      {renderAgentHeader(ag.id, msg.time)}
+                    <div className="relative min-w-0 flex-1 space-y-2">
+                      {renderAgentHeader(ag.id)}
                       {msg.tools && msg.tools.length > 0 ? (
                         <ToolStepList steps={msg.tools} onOpenFile={onOpenFile} />
                       ) : null}
@@ -1264,6 +1284,7 @@ export function ChatThread({
                           )}
                         </div>
                       ) : null}
+                      {msg.time ? <AgentMessageTime time={msg.time} /> : null}
                     </div>
                   </div>
                 );
@@ -1276,6 +1297,18 @@ export function ChatThread({
               <span className="font-mono text-mono">Working…</span>
             </div>
           ) : null}
+          {queued.map((text, i) => (
+            <QueuedMessage
+              key={`${i}:${text}`}
+              text={text}
+              onEdit={() => {
+                setQueued((items) => items.filter((_, at) => at !== i));
+                editText(text);
+              }}
+              onSteer={i === queued.length - 1 ? onStop : undefined}
+              steerLabel={queued.length > 1 ? 'Steer all' : undefined}
+            />
+          ))}
         </div>
       </div>
 
@@ -1334,9 +1367,10 @@ export function ChatThread({
             value={draft}
             onChange={onDraftChange}
             onSend={handleSubmit}
+            onStop={isHealthz && typing ? onStop : undefined}
             textareaRef={textareaRef}
             label="Message your agents"
-            placeholder={`Message ${agentById(session.leadAgentId).name}…`}
+            placeholder={isHealthz && typing ? 'Queue a follow-up (Enter) or steer (⌘↵)' : `Message ${agentById(session.leadAgentId).name}…`}
             context={
               <>
                 {isDirectChat ? null : <AgentPicker agents={agents} value={session.leadAgentId} onChange={onChangeLead} />}

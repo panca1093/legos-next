@@ -23,6 +23,7 @@ pub fn routes(route: &mut Router) {
         .middleware(LimitBody::megabytes(12));
     route.delete("/agents/{id}/chat/queue/{message_id}", direct_cancel_queued);
     route.post("/agents/{id}/chat/side-question", direct_side_question);
+    route.post("/agents/{id}/chat/stop", direct_stop);
     route.get("/sessions/{id}/messages", history);
     route
         .post("/sessions/{id}/messages", send)
@@ -617,6 +618,7 @@ async fn cancel_queued_in(
     let mut msg = store::parse(&raw)?;
     msg["seq"] = json!(seq);
     msg["state"] = json!("cancelled");
+    msg["withdrawn"] = json!(true);
     save_message(&mut tx, &msg).await?;
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     tx.commit().await?;
@@ -927,6 +929,20 @@ async fn stop(
     Ok(StatusCode::ACCEPTED.into_response())
 }
 
+async fn direct_stop(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let mut db = store::connection().await?;
+    let chat = lookup(&mut db, Kind::Agent, &id)
+        .await?
+        .ok_or_else(Error::not_found)?;
+    daemon.turns.stop(field(&chat, "id"));
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
 async fn search(req: Request) -> Result<Response> {
     auth(req.headers()).await?;
     let (_, limit, _) = page(&req)?;
@@ -940,7 +956,7 @@ async fn search(req: Request) -> Result<Response> {
         WHERE s.kind='session' AND json_extract(p.data,'$.archived') IS NOT 1
         AND (? IS NULL OR s.parent=?) AND (? IS NULL OR json_extract(s.data,'$.worktree_id')=?)
         AND (instr(lower(json_extract(s.data,'$.title')),lower(?))>0 OR EXISTS
-        (SELECT 1 FROM messages m,json_each(m.data,'$.parts') part WHERE m.chat_id=s.id AND instr(lower(json_extract(part.value,'$.text')),lower(?))>0))
+        (SELECT 1 FROM messages m,json_each(m.data,'$.parts') part WHERE m.chat_id=s.id AND json_extract(m.data,'$.withdrawn') IS NOT 1 AND instr(lower(json_extract(part.value,'$.text')),lower(?))>0))
         ORDER BY json_extract(s.data,'$.updated_at') DESC LIMIT ?")
         .bind(&space).bind(&space).bind(&worktree).bind(&worktree).bind(&q).bind(&q).bind(limit).fetch_all(&mut *tx).await?;
     let items: Result<Vec<Value>> = rows.iter().map(|row| store::parse(row)).collect();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, ChatCorner, Icon, IconButton, Kbd, QuickReplies, WorkContext } from 'virtual:legos-design-system';
+import { Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, X } from 'lucide-react';
+import { Button, ChatCorner, Icon, IconButton, Kbd, MessageActions, QueuedMessage, QuickReplies, SendButton, WorkContext } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
 import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
@@ -157,15 +157,31 @@ type SideQuestionState = {
   error: string;
 };
 
-function messagePreview(message: Message) {
-  const text = message.parts
-    .filter((part) => part.type === 'text' && part.text)
-    .map((part) => part.text)
-    .join(' ')
-    .trim();
-  if (text) return text;
-  const attachment = message.parts.find((part) => part.type === 'attachment');
-  return attachment?.name || 'Queued message';
+function messageText(message: Message) {
+  return message.parts.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+}
+
+function MessageTime({ at }: { at: string }) {
+  const date = new Date(at);
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60_000));
+  const recent = minutes < 60;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!recent) return;
+    const timer = setInterval(() => tick((count) => count + 1), 30_000);
+    return () => clearInterval(timer);
+  }, [recent]);
+  return <time dateTime={at} title={date.toLocaleString()}>
+    {!recent ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+      : minutes < 1 ? 'just now' : `${minutes} minute${minutes === 1 ? '' : 's'} ago`}
+  </time>;
+}
+
+function AttachmentRow({ part }: { part: Part }) {
+  return <p className="tool-row">
+    <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
+    {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
+  </p>;
 }
 
 type Props = {
@@ -187,8 +203,9 @@ type Props = {
   effortControl?: React.ReactNode;
   changes?: React.ReactNode;
   home?: HomeContext;
-  onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
-  onCancelQueued?: (messageId: string) => Promise<void>;
+  onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<string | false>;
+  onCancelQueued?: (messageId: string) => Promise<boolean>;
+  onFork?: (messageId: string) => void;
   onSideQuestion?: (input: Schema['SideQuestionInput']) => Promise<{ answer: string }>;
   onStop: () => void;
   onOpenMemory?: (scopeKey: string, noteId: string) => void;
@@ -199,7 +216,10 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+// Outside the component, so switching tabs does not lose them before Edit.
+const queuedExtras = new Map<string, { files: FileSelection[]; quotes: Quote[] }>();
+
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onFork, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -208,7 +228,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const [files, setFiles] = useState<FileSelection[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [fileError, setFileError] = useState('');
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const withdrawing = useRef(false);
   const [selection, setSelection] = useState<TextSelection | null>(null);
   const [sideQuestion, setSideQuestion] = useState<SideQuestionState | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
@@ -220,7 +240,10 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
   const follow = useRef(true);
   const canQueue = true;
   const queuedMessages = canQueue ? messages.filter((message) => message.author.kind === 'user' && message.state === 'queued') : [];
-  const visibleMessages = canQueue ? messages.filter((message) => !(message.author.kind === 'user' && message.state === 'queued')) : messages;
+  const visibleMessages = messages.filter((message) => !message.withdrawn && !(canQueue && message.author.kind === 'user' && message.state === 'queued'));
+  useEffect(() => {
+    for (const message of messages) if (message.state !== 'queued') queuedExtras.delete(message.id);
+  }, [messages]);
   const latestHomeCard = new Map<string, string>();
   const seenDrafts = new Set<string>();
   if (home) visibleMessages.forEach((message) => message.parts.forEach((part, index) => {
@@ -349,7 +372,9 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
       const options: SendOptions | undefined = delivery || cited.length
         ? { ...(delivery ? { delivery } : {}), ...(cited.length ? { quotes: cited } : {}) }
         : undefined;
-      if (await onSend(text, key, encoded, options)) {
+      const sent = await onSend(text, key, encoded, options);
+      if (sent) {
+        if (delivery === 'queue' && (picked.length || cited.length)) queuedExtras.set(sent, { files: picked, quotes: cited });
         if (!shortcut) { setDraft(''); setFiles([]); setQuotes([]); }
         request.current = null;
         follow.current = true;
@@ -361,13 +386,25 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
 
   const replies = home && !busy ? homeReplies(home, goals, messages, (text) => void send(undefined, text)) : [];
 
-  async function handleCancelQueued(messageId: string) {
-    if (!onCancelQueued || cancellingId === messageId) return;
-    setCancellingId(messageId);
-    try {
-      await onCancelQueued(messageId);
-    } finally {
-      setCancellingId((current) => current === messageId ? null : current);
+  function restoreDraft(text: string) {
+    request.current = null;
+    setDraft((prev) => [text, prev].filter((value) => value.trim()).join('\n\n'));
+    requestAnimationFrame(() => composerRef.current?.focusEnd());
+  }
+
+  async function editQueued(message: Message) {
+    if (!onCancelQueued || withdrawing.current) return;
+    withdrawing.current = true;
+    const extras = queuedExtras.get(message.id);
+    const taken = await onCancelQueued(message.id);
+    withdrawing.current = false;
+    if (!taken) return;
+    restoreDraft(messageText(message));
+    if (extras) {
+      setFiles((prev) => [...extras.files, ...prev]);
+      setQuotes((prev) => [...extras.quotes, ...prev]);
+    } else if (message.parts.some((part) => part.type === 'attachment')) {
+      setFileError('Attach the files again. They are not kept after Studio reloads.');
     }
   }
 
@@ -438,16 +475,15 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           if (message.author.kind === 'system' && message.parts.length && message.parts.every((part) => part.type === 'card' && part.card === 'permission') && ask?.state !== 'pending') return null;
           const sender = agents.find((agent) => agent.id === (ask?.agent_id ?? message.author.agent_id));
           const who = message.author.kind === 'user' ? 'You' : ask || message.author.kind !== 'system' ? sender?.name || 'Agent' : 'Legos';
-          const time = message.created_at && <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}</time>;
+          const time = message.created_at && <MessageTime at={message.completed_at || message.created_at} />;
           const user = message.author.kind === 'user';
           const system = message.author.kind === 'system' && !ask;
-          return <article className={`message ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} data-message-id={message.id} key={message.id}>
+          return <article className={`message lx-msg ${user ? 'user-message' : system ? 'system-message' : 'agent-message'}`} data-message-id={message.id} key={message.id}>
             {sender && <AgentIcon agent={sender} size="md" showTooltip={false} />}
             <div className="message-body">
               <header className={user ? 'sr-only' : undefined}>
                 <strong>{who}</strong>
                 {sender?.role && <span>{sender.role}</span>}
-                {time}
               </header>
               {message.parts.map((part, index) => {
                 if (isWork(part)) {
@@ -461,10 +497,7 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
                   return text ? <details className="thought" key={index}><summary><Brain size={12} aria-hidden /> Thinking</summary><div className="thought-body"><Markdown text={text} /></div></details> : null;
                 }
                 if (part.type === 'text') return <Markdown key={index} text={part.text} />;
-                if (part.type === 'attachment') return <p className="tool-row" key={index}>
-                  <span className="flex items-center gap-2"><Paperclip size={14} aria-hidden />{part.name}</span>
-                  {part.size !== undefined && <span>{Math.ceil(part.size / 1024)} KiB</span>}
-                </p>;
+                if (part.type === 'attachment') return <AttachmentRow key={index} part={part} />;
                 if (archived && part.type === 'card') return null;
                 if (part.type === 'card' && part.card === 'permission') {
                   const permission = permissions.find((value) => value.id === part.ref);
@@ -504,8 +537,12 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
               {message.state === 'streaming' && <span role="status" className="working"><span className="working-ring" aria-hidden /> Responding</span>}
               {message.memory && message.state !== 'streaming' && <MemoryReceipt memory={message.memory} onOpen={onOpenMemory} />}
               {message.state === 'failed' && <p role="alert" className="form-error">{message.error || 'Turn failed'}</p>}
-              {message.state === 'cancelled' && <p className="text-[var(--muted)]">Stopped</p>}
+              {message.state === 'cancelled' && <p className="text-[var(--muted)]">{user ? 'Not sent' : 'Stopped'}</p>}
+              {!user && message.state !== 'streaming' && <MessageActions align="start" time={time} />}
             </div>
+            {user && <MessageActions time={time} copyText={messageText(message)}
+              onEdit={!archived && messageText(message) ? () => restoreDraft(messageText(message)) : undefined}
+              onFork={onFork && (() => onFork(message.id))} />}
           </article>;
         })}
         {home?.showWork && <article className="message agent-message">
@@ -516,6 +553,13 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           </div>
         </article>}
         {changes}
+        {queuedMessages.map((message, index) => <QueuedMessage key={message.id}
+          onEdit={onCancelQueued && (() => void editQueued(message))}
+          onSteer={busy && index === queuedMessages.length - 1 ? onStop : undefined}
+          steerLabel={queuedMessages.length > 1 ? 'Steer all' : undefined}>
+          {message.parts.map((part, at) => part.type === 'text' ? <Markdown key={at} text={part.text} />
+            : part.type === 'attachment' ? <AttachmentRow key={at} part={part} /> : null)}
+        </QueuedMessage>)}
       </div>
     </div>
     {archived ? <p className="border-t border-[var(--line)] p-4 text-center text-body-sm text-[var(--muted)]">This chat is archived. Restore the agent to continue.</p> : <>
@@ -588,26 +632,6 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             </form>
           </section>
         )}
-        {queuedMessages.length > 0 && (
-          <div className="queued-strip" aria-label="Queued messages">
-            <span className="queued-strip-label">Queued ({queuedMessages.length})</span>
-            <ul className="queued-strip-list">
-              {queuedMessages.map((message) => (
-                <li className="queued-item" key={message.id}>
-                  <span className="queued-item-text">{messagePreview(message)}</span>
-                  {onCancelQueued && (
-                    <IconButton
-                      icon="x"
-                      label="Cancel queued message"
-                      size="sm"
-                      onClick={() => void handleCancelQueued(message.id)}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
         {replies.length > 0 && <QuickReplies options={replies} />}
         <form className="lx-composer lx-composer-grow studio-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
           <div className="lx-composer-card">
@@ -632,27 +656,19 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
             )}
             <AttachmentList files={files} disabled={sending} onChange={updateFiles} />
             <ComposerEditor ref={composerRef} value={draft} onChange={setDraft} label="Message" maxLength={20_000}
-              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or interrupt (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
+              placeholder={busy && canQueue ? 'Queue a follow-up (Enter) or steer (⌘↵)' : (lead?.name ? `Message ${lead.name}…` : 'Message…')}
               onEnter={(modified) => void send(modified && busy && canQueue ? 'interrupt' : undefined)} />
             {fileError && <p role="alert" className="form-error">{fileError}</p>}
             <div className="lx-composer-bar composer-toolbar">
               <AttachmentPicker files={files} disabled={sending} onChange={updateFiles} onError={setFileError} />
               <div className="composer-actions">
-                {busy && kind === 'session' && <button type="button" className="icon-button" aria-label="Stop turn" onClick={onStop}><Square size={14} aria-hidden /></button>}
-                {busy && canQueue && (
-                  <Button variant="quiet" size="sm" disabled={sending || (!draft.trim() && !files.length)} onClick={() => void send('interrupt')}>
-                    Interrupt <Kbd>⌘↵</Kbd>
-                  </Button>
-                )}
-                <button
+                <SendButton
                   type="submit"
-                  className="lx-send"
-                  aria-label={busy && canQueue ? 'Queue message' : 'Send message'}
-                  title={busy && canQueue ? 'Queue message (Enter)' : 'Send message (Enter)'}
+                  label={busy && canQueue ? 'Queue message' : 'Send message'}
+                  title={busy && canQueue ? 'Queue message (Enter), steer (⌘↵)' : 'Send message (Enter)'}
                   disabled={sending || (!draft.trim() && !files.length)}
-                >
-                  <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
-                </button>
+                  onStop={busy && !draft.trim() && !files.length ? onStop : undefined}
+                />
               </div>
             </div>
           </div>

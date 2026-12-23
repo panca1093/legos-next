@@ -58,8 +58,9 @@ export class Client {
       const problem = await response.json().catch(() => ({}));
       throw new ApiError(response.status, problem);
     }
+    const text = await response.text();
     return {
-      data: response.status === 204 ? undefined : await response.json(),
+      data: text ? JSON.parse(text) : undefined,
       seq: Number(response.headers.get('x-event-seq') || 0),
       etag: response.headers.get('etag'),
     };
