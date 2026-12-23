@@ -629,13 +629,20 @@ pub(crate) async fn roster(
         )
     });
     let (mut inside, mut outside) = (vec![], vec![]);
+    let name = |agent: &Value| field(agent, "name").to_lowercase();
     for agent in &agents {
         let engine_id = field(agent, "engine_id");
         let Ok(engine) = eligible(daemon, Some(agent), engine_id, agent_id, level) else {
             continue;
         };
+        let shared = agents.iter().filter(|a| name(a) == name(agent)).count() > 1;
+        let id = if shared {
+            format!(", id {}", field(agent, "id"))
+        } else {
+            String::new()
+        };
         let line = format!(
-            "- {} ({}, {})\n",
+            "- {} ({}, {}{id})\n",
             field(agent, "name"),
             field(agent, "role"),
             engine.name
@@ -652,11 +659,7 @@ pub(crate) async fn roster(
     let engines: Vec<&str> = daemon
         .engines
         .iter()
-        .filter(|engine| {
-            let id = engine.id();
-            let implicit = agents.iter().find(|agent| agent["implicit_engine"] == id);
-            eligible(daemon, implicit, &id, agent_id, level).is_ok()
-        })
+        .filter(|engine| eligible(daemon, None, &engine.id(), agent_id, level).is_ok())
         .map(|engine| engine.name.as_str())
         .collect();
     let mut text = String::from("Handoffs (`handoff` tool). Agents in this space:\n");

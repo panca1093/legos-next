@@ -84,7 +84,7 @@ fn doc_goal(title: &str) -> Value {
         "done_criteria":["One page","Names the risks"],"type":"doc"})
 }
 
-async fn scope_for(env: &Env, kind: Kind, external: &str, agent: &str) -> mcp::Scope {
+pub(super) async fn scope_for(env: &Env, kind: Kind, external: &str, agent: &str) -> mcp::Scope {
     env.app
         .scope(async || {
             let mut db = store::connection().await.unwrap();
@@ -97,7 +97,7 @@ async fn scope_for(env: &Env, kind: Kind, external: &str, agent: &str) -> mcp::S
         .await
 }
 
-async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params: Value) -> Value {
+pub(super) async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params: Value) -> Value {
     let token = store::id("tok");
     env.daemon
         .mcp
@@ -118,7 +118,7 @@ async fn mcp_call(env: &Env, scope: mcp::Scope, method: &str, params: Value) -> 
     reply["result"].clone()
 }
 
-fn tool_names(result: &Value) -> Vec<String> {
+pub(super) fn tool_names(result: &Value) -> Vec<String> {
     result["tools"]
         .as_array()
         .unwrap()

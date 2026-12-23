@@ -260,7 +260,7 @@ struct IdlePeer {
     model: Value,
 }
 
-/// The chat's own choice (a handoff or job sets one), else the model in the agent's settings.
+/// The chat's own choice (a handoff sets one), else the model in the agent's settings.
 async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
     let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
     let mut model = if fits(&chat.data["model"]) {
@@ -272,10 +272,6 @@ async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<
             .filter(fits)
             .unwrap_or(Value::Null)
     };
-    // A job asked for this model (a handoff session stores `required` itself): never swap it silently.
-    if chat.kind == Kind::Issue && fits(&chat.data["model"]) {
-        model["required"] = json!(true);
-    }
     if fits(&chat.data["effort"]) {
         model["effort_id"] = chat.data["effort"]["id"].clone();
     }

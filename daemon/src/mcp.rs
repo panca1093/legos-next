@@ -154,6 +154,10 @@ pub async fn handle(daemon: Inject<Daemon>, req: Request) -> Result<Response> {
     } else {
         tools(scope.chat.kind)
     };
+    // The user already approved a handoff's brief, so its session does the work itself.
+    if !scope.chat.data["handoff_id"].is_null() {
+        tools.retain(|tool| tool["name"] != "goal_propose");
+    }
     tools.push(http::identity::tool());
     let result = match field(&request, "method") {
         "initialize" => {

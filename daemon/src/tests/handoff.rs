@@ -820,6 +820,14 @@ async fn handoff_done_reports_once() {
     let kind = crate::chat::Kind::Session;
     let (prompt, _) = lead_prompt(&env, kind, id, lead, false, None).await;
     assert!(!prompt.contains("goal_propose"), "{prompt}");
+    let scope = home::scope_for(&env, kind, id, lead).await;
+    let listed = home::mcp_call(&env, scope.clone(), "tools/list", json!({})).await;
+    let names = home::tool_names(&listed);
+    assert!(names.contains(&"handoff".to_owned()) && !names.contains(&"goal_propose".to_owned()));
+    let call = json!({"name": "goal_propose", "arguments": {"title": "Sneaky",
+        "issues": [{"key": "a", "agent": lead, "kind": "read", "title": "Look"}]}});
+    let refused = home::mcp_call(&env, scope, "tools/call", call).await;
+    assert_eq!(refused["isError"], true, "{refused}");
     let sent = reports(&env, &pending, &target).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Review the schema") && sent[0].contains("scripted reply"));
@@ -919,6 +927,62 @@ async fn question_keeps_working_until_answered() {
     let done = handoff(&env, &pending).await;
     assert_eq!(done["status"], "done", "{done}");
     assert_eq!(done["result"], "the new one");
+}
+
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_fails_the_handoff() {
+    let env = server().await;
+    let turns = json!([[{"sleep_ms": 1500}, {"cost": 0.75}, {"mcp": "ask_user", "args": {"question": "Which schema?"}}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Queue", turns).await;
+    let accepted = start(&env, &pending).await;
+    let session = accepted["session_id"].as_str().unwrap();
+    let body = json!({"text": "also this", "delivery": "queue"});
+    let queued = send_session_body(&env, session, &store::id("idem"), body).await;
+    assert_eq!(queued["queued"], true, "{queued}");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let id = target["id"].as_str().unwrap();
+            let (mut agent, _) = store::get(&mut db, "agent", id).await.unwrap();
+            // The running turn may spend exactly this much; after that nothing new starts.
+            agent["budget_monthly_usd"] = json!(0.75);
+            store::save(&mut db, &agent).await.unwrap();
+        })
+        .await;
+    idle(&env, target["id"].as_str().unwrap()).await;
+    let failed = handoff(&env, &pending).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    let messages = items(&env, &format!("/sessions/{session}/messages")).await;
+    let refused = messages
+        .iter()
+        .find(|message| message["parts"][0]["text"] == "also this")
+        .unwrap();
+    assert_eq!(refused["state"], "failed", "{refused}");
+    assert_eq!(failed["error"], refused["error"]);
+}
+
+#[tokio::test]
+async fn a_turn_that_breaks_before_it_is_recorded_fails_the_handoff() {
+    let env = server().await;
+    let turns = json!([[{"mcp": "ask_user", "args": {"question": "Which schema?"}}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Broken", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    assert_eq!(handoff(&env, &pending).await["status"], "working");
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let id = session["id"].as_str().unwrap();
+            let runs = store::list(&mut db, "run", Some(id)).await.unwrap();
+            let (mut row, _) = store::get(&mut db, "session", id).await.unwrap();
+            // Reusing a run id makes the next turn break on its first write.
+            row["run_id"] = runs[0]["id"].clone();
+            store::save(&mut db, &row).await.unwrap();
+        })
+        .await;
+    say(&env, &session, &target, "the new one").await;
+    let failed = handoff(&env, &pending).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert!(failed["error"].is_string(), "{failed}");
 }
 
 #[tokio::test]
@@ -1042,6 +1106,11 @@ async fn prompt_lists_roster_and_outcomes() {
     let member = agent(&env, json!({"space_ids": [space]})).await;
     let outside = agent(&env, json!({"name": unique("Aaron")})).await;
     let deaf = agent(&env, json!({"can_receive": false})).await;
+    let twin = unique("Aaron");
+    let twins = [
+        agent(&env, json!({"name": twin})).await,
+        agent(&env, json!({"name": twin})).await,
+    ];
     let archived = agent(&env, json!({})).await;
     let path = format!("/agents/{}/archive", archived["id"].as_str().unwrap());
     env.call(Method::POST, &path, None, 200).await;
@@ -1067,7 +1136,16 @@ async fn prompt_lists_roster_and_outcomes() {
     assert!(!here.contains("Fake ("), "lists itself: {here}");
     // Other tests leave many agents behind; the list is capped and sorted by name.
     assert!(elsewhere.contains(&name(&outside)), "{cold}");
-    assert!(elsewhere.contains("Installed engines:"));
+    for agent in &twins {
+        let line = format!(
+            "- {twin} (Reviewer, Other, id {})",
+            agent["id"].as_str().unwrap()
+        );
+        assert!(elsewhere.contains(&line), "{cold}");
+    }
+    // The lead's own engine counts: a new agent can use it.
+    let (_, engines) = elsewhere.split_once("Installed engines:").unwrap();
+    assert!(engines.lines().next().unwrap().contains("Fake"), "{cold}");
     assert!(cold.contains("Never say work was handed off") && cold.contains("goal_propose"));
     assert!(!cold.contains(&name(&deaf)) && !cold.contains(&name(&archived)));
 
