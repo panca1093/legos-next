@@ -730,3 +730,359 @@ async fn f13_engine_without_models_shows_default_only_and_session_model() {
         .await;
     assert_eq!(st, 400);
 }
+
+/// Offers a handoff from the fake agent's chat to a new space member whose turns follow `turns`.
+async fn scripted(env: &Env, space_name: &str, turns: Value) -> (tempfile::TempDir, Value, Value) {
+    let (space, fake) = setup(env, space_name).await;
+    let target = agent(env, json!({"space_ids": [space]})).await;
+    let script = set_fake_script(json!({target["name"].as_str().unwrap(): turns}));
+    env.daemon.invalidate_peers();
+    let pending = offer(env, "agent", &fake, json!({"agent_id": target["id"]})).await;
+    (script, pending, target)
+}
+
+async fn handoff(env: &Env, offer: &Value) -> Value {
+    let path = format!("/handoffs/{}", offer["id"].as_str().unwrap());
+    env.call(Method::GET, &path, None, 200).await
+}
+
+async fn say(env: &Env, session: &Value, agent: &Value, text: &str) {
+    let path = format!("/sessions/{}/messages", session["id"].as_str().unwrap());
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            &path,
+            Some(json!({"text": text})),
+            &[("Idempotency-Key", &store::id("idem"))],
+        )
+        .await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    idle(env, agent["id"].as_str().unwrap()).await;
+}
+
+/// System messages in the origin chat that report this target's result.
+async fn reports(env: &Env, offer: &Value, target: &Value) -> Vec<String> {
+    let path = format!(
+        "/agents/{}/chat/messages?limit=200&latest=true",
+        offer["from_agent_id"].as_str().unwrap()
+    );
+    let prefix = format!("{} finished", target["name"].as_str().unwrap());
+    items(env, &path)
+        .await
+        .iter()
+        .filter(|message| message["author"]["kind"] == "system")
+        .filter_map(|message| message["parts"][0]["text"].as_str())
+        .filter(|text| text.starts_with(&prefix))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn handoff_done_reports_once() {
+    let env = server().await;
+    let turns = json!([[{"text": "Looking first."}, {"tool": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ls", "status": "completed"}}, {"text": "scripted reply"}], [{"text": "second reply"}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Done", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    let done = handoff(&env, &pending).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"], "scripted reply");
+    let sent = reports(&env, &pending, &target).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("Review the schema") && sent[0].contains("scripted reply"));
+
+    say(&env, &session, &target, "once more").await;
+    assert_eq!(handoff(&env, &pending).await["result"], "scripted reply");
+    assert_eq!(reports(&env, &pending, &target).await.len(), 1);
+}
+
+#[tokio::test]
+async fn failed_then_done() {
+    let env = server().await;
+    let turns = json!([[{"stop": "refusal"}], [{"text": "recovered"}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Retry", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    let failed = handoff(&env, &pending).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["error"], "refusal");
+    assert!(reports(&env, &pending, &target).await.is_empty());
+
+    say(&env, &session, &target, "try again").await;
+    let done = handoff(&env, &pending).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(done["error"].is_null());
+    assert_eq!(reports(&env, &pending, &target).await.len(), 1);
+}
+
+#[tokio::test]
+async fn question_keeps_working_until_answered() {
+    let env = server().await;
+    let turns = json!([[{"mcp": "ask_user", "args": {"question": "Which schema?"}}], [{"text": "the new one"}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Question", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    let waiting = handoff(&env, &pending).await;
+    assert_eq!(waiting["status"], "working", "{waiting}");
+    assert!(reports(&env, &pending, &target).await.is_empty());
+
+    say(&env, &session, &target, "new").await;
+    let done = handoff(&env, &pending).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"], "the new one");
+}
+
+#[tokio::test]
+async fn mention_turn_does_not_report() {
+    let env = server().await;
+    let turns = json!([[{"stop": "refusal"}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Mention", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    let other = agent(&env, json!({"space_ids": [pending["space_id"]]})).await;
+    say(
+        &env,
+        &session,
+        &other,
+        &format!("@{} look", other["id"].as_str().unwrap()),
+    )
+    .await;
+    let after = handoff(&env, &pending).await;
+    assert_eq!(after["status"], "failed", "{after}");
+    assert!(reports(&env, &pending, &target).await.is_empty());
+}
+
+#[tokio::test]
+async fn restart_fails_running_handoff() {
+    let env = server().await;
+    let row = |session: &str| {
+        json!({"id": store::id("hof"), "target": {}, "state": "accepted", "status": "working",
+            "session_id": session, "error": null})
+    };
+    let (quiet, asking) = (store::id("ses"), store::id("ses"));
+    let (lost, waiting) = (row(&quiet), row(&asking));
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            for row in [&lost, &waiting] {
+                store::add(&mut db, "handoff", "restart", row)
+                    .await
+                    .unwrap();
+            }
+            let question = json!({"id": store::id("qst"), "session_id": asking, "state": "pending",
+                "created_at": store::now()});
+            store::add(&mut db, "question", &asking, &question)
+                .await
+                .unwrap();
+            crate::goal::recover().await.unwrap();
+            let id = |row: &Value| row["id"].as_str().unwrap().to_owned();
+            let (lost, _) = store::get(&mut db, "handoff", &id(&lost)).await.unwrap();
+            assert_eq!(lost["status"], "failed", "{lost}");
+            assert_eq!(lost["error"], "interrupted by a daemon restart");
+            let (waiting, _) = store::get(&mut db, "handoff", &id(&waiting)).await.unwrap();
+            assert_eq!(waiting["status"], "working", "{waiting}");
+            // Leave no pending card behind for other tests' needs list.
+            sqlx::query("DELETE FROM entities WHERE kind='question' AND parent=?")
+                .bind(&asking)
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_and_hides_an_engine_that_is_not_installed() {
+    let env = server().await;
+    let (_, fake) = setup(&env, "Handoff Missing Engine").await;
+    let command = env.daemon.engine("eng_opencode").unwrap().command.clone();
+    let hidden = format!("{command}.hidden");
+    fs::rename(&command, &hidden).unwrap();
+    let (status, body, _) = env
+        .call_raw(
+            Method::POST,
+            "/handoffs",
+            Some(offer_body("agent", &fake, json!({"engine": "opencode"}))),
+            &[],
+        )
+        .await;
+    let prompt = lead_prompt(&env, crate::chat::Kind::Agent, &fake, &fake, false, None).await;
+    fs::rename(&hidden, &command).unwrap();
+    assert_eq!(status, 409, "{body}");
+    assert!(body.to_string().contains("not installed"), "{body}");
+    assert!(!prompt.0.contains("OpenCode"), "{}", prompt.0);
+}
+
+async fn lead_prompt(
+    env: &Env,
+    kind: crate::chat::Kind,
+    external: &str,
+    agent: &str,
+    resumed: bool,
+    hash: Option<&str>,
+) -> (String, String) {
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = crate::chat::ensure(&mut db, kind, external).await.unwrap();
+            let (agent, _) = store::get(&mut db, "agent", agent).await.unwrap();
+            let engine = env.daemon.engine("eng_fake").unwrap();
+            crate::turn::compose(
+                &env.daemon,
+                &chat,
+                &agent,
+                engine,
+                "Status",
+                "",
+                resumed,
+                hash,
+            )
+            .await
+            .unwrap()
+        })
+        .await
+}
+
+#[tokio::test]
+async fn prompt_lists_roster_and_outcomes() {
+    let env = server().await;
+    let (space, fake) = setup(&env, "Handoff Prompt").await;
+    let member = agent(&env, json!({"space_ids": [space]})).await;
+    let outside = agent(&env, json!({"name": unique("Aaron")})).await;
+    let deaf = agent(&env, json!({"can_receive": false})).await;
+    let archived = agent(&env, json!({})).await;
+    let path = format!("/agents/{}/archive", archived["id"].as_str().unwrap());
+    env.call(Method::POST, &path, None, 200).await;
+    let lead = member["id"].as_str().unwrap();
+    let session = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space}/sessions"),
+            Some(json!({"mode": "none", "title": "Lead", "lead_agent_id": fake})),
+            201,
+        )
+        .await;
+    let session = session["id"].as_str().unwrap();
+    let kind = crate::chat::Kind::Session;
+    let (cold, hash) = lead_prompt(&env, kind, session, &fake, false, None).await;
+    let name = |agent: &Value| agent["name"].as_str().unwrap().to_owned();
+    let (here, elsewhere) = cold.split_once("Other agents:").expect("roster");
+    let here = here.split_once("Agents in this space:").unwrap().1;
+    assert!(
+        here.contains(&format!("{} (Reviewer, Other)", name(&member))),
+        "{cold}"
+    );
+    assert!(!here.contains("Fake ("), "lists itself: {here}");
+    // Other tests leave many agents behind; the list is capped and sorted by name.
+    assert!(elsewhere.contains(&name(&outside)), "{cold}");
+    assert!(elsewhere.contains("Installed engines:"));
+    assert!(cold.contains("Never say work was handed off") && cold.contains("goal_propose"));
+    assert!(!cold.contains(&name(&deaf)) && !cold.contains(&name(&archived)));
+
+    let reservation = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = crate::chat::ensure(&mut db, kind, session).await.unwrap();
+            let (agent, _) = store::get(&mut db, "agent", lead).await.unwrap();
+            let engine = env.daemon.engine("eng_other").unwrap();
+            env.daemon.turns.reserve(&chat, &agent, engine).unwrap()
+        })
+        .await;
+    let (_, busy) = lead_prompt(&env, kind, session, &fake, false, None).await;
+    drop(reservation);
+    assert_eq!(hash, busy);
+
+    let chat_id = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let chat = crate::chat::ensure(&mut db, kind, session).await.unwrap();
+            chat.id().to_owned()
+        })
+        .await;
+    let row = |n: u32, state: &str, status: Value| {
+        json!({"id": store::id("hof"), "target": {}, "title": format!("Job {n}"), "state": state,
+            "status": status, "result": "found  two\nbugs", "error": "engine crashed",
+            "agent": {"name": "Dora"}, "created_at": format!("2026-01-0{n}T00:00:00Z")})
+    };
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            for row in [
+                row(1, "declined", Value::Null),
+                row(2, "pending", Value::Null),
+                row(3, "accepted", json!("working")),
+                row(4, "accepted", json!("done")),
+                row(5, "accepted", json!("failed")),
+                row(6, "declined", Value::Null),
+            ] {
+                store::add(&mut db, "handoff", &chat_id, &row)
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+    let (warm, warm_hash) = lead_prompt(&env, kind, session, &fake, true, Some(&hash)).await;
+    assert_eq!(warm_hash, hash);
+    assert!(!warm.contains("Other agents:"), "{warm}");
+    for line in [
+        "“Job 4” to Dora: done — found two bugs",
+        "“Job 5” to Dora: failed — engine crashed",
+        "“Job 6” to Dora: declined",
+    ] {
+        assert!(warm.contains(line), "{warm}");
+    }
+    assert!(!warm.contains("Job 1"), "more than 5: {warm}");
+
+    // The home chat gets neither block.
+    let agent_kind = crate::chat::Kind::Agent;
+    let (direct, _) = lead_prompt(&env, agent_kind, &fake, &fake, false, None).await;
+    assert!(
+        direct.contains("Other agents:") && !direct.contains("goal_propose"),
+        "{direct}"
+    );
+    let previous = env
+        .app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            let previous = store::get(&mut db, "home", "home_node").await.ok();
+            let home = json!({"id": "home_node", "agent_id": lead, "mode": "none"});
+            match &previous {
+                Some(_) => store::save(&mut db, &home).await.map(drop).unwrap(),
+                None => store::add(&mut db, "home", "node", &home)
+                    .await
+                    .map(drop)
+                    .unwrap(),
+            }
+            let chat = crate::chat::ensure(&mut db, agent_kind, lead)
+                .await
+                .unwrap();
+            store::add(
+                &mut db,
+                "handoff",
+                chat.id(),
+                &row(7, "declined", Value::Null),
+            )
+            .await
+            .unwrap();
+            previous
+        })
+        .await;
+    let (home, _) = lead_prompt(&env, agent_kind, lead, lead, true, None).await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            match previous {
+                Some((previous, _)) => store::save(&mut db, &previous).await.map(drop).unwrap(),
+                None => {
+                    sqlx::query("DELETE FROM entities WHERE kind='home'")
+                        .execute(&mut *db)
+                        .await
+                        .unwrap();
+                }
+            }
+        })
+        .await;
+    assert!(home.contains("home chat"), "{home}");
+    assert!(
+        !home.contains("Other agents:") && !home.contains("Job 7"),
+        "{home}"
+    );
+}

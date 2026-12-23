@@ -213,7 +213,23 @@ async fn check_target<'a>(
             .find(|agent| agent["implicit_engine"] == id);
         id.to_owned()
     };
-    if let Some(agent) = &agent {
+    let engine = eligible(daemon, agent.as_ref(), &engine_id, from_agent_id, level)?;
+    Ok(Checked {
+        space,
+        engine,
+        agent,
+    })
+}
+
+/// The one eligibility rule for both offers and the lead's roster.
+fn eligible<'a>(
+    daemon: &'a Daemon,
+    agent: Option<&Value>,
+    engine_id: &str,
+    from_agent_id: &str,
+    level: &str,
+) -> Result<&'a crate::acp::Engine> {
+    if let Some(agent) = agent {
         let name = field(agent, "name");
         if field(agent, "id") == from_agent_id {
             return Err(Error::invalid(
@@ -231,7 +247,7 @@ async fn check_target<'a>(
             )));
         }
     }
-    let engine = daemon.engine(&engine_id)?;
+    let engine = daemon.engine(engine_id)?;
     if !workspace::engine_installed(engine) {
         return Err(Error::conflict(format!(
             "Engine {} is not installed. Pick an installed engine",
@@ -244,11 +260,7 @@ async fn check_target<'a>(
             engine.name
         )));
     }
-    Ok(Checked {
-        space,
-        engine,
-        agent,
-    })
+    Ok(engine)
 }
 
 /// What the card shows about the target.
@@ -504,6 +516,198 @@ async fn pending(db: &mut SqliteConnection, id: &str, action: &str) -> Result<Va
     }
     upgrade(&mut handoff);
     Ok(handoff)
+}
+
+/// Ends a handoff's turn in its session: only the target agent's turns count, and `done` is final.
+pub(crate) async fn on_turn(
+    db: &mut SqliteConnection,
+    chat: &Chat,
+    agent_id: &str,
+    stop: &str,
+    error: Option<&str>,
+    reply: &str,
+) -> Result<()> {
+    let (Kind::Session, Some(id)) = (chat.kind, chat.data["handoff_id"].as_str()) else {
+        return Ok(());
+    };
+    let Ok((mut handoff, _)) = store::get(db, "handoff", id).await else {
+        return Ok(());
+    };
+    if handoff["agent"]["id"] != agent_id || handoff["status"] == "done" {
+        return Ok(());
+    }
+    if stop == "completed" {
+        let mut waiting = false;
+        for kind in ["question", "permission"] {
+            waiting |= store::list(db, kind, Some(chat.id()))
+                .await?
+                .iter()
+                .any(|card| card["state"] == "pending" && card["agent_id"] == agent_id);
+        }
+        handoff["status"] = json!(if waiting { "working" } else { "done" });
+        handoff["error"] = Value::Null;
+        if !waiting {
+            handoff["result"] = json!(reply.chars().take(8000).collect::<String>());
+        }
+    } else {
+        handoff["status"] = json!("failed");
+        handoff["error"] = json!(error.unwrap_or("Stopped"));
+    }
+    store::save(db, &handoff).await?;
+    emit_handoff(db, &handoff, "handoff.updated").await?;
+    if handoff["status"] != "done" {
+        return Ok(());
+    }
+    let external = field(&handoff, "chat_external_id");
+    let origin = match parse_chat_kind(field(&handoff, "chat_kind"))? {
+        // `ensure` would leave a stray row behind for a deleted session.
+        Kind::Session => store::get(db, "session", external)
+            .await
+            .map(|(data, _)| Chat {
+                kind: Kind::Session,
+                data,
+            })
+            .ok(),
+        kind => chat::ensure(db, kind, external).await.ok(),
+    };
+    if let Some(origin) = origin {
+        let text = format!(
+            "{} finished “{}”:\n\n{}",
+            field(&handoff["agent"], "name"),
+            field(&handoff, "title"),
+            field(&handoff, "result")
+        );
+        chat::write_message(
+            db,
+            &origin,
+            json!({"kind":"system"}),
+            json!([{"type":"text","text":text}]),
+            "completed",
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// For a turn that broke before it could record its own end.
+pub(crate) async fn turn_failed(
+    daemon: &Daemon,
+    chat: &Chat,
+    agent_id: &str,
+    error: &str,
+) -> Result<()> {
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    on_turn(&mut tx, chat, agent_id, "failed", Some(error), "").await?;
+    tx.commit().await?;
+    hub::notify(daemon);
+    Ok(())
+}
+
+/// The lead's view of who can take work. Never includes busy state: the preamble is hashed.
+pub(crate) async fn roster(
+    db: &mut SqliteConnection,
+    daemon: &Daemon,
+    chat: &Chat,
+    agent_id: &str,
+) -> Result<String> {
+    let space_id = resolve_space_id(db, chat, agent_id, None).await?;
+    let Ok((space, _)) = workspace::get_space(db, &space_id).await else {
+        return Ok(String::new());
+    };
+    let level = crate::access::level(db, chat).await?;
+    let mut agents = store::list(db, "agent", None).await?;
+    agents.sort_by_key(|agent| {
+        (
+            field(agent, "name").to_lowercase(),
+            field(agent, "id").to_owned(),
+        )
+    });
+    let (mut inside, mut outside) = (vec![], vec![]);
+    for agent in &agents {
+        let engine_id = field(agent, "engine_id");
+        let Ok(engine) = eligible(daemon, Some(agent), engine_id, agent_id, level) else {
+            continue;
+        };
+        let line = format!(
+            "- {} ({}, {})\n",
+            field(agent, "name"),
+            field(agent, "role"),
+            engine.name
+        );
+        let member = space["agent_ids"]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&agent["id"]));
+        if member {
+            inside.push(line);
+        } else {
+            outside.push(line);
+        }
+    }
+    let engines: Vec<&str> = daemon
+        .engines
+        .iter()
+        .filter(|engine| {
+            let id = engine.id();
+            let implicit = agents.iter().find(|agent| agent["implicit_engine"] == id);
+            eligible(daemon, implicit, &id, agent_id, level).is_ok()
+        })
+        .map(|engine| engine.name.as_str())
+        .collect();
+    let mut text = String::from("Handoffs (`handoff` tool). Agents in this space:\n");
+    text.push_str(&inside.concat());
+    text.push_str("Other agents:\n");
+    text.extend(outside.iter().take(20).map(String::as_str));
+    if outside.len() > 20 {
+        text.push_str(&format!("and {} more\n", outside.len() - 20));
+    }
+    text.push_str(&format!("Installed engines: {}\n", engines.join(", ")));
+    text.push_str("Do small work yourself. Offer a handoff when another agent's role fits clearly better, the work can run separately, or an independent check is useful. Prefer an agent in the space, then an existing one, then a new one. Never say work was handed off before the user accepts. ");
+    text.push_str(if chat.kind == Kind::Session {
+        "Splitting work among agents already in the space stays `goal_propose`; otherwise one handoff per piece.\n"
+    } else {
+        "Offer one handoff per piece.\n"
+    });
+    Ok(text)
+}
+
+/// The chat's latest handoffs, sent every turn so the lead learns how they ended.
+pub(crate) async fn outcomes(db: &mut SqliteConnection, chat_id: &str) -> Result<String> {
+    let mut rows = store::list(db, "handoff", Some(chat_id)).await?;
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    rows.sort_by(|a, b| field(a, "created_at").cmp(field(b, "created_at")));
+    let mut text = String::from("Latest handoffs from this chat:\n");
+    for mut row in rows.into_iter().rev().take(5) {
+        upgrade(&mut row);
+        let state = match field(&row, "state") {
+            "accepted" => row["status"].as_str().unwrap_or("accepted"),
+            other => other,
+        };
+        let detail = match state {
+            "done" => field(&row, "result"),
+            "failed" => field(&row, "error"),
+            _ => "",
+        };
+        let detail: String = detail
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(500)
+            .collect();
+        text.push_str(&format!(
+            "- “{}” to {}: {state}",
+            field(&row, "title"),
+            field(&row["agent"], "name")
+        ));
+        if !detail.is_empty() {
+            text.push_str(&format!(" — {detail}"));
+        }
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 struct Origin {

@@ -375,7 +375,7 @@ pub async fn run(
     trigger: &str,
 ) -> Value {
     let agent = reservation.agent.clone();
-    let outcome = run_turn(daemon, &chat, &mut reservation, text, trigger).await;
+    let outcome = run_reported(daemon, &chat, &mut reservation, text, trigger).await;
     drop(reservation);
     let _ = status(daemon, &chat, &agent, false).await;
     if let Some((next_res, next_text, next_trigger)) = next_queued(daemon, &chat, &agent).await {
@@ -397,7 +397,7 @@ async fn run_loop(
 ) {
     loop {
         let agent = reservation.agent.clone();
-        let _ = run_turn(&daemon, &chat, &mut reservation, &text, &trigger).await;
+        let _ = run_reported(&daemon, &chat, &mut reservation, &text, &trigger).await;
         drop(reservation);
         let _ = status(&daemon, &chat, &agent, false).await;
         let Some((next_res, next_text, next_trigger)) = next_queued(&daemon, &chat, &agent).await
@@ -408,6 +408,21 @@ async fn run_loop(
         text = next_text;
         trigger = next_trigger;
     }
+}
+
+async fn run_reported(
+    daemon: &Arc<Daemon>,
+    chat: &Chat,
+    reservation: &mut Reservation,
+    task: &str,
+    trigger: &str,
+) -> Result<Value> {
+    let outcome = run_turn(daemon, chat, reservation, task, trigger).await;
+    if let Err(error) = &outcome {
+        let agent = &reservation.agent;
+        let _ = crate::goal::handoff::turn_failed(daemon, chat, agent, &error.to_string()).await;
+    }
+    outcome
 }
 
 pub async fn mark_queued(
@@ -486,6 +501,15 @@ pub(crate) async fn next_queued(
                 let _ = budget::reconcile(&mut tx, Some(chat.space()), Some(agent_id)).await;
             }
             mark_queued(&mut tx, chat, &items, "failed", Some(&error.2)).await;
+            let _ = crate::goal::handoff::on_turn(
+                &mut tx,
+                chat,
+                agent_id,
+                "failed",
+                Some(&error.2),
+                "",
+            )
+            .await;
             let _ = tx.commit().await;
             hub::notify(daemon);
             None
@@ -892,6 +916,11 @@ async fn compose_prompt(
     memory_tools: bool,
 ) -> Result<(String, String, Value)> {
     let mut db = store::connection().await?;
+    let leads = match chat.kind {
+        Kind::Session => agent["can_lead"] == true,
+        Kind::Agent => !crate::home::is_home(&mut db, chat).await,
+        Kind::Issue => false,
+    };
     let mut static_preamble = String::new();
     static_preamble.push_str(&format!(
         "Agent: {} ({})\n{}",
@@ -946,6 +975,11 @@ async fn compose_prompt(
             ));
         }
     }
+    if leads {
+        let roster =
+            crate::goal::handoff::roster(&mut db, daemon, chat, field(agent, "id")).await?;
+        static_preamble.push_str(&roster);
+    }
     let learning = if !crate::memory::memory_on(&mut db, field(agent, "id")).await {
         "disabled"
     } else if !memory_tools {
@@ -978,6 +1012,9 @@ async fn compose_prompt(
                 ));
             }
         }
+    }
+    if leads {
+        prompt.push_str(&crate::goal::handoff::outcomes(&mut db, chat.id()).await?);
     }
     let (notes, retrieval) = crate::memory::recall(
         daemon,
@@ -1143,6 +1180,19 @@ async fn run_turn(
         }
     }
     chat::save_message(&mut tx, &msg).await?;
+    let answer = msg["parts"]
+        .as_array()
+        .and_then(|parts| parts.iter().rfind(|part| part["type"] == "text"))
+        .map_or("", |part| field(part, "text"));
+    crate::goal::handoff::on_turn(
+        &mut tx,
+        chat,
+        &reservation.agent,
+        stop,
+        msg["error"].as_str(),
+        answer,
+    )
+    .await?;
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
         .execute(&mut *tx)
         .await?;

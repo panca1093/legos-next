@@ -542,6 +542,8 @@ pub async fn recover() -> Result<()> {
         .execute(&mut *tx).await?;
     sqlx::query("UPDATE entities SET data=json_set(data,'$.phase','blocked','$.reason','interrupted by a daemon restart') WHERE kind='goal' AND json_extract(data,'$.status')='running' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='budget_wait' AND waiting.parent=entities.id)")
         .execute(&mut *tx).await?;
+    sqlx::query("UPDATE entities SET data=json_set(data,'$.status','failed','$.error','interrupted by a daemon restart') WHERE kind='handoff' AND json_extract(data,'$.state')='accepted' AND json_extract(data,'$.status')='working' AND NOT EXISTS (SELECT 1 FROM entities waiting WHERE waiting.kind='question' AND waiting.parent=json_extract(entities.data,'$.session_id') AND json_extract(waiting.data,'$.state')='pending')")
+        .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
