@@ -40,9 +40,14 @@ export const HARNESS_NAMES: Record<Schema['CapabilityHarness'], string> = {
 };
 
 const fileName = (path?: string) => path?.split(/[\\/]/).pop();
-// shortcut: two same-harness sources with equal file names read alike; add more context if that shows up
-const sourceName = (source: Source, siblings: Source[]) => siblings.filter((other) => other.harness === source.harness).length > 1 && source.path
-  ? `${HARNESS_NAMES[source.harness]} · ${fileName(source.path)}` : HARNESS_NAMES[source.harness];
+const rootName = (path?: string) => path?.split(/[\\/]/).slice(0, -1).filter((part) => part.startsWith('.')).at(-1) ?? path?.split(/[\\/]/).at(-2);
+/** Tells copies in one harness apart without showing a local path: by file name, else by the folder that holds them. */
+function sourceName(source: Source, siblings: Source[]) {
+  const name = HARNESS_NAMES[source.harness];
+  const others = siblings.filter((other) => other !== source && other.harness === source.harness);
+  if (!others.length || !source.path) return name;
+  return `${name} · ${others.some((other) => fileName(other.path) === fileName(source.path)) ? rootName(source.path) : fileName(source.path)}`;
+}
 
 const pill = 'flex items-center gap-1 rounded-ds-pill border px-3 py-1 text-label font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]';
 const pillState = (on: boolean) => on ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]';
@@ -149,14 +154,18 @@ export function FoundInHarnesses({
     const settle = (outcome?: Outcome) => setOutcomes((previous) => {
       const next = { ...previous };
       if (outcome) next[source.source_id] = outcome;
-      else delete next[source.source_id];
+      else {
+        delete next[source.source_id];
+        // Added from here, so an earlier refusal of another source no longer describes the item.
+        for (const other of item.sources) if (next[other.source_id]?.conflict !== undefined) delete next[other.source_id];
+      }
       return next;
     });
     try {
       if (keep) {
         await copyCapability(api, source.source_id);
         settle();
-        setNotice(`Copied ${item.name} to Studio. The original stays in ${HARNESS_NAMES[source.harness]}.`);
+        setNotice(`Copied ${item.name} to Studio. The original stays in ${sourceName(source, item.sources)}.`);
         onChanged();
       } else if (source.confirmation) {
         const result = await moveCapability(api, source.source_id, source.confirmation);
@@ -164,7 +173,7 @@ export function FoundInHarnesses({
         else {
           // The daemon's partial detail can name local paths, so only the outcome is kept.
           settle(result.kind === 'partial' ? {} : undefined);
-          if (result.kind === 'moved') setNotice(`Moved ${item.name} to Studio. ${HARNESS_NAMES[source.harness]} no longer has the original.`);
+          if (result.kind === 'moved') setNotice(`Moved ${item.name} to Studio. ${sourceName(source, item.sources)} no longer has the original.`);
           onChanged();
         }
       }
@@ -205,7 +214,7 @@ export function FoundInHarnesses({
     const choose = (source: Source) => setAdding({ source, keep: source !== problem && !imported(source), open: true });
     const label = problem ? 'Try again' : options.every(imported) ? 'Move' : 'Add';
     const reviewed = mine?.source;
-    const name = reviewed && HARNESS_NAMES[reviewed.harness];
+    const name = reviewed && sourceName(reviewed, item.sources);
     const copies = Boolean(reviewed && canCopy(reviewed));
     const moves = Boolean(reviewed && canMove(reviewed));
     return (
@@ -238,7 +247,7 @@ export function FoundInHarnesses({
           </>}
         </SettingsRow>
         {problem && !open && <p role="status" className="px-1 pb-3 text-body-sm text-[var(--warn)]">{saved(problem)
-          ? `Added to Studio, but still in ${HARNESS_NAMES[problem.harness]}.` : `Not added. ${outcomes[problem.source_id].conflict}`}</p>}
+          ? `Added to Studio, but still in ${sourceName(problem, item.sources)}.` : `Not added. ${outcomes[problem.source_id].conflict}`}</p>}
         <Reveal open={open}>
           {reviewed && <div ref={open ? panel : undefined} role="group" aria-label={`Add ${item.name}`}
             className="mb-3 space-y-3 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm"

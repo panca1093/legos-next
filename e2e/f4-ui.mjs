@@ -90,23 +90,23 @@ try {
   assert.equal(await page.getByRole('heading', { name: 'Space memory' }).count(), 1);
   step('Memory tab lists the space notes');
 
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Add memory' }).click();
   await page.getByLabel('Note title').fill('Branch names');
   await page.getByLabel('Note details').fill('Use job/<agent>-<slug>; never push to main.');
   await page.getByRole('button', { name: 'Save note' }).click();
   await page.getByText('Branch names').waitFor();
   step('add a note');
 
-  await page.getByRole('button', { name: /Error handling/ }).click();
+  await page.getByRole('button', { name: /^Error handling/ }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Note details').fill('Wrap errors with context; never log card data.');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Wrap errors with context; never log card data.').waitFor();
-  await page.getByRole('button', { name: 'Pin', exact: true }).click();
-  await page.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Pin Error handling' }).click();
+  await page.getByRole('button', { name: 'Unpin Error handling' }).waitFor();
   step('edit with If-Match and pin');
 
-  await page.getByRole('button', { name: /Test commands/ }).click();
+  await page.getByRole('button', { name: /^Test commands/ }).click();
   await page.screenshot({ path: join(shots, 'f4-memory-light.png') });
   await page.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('status').getByText(/Deleted/).waitFor();
@@ -125,7 +125,7 @@ try {
   await openInspector();
   await page.getByRole('button', { name: 'Space memory' }).click();
   await page.getByText('Deploy window').waitFor();
-  await page.getByRole('button', { name: /Deploy window/ }).click();
+  await page.getByRole('button', { name: /^Deploy window/ }).click();
   await page.screenshot({ path: join(shots, 'f4-memory-dark.png') });
   step('dark theme');
 
@@ -136,7 +136,8 @@ try {
   await proto.getByRole('tab', { name: 'Space memory' }).click();
   await proto.getByText('Auto-memory enabled').waitFor();
   await proto.screenshot({ path: join(shots, 'f4-prototype-memory-light.png') });
-  await proto.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Dark theme' }).click();
+  await proto.getByRole('button', { name: 'Account menu' }).click();
+  await proto.getByRole('button', { name: 'Dark theme', exact: true }).click();
   await proto.mouse.click(280, 631);
   await sleep(600);
   await proto.screenshot({ path: join(shots, 'f4-prototype-memory-dark.png') });

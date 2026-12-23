@@ -106,6 +106,7 @@ function MonthlyLimits() {
 }
 
 type Device = { id: string; name: string; paired: string; phone?: boolean; allowed: boolean };
+const whenOn = 'allowed once the terminal is on';
 const initialDevices: Device[] = [
   { id: 'd1', name: 'Legos Studio on Mac', paired: '22 Dec, 09:14', allowed: false },
   { id: 'd2', name: 'Legos Studio on Mac', paired: '18 Dec, 21:40', allowed: false },
@@ -124,8 +125,8 @@ function Devices() {
       <SettingsRow icon={SquareTerminal} label="Terminal on this server" detail={node ? 'Devices you allow below can open a terminal' : 'Off for every device'}>
         <Switch label="Terminal on this server" checked={node} onChange={setNode} />
       </SettingsRow>
-      <SettingsRow icon={Laptop} label="This device" detail={!node ? 'Legos Studio on Mac' : here ? 'Legos Studio on Mac · can open terminals' : 'Legos Studio on Mac · no terminal'}>
-        <Switch label="Terminal for this device" checked={here && node} disabled={!node} onChange={setHere} />
+      <SettingsRow icon={Laptop} label="This device" detail={`Legos Studio on Mac · ${here ? node ? 'can open terminals' : whenOn : 'no terminal'}`}>
+        <Switch label="Terminal for this device" checked={here} onChange={setHere} />
       </SettingsRow>
       {pairing && (
         <SettingsRow icon={Smartphone} label="Tablet wants to connect" detail="Check that you started this">
@@ -144,9 +145,9 @@ function Devices() {
             <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
               {devices.map((device) => (
                 <li key={device.id}>
-                  <SettingsRow icon={device.phone ? Smartphone : Laptop} label={device.name} detail={`Paired ${device.paired}`}>
+                  <SettingsRow icon={device.phone ? Smartphone : Laptop} label={device.name} detail={`Paired ${device.paired}${device.allowed && !node ? ` · ${whenOn}` : ''}`}>
                     <button type="button" className={BTN.quietSm} onClick={() => setRemoving(device.id)}>Remove<span className="sr-only"> {device.name}, paired {device.paired}</span></button>
-                    <Switch label={`Terminal for ${device.name}, paired ${device.paired}`} checked={device.allowed && node} disabled={!node}
+                    <Switch label={`Terminal for ${device.name}, paired ${device.paired}`} checked={device.allowed}
                       onChange={(allowed) => setDevices(devices.map((entry) => entry.id === device.id ? { ...entry, allowed } : entry))} />
                   </SettingsRow>
                   <Reveal open={removing === device.id}>

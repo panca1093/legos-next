@@ -98,7 +98,7 @@ function DocumentFrame({ label, file, detail, text, dirty, editing, saved, canEd
         <Button variant="quiet" size="sm" icon="x" onClick={onCancel}>Cancel</Button>
         <Button variant="accent" size="sm" icon="check" disabled={saveDisabled} onClick={onSave}>Save</Button>
       </div>
-    </div> : <Markdown document text={text.replace(/^---\n[\s\S]*?\n---\n/, '')} />}
+    </div> : text ? <Markdown document text={text.replace(/^---\n[\s\S]*?\n---\n/, '')} /> : <p className={muted}>{file.split('/').pop()} is empty.</p>}
   </section>;
 }
 
@@ -241,7 +241,8 @@ function SkillText({ api, skill, archived, onSaved }: { api: Client; skill: Skil
     setFailure(undefined);
     try {
       await api.request(`/skills/${encodeURIComponent(skill.slug!)}`, 'PUT', { files: { ...draft.files, 'SKILL.md': draft.text } });
-      setDraft((current) => ({ ...current!, files: { ...current!.files, 'SKILL.md': draft.text } }));
+      // This entry belongs to the old hash; the saved text is read back under its own.
+      setDraft((current) => ({ ...current!, text: current!.files['SKILL.md'] ?? '' }));
       setEditing(false);
       onSaved();
     } catch (err) { setFailure({ message: errorText(err), save: true }); }
@@ -249,7 +250,7 @@ function SkillText({ api, skill, archived, onSaved }: { api: Client; skill: Skil
   }
 
   const info = documentInfo(skillFileName(skill), skill);
-  return <DocumentFrame label={info.label} file={skillFileName(skill)} detail={info.detail} text={draft && (draft.text || 'SKILL.md unavailable.')}
+  return <DocumentFrame label={info.label} file={skillFileName(skill)} detail={info.detail} text={draft?.text}
     dirty={dirty} editing={editing} saved={false} canEdit={Boolean(draft?.canEdit) && !archived} saveDisabled={saving || !dirty}
     onEdit={() => setEditing(true)} onStop={() => setEditing(false)}
     onCancel={() => { setEditing(false); setFailure(undefined); setDraft((current) => ({ ...current!, text: current!.files['SKILL.md'] ?? '' })); }}

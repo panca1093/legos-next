@@ -844,6 +844,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
     const scope = closing ? scopeOf(closing) : null;
     const next = tabs.filter((item) => item.key !== key);
+    if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
     const previous = closing?.kind === 'agentfile' && key === active
       ? [...back].reverse().find((item) => next.some((entry) => entry.key === item)) : undefined;
     if (previous) {
@@ -851,7 +852,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       setActive(previous);
       return;
     }
-    if (key === lastNonTerminal.current) lastNonTerminal.current = next.filter((item) => item.kind !== 'terminal').at(-1)?.key || '';
     if (key !== active) {
       setTabs(next);
       return;
@@ -1553,6 +1553,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                     onSaved={async () => { await loadWorkspace(); }} />
                 </div>
               </div>}
+              {fileTab && !fileAgent && agents.length > 0 && <div className="startup" role="status">This agent is no longer available.</div>}
               {conversation && <div className="conversation" hidden={isCodeTab(tab) || Boolean(fileTab)}>
                 {chatThread}
               </div>}

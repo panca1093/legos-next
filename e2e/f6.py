@@ -157,7 +157,7 @@ def queued_issues(node, root, patch, cards):
     script = json.loads(script_path.read_text())
     script["Iris"] = [[{"mcp":"issue_report","args":{"status":"done","summary":"Ready","verdict":"approve"}}]]
     script_path.write_text(json.dumps(script))
-    goal = propose(node, space, "Propose the goal", "f6-goal")
+    goal = propose(node, space, "Propose the goal", "f6-goal", {})
     target = f"/goals/{goal['id']}"
     eventually(cards, lambda rows: any(row["scope_id"] == space for row in rows))
     call(f"{target}/start", "POST", expected=202)

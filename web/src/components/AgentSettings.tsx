@@ -131,8 +131,9 @@ function HomeAccess({ api, accessPath, engine }: { api: Client; accessPath: stri
   ];
   const detail = error || (askOnly ? 'This engine asks before every change at any level.' : ACCESS_LEVELS.find((item) => item.id === access?.level)?.desc);
   return <SettingsRow icon={ShieldCheck} label="Home chat access" detail={detail && <span role={error ? 'alert' : undefined}>{detail}</span>}>
-    <Select label="Home chat access" value={access?.level ?? ''} placeholder={error ? 'Unavailable' : 'Loading…'} options={options} disabled={saving || !access}
-      onChange={(next) => void load(next === 'default' ? null : next as Schema['AccessLevel'])} />
+    {error && !access ? <Button variant="quiet" size="sm" onClick={() => void load()}>Retry</Button>
+      : <Select label="Home chat access" value={access?.level ?? ''} placeholder="Loading…" options={options} disabled={saving || !access}
+      onChange={(next) => void load(next === 'default' ? null : next as Schema['AccessLevel'])} />}
   </SettingsRow>;
 }
 

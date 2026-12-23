@@ -41,7 +41,7 @@ Show loading, empty, unavailable and failed states separately. A failed scan say
 | Section | What the user can do |
 |---|---|
 | Overview | Edit name, role and avatar. Inspect harness, model, effort, Home chat access and schedules. Show readable schedule times with zone and retain the underlying expression. Link to organization and budget controls. Preserve protected, archived, restore and delete behavior with explicit confirmation. |
-| Instructions | Read and edit SOUL.md and AGENTS.md separately. Preview role defaults and proposed changes. Require owner review before replacing personalized content. Preserve unsaved edits on errors. |
+| Instructions | Read and edit SOUL.md and AGENTS.md separately. Role defaults open as an unsaved draft with a warning, and nothing changes until Save (owner, 2026-12-24). Changes proposed by an agent show a before and after comparison and need the owner's approval. Preserve unsaved edits on errors. |
 | Memory | Distinguish agent notes from notes shared with an explicitly selected space. Show provenance and saved or recalled state when available. Do not imply a recalled note entered the prompt. Explain pending notes and show “No memories saved” when empty. Keep task-specific review results in task history. |
 | Apps & skills | Show the next-session delivery decision, source, limits and reason for each capability. Offer eligible grants and links to Studio management. Reuse the same catalog and policy controls. Never duplicate credential entry in the inspector. |
 

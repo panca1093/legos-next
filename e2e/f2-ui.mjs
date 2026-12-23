@@ -386,6 +386,11 @@ precmd() {
   await ownerPage.getByRole('switch', { name: 'Terminal on this Mac', exact: true }).click();
   await toggle(ownerPage).waitFor({ state: 'hidden' });
   assert.equal((await api('/terminals', 'GET', undefined, 403)).detail, 'terminal_disabled');
+  await ownerPage.getByText('F2 owner · allowed once the terminal is on', { exact: true }).waitFor();
+  await guestGrant.click();
+  await ownerPage.getByText(/^Paired .* · allowed once the terminal is on$/).waitFor();
+  await guestGrant.click();
+  await ownerPage.getByText(/^Paired .* · allowed once the terminal is on$/).waitFor({ state: 'detached' });
 
   const remotePage = await studioPage(pair, 'remote');
   await settings(remotePage);

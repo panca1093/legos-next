@@ -26,6 +26,7 @@ export LEGOS_FAKE_PROMPT_LOG="$(node -p 'require("os").tmpdir()')/legos-verify-$
 
 - **Identity and permission changes** — run `python3 e2e/g11-identity.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Expect warm prompt, proposal, restart, isolation and effective permission checks to pass.
 - **Review and move** — launch and doctor per index. Run `node e2e/g11-ui.mjs "$RUN_ID"`. Check both themes, draft preservation, schedule, access, promotion, archive protection, restore and deletion.
+- **Files and recovery** — with a fresh launch, run `node e2e/g13-files-ui.mjs "$RUN_ID"`. It checks file tabs (clearing a private skill, returning to an earlier version, closing after the terminal, an archived agent), keyboard focus when a note moves, retrying a failed access read, telling two copies in one harness apart, and adding from another source after a refused move.
 - **Learn and recall** — run `node e2e/g11-memory.mjs "$RUN_ID"`. Expect live refresh, retry, delayed-read and later prompt checks. Clean up per index and confirm screenshots survived.
 - **Restart** — run `python3 e2e/g11-promotion.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine`. Confirm both agents recall the moved lesson only in the destination.
 - **Failure paths** — run `cargo test --locked --manifest-path daemon/Cargo.toml` for filesystem failures, prompt budgets, settlement, review gates and rollback.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F4 + F1: a note saved inside a goal stays pending, is saved when the goal ends `done` and deleted when it is discarded.
+"""F4 + F1: a note saved inside a goal waits for the owner after the goal ends `done`, and goes away when it is discarded.
 
 Usage: python3 e2e/f4-goal.py --studio daemon/target/debug/studio --fakeengine daemon/target/fakeengine
 """
@@ -40,24 +40,30 @@ def acceptance(studio, directory):
     def notes(space):
         return studio.call(f"/memory?scope=space&scope_id={space}")[1]["items"]
 
-    kept = propose(studio, spaces[0], "Propose the kept goal", "propose-1")
+    def proposals(space):
+        return studio.call(f"/memory?scope=space&scope_id={space}&review=pending")[1]["items"]
+
+    kept = propose(studio, spaces[0], "Propose the kept goal", "propose-1", {})
     studio.call(f"/goals/{kept['id']}/start", "POST", expected=202)
     review = wait(studio, f"/goals/{kept['id']}", lambda g: g["status"] in ("review", "discarded"))
     assert review["status"] == "review", review
-    (note,) = notes(spaces[0])
+    assert notes(spaces[0]) == []
+    (note,) = proposals(spaces[0])
     assert note["state"] == "pending" and note["goal_id"] == kept["id"] and note["saved_by"].startswith("agent:"), note
     done = studio.call(f"/goals/{kept['id']}/accept", "POST", expected=200, key="accept-1")[1]
     assert done["status"] == "done", done
-    (note,) = notes(spaces[0])
-    assert note["state"] == "saved" and "goal_id" not in note, note
-    print("PASS a note saved inside a goal is pending in review and saved when the goal is done", flush=True)
+    assert notes(spaces[0]) == [], "finishing the goal does not replace the owner's approval"
+    studio.call(f"/memory/{note['id']}/review", "POST", {"decision": "approve"}, 200)
+    (approved,) = notes(spaces[0])
+    assert approved["id"] == note["id"] and approved["state"] == "saved", approved
+    print("PASS a note from a goal waits for the owner after the goal is done and is saved on approval", flush=True)
 
-    dropped = propose(studio, spaces[1], "Propose the dropped goal", "propose-2")
+    dropped = propose(studio, spaces[1], "Propose the dropped goal", "propose-2", {})
     studio.call(f"/goals/{dropped['id']}/start", "POST", expected=202)
     review = wait(studio, f"/goals/{dropped['id']}", lambda g: g["status"] in ("review", "discarded"))
-    assert review["status"] == "review" and [n["state"] for n in notes(spaces[1])] == ["pending"]
+    assert review["status"] == "review" and [n["state"] for n in proposals(spaces[1])] == ["pending"]
     assert studio.call(f"/goals/{dropped['id']}/cancel", "POST", expected=202)[1]["status"] == "discarded"
-    assert notes(spaces[1]) == []
+    assert notes(spaces[1]) == [] and proposals(spaces[1]) == []
     print("PASS a discarded goal deletes its pending notes", flush=True)
 
 

@@ -87,9 +87,7 @@ function ReviewNoteCard({ note, onBack }: { note: ReviewNote; onBack?: () => voi
   </div>;
 }
 
-export function CodeEditor({ content, language = '', notes, added, onLine, onBack, onChange, label }: {
-  onChange?: (text: string) => void;
-  label?: string;
+export function CodeEditor({ content, language = '', notes, added, onLine, onBack }: {
   content: string;
   language?: string;
   notes?: readonly ReviewNote[];
@@ -98,12 +96,6 @@ export function CodeEditor({ content, language = '', notes, added, onLine, onBac
   onBack?: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const editor = useRef<EditorView | null>(null);
-  const initial = useRef(content);
-  initial.current = content;
-  const changed = useRef(onChange);
-  changed.current = onChange;
-  const editable = Boolean(onChange);
   const lineChanged = useRef(onLine);
   lineChanged.current = onLine;
   const widgets = useMemo(() => (notes || []).map((note) => {
@@ -116,14 +108,11 @@ export function CodeEditor({ content, language = '', notes, added, onLine, onBac
     if (!container.current) return;
     const parser = languages[language.toLowerCase()]?.[1];
     const state = EditorState.create({
-      doc: initial.current,
+      doc: content,
       extensions: [
-        EditorState.readOnly.of(!editable),
-        EditorView.editable.of(editable),
-        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': label ?? 'Read-only source', ...(editable ? { role: 'textbox' } : {}) }),
-        ...(editable ? [EditorView.lineWrapping, EditorView.updateListener.of(update => {
-          if (update.docChanged) changed.current?.(update.state.doc.toString());
-        })] : []),
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': 'Read-only source' }),
         ...(parser ? [StreamLanguage.define(parser), highlighting] : []),
         gutter({
           class: 'code-change-gutter',
@@ -143,21 +132,13 @@ export function CodeEditor({ content, language = '', notes, added, onLine, onBac
       ],
     });
     const view = new EditorView({ state, parent: container.current });
-    editor.current = view;
     const first = widgets[0]?.note.line;
     if (first && first <= state.doc.lines) {
       const anchor = state.doc.line(first).from;
       view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor) });
     } else lineChanged.current?.(1);
     return () => view.destroy();
-  }, [language, widgets, added, editable, label, editable ? null : content]);
-
-  useEffect(() => {
-    const view = editor.current;
-    if (editable && view && content !== view.state.doc.toString()) {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
-    }
-  }, [content, editable]);
+  }, [language, widgets, added, content]);
 
   return <div className="code-viewport" ref={container}>
     {widgets.map(({ note, element }) => createPortal(<ReviewNoteCard note={note} onBack={onBack} />, element, note.id))}

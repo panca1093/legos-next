@@ -93,10 +93,14 @@ async def acceptance(studio, wait_unload):
         if len(replies) >= 2:
             break
         time.sleep(0.1)
-    saved_by_agent = [n for n in studio.call("/memory")[1]["items"] if n["saved_by"] == f"agent:{agent['id']}"]
-    assert [n["body"] for n in saved_by_agent] == ["Staging uses port 9000"] and saved_by_agent[0]["state"] == "saved"
-    assert "Staging uses port 9000" in " ".join(replies), replies
-    print("PASS memory_save and memory_search work through the studio MCP tools", flush=True)
+    assert not [n for n in studio.call("/memory")[1]["items"] if n["saved_by"] == f"agent:{agent['id']}"], "an unverified space note waits for the owner"
+    [proposal] = studio.call(f"/memory?scope=space&scope_id={space['id']}&review=pending")[1]["items"]
+    assert proposal["body"] == "Staging uses port 9000" and proposal["saved_by"] == f"agent:{agent['id']}" and proposal["state"] == "pending"
+    studio.call(f"/memory/{proposal['id']}/review", "POST", {"decision": "approve"}, 200)
+    [approved] = [n for n in studio.call("/memory")[1]["items"] if n["saved_by"] == f"agent:{agent['id']}"]
+    assert approved["id"] == proposal["id"] and approved["state"] == "saved"
+    assert "Deploy window" in " ".join(replies) and "Staging uses port 9000" not in " ".join(replies), replies
+    print("PASS memory_save waits for the owner's approval and memory_search works through the studio MCP tools", flush=True)
 
     studio.call(f"/memory/{pinned['id']}", "DELETE", expected=204)
     studio.call(f"/memory/{pinned['id']}", expected=404)
@@ -110,7 +114,7 @@ async def acceptance(studio, wait_unload):
     events = await events_until(ws, lambda e: e["type"] == "memory.deleted")
     kinds = [e["type"] for e in events]
     assert kinds.count("memory.saved") >= 4 and kinds[-1] == "memory.deleted" and events[-1]["data"] == {"note_id": pinned["id"]}
-    assert any(e["topic"] == "node" and e["data"].get("scope") == "user" for e in events)
+    assert any(e["topic"] == "node" and e["data"].get("scope_key") == "user" for e in events)
     print("PASS memory.saved and memory.deleted arrive on the space topic, user notes on node", flush=True)
     await ws.close()
 

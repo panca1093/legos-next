@@ -48,6 +48,7 @@ const accessOptions = ACCESS_LEVELS.map(({ id, label }) => ({
 const paired = (device: Schema['Device']) => device.last_seen_at
   ? `Paired ${new Date(device.last_seen_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
   : 'Paired date unknown';
+const whenOn = ' · allowed once the terminal is on';
 const deviceIcon = (device: Schema['Device']) => /ios|iphone|ipad|android/i.test(device.platform ?? '') ? Smartphone : Laptop;
 
 function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
@@ -129,9 +130,9 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
       {current && (
         <div>
           <SettingsRow icon={deviceIcon(current)} label="This device"
-            detail={`${current.name}${enabled ? permitted(current) ? ' · can open terminals' : ' · no terminal' : ''}`}>
+            detail={`${current.name}${permitted(current) ? enabled ? ' · can open terminals' : whenOn : ' · no terminal'}`}>
             {removeButton(current)}
-            {canGrant && <Switch label="Terminal for this device" checked={enabled && permitted(current)} disabled={saving || !enabled}
+            {canGrant && <Switch label="Terminal for this device" checked={permitted(current)} disabled={saving}
               onChange={(next) => void updateTerminal(next, current.id)} />}
           </SettingsRow>
           {confirmRemove(current)}
@@ -155,11 +156,11 @@ function Devices({ api, terminalSettings, onTerminalChanged, pairRequests }:
               <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                 {others.map((device) => (
                   <li key={device.id}>
-                    <SettingsRow icon={deviceIcon(device)} label={device.name} detail={paired(device)}>
+                    <SettingsRow icon={deviceIcon(device)} label={device.name} detail={`${paired(device)}${permitted(device) && !enabled ? whenOn : ''}`}>
                       {canGrant && <>
                         {removeButton(device)}
                         <Switch label={`Terminal for ${device.name}, ${paired(device).replace('Paired', 'paired')}`}
-                          checked={enabled && permitted(device)} disabled={saving || !enabled}
+                          checked={permitted(device)} disabled={saving}
                           onChange={(next) => void updateTerminal(next, device.id)} />
                       </>}
                     </SettingsRow>

@@ -42,6 +42,9 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '' });
   const [open, setOpen] = useState(selectedNoteId || '');
+  const moveForm = useRef<HTMLDivElement>(null);
+  const moving = promotion?.note.id;
+  useEffect(() => { if (moving) moveForm.current?.querySelector('button')?.focus(); }, [moving]);
   useEffect(() => { if (selectedNoteId) setOpen(selectedNoteId); }, [selectedNoteId]);
   const [editing, setEditing] = useState<{ id: string; etag: string }>();
   const [undo, setUndo] = useState<{ note: Note; timer: ReturnType<typeof setTimeout> }>();
@@ -201,7 +204,7 @@ function ScopeMemory({ api, target, agents, refresh, onError, spaces = [], onSou
               <p className="whitespace-pre-wrap break-words text-body-sm text-[var(--ink-secondary)]">{displayedNote.body}</p>
               <p className="break-words text-label text-[var(--ink-muted)]">{byline}</p>
               {note.uses > 0 && <p className="text-label text-[var(--ink-muted)]">Recalled {note.uses} times · Prompt inclusion unknown</p>}
-              {move ? <div className="space-y-2">
+              {move ? <div ref={moveForm} className="space-y-2">
                 <div className="space-y-1 text-label font-medium text-[var(--ink)]">
                   <span className="block">Destination space</span>
                   <Select label="Destination space" align="left" value={move.spaceId} placeholder="Choose a space"
