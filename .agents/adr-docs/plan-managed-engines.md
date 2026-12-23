@@ -1,8 +1,10 @@
-# G7 · Engine connection fixes
+# Plan: Engine connection fixes
+
+Behaviour and decisions: [spec-managed-engines.md](spec-managed-engines.md)
 
 ## Status (2026-12-14)
 
-The sections below are the implementation handoff written before the review. Where they differ from this status, this status wins. The plan row is in [plan.md](plan.md) (G7).
+The sections below are the implementation handoff written before the review. Where they differ from this status, this status wins. The plan row is in [plan.md](../../docs/v0.3.0/plan.md) (G7).
 
 **Merged ([PR #54](https://github.com/panca1093/legos-next/pull/54)); the open items below still stand.** What it contains: Gemini CLI 0.73.0, Kimi Code 2.10.0, GitHub Copilot 1.0.125 and OpenCode 2.4.3 as managed npm registry entries; Pi readiness; local browser sign-in with code fallbacks; three square onboarding cards and all eight engines in Hire agent; macOS Keychain API key sign-in for Claude Code, Antigravity, Gemini CLI and OpenCode (§5 asked for the three onboarding engines; Codex is left out and Gemini and OpenCode were added).
 

@@ -1,22 +1,47 @@
-# G12 · MCP and skills manager
+# Spec: Skills and MCP
 
-## Status (2026-12-19)
+## Baseline (v0.2.0)
 
-**Revised 2026-12-19 (owner): Studio manages connectors like Orca.** One "Add apps" catalog, the same in Settings and in the agent drawer; Studio is the OAuth client for catalog apps in this row; connectors are Studio-wide and assigned to agents. See §1.1 and D59–D63, which replace D50 and D56 where they disagree. Branch `codex/g12-mcp-skills` keeps the contract (`api/openapi.yaml`), discovery (`daemon/src/harness.rs`) and the Settings prototype; the catalog, sign-in and drawer flow are added on top.
+| # | Topic | Decision | Paperclip reference | Why for Legos |
+|---|---|---|---|---|
+| D7 | Skills | P1 skill library (versioned `SKILL.md` folders, delivered through ACP `additionalDirectories`); P2 Skill Studio (edit, saved test inputs, compare versions); managed in Settings (D19) | Skills Store (catalog + company library), immutable versions, trust levels derived from files, Skill Studio with saved test runs | Engines already discover skills; Legos only has to store, version and attach them |
+| D19 | MCP servers and skills | Managed in Settings. MCP servers: transport `stdio`/`sse`, tools, status, enabled. Skills: category, version, trigger, requires approval, assigned agents. Adding a `stdio` MCP server runs a command on the node, so it needs the same confirmation as an `exec` skill | — | Both extend what runs on the node |
+| D24 | MCP and skills gateway | Studio's MCP and skills list is the source of truth and can be installed into each coding agent's own config so servers work in every harness, with or without Studio running a session. The entry written into a harness is a `studio mcp-proxy <server>` stdio command that holds no secret; credentials stay encrypted in Studio and the node connects upstream. Settings has an ON/OFF toggle per server and per harness, enforced at the proxy. A server synced to a harness is not also injected into Studio's own sessions. Config location and format are verified one harness at a time (Claude, Codex, Gemini, then pi and Antigravity) | — | Connect Grafana, Jira, Slack once and use it from every agent, with the secrets out of dotfiles |
 
-**Proposed. Gateway, delivery and install are not built.** Plan and architecture spec for the owner to accept, change or cut. Decisions D48–D58 are proposals; they move into [adr.md](adr.md) and [spec.md](spec.md) only when accepted. The plan row is in [plan.md](plan.md) (G12). The agent page that shows an agent's tools is [G11](g11-plan.md).
+### 3.7 Skills library and Skill Studio (D7, D19) — PRD AG-1, AG-4
 
-**Prototype (2026-12-17):** `prototype/` → `?view=settings`, then MCP Connections: **Found in your harnesses** (Copy or Inherited) and, on each server, the harness scope, per-agent exceptions, the per-tool allow-list and Install in a harness; Plugin Skills shows the skills found. The agent page's Tools tab (G11) shows the read-only result. Code: `prototype/src/components/CapabilitiesSettings.tsx` (wired in `SettingsView.tsx`), mock data in `prototype/src/data/agentHome.ts`. Screenshots: `prototype/screenshots/g11-g12/`. Not done yet: the design system artifact and `design/system/` mirror for these patterns.
+A skill is a folder with `SKILL.md` (frontmatter `name`, `description` as routing logic) plus optional `references/`, `scripts/`, `assets/`. ACP v1 `session/new.additionalDirectories` is stable, and Claude Code and Codex discover skills under added directories, so delivery needs no adapter-specific code. Skills stay with the agent when its engine changes (PRD AG-4).
 
-**Owner goals (2026-12-17):**
+| Rule | P |
+|---|---|
+| Library at `<data>/skills/<slug>/<content-hash>/`; a version is immutable; editing creates a new hash | P1 |
+| Import from a folder or a git URL pinned to a commit; reject symlinks out of the folder | P1 |
+| Trust: `text` (only markdown) or `exec` (has `scripts/` or executable files); `exec` skills need your confirmation per agent | P1 |
+| Agents select skills; each turn passes the selected versions' directories in `additionalDirectories`; the run row records slug + hash | P1 |
+| Per-engine check: `engine:test` reports whether the engine lists the skill in `available_commands_update` | P1 |
+| Settings → Skills lists each skill with category, version, trigger, requires approval and assigned agents | P1 |
+| **Skill Studio:** edit, saved test inputs, run a test turn in a scratch space, compare outputs of two versions, restore | P2 |
 
-1. Skills and MCP servers that already exist in the local harnesses are found and brought into Studio by default.
-2. Anything added in Studio can also be installed in a harness the standard way (`~/.claude/skills` and so on).
-3. When an agent is given a skill or server its engine's harness does not have, it just works on that engine.
-4. Each agent's tools are managed per agent, down to which tools of a server it may call.
-5. One place to manage each thing; no duplicate cards or menus.
+**Accept:** swapping an agent's engine keeps its skills; a run row names the exact skill versions; an `exec` skill is not delivered before you confirm it.
 
-**Sources.** Legos code at `3353bbf` (v0.3.7). Checks run on this Mac on 2026-12-17 (§2). Orca at `a62628d8` (MIT), from a read-only research report on the local clone; Orca citations are the research's reading.
+### 3.16 MCP and skills gateway (D24)
+
+| Rule | Decision |
+|---|---|
+| Source of truth | The MCP servers and skills in Settings (D19). A server has a per-harness toggle (Claude, Codex, Gemini, pi, Antigravity) that is OFF until switched on |
+| Entry | Switching a harness ON writes one entry into that harness's own config: a stdio command `studio mcp-proxy <server>` with no secret in it. Switching it OFF, or deleting the server, removes only the entries Studio wrote |
+| Secrets | Credentials stay in Studio's encrypted store (`secret.key`). The proxy asks the node, which connects upstream; no token is written to any harness config |
+| Enforcement | The node checks the toggle on every proxy call, so turning a harness OFF takes effect without relying on the file edit alone, and every call is recorded in the activity log |
+| Availability | Synced servers work while the node's daemon is running. A harness started with the daemon stopped shows the server as unavailable, not as missing |
+| Sessions | A server synced to a harness is not also injected into Studio's own sessions for that harness, so tools never appear twice |
+| Confirmation | A `stdio` server needs the confirmation of D19 before it can be switched ON for any harness |
+| Drift | Studio reads each harness config back and shows entries that were edited or removed outside Studio; "Re-sync" rewrites them. An entry Studio did not write is never touched |
+| Verification | The config path, format, add and remove behaviour and whether a running harness picks the change up are verified one harness at a time, in the order Claude, Codex, Gemini, pi, Antigravity. A harness that is not verified shows "not supported yet" and is never written to |
+| Skills | The same pattern applies to skills, written into each harness's own skills directory once that harness is verified |
+
+**Accept:** switching Grafana ON for Claude makes its tools available in a Claude session started outside Studio, with no secret in the harness config; switching it OFF removes the entry and the tools; deleting the server removes every entry Studio wrote and nothing else; a hand-edited entry shows as drift; a `stdio` server cannot be switched ON before confirmation; an unverified harness cannot be written to.
+
+## MCP and skills manager (2026-12-19)
 
 ## 1. How Orca does it (what we copy)
 
@@ -164,27 +189,3 @@ Settings › MCP servers and Settings › Skills: the list with scope chips, a p
 | CP-11 | The same catalog and sign-in steps from Settings and from the agent drawer; from the drawer the agent ends allowed; state chips match | `e2e/g12-ui.mjs`, screenshots light and dark |
 | CP-12 | Composio: key sealed and never in an engine's config; curated list before a key; connect returns Composio's sign-in URL; an allowed agent gets one Composio gateway entry (fake Composio API) | `cargo test` |
 | CP-9 | **Owner-run, small token cost:** a gateway server works in one real Codex and one real Claude Code session, and an unassigned one is absent | Owner |
-
-## 6. Build order
-
-One branch and one PR, with checkpoint commits; the gateway is the largest step.
-
-| Step | Deliverable | Verify |
-|---|---|---|
-| U0 | Owner accepts or edits D48–D58 | Owner |
-| U1 | Scope and per-agent delivery; capabilities; revision hash | `cargo test` (CP-1, CP-6, CP-7) |
-| U2 | Gateway: lease route per server, sealed secrets, shared command servers, allow-lists, audit | `cargo test` (CP-2, CP-3) |
-| U3 | Discovery and Copy | `cargo test` (CP-4) |
-| U3b | Catalog data, OAuth client and sign-in routes; Composio key, app list and connect | `cargo test` (CP-10, CP-12) |
-| U4 | Install in harness with ledger and reconcile; migration of today's toggles | `cargo test` (CP-5) |
-| U5 | Prototype (shared catalog and sign-in steps in Settings and the drawer), design system, `web/` |  lint, type check, build, `ui-render-diff.mjs` |
-| U6 | verify-legos entry, `e2e/g12-ui.mjs`; owner-run CP-9 | CP-8, CP-9 |
-
-## 7. Risks and not verified
-
-- **Gateway size and latency**: every tool call goes through the daemon; command servers become daemon children. Measure on CP-9.
-- **Sign-in servers already signed in inside a harness** (claude.ai connectors, Codex OAuth) stay inherited and unscoped; to scope one, add the same app from the catalog and sign in through Studio (D61).
-- **OAuth variety**: not every vendor supports dynamic client registration; those need a pre-registered client id or stay key-only. Not checked per vendor.
-- **Pi** has no session MCP; Pi agents get no MCP servers unless Pi itself supports them (not verified).
-- **Kimi** http support and session skills, and **Copilot** session skills, are not verified.
-- **Plugins**: treated as inherited; whether individual plugin skills can be addressed inside each plugin cache is not verified.

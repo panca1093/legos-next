@@ -1,14 +1,14 @@
-# G11 · Agents and the agent manager
+# Spec: Agent manager
 
-## Status (2026-12-18)
+## Changes in v0.3.0
 
-**Planning only.** The owner confirmed role-specific souls, universal editable instructions, approval for agent-proposed instruction changes, role-based access suggestions with individual overrides, relevance-based retrieval, embedded reflection, move-only manual promotion and the three-state lifecycle in D47. G11 covers both Agent Memory and Space Memory. The implementation boundary is below. Formal ADR and spec updates are pending owner review. G12 owns MCP and skills management. G13 owns conversation continuity and heartbeat execution.
+These win over the baseline.
 
-**Prototype (2026-12-17):** `prototype/` → `?view=agents&agent=rhea` opens the agent page (Home, Chats, Tools, Files; the gear opens Settings with the harness, model and effort picker); **Open** on an agent card in the Agents view does the same; **Edit** opens the Edit panel, which renders the same `AgentSettings` component. Code: `prototype/src/components/AgentPage.tsx`, `AgentSettings.tsx`, `HarnessModelPicker.tsx`, mock data in `prototype/src/data/agentHome.ts`. Screenshots in light and dark: `prototype/screenshots/g11-g12/`. Not done yet: the new patterns (settings rows, harness picker) are not in the design system artifact or `design/system/`; the implementation PR adds them, as AGENTS.md "Design changes" requires.
+| # | Topic | Decision | Paperclip reference | Why for Legos | Changes |
+|---|---|---|---|---|---|
+| D39 | Built-in agent can change engine | The engine of an engine's built-in agent (onboarding's first agent) can be changed in the agent's settings, while it is idle. On change it stops being that engine's built-in agent (`implicit_engine` cleared) and keeps its name, character, soul and memory; the old engine gets a new built-in agent the next time one is needed. *Decided 2026-12-16 by the owner* | — | A named teammate outlives its first engine: the owner wanted to keep working with Alfred on another engine after Codex hit its limits, without making a new agent | Revises D20 and D26: the first agent starts as the engine's built-in agent but is not locked to it |
 
-**Owner direction (2026-12-17):** copy how Orca manages its bots, promoted from "bot" to **agent manager**. Two rows only: this one for agents and their manager, G12 for MCP and skills. One place to manage each thing, no duplicate cards or menus. Settled already: each agent grows in **two places** with different contexts, its **folder** (identity and controller, as files: `SOUL.md` and `AGENTS.md`) and its **memory** (learning, in the database); memory is never a file, the manager only shows it.
-
-**Sources.** Legos code at `3353bbf` (v0.3.7). Orca at `a62628d8` (2026-12-16, MIT): three read-only research reports on the local clone plus the owner's screenshots of Orca's bot screen. Orca citations are the research's reading; I re-checked the bot docs pages and `bot-preamble.ts:109`, `bot-record-schemas.ts:228-240` myself.
+## Agent manager (2026-12-18)
 
 ## 1. What Orca does that we copy
 
@@ -92,7 +92,7 @@ Show the owner the proposed diff and reason against the original file hash. Reje
 
 **Access at hire and in Settings.** Suggest permissions from the role and let the owner override each supported setting. Use the existing access, space and collaboration controls. Preserve explicit choices during role edits and migration. Never interpret the API access value `none` as denying access. It means no approval prompts. Verify the effective session mode before displaying a restriction. A finance role should suggest conservative approvals without claiming Git is blocked.
 
-**G12 integration.** Follow [G12 D56](g12-plan.md) for tool ownership. The Tools tab consumes effective capabilities from G12 when available. Until then show unavailable capabilities as unavailable, omit fabricated counts and keep existing settings reachable. Do not build a second permission store or equate MCP filtering with control of native shell commands. G12 owns the gateway and the decision on harness-specific enforcement.
+**G12 integration.** Follow [G12 D56](plan-skills-and-mcp.md) for tool ownership. The Tools tab consumes effective capabilities from G12 when available. Until then show unavailable capabilities as unavailable, omit fabricated counts and keep existing settings reachable. Do not build a second permission store or equate MCP filtering with control of native shell commands. G12 owns the gateway and the decision on harness-specific enforcement.
 
 Desktop app on the node's own machine: **Show in Finder** for the folder (needs a small Tauri command; the shell has none today). Remote clients see the path with a copy button. Prototype first, then the design system, screenshots in light and dark (AGENTS.md "Design changes").
 
@@ -160,25 +160,3 @@ A model claiming a fact is verified is insufficient. Retain a checkable source f
 | AF-13 | Verify shipped normal-turn instructions invite reusable lessons only. Capture a save and a no-save fixture. Scripted engines verify plumbing only. Real harness behaviour requires a separate owner-authorized check | Prompt assertions and recorded evidence |
 | AF-14 | Verify evidence-backed and owner-directed saves, an unverified claim, approval and rejection, and goal completion in either order relative to approval. Unapproved and discarded lessons never enter shared retrieval | Daemon tests and fakeengine prompt log |
 | AF-15 | Move a saved private lesson into one of two spaces. Test cancellation, stale edits, revoked access and rollback. Retry yields one shared note. Check attribution and both panels after restart. Verify the original agent loses private recall and both agents can retrieve the lesson only in the destination space | Isolated UI and prompt log |
-
-## 6. Build order
-
-One branch and one PR (AGENTS.md), with checkpoint commits. No step spends engine tokens.
-
-| Step | Deliverable | Verify |
-|---|---|---|
-| T0 | Verify current access semantics, creation paths and capability availability | Capture baseline tests before changes |
-| T1 | Daemon: folder, files, read and sync at run start, prompt block, `agent.json`, migration | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test` (AF-1–AF-3, AF-5) |
-| T2 | Conditional file writes, instruction proposals, archive, restore, permanent deletion and OpenAPI | AF-4, AF-6, AF-8, AF-10 |
-| T2a | Embedded reflection, sharing policy, approval and manual promotion, provenance, settlement and prompt inclusion evidence. Update API and generated types | AF-7, AF-11, AF-13–AF-15 |
-| T3 | Prototype and design system: archive and recovery, both memory surfaces, promotion and sharing review, task summaries, proposal review, the agent page, its four tabs, the settings view and the harness and model picker | `npm run lint` in `prototype/`, `ui-inventory.mjs` |
-| T4 | `web/`: archive and recovery, shared memory panel, promotion and sharing review, learning outcomes, proposal review, shared settings component with role suggestions and overrides (used by the Edit panel and the page), the harness and model picker, the agent page; Tauri Show in Finder | `npm run lint`, type check, `npm run build`, Tauri build, `ui-render-diff.mjs` |
-| T5 | verify-legos entry, `e2e/g11-ui.mjs`, plan row status | AF-9 through AF-15, light and dark screenshots |
-
-## 7. Risks and not verified
-
-- **Cached copy lag**: refreshed at every run start and save; the prompt never reads it.
-- **Edits during a turn**: the running turn keeps its text; the next one picks up the edit.
-- **Model discretion.** A completed task may produce no durable lesson. Test the save and recall path separately from the model’s choice to save.
-- **Remote nodes**: the folder lives on the node; remote clients edit through the API.
-- Current agent deletion leaves agent notes behind. D47 requires explicit private data cleanup. The cause of the empty Space Memory in the screenshot remains unverified.

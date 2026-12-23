@@ -4,8 +4,8 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 
 ## Read first
 
-1. `docs/v0.3.0/plan.md`: where we are and the feature you were given (§2). Decisions and behaviour for v0.3.0 are in `docs/v0.3.0/adr.md` and `docs/v0.3.0/spec.md`; the v0.2.0 docs in `docs/v0.2.0/` stay the baseline, and `docs/v0.3.0/` wins where they disagree.
-2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (behaviour and acceptance criteria), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
+1. `.agents/adr-docs/README.md`: the list of features. Read `spec-<feature>.md` (decisions, behaviour, acceptance) and `plan-<feature>.md` (steps, results) of yours. Search tools skip folders that start with a dot, so open them by path. `docs/v0.3.0/plan.md` still holds the status of each row.
+2. `docs/v0.2.0/02-architecture.md` §1 (decisions), `docs/v0.2.0/07-spec.md` (decisions and words for the whole app), `docs/v0.2.0/03-api-spec.md` (contract), `docs/v0.2.0/04-skeleton.md` (code layout and conventions).
 3. For UI work: `prototype/` (screens, layout, flows), `design/README.md` and `design/system/README.md` (visual rules), `docs/v0.2.0/05-design-system.md`.
 
 ## State of the code
@@ -26,7 +26,7 @@ Legos Studio: a workspace studio where agents (Claude, Codex, Antigravity, pi ov
 - Before opening or updating a PR: `git fetch origin && git rebase origin/main`, resolve every conflict yourself, rerun the checks. Conflicts are solved here, before merge, never left for later.
 - The PR body has: the feature row, what you built, the row's **Verify** steps with their real output (pass or fail), and screenshots for UI.
 - **Verification skill is mandatory on feature PRs:** create or update the matching feature entry in `.agents/skills/verify-legos/features/` (or create a new verification skill under `.agents/skills/` if introducing a new surface), run it end to end (`launch` → `doctor` → drive → `cleanup` with surviving evidence), and include the real output in the PR body.
-- Update your row's status in `docs/v0.3.0/plan.md` §1 in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
+- Update your row's status in `docs/v0.3.0/plan.md` §1 and your feature's `plan-<feature>.md` in the same PR. Don't change any other doc; if the spec is wrong, missing or contradicts itself, list it under **Spec questions** in the PR and don't decide it yourself.
 - Never merge, never push to `main`, never force-push someone else's branch. The owner reviews and merges.
 - Commits are plain and authored by the owner's git identity: no `Co-Authored-By` or other AI attribution lines in commits or PRs.
 - Tests that call real engines spend real tokens: run them only when the row or the owner asks. Use the fakeengine otherwise.
@@ -94,4 +94,4 @@ The design system is the one standard; every new look goes into it, not only int
 
 - Commit secrets, `.env` files or tokens.
 - Merge code inside Legos' own logic (code goals end in a PR; Legos never merges).
-- Change a decision in `docs/v0.2.0/02-architecture.md` §1 or `docs/v0.3.0/adr.md` without the owner.
+- Change a decision in `docs/v0.2.0/02-architecture.md` §1 or a `spec-<feature>.md` in `.agents/adr-docs/` without the owner.

@@ -1,4 +1,6 @@
-# G4 · First teammate
+# Plan: First teammate
+
+Behaviour and decisions: [spec-onboarding.md](spec-onboarding.md)
 
 Start from main with the isolated teammate prototype as the G4 visual reference. Keep Welcome and local or remote pairing. End at the existing standing agent chat. G5 conversation, memory and workspace changes are outside this branch.
 

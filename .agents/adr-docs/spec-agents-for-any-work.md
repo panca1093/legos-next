@@ -1,4 +1,4 @@
-# Brainstorm · Agents for any work that keep an eye on things
+# Spec: Agents for any work
 
 **Brainstorm, 2026-12-23. Nothing here is decided and there is no plan row yet.** It combines two unshipped drafts that both used the G13 number: *Studio for any work* and *Session and agent heartbeats*. G13 is now Studio settings, agent access and harness sync ([PR #74](https://github.com/panca1093/legos-next/pull/74)). Baseline: v0.4.2.
 
@@ -60,7 +60,7 @@ They meet in one story: *"Build me an operations assistant"* → it needs Gmail 
 1. **Where does "what do you do?" go** now that onboarding is one screen: on that screen, or as the orchestrator's first question in chat? *Leaning: in chat, so setup stays short.*
 2. **Is an onboarding apps step still needed,** or are the catalog and the in-chat card enough? *Leaning: enough.*
 3. **Are job recipes fixed data or written by the orchestrator?** Fixed is predictable and testable; written fits any job but needs a review step. *Leaning: ship the six as data and let free text adapt the closest one.*
-4. **Do check-ins conflict with [ADR §2](adr.md)?** It leaves out Paperclip's heartbeat checklist. Check-ins need an explicit decision; watches probably do not.
+4. **Do check-ins conflict with [ADR §2](README.md)?** It leaves out Paperclip's heartbeat checklist. Check-ins need an explicit decision; watches probably do not.
 5. **Can check-ins be routines?** The daemon already has routines (`daemon/src/routines.rs`), which create goals in a space. Extending them may avoid a second scheduler.
 6. **How do checks share a budget with active work?** The draft defers optional paid checks when foreground work needs the rest. Thresholds are not set.
 

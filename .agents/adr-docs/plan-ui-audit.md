@@ -1,4 +1,4 @@
-# v0.2.0 UI and execution audit
+# Plan: v0.2.0 UI and execution audit
 
 Branch `claude/v020-ui-audit-83e2e6`, 2026-12-10. Daemon built from `main` (ec65268), fakeengine, fake `gh`. Onboarding screens are out of scope (replaced in v0.3.0).
 

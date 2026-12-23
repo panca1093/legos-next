@@ -1,6 +1,6 @@
 # API Specification — Legos daemon v1
 
-> Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the former Go daemon (removed at F10, in git history) was the behavioural reference, and [§9](#9-contract-changes-vs-the-go-daemon) lists what differs.
+> Status: v1.0 · 2026-12-07 · Target contract of the Rust daemon (D9); the former Go daemon (removed at F10, in git history) was the behavioural reference, and [§9](03-api-spec.md#9-contract-changes-vs-the-go-daemon) lists what differs.
 > REST contract: [`../api/openapi.yaml`](../../api/openapi.yaml). It still describes the Go daemon: the items in §9 must land in `openapi.yaml` with the Rust daemon, and from then on **the OpenAPI file wins** on REST shapes. This doc owns conventions, the message and card model, the WebSocket protocol, the Studio MCP tools and the ACP mapping.
 
 ## 1. Conventions
@@ -143,7 +143,7 @@ Both chat composers accept up to six file or folder selections, with up to 128 f
 
 **Goal object (selected fields):** `{id: gol_…, space_id, title, type, status, phase?, outcome?, session_id?, origin?, checks, issues, limits, delivery?, created_at}`.
 
-**`type`** is the intended result: `code`, `doc`, `research`, `decision`, `ops`, `data` (wire value `doc`, not `document`). It labels the plan, the deliverable view and the close action ([07-spec §3.3 outcomes](07-spec.md#goal-types-evidence-and-accept-action)); the daemon does not change its state machine by type. The Board and goals chat show it as a small icon with quiet progress. A goal without `type` is shown by the client from its issues (edit issues → `code`).
+**`type`** is the intended result: `code`, `doc`, `research`, `decision`, `ops`, `data` (wire value `doc`, not `document`). It labels the plan, the deliverable view and the close action ([07-spec §3.3 outcomes](../../.agents/adr-docs/spec-goals.md#goal-types-evidence-and-accept-action)); the daemon does not change its state machine by type. The Board and goals chat show it as a small icon with quiet progress. A goal without `type` is shown by the client from its issues (edit issues → `code`).
 
 **`status`** is the product vocabulary and the Rust daemon's API value: `proposed | running | review | done | discarded`. While `running`, the read-only `phase` is `working`, `checking` or `blocked` (with the blocking question on the `needs` topic). The Board columns are planned = `proposed`, working = `running` (phase `working`/`checking`), needs you = `review` or `running` + `blocked`, done = `done`. The status-bar Needs-you count is every Needs-you item (permissions, questions, budget stops, packets for the human and these goals); the Board's needs-you column must equal the goal subset of that list.
 

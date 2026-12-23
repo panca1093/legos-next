@@ -1,4 +1,6 @@
-# G5 · Opening chat and user onboarding
+# Plan: Opening chat
+
+Behaviour and decisions: [spec-opening-chat.md](spec-opening-chat.md)
 
 **Handoff for implementation.** Start from merged G4 (#51, `5dfba67`). One branch `codex/g5-opening-chat`, one draft PR. This file is a plan only. Read `AGENTS.md`, `docs/v0.3.0/plan.md` G5, ADR D27/D28/D37 and spec §5. D37 updates the entry choices. Keep G4 pairing, identity, model selection and existing permission rules intact.
 

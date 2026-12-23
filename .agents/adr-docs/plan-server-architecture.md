@@ -1,0 +1,102 @@
+# Plan: Server architecture
+
+Status: planned, starts after PR #74 and its follow-up · Spec: [spec-server-architecture.md](spec-server-architecture.md) · PRs: none yet
+
+**How we build it:** with the `ponytail` skill. Smallest change that does the job, no interface or type before something needs it, and old code deleted in the same PR.
+
+## Tried first
+
+A small throwaway project with the same framework and database library, 2026-12-23:
+
+| Question | Result |
+|---|---|
+| Can a use case save a note and its event in one transaction across crates? | Yes. When the event fails, the note is undone |
+| Do routes, WebSocket and background tasks work from separate crates? | Yes. 201 and 400 answers, a live event, and a save from a background task |
+| Does the compiler stop SQL in `domain`? | Yes |
+| Does a store injected through an interface work, with separate DTO, model and record? | Yes. A field the record does not know is still there after saving |
+
+Not tried yet: old code calling a new use case inside its own open transaction. Phase 2 starts with that.
+
+## Phase 1: Workspace
+
+| Step | Work | Done when |
+|---|---|---|
+| 1.1 | Rename `daemon/` to `server/`. At least 27 files outside it name the old folder: CI, release, e2e and build scripts. `AGENTS.md` and `README.md` too | CI green, no old path left |
+| 1.2 | Create the workspace. All old code becomes `legacy`; `studio` only starts it | Same tests pass, same program name |
+| 1.3 | Build an app and update an existing test install with it | Data, login and devices still there |
+
+## Phase 2: Shared base
+
+| Step | Work | Done when |
+|---|---|---|
+| 2.1 | Prove that old code can call a new use case inside its open transaction | A test rolls both back |
+| 2.2 | Error kinds in `domain`; `api` turns them into HTTP | Every existing error test passes unchanged |
+| 2.3 | Database and events behind interfaces | Data and event are saved or undone together |
+| 2.4 | One login check for all routes | The 401 test covers every route |
+| 2.5 | One process starter that removes tokens | A test program started through it sees no token |
+| 2.6 | CI check for the direction between areas, in every new crate | A test import in the wrong direction turns CI red |
+
+## Phase 3: Memory, the example for all others
+
+| Step | Work | Done when |
+|---|---|---|
+| 3.1 | `Note` model, `NoteRecord`, and the DTOs of the `/memory` routes; read and write back every kind of stored note | Nothing is lost or changed, and the DTOs match `openapi.yaml` |
+| 3.2 | Move search, notes, review and routes into the layers | All old memory tests pass unchanged |
+| 3.3 | Delete the old memory modules | No memory code in `legacy`, except its implementations of the interfaces |
+
+**Stop: the owner looks at the result.** Compare lines before and after, how many files one small change touches, build time, and whether store types such as `<S>` clutter the handlers. If they do, use cases get an interface too. Continue, adjust, or stop here.
+
+The new memory behaviour follows in its own PR: [plan-auto-memory.md](plan-auto-memory.md).
+
+## Phase 4: The other areas
+
+The order follows who needs whom, measured on `main` at `14ab53e`. An area moves when most of what it needs has moved.
+
+| # | Area | Today's modules | Lines | Still needs from old code |
+|---|---|---|---:|---|
+| 1 | `ops` | budget, observability, activity | 1,200 | Goal status |
+| 2 | `security` | http/device, http/pairing | 900 | Closing terminals |
+| 3 | `agents` | identity, http/identity | 1,000 | A chat note when a file changes |
+| 4 | `engines` | acp, install, login, apikey, model, usage | 4,100 | The chat behind a model choice |
+| 5 | `connections` | mcp and its 4 helpers, connectors, composio, harness, skills | 7,800 | Chat and goal tools |
+| 6 | `spaces` | http/workspace, http/worktree, term | 3,500 | Creating a space's chats |
+| 7 | `chat` | chat, turn, http/session, permission, access, attachments, external_history | 4,400 | Goal prompts |
+| 8 | `work` | goal, draft, a2a, routines, home | 6,600 | Nothing |
+| | Shared or `studio` | store, hub, exec, http, node, service, web, main | 2,500 | |
+
+Improvements that belong to a move, without changing behaviour:
+
+- **engines:** names and differences become data in one registry. Today they are written into eight modules.
+- **connections:** `mcp` is split into server settings, Studio's own tools, and the gateway. Two PRs or more.
+- **chat:** `turn` is split into queue, prompt and run. Two PRs or more.
+- **work:** goal proposal, handoff, delegation and routine use one shared way to create work. Today each builds its own.
+
+## Every area, the same checklist
+
+1. List its routes, events, records and callers. Every use of an area to its right becomes an interface.
+2. Add a missing test first, on the old code.
+3. Move in this order: model, use cases with their interfaces, records and SQL, DTOs and routes.
+4. Delete the old version in the same PR.
+5. Run format, clippy, all server tests, the API lint and the e2e journeys that touch it.
+6. Update this file: PR, results, what is left.
+
+A move PR changes no behaviour. A bug found on the way gets a test and its own PR.
+
+## Phase 5: Finish
+
+Remove `legacy`. Add a CI check that `domain` and `application` depend on nothing outside a short list. Update `AGENTS.md` and `docs/v0.2.0/04-skeleton.md`.
+
+## Risks
+
+| Risk | Answer |
+|---|---|
+| Two people change the same area | Only one PR per area at a time, and no feature work in an area while it moves |
+| Data is lost through a new type | Step 3.1 repeats for every area, with old examples |
+| Much more code than before | The stop after memory |
+| Old and new structure live side by side for long | The table above shows what is left; `legacy` may only shrink |
+| The 15,000 lines of tests use internal functions | They stay in `legacy` first and move with their area. HTTP tests move unchanged |
+| Slower builds | Measured at the stop after memory |
+
+## Results
+
+None yet.
