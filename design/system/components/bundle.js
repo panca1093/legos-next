@@ -204,7 +204,7 @@
         p.cwd && h("div", { className: "lx-mono lx-muted", style: { fontSize: 11 } }, p.cwd)),
       !decided && h("div", { className: "lx-card-foot" },
         h(Button, { variant: "accent", size: "sm", icon: "check", onClick: function () { p.onDecide && p.onDecide("once"); } }, "Allow once"),
-        h(Button, { variant: "quiet", size: "sm", onClick: function () { p.onDecide && p.onDecide("always"); } }, p.alwaysLabel || "Always for this goal"),
+        h(Button, { variant: "quiet", size: "sm", icon: "shield", onClick: function () { p.onDecide && p.onDecide("always"); } }, p.alwaysLabel || "Always for this goal"),
         h("span", { style: { flex: 1 } }),
         h(Button, { variant: "danger", size: "sm", icon: "x", onClick: function () { p.onDecide && p.onDecide("deny"); } }, "Deny")));
   }
