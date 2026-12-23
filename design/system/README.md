@@ -29,6 +29,8 @@ Use these words exactly, in the UI and in docs.
 
 `TypeTag` names the type everywhere a goal appears. Types never get their own colour. `Tag` is the neutral pill for a row's origin, such as *Imported*.
 
+Settings rows carry one icon, one name and at most one line of text. `Switch` turns one thing on or off, `Select` picks one of a few with the explanation inside the menu, `Segmented` picks between two to four short names. Save and Cancel appear only once something changed. Paths on the owner's computer are not shown.
+
 ## The workspace (user's point of view)
 
 Legos Studio is an agent workspace studio: chat first, with the terminal, diffs and documents one tab away, like an agent IDE.
