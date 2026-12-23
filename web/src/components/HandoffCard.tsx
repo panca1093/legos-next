@@ -42,7 +42,7 @@ export function HandoffCard({ handoff, onAccept, onDecline, onOpen }: Props) {
   if (state !== 'pending' && !busy) {
     const note = state === 'declined' ? 'Declined'
       : status === 'working' ? `${agent.name} is working on it`
-      : status === 'done' ? handoff.result
+      : status === 'done' ? handoff.result || `${agent.name} finished without a written reply`
       : status === 'failed' ? handoff.error
       : 'Handed off';
     return <div className="lx-card" data-testid="handoff-card" data-state={state}>

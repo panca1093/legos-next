@@ -547,7 +547,8 @@ pub(crate) async fn on_turn(
         handoff["status"] = json!(if waiting { "working" } else { "done" });
         handoff["error"] = Value::Null;
         if !waiting {
-            handoff["result"] = json!(reply.chars().take(8000).collect::<String>());
+            let reply: String = reply.trim().chars().take(8000).collect();
+            handoff["result"] = json!((!reply.is_empty()).then_some(reply));
         }
     } else {
         handoff["status"] = json!("failed");
@@ -571,12 +572,14 @@ pub(crate) async fn on_turn(
         kind => chat::ensure(db, kind, external).await.ok(),
     };
     if let Some(origin) = origin {
-        let text = format!(
-            "{} finished “{}”:\n\n{}",
+        let mut text = format!(
+            "{} finished “{}”",
             field(&handoff["agent"], "name"),
             field(&handoff, "title"),
-            field(&handoff, "result")
         );
+        if let Some(result) = handoff["result"].as_str() {
+            text.push_str(&format!(":\n\n{result}"));
+        }
         chat::write_message(
             db,
             &origin,

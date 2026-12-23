@@ -796,6 +796,22 @@ async fn handoff_done_reports_once() {
 }
 
 #[tokio::test]
+async fn a_reply_without_text_is_done_without_a_result() {
+    let env = server().await;
+    let turns = json!([[{"stop": "end_turn"}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Silent", turns).await;
+    accept(&env, &pending).await;
+    let done = handoff(&env, &pending).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(done["result"].is_null());
+    let sent = reports(&env, &pending, &target).await;
+    assert!(
+        sent.len() == 1 && sent[0].ends_with("“Review the schema”"),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn failed_then_done() {
     let env = server().await;
     let turns = json!([[{"stop": "refusal"}], [{"text": "recovered"}]]);
