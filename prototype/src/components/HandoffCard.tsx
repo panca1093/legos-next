@@ -1,5 +1,6 @@
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, Play, Plus, UserPlus, X } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
+import { MorphButton } from './MorphButton';
 import { BTN } from './OnboardingV3';
 import { AgentLine, DecisionCard, StatusChip } from './OrchestratorChat';
 import { ENGINES } from '../data/initialData';
@@ -16,7 +17,7 @@ export function HandoffCard({ offer, agent, spaceName, onAccept, onDecline, onOp
   if (offer.state !== 'open') {
     const note = { working: `${agent.name} is working on it`, done: offer.result, failed: offer.error, declined: 'Declined' }[offer.state];
     return (
-      <div className="flex items-center gap-3 rounded-ds-md bg-[var(--surface-2)] px-4 py-3 text-body-sm">
+      <div className="flex w-full max-w-[480px] items-center gap-3 rounded-ds-md bg-[var(--surface-2)] px-4 py-3 text-body-sm">
         <AgentIcon agent={agent} size="md" working={offer.state === 'working'} />
         <span className="min-w-0 flex-1 font-semibold text-[var(--ink)]">
           {offer.title}
@@ -32,15 +33,16 @@ export function HandoffCard({ offer, agent, spaceName, onAccept, onDecline, onOp
       </div>
     );
   }
-  const accept = offer.newAgent ? 'Create and start' : agent.spaces.includes(spaceName) ? 'Start' : 'Add to space and start';
+  const [label, icon] = offer.newAgent ? ['Create and start', Plus] as const
+    : agent.spaces.includes(spaceName) ? ['Start', Play] as const : ['Add to space and start', UserPlus] as const;
   return (
     <DecisionCard
       title={offer.title}
       status="open"
       chip={<StatusChip status="open" done="" other="" />}
       foot={<>
-        <button type="button" className={BTN.accentSm} onClick={onAccept}>{accept}</button>
-        <button type="button" className={BTN.quietSm} onClick={onDecline}>Decline</button>
+        <MorphButton tone="accentSm" icon={icon} label={label} onClick={onAccept} />
+        <MorphButton className="ml-auto" icon={X} label="Decline" onClick={onDecline} />
       </>}
     >
       <p className="text-[var(--ink-2)]">{offer.summary}</p>

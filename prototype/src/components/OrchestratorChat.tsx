@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AlertCircle, ArrowRight, Check, Compass, ExternalLink, FolderGit2, FolderOpen, GitPullRequest, Lightbulb, ListChecks, Loader2, MessageSquareText, Monitor, Server, Shield, Sparkles, Target, TerminalSquare, X } from 'lucide-react';
 import { AgentFigure, FigureOutfitContext } from './AgentFigure';
 import { Composer, ComposerChip, ComposerMenu, QuickReplies } from './Composer';
+import { MorphButton } from './MorphButton';
 import { BTN } from './OnboardingV3';
 
 export type Client = 'app' | 'web';
@@ -586,7 +587,7 @@ export function StatusChip({ status, done, other }: { status: Status; done: stri
 export function DecisionCard({ icon, title, status, chip, foot, children }: { icon?: ReactNode; title: string; status: Status; chip: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const needs = status === 'open' || status === 'revising';
   return (
-    <div className={`flex flex-col gap-3 rounded-ds-md bg-[var(--surface-2)] p-4 text-body-sm ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
+    <div className={`flex w-full max-w-[480px] flex-col gap-3 rounded-ds-md bg-[var(--surface-2)] p-4 text-body-sm ${status === 'revised' || status === 'declined' ? 'opacity-60' : ''}`}>
       <div className="flex items-center gap-2">
         {icon ? <span className="flex shrink-0 text-[var(--muted)]">{icon}</span> : null}
         <span className="min-w-0 flex-1 font-semibold text-[var(--ink)]">{title}</span>
@@ -637,7 +638,7 @@ function ProposalCard({ entry, client, onRepo, onAccept, onRevise, onReason, onC
     </form>
   ) : (
     <>
-      <button type="button" className={BTN.accentSm} disabled={p.needsRepo && !repo} onClick={onAccept}><Check className="h-3.5 w-3.5" /> {plan ? 'Accept plan' : 'Accept'}</button>
+      <MorphButton tone="accentSm" icon={Check} label={plan ? 'Accept plan' : 'Accept'} disabled={p.needsRepo && !repo} onClick={onAccept} />
       <button type="button" className={BTN.quietSm} onClick={onRevise}>Revise</button>
       {p.needsRepo && !repo ? <span className="text-body-sm text-[var(--muted)]">Choose the repo to accept.</span> : null}
     </>
@@ -713,8 +714,8 @@ function SuggestCard({ status, meta, onAccept, onDecline }: { status: Status; me
       status={status}
       chip={<StatusChip status={status} done="Added" other="Not added" />}
       foot={<>
-        <button type="button" className={BTN.accentSm} onClick={onAccept}><Check className="h-3.5 w-3.5" /> Accept</button>
-        <button type="button" className={BTN.quietSm} onClick={onDecline}>Decline</button>
+        <MorphButton tone="accentSm" icon={Check} label="Accept" onClick={onAccept} />
+        <MorphButton className="ml-auto" icon={X} label="Decline" onClick={onDecline} />
       </>}
     >
       <AgentLine figure={<AgentFigure outfit={iris} size="sm" />} name="Iris" detail={`Reviewer · ${meta.split(' · ')[0]}`} note="Checks every pull request before it reaches you." />
@@ -730,8 +731,8 @@ function ApprovalCard({ entry, name, onAllow, onReject }: { entry: Extract<Entry
       status={entry.status}
       chip={<StatusChip status={entry.status} done="Allowed" other="Rejected" />}
       foot={<>
-        <button type="button" className={BTN.accentSm} onClick={onAllow}><Check className="h-3.5 w-3.5" /> Allow once</button>
-        <button type="button" className={BTN.quietSm} onClick={onReject}>Reject</button>
+        <MorphButton tone="accentSm" icon={Check} label="Allow once" onClick={onAllow} />
+        <MorphButton className="ml-auto" icon={X} label="Reject" onClick={onReject} />
       </>}
     >
       <div className="flex items-center justify-between gap-3 rounded-ds-sm bg-[var(--surface)] px-3 py-2">

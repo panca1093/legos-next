@@ -27,7 +27,8 @@ The lead is told to do small work itself, to offer a handoff when another agent'
 | Target | An agent (existing or new) as well as an engine | D21, "another engine or model" |
 | Repository | The chat's own repository, on a new branch from its base branch. Unmerged work of the first session is not visible there | — |
 | Access | The new session keeps the access level of the chat that offered it | — |
-| Decision cards | No border, header band or footer band; one quiet block, small title and buttons. Applies to every decision card | Design system |
+| Decision cards | One quiet block, at most 480px wide; no border, header band or footer band; small title and buttons. The refusal (*Decline*, *Reject*) sits at the far right. Applies to every decision card | Design system |
+| Card buttons | Each has an icon. On press the label folds away and the pill becomes a round spinner until the action lands (`Button` `busy`) | Design system |
 
 Not included: automatic handoffs, choosing another agent on the card, `goal_propose` inviting agents, an editable new-agent form, waking the lead when a result arrives.
 

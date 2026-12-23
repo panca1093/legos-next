@@ -13,6 +13,7 @@
     moon: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
     search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
     plus: "M12 5v14M5 12h14",
+    userPlus: "M15 20v-1.5a4 4 0 0 0-4-4H6.5a4 4 0 0 0-4 4V20M8.75 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M19 8v6M22 11h-6",
     check: "M5 12.5l4.5 4.5L19 7.5",
     x: "M6 6l12 12M18 6 6 18",
     alert: "M12 9v4M12 17h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
@@ -84,9 +85,11 @@
   Icon.names = Object.keys(P).concat(["spinner", "dot"]);
 
   function Button(p) {
-    var v = p.variant || "quiet", s = p.size || "md";
-    return h("button", { type: p.type || "button", className: cx("lx-btn", "lx-btn-" + v, s !== "md" && "lx-btn-" + s, p.className), onClick: p.onClick, disabled: p.disabled, title: p.title, style: p.style },
-      p.icon && h(Icon, { name: p.icon, size: s === "sm" ? 13 : 15 }), p.children, p.trailing && h(Icon, { name: p.trailing, size: s === "sm" ? 13 : 15 }));
+    var v = p.variant || "quiet", s = p.size || "md", px = s === "sm" ? 13 : 15, morph = p.busy != null;
+    return h("button", { type: p.type || "button", className: cx("lx-btn", "lx-btn-" + v, s !== "md" && "lx-btn-" + s, morph && "lx-btn-morph", p.className), onClick: p.busy ? undefined : p.onClick, disabled: p.disabled, title: p.title, style: p.style, "aria-busy": morph ? !!p.busy : undefined, "aria-disabled": p.busy ? true : undefined },
+      morph ? h("span", { className: "lx-btn-icon" }, p.icon && h(Icon, { name: p.icon, size: px }), h(Icon, { name: "spinner", size: px })) : p.icon && h(Icon, { name: p.icon, size: px }),
+      morph ? h("span", { className: "lx-btn-label" }, h("span", null, p.children)) : p.children,
+      p.trailing && h(Icon, { name: p.trailing, size: px }));
   }
 
   function IconButton(p) {
@@ -203,7 +206,7 @@
         h(Button, { variant: "accent", size: "sm", icon: "check", onClick: function () { p.onDecide && p.onDecide("once"); } }, "Allow once"),
         h(Button, { variant: "quiet", size: "sm", onClick: function () { p.onDecide && p.onDecide("always"); } }, p.alwaysLabel || "Always for this goal"),
         h("span", { style: { flex: 1 } }),
-        h(Button, { variant: "danger", size: "sm", onClick: function () { p.onDecide && p.onDecide("deny"); } }, "Deny")));
+        h(Button, { variant: "danger", size: "sm", icon: "x", onClick: function () { p.onDecide && p.onDecide("deny"); } }, "Deny")));
   }
 
   function GoalCard(p) {

@@ -1,9 +1,9 @@
 /* Legos Studio components, exposed as window.Legos. React 18. */
-type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"repo"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"pencil"|"steer"|"fork"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
+type IconName = "home"|"inbox"|"spaces"|"agents"|"settings"|"sun"|"moon"|"search"|"plus"|"userPlus"|"check"|"x"|"alert"|"play"|"pause"|"branch"|"merge"|"folder"|"chat"|"repo"|"file"|"terminal"|"compass"|"shield"|"feather"|"hammer"|"pencil"|"steer"|"fork"|"arrowUp"|"arrowRight"|"arrowLeft"|"chevronRight"|"chevronDown"|"clock"|"coins"|"brain"|"link"|"server"|"plug"|"paperclip"|"eye"|"more"|"command"|"target"|"flag"|"refresh"|"lock"|"user"|"sidebar"|"panelRight"|"sparkle"|"book"|"globe"|"wifi"|"copy"|"board"|"table"|"scale"|"zap"|"pr"|"send"|"spinner"|"dot"|"apple";
 type RunState = "working"|"needs"|"done"|"failed"|"queued";
 type Role = "planner"|"builder"|"reviewer"|"writer"|"researcher";
 export interface IconProps { name: IconName; size?: number; stroke?: number; label?: string; className?: string }
-export interface ButtonProps { variant?: "primary"|"accent"|"quiet"|"ghost"|"danger"; size?: "sm"|"md"|"lg"; icon?: IconName; trailing?: IconName; disabled?: boolean; onClick?: () => void; children?: React.ReactNode }
+export interface ButtonProps { variant?: "primary"|"accent"|"quiet"|"ghost"|"danger"; size?: "sm"|"md"|"lg"; icon?: IconName; trailing?: IconName; disabled?: boolean; busy?: boolean; onClick?: () => void; children?: React.ReactNode }
 export interface IconButtonProps { icon: IconName; label: string; pressed?: boolean; dot?: boolean; size?: "sm"|"md"; onClick?: () => void }
 export interface StatusProps { state: RunState; compact?: boolean; children?: React.ReactNode }
 export interface Character { src: string; anim?: string }

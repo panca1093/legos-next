@@ -29,6 +29,20 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-btn-ghost:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
 .lx-btn-danger { background: transparent; color: var(--danger); border-color: var(--line-strong); }
 .lx-btn-danger:hover:not(:disabled) { background: var(--danger-tint); }
+/* busy: the label folds away and the pill becomes a round spinner until the action lands */
+.lx-btn-morph { min-width: var(--control-md); transition: background .12s, border-color .12s, opacity .12s, padding .22s ease-out, gap .22s ease-out; }
+.lx-btn-morph.lx-btn-sm { min-width: var(--control-sm); }
+.lx-btn-morph.lx-btn-lg { min-width: var(--control-lg); }
+.lx-btn-icon { display: grid; }
+.lx-btn-icon > * { grid-area: 1 / 1; transition: opacity .18s ease-out, scale .18s ease-out; }
+.lx-btn-icon > .lx-spin { opacity: 0; scale: .4; }
+.lx-btn-label { display: grid; grid-template-columns: 1fr; transition: grid-template-columns .22s ease-out, opacity .15s ease-out; }
+.lx-btn-label > span { min-width: 0; overflow: hidden; }
+.lx-btn-morph[aria-busy="true"] { gap: 0; padding: 0; cursor: default; }
+.lx-btn-morph[aria-busy="true"] .lx-btn-label { grid-template-columns: 0fr; opacity: 0; }
+.lx-btn-morph[aria-busy="true"] .lx-btn-icon > * { opacity: 0; scale: .4; }
+.lx-btn-morph[aria-busy="true"] .lx-btn-icon > .lx-spin { opacity: 1; scale: 1; }
+@media (prefers-reduced-motion: reduce) { .lx-btn-morph, .lx-btn-icon > *, .lx-btn-label { transition: none; } }
 
 /* IconButton */
 .lx-ibtn { display: inline-flex; align-items: center; justify-content: center; position: relative; width: var(--control-sm); height: var(--control-sm); border-radius: var(--radius-sm); border: 0; background: transparent; color: var(--muted); cursor: pointer; }
@@ -95,7 +109,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .lx-meter-warn .lx-meter-fill { background: var(--warn); }
 
 /* Card (shared by Approval, Goal) */
-.lx-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-2); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
+.lx-card { width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-2); font-size: var(--type-body-sm-size); line-height: var(--type-body-sm-line); }
 .lx-card-head { display: flex; align-items: center; gap: var(--space-2); }
 .lx-card-title { font-weight: 600; flex: 1; min-width: 0; }
 .lx-card-body { display: flex; flex-direction: column; gap: var(--space-3); }
