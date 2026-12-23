@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
-import { TriangleAlert } from 'lucide-react';
+import { Status } from 'virtual:legos-design-system';
+import { SquareTerminal } from 'lucide-react';
 
 export function ApprovalCard({ title, aside, children, actions }: { title: string; aside?: ReactNode; children: ReactNode; actions: ReactNode }) {
   return <section className="permission-card">
     <div className="permission-head">
-      <TriangleAlert size={16} aria-hidden />
-      <span className="permission-needs">Needs you</span>
+      <SquareTerminal size={14} aria-hidden />
       <span className="permission-title">{title}</span>
       {aside}
+      <Status state="needs" />
     </div>
     <div className="permission-body">{children}</div>
     <div className="permission-foot">{actions}</div>

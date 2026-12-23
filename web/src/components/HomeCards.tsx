@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Compass, FolderGit2, ListChecks, ShieldCheck, Sparkles, Unplug, Wrench } from 'lucide-react';
 import { Button, Checklist, Field, Status } from 'virtual:legos-design-system';
-import { ApiError, errorText, type Client, type Schema } from '../lib/client';
+import { ApiError, errorText, type Client, type Schema, morphed } from '../lib/client';
 import { column, needsText, type Goal } from '../lib/goals';
 import type { Message } from '../lib/conversations';
 import { GoalCard, type GoalAction } from './GoalCard';
@@ -203,8 +203,13 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
   const [repo, setRepo] = useState('');
   const [repoRequired, setRepoRequired] = useState(false);
   const { pending, error, run } = useAction();
+  const [deciding, setDeciding] = useState<'accept' | 'decline'>();
+  const decide = (action: 'accept' | 'decline', request: () => Promise<void>) => void run(async () => {
+    setDeciding(action);
+    try { await morphed(); await request(); } finally { setDeciding(undefined); }
+  });
   if (!draft) return <div className="lx-card"><div className="lx-card-body"><p className="lx-muted">Loading proposal…</p></div></div>;
-  const proposed = draft.state === 'proposed';
+  const proposed = draft.state === 'proposed' || Boolean(deciding);
   const askRepo = Boolean(draft.needs_repo) || repoRequired;
   const ids = draft.result?.goal_ids || [];
   const plan = planProgress(draft, goals);
@@ -212,7 +217,7 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
   return <div className="grid gap-3" data-testid="draft-card" data-state={draft.state}>
     <div className={`lx-card${proposed ? ' lx-card-needs' : ''}`}>
       <div className="lx-card-head">
-        {statusOf(draft)}
+        {proposed ? <Status state="needs">Proposed</Status> : statusOf(draft)}
         <span className="lx-card-title">{draft.title}</span>
         <span className="lx-muted text-label">{KIND[draft.kind]} · revision {draft.revision}</span>
       </div>
@@ -239,17 +244,16 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
           <Button variant="accent" size="sm" type="submit" disabled={pending || !reason.trim()}>Send revision</Button>
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => setRevising(false)}>Cancel</Button>
         </form> : <>
-          <Button variant="accent" size="sm" icon="check" disabled={pending || (askRepo && !repo)} aria-describedby={askRepo && !repo ? `repo-hint-${draft.id}` : undefined}
-            onClick={() => void run(async () => {
+          <Button variant="accent" size="sm" icon="check" busy={deciding === 'accept'} disabled={(pending && deciding !== 'accept') || (askRepo && !repo)} aria-describedby={askRepo && !repo ? `repo-hint-${draft.id}` : undefined}
+            onClick={() => decide('accept', async () => {
               try { await ctx.onDraft(draft, 'accept', repo); } catch (reason) {
                 if (reason instanceof ApiError && reason.problem.code === 'repo_required') setRepoRequired(true);
                 throw reason;
               }
             })}>{acceptLabel(draft)}</Button>
           {askRepo && !repo && <span id={`repo-hint-${draft.id}`} className="lx-muted text-label">Choose the repo to accept.</span>}
-          <Button variant="quiet" size="sm" disabled={pending} onClick={() => setRevising(true)}>Revise</Button>
-          <span className="flex-1" />
-          <Button variant="ghost" size="sm" disabled={pending} onClick={() => void run(() => ctx.onDraft(draft, 'decline'))}>Decline</Button>
+          <Button variant="quiet" size="sm" icon="refresh" disabled={pending} onClick={() => setRevising(true)}>Revise</Button>
+          <Button className="ml-auto" size="sm" icon="x" busy={deciding === 'decline'} disabled={pending && deciding !== 'decline'} onClick={() => decide('decline', () => ctx.onDraft(draft, 'decline'))}>Decline</Button>
         </>}
       </div>}
     </div>

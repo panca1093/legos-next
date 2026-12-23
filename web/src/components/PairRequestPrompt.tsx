@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Smartphone } from 'lucide-react';
+import { Smartphone } from 'lucide-react';
+import { Button } from 'virtual:legos-design-system';
 import { ApprovalCard } from './ApprovalCard';
-import { errorText, type Client, type Schema } from '../lib/client';
+import { errorText, morphed, type Client, type Schema } from '../lib/client';
 
 type PairRequest = Schema['PairRequest'];
 
@@ -29,19 +30,20 @@ function Expiry({ until }: { until?: string }) {
 
 export function PairRequestPrompt({ api, items, onResolved, onFailed }: { api: Client; items: PairRequest[]; onResolved: (id: string) => void; onFailed: () => void }) {
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<{ id: string; action: 'approve' | 'deny' }>();
 
   async function decide(id: string, action: 'approve' | 'deny') {
-    setBusy(id);
+    setBusy({ id, action });
     setError('');
     try {
+      await morphed();
       await api.request(`/pair-requests/${id}/${action}`, 'POST');
       onResolved(id);
     } catch (reason) {
       setError(errorText(reason));
       onFailed();
     } finally {
-      setBusy('');
+      setBusy(undefined);
     }
   }
 
@@ -52,8 +54,8 @@ export function PairRequestPrompt({ api, items, onResolved, onFailed }: { api: C
     {items.map((item) => <ApprovalCard key={item.id} title="Approve new device"
       aside={<span className="permission-agent"><span className="permission-agent-tile"><Smartphone size={12} aria-hidden /></span>{item.device_name}</span>}
       actions={<>
-        <button type="button" className="primary-button" disabled={busy === item.id} onClick={() => void decide(item.id, 'approve')}><Check size={14} aria-hidden />Approve</button>
-        <button type="button" className="ghost-button" disabled={busy === item.id} onClick={() => void decide(item.id, 'deny')}>Deny</button>
+        <Button variant="accent" size="sm" icon="check" busy={busy?.id === item.id && busy.action === 'approve'} disabled={busy?.id === item.id && busy.action !== 'approve'} onClick={() => void decide(item.id, 'approve')}>Approve</Button>
+        <Button className="ml-auto" size="sm" icon="x" busy={busy?.id === item.id && busy.action === 'deny'} disabled={busy?.id === item.id && busy.action !== 'deny'} onClick={() => void decide(item.id, 'deny')}>Deny</Button>
       </>}>
       <code className="permission-command" aria-label={`Code ${item.code.split('').join(' ')}`}><b>Code</b> <span className="pair-code">{item.code}</span></code>
       <p className="text-label text-[var(--ink-2)]">Approve only if this code matches the one on the new device.</p>

@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import { Button, GoalCard as DSGoalCard } from 'virtual:legos-design-system';
 import { ExternalLink } from 'lucide-react';
-import type { Schema } from '../lib/client';
+import { morphed, type Schema } from '../lib/client';
 import { ACCEPT_LABEL, TYPE_NAME, needsText, continueLimit, stage, type Goal } from '../lib/goals';
 
 export type GoalAction = 'start' | 'decline' | 'cancel' | 'accept' | 'publish' | 'limits';
@@ -28,7 +28,7 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
   if (!goal?.id || !goal.status || (result && !['review', 'done'].includes(goal.status))) return null;
   const id = goal.id;
   const type = goal.type || 'code';
-  const act = (action: GoalAction) => { setPending(action); void onAction(id, action).finally(() => setPending(undefined)); };
+  const act = (action: GoalAction) => { setPending(action); void morphed().then(() => onAction(id, action)).finally(() => setPending(undefined)); };
   const findAgent = (agentId?: string) => agents.find((item) => item.id === agentId);
   const toRole = (role?: string): DsRole | undefined => {
     const lower = role?.toLowerCase();
@@ -90,25 +90,25 @@ export function GoalCard({ goal, agents, result, criteria, onAction, onDiff, onR
   let actions: React.ReactNode = null;
   if (goal.status === 'proposed') {
     actions = <>
-      <Button variant="accent" size="sm" icon="play" disabled={Boolean(pending)} onClick={() => act('start')}>Start goal</Button>
-      {onRevise && <Button variant="quiet" size="sm" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</Button>}
-      <Button variant="ghost" size="sm" disabled={Boolean(pending)} onClick={() => act('decline')}>Discard</Button>
+      <Button variant="accent" size="sm" icon="play" busy={pending === 'start'} disabled={Boolean(pending) && pending !== 'start'} onClick={() => act('start')}>Start goal</Button>
+      {onRevise && <Button variant="quiet" size="sm" icon="refresh" disabled={Boolean(pending)} onClick={() => onRevise(goal)}>Revise</Button>}
       <span className="lx-muted text-body-sm">or reply “go”</span>
+      <Button className="ml-auto" size="sm" icon="x" busy={pending === 'decline'} disabled={Boolean(pending) && pending !== 'decline'} onClick={() => act('decline')}>Discard</Button>
     </>;
   } else if (goal.status === 'running') {
     const more = continueLimit(goal);
     actions = <>
-      {more && <Button variant="accent" size="sm" disabled={Boolean(pending)} onClick={() => act('limits')}>Continue ({more.label})</Button>}
-      <Button size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Stop</Button>
+      {more && <Button variant="accent" size="sm" icon="play" busy={pending === 'limits'} disabled={Boolean(pending) && pending !== 'limits'} onClick={() => act('limits')}>Continue ({more.label})</Button>}
+      <Button className="ml-auto" size="sm" icon="pause" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Stop</Button>
     </>;
   } else if (goal.status === 'review' && result) {
     actions = <>
-      <Button variant="accent" size="sm" icon="check" disabled={Boolean(pending)} onClick={() => act(delivery?.state === 'failed' ? 'publish' : 'accept')}>
+      <Button variant="accent" size="sm" icon="check" busy={pending === (delivery?.state === 'failed' ? 'publish' : 'accept')} disabled={Boolean(pending) && pending !== (delivery?.state === 'failed' ? 'publish' : 'accept')} onClick={() => act(delivery?.state === 'failed' ? 'publish' : 'accept')}>
         {delivery?.state === 'failed' ? 'Retry publish' : ACCEPT_LABEL[type]}
       </Button>
-      <Button variant="ghost" size="sm" disabled={Boolean(pending)} onClick={() => act('cancel')}>Discard</Button>
       {type === 'code' && delivery?.state !== 'pr_open' && goal.candidate?.worktree_id && goal.candidate?.sha &&
-        <Button variant="quiet" size="sm" onClick={() => onDiff(goal)}>Preview diff</Button>}
+        <Button variant="quiet" size="sm" icon="eye" onClick={() => onDiff(goal)}>Preview diff</Button>}
+      <Button className="ml-auto" size="sm" icon="x" busy={pending === 'cancel'} disabled={Boolean(pending) && pending !== 'cancel'} onClick={() => act('cancel')}>Discard</Button>
     </>;
   } else if (goal.status === 'done') {
     actions = <span className="goal-note" data-tone="ok">

@@ -856,6 +856,13 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     }
   }
   const openGoal = (goal: Goal) => openStudio({ goal });
+  async function openSession(id: string) {
+    try {
+      const session = sessions.find((item) => item.id === id) || (await api.request<Schema['Session']>(`/sessions/${id}`)).data;
+      const tab = sessionTab(session);
+      if (tab) { setView('sessions'); open(tab); }
+    } catch (error) { setError(errorText(error)); }
+  }
 
   async function saveName(name: string) {
     const { data } = await api.request<Schema['Home']>('/home/name', 'PUT', { name });
@@ -1180,6 +1187,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
+                  onOpenSession={openSession}
                   agentControl={conversation.kind === 'session' && <ChatAgentPicker key={conversation.key}
                     agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
                     disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
@@ -1231,7 +1239,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       }
     }}>
       <CircleAlert size={14} aria-hidden />
-      <span><strong>Handoff: {item.title}</strong><small>To {item.engine_name}{item.model_id ? ` · ${item.model_id}` : ''}</small></span>
+      <span><strong>Handoff: {item.title}</strong><small>To {item.agent.name}{item.model_id ? ` · ${item.model_id}` : ''}</small></span>
     </button>)}
     {needs.map((item) => {
       const session = sessions.find((session) => session.id === item.session_id);
