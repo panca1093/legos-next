@@ -205,7 +205,7 @@ export function GeneralSettings({ settings, update, dark, onToggleDark, onOrgani
           </div>
         </SettingsRow>
         {onOrganization && <SettingsRow icon={Network} label="Organization" detail="Who reports to whom, and agent handoffs">
-          <button type="button" className={BTN.quietSm} onClick={onOrganization}>Open</button>
+          <button type="button" className={BTN.quietSm} onClick={onOrganization}>Open<span className="sr-only"> organization</span></button>
         </SettingsRow>}
         <SettingsRow icon={Server} label="Server" detail={settings.daemonHost}>
           <span className="flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]"><span className="h-2 w-2 rounded-full bg-[var(--ok)]" aria-hidden />Connected</span>

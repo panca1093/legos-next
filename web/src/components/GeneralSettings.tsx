@@ -33,7 +33,6 @@ type GeneralSettingsProps = {
 };
 
 const notice = 'mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
-// The app's 44px touch rule would stretch a switch into a circle; the hit area grows instead.
 const connectionLabels = { connecting: 'Connecting', connected: 'Connected', offline: 'Offline' } as const;
 const connectionDots = { connecting: 'bg-[var(--warn)]', connected: 'bg-[var(--ok)]', offline: 'bg-[var(--danger)]' } as const;
 const accessNotes: Record<AccessLevel, string> = {
