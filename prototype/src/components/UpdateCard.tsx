@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowDownToLine, CheckCircle2, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, Blocks, CheckCircle2, Loader2, RefreshCw, X } from 'lucide-react';
 import { BTN, FOCUS } from './OnboardingV3';
 
 export type UpdatePhase = 'current' | 'checking' | 'available' | 'installing' | 'restarting' | 'failed';
@@ -147,10 +147,11 @@ export function UpdateCard({ u }: { u: AppUpdate }) {
 export function UpdateRow({ u }: { u: AppUpdate }) {
   const busy = u.phase === 'installing' || u.phase === 'restarting';
   return (
-    <section aria-label="Legos Studio version" className="space-y-3 rounded-ds-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-body font-semibold text-[var(--ink)]">Legos Studio {u.installed}</h2>
+    <section aria-label="Legos Studio version" className="space-y-3 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm bg-[var(--surface-subtle)] text-[var(--ink-secondary)]"><Blocks size={16} aria-hidden /></span>
+        <div className="min-w-0 flex-1 basis-40">
+          <h2 className="text-body font-medium text-[var(--ink)]">Legos Studio {u.installed}</h2>
           <p className="flex items-center gap-2 text-label text-[var(--ink-muted)]">
             {u.phase === 'current' ? <><CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)]" /> You're up to date</>
               : u.phase === 'checking' ? <><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" /> Checking for updates…</>
@@ -160,9 +161,9 @@ export function UpdateRow({ u }: { u: AppUpdate }) {
           </p>
         </div>
         {busy ? null : u.phase === 'current' || u.phase === 'checking' ? (
-          <button type="button" className={BTN.quiet} disabled={u.phase === 'checking'} onClick={u.check}>Check for updates</button>
+          <button type="button" className={BTN.quietSm} disabled={u.phase === 'checking'} onClick={u.check}>Check for updates</button>
         ) : (
-          <button type="button" className={BTN.accent} onClick={u.install}>{u.phase === 'failed' ? 'Retry' : 'Update and restart'}</button>
+          <button type="button" className={BTN.accentSm} onClick={u.install}>{u.phase === 'failed' ? 'Retry' : 'Update and restart'}</button>
         )}
       </div>
       {busy || u.phase === 'failed' ? <Body u={u} /> : null}

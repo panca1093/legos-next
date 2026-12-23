@@ -1,36 +1,30 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { BTN, FIELD, FOCUS } from './OnboardingV3';
+import { useEffect, useState } from 'react';
+import { ChevronDown, Coins, Laptop, Lock, Moon, Network, Server, ShieldCheck, Smartphone, SquareTerminal, Sun, Zap } from 'lucide-react';
+import { BTN, FOCUS } from './OnboardingV3';
+import { Reveal, SelectMenu, SettingsGroup, SettingsRow, Switch, type SelectOption } from './SettingsControls';
 import { UpdateRow } from './UpdateCard';
 import type { SettingsViewProps } from './SettingsView';
 
-const muted = 'text-body-sm text-[var(--ink-muted)]';
-const section = 'space-y-3 border-t border-[var(--border-subtle)] pt-4';
-const title = 'text-heading font-semibold';
-const warning = 'space-y-2 rounded-ds-sm border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 text-body-sm';
-const access = [
-  ['Plan', 'Review and plan without making edits.'],
-  ['Accept edits', 'Allow edits and ask before running commands.'],
-  ['Full access', 'Allow edits and commands without asking.'],
-] as const;
-
-function Row({ label, detail, children }: { label: ReactNode; detail: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="text-body font-medium">{label}</div>
-        <div className={muted}>{detail}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const notice = 'mx-4 mb-3 space-y-2 rounded-ds-sm bg-[var(--surface-subtle)] p-3 text-body-sm';
+type Access = 'plan' | 'accept-edits' | 'full-access';
+const access: readonly SelectOption<Access>[] = [
+  { id: 'plan', label: 'Plan', note: 'Reads and plans, edits nothing' },
+  { id: 'accept-edits', label: 'Accept edits', note: 'Edits files, asks before commands' },
+  { id: 'full-access', label: 'Full access', note: 'Runs everything without asking' },
+];
+const accessOption = (id: Access) => access.find((option) => option.id === id)!;
 
 type Limits = { usd: number | null; tokens: number | null; version: number };
-const limitFields = [['usd', 'Monthly USD limit'], ['tokens', 'Unpriced token limit']] as const;
+const used = { usd: 5.62, tokens: 10_785_705 };
+const limitFields = [
+  { key: 'usd', label: 'Spending', aria: 'Monthly USD limit', icon: Coins, unit: '$', detail: `$${used.usd.toFixed(2)} used` },
+  { key: 'tokens', label: 'Tokens without a price', aria: 'Unpriced token limit', icon: Zap, unit: '',
+    detail: `${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(used.tokens)} used, on engines that report no cost` },
+] as const;
 const initialLimits: Limits = { usd: null, tokens: null, version: 1 };
 const toDraft = ({ usd, tokens }: Limits) => ({ usd: usd?.toString() ?? '', tokens: tokens?.toString() ?? '' });
-const parseLimit = (value: string) => value === '' ? null : Number(value);
-const describeLimits = ({ usd, tokens }: Omit<Limits, 'version'>) => `USD ${usd ?? 'No limit'} · Unpriced tokens ${tokens ?? 'No limit'}`;
+const parseLimit = (value: string) => value.trim() === '' ? null : Number(value);
+const describeLimits = ({ usd, tokens }: Omit<Limits, 'version'>) => `${usd === null ? 'No spending limit' : `$${usd}`} · ${tokens === null ? 'No token limit' : `${tokens} tokens`}`;
 
 function MonthlyLimits() {
   const [current, setCurrent] = useState<Limits>();
@@ -42,12 +36,13 @@ function MonthlyLimits() {
     return () => window.clearTimeout(load);
   }, []);
   const parsed = { usd: parseLimit(draft.usd), tokens: parseLimit(draft.tokens) };
-  const changedKeys = limitFields.map(([key]) => key).filter((key) => parsed[key] !== baseline[key]);
+  const changedKeys = limitFields.map(({ key }) => key).filter((key) => parsed[key] !== baseline[key]);
   const dirty = changedKeys.length > 0;
-  const invalid = limitFields.some(([key]) => {
+  const invalid = limitFields.some(({ key }) => {
     const value = parsed[key];
     return value !== null && (!Number.isFinite(value) || value < 0 || (key === 'tokens' && !Number.isSafeInteger(value)));
   });
+  const reached = !invalid && changedKeys.some((key) => parsed[key] !== null && used[key] >= parsed[key]!);
   const save = () => {
     if (!current || !dirty || invalid || result === 'saving') return;
     if (current.version !== baseline.version) {
@@ -60,168 +55,163 @@ function MonthlyLimits() {
       const next = { ...current, ...changes, version: current.version + 1 };
       setCurrent(next);
       setBaseline(next);
+      setDraft(toDraft(next));
       setResult('saved');
-    }, 180);
+    }, 400);
   };
   return (
-    <section className={section}>
-      <h3 className={title}>Monthly limits</h3>
-      {!current ? <p role="status" className={muted}>Loading limits…</p> : (
-        <form noValidate className="space-y-3" onSubmit={(event) => { event.preventDefault(); save(); }}>
-          <p className={muted}>Usage and reset time are unavailable.</p>
-          <p className={muted}>Leave a field blank for no limit. Zero blocks new work in that category.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {limitFields.map(([key, label]) => (
-              <label key={key} className="space-y-1 text-body-sm">
-                <span className="block">{label}</span>
-                <input aria-label={label} type="number" min={0} step={key === 'usd' ? 'any' : 1} placeholder="No limit" className={FIELD}
-                  value={draft[key]} disabled={result === 'saving'} onChange={(event) => {
-                    setDraft({ ...draft, [key]: event.target.value });
-                    if (result !== 'stale') setResult(undefined);
-                  }} />
-              </label>
+    <SettingsGroup title="Monthly limits" note={result === 'saved' ? <span role="status">Limits saved</span> : 'Resets 1 January'}>
+      {!current ? <p role="status" className="p-4 text-body-sm text-[var(--ink-muted)]">Loading limits…</p> : (
+        <form noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {limitFields.map(({ key, label, aria, icon, unit, detail }) => (
+              <SettingsRow key={key} icon={icon} label={label} detail={detail}>
+                <span className="flex h-control-md w-36 items-center gap-1 rounded-ds-sm border border-[var(--border-subtle)] bg-[var(--surface)] px-3 text-body-sm transition-shadow focus-within:border-[var(--accent)] focus-within:ring-4 focus-within:ring-[var(--accent-tint)]">
+                  {unit && draft[key] && <span className="text-[var(--ink-muted)]" aria-hidden>{unit}</span>}
+                  <input aria-label={aria} inputMode={key === 'usd' ? 'decimal' : 'numeric'} placeholder="No limit" value={draft[key]} disabled={result === 'saving'}
+                    className="min-w-0 flex-1 bg-transparent text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
+                    onChange={(event) => {
+                      setDraft({ ...draft, [key]: event.target.value });
+                      if (result !== 'stale') setResult(undefined);
+                    }} />
+                </span>
+              </SettingsRow>
             ))}
           </div>
-          {invalid && <p role="alert" className={warning}>Enter non-negative limits and whole unpriced tokens.</p>}
-          {!invalid && (parsed.usd === 0 || parsed.tokens === 0) && <p className={warning}>A zero limit is already reached.</p>}
-          {result === 'stale' && (
-            <div className={warning}>
-              <p role="alert">Limits changed while you were editing. Review the current values before saving.</p>
-              <p>Current · {describeLimits(current)}</p>
-              <p>Your draft · {describeLimits(parsed)}</p>
-              <button type="button" className={BTN.quiet} onClick={() => {
-                const edits = Object.fromEntries(changedKeys.map((key) => [key, draft[key]]));
-                setDraft({ ...toDraft(current), ...edits });
-                setBaseline(current);
-                setResult(undefined);
-              }}>
-                Keep my edits
-              </button>
+          <Reveal open={dirty || result === 'saving' || result === 'stale'}>
+            <div className="space-y-3 border-t border-[var(--border-subtle)] px-4 py-3 text-body-sm">
+              {invalid && <p role="alert" className="text-[var(--danger)]">Use a number of zero or more. Tokens must be whole.</p>}
+              {reached && <p role="status" className="text-[var(--warn)]">Already reached. Saving pauses new work until the limit resets.</p>}
+              {result === 'stale' && <>
+                <p role="alert">Someone changed the limits while you were editing.</p>
+                <p className="text-[var(--ink-muted)]">Now: {describeLimits(current)}<br />Yours: {describeLimits(parsed)}</p>
+              </>}
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" className={BTN.quietSm} aria-label="Cancel limit edits" disabled={result === 'saving'}
+                  onClick={() => { setDraft(toDraft(current)); setBaseline(current); setResult(undefined); }}>Cancel</button>
+                {result === 'stale' ? <button type="button" className={BTN.accentSm} onClick={() => {
+                  const edits = Object.fromEntries(changedKeys.map((key) => [key, draft[key]]));
+                  setDraft({ ...toDraft(current), ...edits });
+                  setBaseline(current);
+                  setResult(undefined);
+                }}>Keep my edits</button>
+                  : <button className={BTN.accentSm} disabled={!dirty || invalid || result === 'saving'}>{result === 'saving' ? 'Saving…' : 'Save limits'}</button>}
+              </div>
             </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <button className={BTN.accent} disabled={!dirty || invalid || result === 'saving' || result === 'stale'}>{result === 'saving' ? 'Saving…' : 'Save limits'}</button>
-            <button type="button" className={BTN.quiet} aria-label="Cancel limit edits" disabled={result === 'saving'} onClick={() => { setDraft(toDraft(current)); setBaseline(current); setResult(undefined); }}>Cancel</button>
-            {result === 'saved' && <span role="status" className={muted}>Limits saved.</span>}
-          </div>
-          <details className={muted}>
-            <summary className={FOCUS}>Preview a concurrent change</summary>
-            <button type="button" className={BTN.quiet} disabled={result === 'saving' || result === 'stale'} onClick={() => {
-              const next = { ...current, usd: current.usd === 25 ? 50 : 25, version: current.version + 1 };
-              setCurrent(next);
-              if (!dirty) { setBaseline(next); setDraft(toDraft(next)); }
-            }}>Change saved USD limit</button>
-          </details>
+          </Reveal>
         </form>
       )}
-    </section>
+    </SettingsGroup>
   );
 }
 
+type Device = { id: string; name: string; paired: string; phone?: boolean; allowed: boolean };
+const initialDevices: Device[] = [
+  { id: 'd1', name: 'Legos Studio on Mac', paired: '22 Dec, 09:14', allowed: false },
+  { id: 'd2', name: 'Legos Studio on Mac', paired: '18 Dec, 21:40', allowed: false },
+  { id: 'd3', name: 'Legos Studio on iPhone', paired: '12 Dec, 08:02', phone: true, allowed: true },
+];
+
 function Devices() {
-  const [node, setNode] = useState(false);
-  const [devices, setDevices] = useState([{ name: 'This Mac', current: true, allowed: true }, { name: 'Work laptop', current: false, allowed: false }]);
-  const [revoking, setRevoking] = useState('');
+  const [node, setNode] = useState(true);
+  const [here, setHere] = useState(true);
+  const [devices, setDevices] = useState(initialDevices);
+  const [showOthers, setShowOthers] = useState(false);
+  const [removing, setRemoving] = useState<string>();
   const [pairing, setPairing] = useState(true);
-  const canManage = devices.some((device) => device.current && device.allowed);
   return (
-    <section className={section}>
-      <h3 className={title}>Devices and terminal</h3>
-      <p className={muted}>The node and the paired device must both allow terminal access. Turning either gate off closes affected terminals.</p>
-      <div className="divide-y divide-[var(--border-subtle)]">
-        <Row label="Terminal on this node" detail={node ? 'Enabled · Local daemon' : 'Disabled · Local daemon'}>
-          <button type="button" className={BTN.quiet} disabled={!node && !canManage} onClick={() => setNode(!node)}>
-            {node ? 'Turn off node terminal' : 'Turn on node terminal'}
+    <SettingsGroup title="Devices and terminal">
+      <SettingsRow icon={SquareTerminal} label="Terminal on this server" detail={node ? 'Devices you allow below can open a terminal' : 'Off for every device'}>
+        <Switch label="Terminal on this server" checked={node} onChange={setNode} />
+      </SettingsRow>
+      <SettingsRow icon={Laptop} label="This device" detail={!node ? 'Legos Studio on Mac' : here ? 'Legos Studio on Mac · can open terminals' : 'Legos Studio on Mac · no terminal'}>
+        <Switch label="Terminal for this device" checked={here && node} disabled={!node} onChange={setHere} />
+      </SettingsRow>
+      {pairing && (
+        <SettingsRow icon={Smartphone} label="Tablet wants to connect" detail="Check that you started this">
+          <button type="button" className={BTN.quietSm} onClick={() => setPairing(false)}>Deny</button>
+          <button type="button" className={BTN.accentSm} onClick={() => { setPairing(false); setDevices([{ id: 'd4', name: 'Tablet', paired: 'just now', phone: true, allowed: false }, ...devices]); setShowOthers(true); }}>Approve</button>
+        </SettingsRow>
+      )}
+      {devices.length > 0 && (
+        <div>
+          <button type="button" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}
+            className={`flex w-full items-center gap-3 px-4 py-3 text-left text-body font-medium hover:bg-[var(--surface-hover)] ${FOCUS}`}>
+            <span className="grid h-8 w-8 shrink-0 place-items-center text-[var(--ink-muted)]"><ChevronDown size={16} aria-hidden className={`transition-transform duration-200 ${showOthers ? '' : '-rotate-90'}`} /></span>
+            {devices.length} other {devices.length === 1 ? 'device' : 'devices'}
           </button>
-        </Row>
-        {devices.map((device) => (
-          <Row key={device.name} label={device.current ? `${device.name} (this device)` : device.name} detail={
-            !device.allowed ? 'Terminal permission off' : node ? 'Terminal access enabled' : 'Permission granted, node disabled'
-          }>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={BTN.quiet} aria-label={`${device.allowed ? 'Deny' : 'Allow'} terminal for ${device.name}`} disabled={!canManage}
-                onClick={() => setDevices(devices.map((entry) => entry === device ? { ...entry, allowed: !entry.allowed } : entry))}>
-                {device.allowed ? 'Deny terminal' : 'Allow terminal'}
-              </button>
-              {!device.current && <button type="button" className={BTN.quiet} disabled={!canManage} onClick={() => setRevoking(device.name)}>Revoke</button>}
-            </div>
-          </Row>
-        ))}
-        {pairing && canManage && (
-          <Row label="Pairing request · Tablet" detail="Review the device before allowing it to connect.">
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={BTN.quiet} onClick={() => setPairing(false)}>Deny pairing</button>
-              <button type="button" className={BTN.quiet} onClick={() => { setDevices([...devices, { name: 'Tablet', current: false, allowed: false }]); setPairing(false); }}>Approve pairing</button>
-            </div>
-          </Row>
-        )}
-      </div>
-      {revoking && (
-        <div className={warning}>
-          <p>Revoke {revoking}? This disconnects the device and closes its terminals.</p>
-          <button type="button" className={BTN.quiet} onClick={() => setRevoking('')}>Cancel revocation</button>
-          <button type="button" className={BTN.quiet} disabled={!canManage} onClick={() => { setDevices(devices.filter((device) => device.name !== revoking)); setRevoking(''); }}>Confirm revocation</button>
+          <Reveal open={showOthers}>
+            <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+              {devices.map((device) => (
+                <li key={device.id}>
+                  <SettingsRow icon={device.phone ? Smartphone : Laptop} label={device.name} detail={`Paired ${device.paired}`}>
+                    <button type="button" className={BTN.quietSm} onClick={() => setRemoving(device.id)}>Remove<span className="sr-only"> {device.name}, paired {device.paired}</span></button>
+                    <Switch label={`Terminal for ${device.name}, paired ${device.paired}`} checked={device.allowed && node} disabled={!node}
+                      onChange={(allowed) => setDevices(devices.map((entry) => entry.id === device.id ? { ...entry, allowed } : entry))} />
+                  </SettingsRow>
+                  <Reveal open={removing === device.id}>
+                    <div className={notice}>
+                      <p>Remove this device? It is signed out and its terminals close.</p>
+                      <div className="flex justify-end gap-2">
+                        <button type="button" className={BTN.quietSm} onClick={() => setRemoving(undefined)}>Keep</button>
+                        <button type="button" className={`${BTN.quietSm} text-[var(--danger)]!`} onClick={() => { setDevices(devices.filter(({ id }) => id !== device.id)); setRemoving(undefined); }}>Remove device</button>
+                      </div>
+                    </div>
+                  </Reveal>
+                </li>
+              ))}
+            </ul>
+          </Reveal>
         </div>
       )}
-      {!canManage && <p className={muted}>This device lacks permission to grant terminal access or approve pairing.</p>}
-      <p className={muted}>For a remote node, enable terminals on the host with <code className="break-words font-mono">studio config set terminal.enabled true</code>.</p>
-    </section>
+      {!here && <p className="flex items-center gap-2 px-4 py-3 text-body-sm text-[var(--ink-muted)]"><Lock size={14} aria-hidden /> Only a device with terminal access can change these settings.</p>}
+    </SettingsGroup>
   );
 }
 
 export function GeneralSettings({ settings, update, dark, onToggleDark, onOrganization }: SettingsViewProps) {
-  const policyId = useId();
-  const [policy, setPolicy] = useState<number>(0);
-  const [pending, setPending] = useState<number>();
+  const [policy, setPolicy] = useState<Access>('accept-edits');
+  const [pending, setPending] = useState<Access>();
+  const rank = (id: Access) => access.findIndex((option) => option.id === id);
   return (
     <div className="space-y-6 text-[var(--ink)]">
-      <header>
-        <h2 className="text-display font-semibold">General</h2>
-        <p className={muted}>Set workspace defaults and manage this node.</p>
-      </header>
-      <section className={section}>
-        <h3 className={title}>Workspace defaults</h3>
-        <p className={muted}>Chats can override the default. A goal inherits the policy of its starting chat.</p>
-        <Row label={<label htmlFor={policyId}>Chat access</label>} detail={access[policy][1]}>
-          <select id={policyId} className={`${FIELD} max-w-full sm:max-w-[200px]`} value={pending ?? policy} onChange={(event) => {
-            const next = Number(event.target.value);
-            if (next > policy) setPending(next);
+      <h2 className="text-display font-semibold">General</h2>
+      <SettingsGroup title="New chats"><div>
+        <SettingsRow icon={ShieldCheck} label="Chat access" detail={`${accessOption(policy).note}. You can change it in each chat.`}>
+          <SelectMenu label="Chat access" value={pending ?? policy} options={access} onChange={(next) => {
+            if (rank(next) > rank(policy)) setPending(next);
             else { setPolicy(next); setPending(undefined); }
-          }}>
-            {access.map(([label], index) => <option key={label} value={index}>{label}</option>)}
-          </select>
-        </Row>
-        {pending !== undefined && (
-          <div className={warning}>
-            <p>{access[pending][1]} Apply this broader default to new chats?</p>
-            <button type="button" className={BTN.quiet} onClick={() => setPending(undefined)}>Cancel access change</button>
-            <button type="button" className={BTN.accent} onClick={() => { setPolicy(pending); setPending(undefined); }}>Confirm access change</button>
+          }} />
+        </SettingsRow>
+        <Reveal open={pending !== undefined}>
+          <div className={notice}>
+            <p><strong className="font-medium">{pending && accessOption(pending).label}</strong> gives agents more freedom in every new chat. {pending && accessOption(pending).note}.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={BTN.quietSm} onClick={() => setPending(undefined)}>Cancel</button>
+              <button type="button" className={BTN.accentSm} onClick={() => { if (pending) setPolicy(pending); setPending(undefined); }}>Use for new chats</button>
+            </div>
           </div>
-        )}
-        <div className="divide-y divide-[var(--border-subtle)]">
-          <Row label="Auto-save space memory" detail="Unavailable · Runtime support is unverified." />
-          <Row label="Clean up worktrees after PR" detail="Unavailable · Runtime support is unverified." />
-        </div>
-      </section>
+        </Reveal>
+      </div></SettingsGroup>
       <MonthlyLimits />
       <Devices />
-      <section className={section}>
-        <h3 className={title}>This device</h3>
-        <Row label="Studio theme" detail={dark ? 'Dark' : 'Light'}>
-          <button type="button" className={BTN.quiet} onClick={onToggleDark}>Switch to {dark ? 'light' : 'dark'}</button>
-        </Row>
-      </section>
-      {onOrganization && <section className={section}>
-        <h3 className={title}>Organization</h3>
-        <Row label="Org chart and A2A" detail="Reporting lines, delegation and agent handoffs.">
-          <button type="button" className={BTN.quiet} onClick={onOrganization}>View organization</button>
-        </Row>
-      </section>}
-      <section className={section}>
-        <h3 className={title}>System</h3>
-        <Row label="Daemon address" detail={<span className="break-all">{settings.daemonHost} · Connection status unavailable</span>} />
+      <SettingsGroup title="Studio">
+        <SettingsRow icon={dark ? Moon : Sun} label="Appearance">
+          <div role="group" aria-label="Appearance" className="inline-flex gap-1 rounded-ds-pill border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
+            {([['Light', false], ['Dark', true]] as const).map(([label, value]) => (
+              <button key={label} type="button" aria-pressed={dark === value} onClick={() => { if (dark !== value) onToggleDark(); }}
+                className={`rounded-ds-pill px-3 py-1 text-label font-medium transition-colors ${FOCUS} ${dark === value ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-frame)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'}`}>{label}</button>
+            ))}
+          </div>
+        </SettingsRow>
+        {onOrganization && <SettingsRow icon={Network} label="Organization" detail="Who reports to whom, and agent handoffs">
+          <button type="button" className={BTN.quietSm} onClick={onOrganization}>Open</button>
+        </SettingsRow>}
+        <SettingsRow icon={Server} label="Server" detail={settings.daemonHost}>
+          <span className="flex items-center gap-2 text-body-sm text-[var(--ink-secondary)]"><span className="h-2 w-2 rounded-full bg-[var(--ok)]" aria-hidden />Connected</span>
+        </SettingsRow>
         <UpdateRow u={update} />
-      </section>
+      </SettingsGroup>
     </div>
   );
 }
