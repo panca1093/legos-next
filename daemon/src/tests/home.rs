@@ -1278,3 +1278,180 @@ async fn g6_needs_repo_follows_the_space_and_a_different_repo_conflicts() {
         (409, Some("draft_declined"))
     );
 }
+
+#[tokio::test]
+async fn picking_a_lead_outside_the_space_adds_it() {
+    let env = server().await;
+    let id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Research"})),
+            201,
+        )
+        .await;
+    let (agent_id, space_id) = (id.as_str(), space["id"].as_str().unwrap());
+    let sessions = format!("/spaces/{space_id}/sessions");
+    let session = env
+        .call(
+            Method::POST,
+            &sessions,
+            Some(json!({"mode": "none", "lead_agent_id": agent_id})),
+            201,
+        )
+        .await;
+    assert_eq!(session["participants"], json!([agent_id]));
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id]));
+    assert_eq!(space["lead_agent_id"], agent_id);
+    let linked = items(&env, "/agents").await;
+    assert!(
+        linked
+            .iter()
+            .any(|a| a["id"] == agent_id && a["space_ids"] == json!([space_id]))
+    );
+
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode": "none", "lead_agent_id": "agt_missing"})),
+        422,
+    )
+    .await;
+
+    // Changing the lead of a running session adds the agent too.
+    let second = env.new_skill_agent(&[]).await;
+    let path = format!("/sessions/{}", session["id"].as_str().unwrap());
+    env.call(
+        Method::PATCH,
+        &path,
+        Some(json!({"lead_agent_id": second})),
+        200,
+    )
+    .await;
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id, second]));
+
+    // So does a session on a repository branch.
+    let source = env
+        .call(
+            Method::POST,
+            &format!("/spaces/{space_id}/sources"),
+            Some(json!({"kind":"repo","mode":"create","name":"lead-app","base_branch":"main"})),
+            201,
+        )
+        .await;
+    let third = env.new_skill_agent(&[]).await;
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode":"branch","source_id":source["id"],"from_branch":"main","lead_agent_id":third})),
+        201,
+    )
+    .await;
+    let space = env
+        .call(Method::GET, &format!("/spaces/{space_id}"), None, 200)
+        .await;
+    assert_eq!(space["agent_ids"], json!([agent_id, second, third]));
+
+    let archived = env.new_skill_agent(&[]).await;
+    env.call(
+        Method::POST,
+        &format!("/agents/{archived}/archive"),
+        None,
+        200,
+    )
+    .await;
+    env.call(
+        Method::POST,
+        &sessions,
+        Some(json!({"mode": "none", "lead_agent_id": archived})),
+        422,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_session_runs_the_model_from_the_agent_settings() {
+    let env = server().await;
+    let _script = set_fake_script(json!({"Kai":[[{"text":"ok"}]]}));
+    let id = env.new_skill_agent(&[]).await;
+    let space = env
+        .call(
+            Method::POST,
+            "/spaces",
+            Some(json!({"name": "Research"})),
+            201,
+        )
+        .await;
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]"#,
+        );
+    }
+    let config = format!("/agents/{id}/chat/model");
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "large"})),
+        200,
+    )
+    .await;
+    let sessions = format!("/spaces/{}/sessions", space["id"].as_str().unwrap());
+    let session = env
+        .call(
+            Method::POST,
+            &sessions,
+            Some(json!({"mode": "none", "lead_agent_id": id})),
+            201,
+        )
+        .await;
+    let path = format!("/sessions/{}/model", session["id"].as_str().unwrap());
+    let first = env.call(Method::GET, &path, None, 200).await;
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "small"})),
+        200,
+    )
+    .await;
+    let changed = env.call(Method::GET, &path, None, 200).await;
+    let effort = env
+        .call(Method::POST, &path, Some(json!({"effort_id": "high"})), 200)
+        .await;
+    env.call(
+        Method::POST,
+        &config,
+        Some(json!({"model_id": "large"})),
+        200,
+    )
+    .await;
+    env.daemon.peers.clear();
+    let kept = env.call(Method::GET, &path, None, 200).await;
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"}]"#,
+        );
+    }
+    env.daemon.peers.clear();
+    // The agent still asks for "large", which the engine dropped.
+    env.call(Method::GET, &path, None, 200).await;
+    unsafe {
+        std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE");
+    }
+    assert_eq!(effort["current_effort_id"], "high");
+    assert_eq!(kept["current_effort_id"], "high", "{kept}");
+    assert_eq!(kept["current_model_id"], "large", "an effort pins no model");
+    assert_eq!(first["current_model_id"], "large");
+    assert_eq!(
+        changed["current_model_id"], "small",
+        "a warm engine follows"
+    );
+}

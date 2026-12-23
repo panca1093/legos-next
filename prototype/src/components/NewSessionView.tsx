@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Code2, FolderGit2, GitBranch, Layers, MessageSquare, Plus } from 'lucide-react';
-import { AgentIcon } from './AgentIcon';
-import { ENGINES } from '../data/initialData';
-import { Composer, ComposerMenu } from './Composer';
+import { FolderGit2, GitBranch, Layers, MessageSquare, Plus } from 'lucide-react';
+import { AgentPicker, Composer, ComposerMenu, EffortPicker } from './Composer';
 import type { NewSessionTarget } from './WorkspaceSidebar';
 import type { AgentProfile, WorkspaceSpace } from '../types/studio';
 
@@ -102,21 +100,17 @@ export function NewSessionView({
         </header>
         <Composer studio autoGrow label="First message" sendLabel="Start session" placeholder="Describe the task or ask a question…"
           value={prompt} onChange={setPrompt} onSend={() => start(prompt.trim())}
+          model={lead ? <EffortPicker engine={lead.engine} /> : null}
           context={<>
-            <ComposerMenu title="Lead agent" label={lead
-              ? <span className="flex items-center gap-1"><AgentIcon agent={lead} size="sm" showTooltip={false} />{lead.name}</span>
-              : 'No lead agent'}
-              value={leadAgentId} options={agents.map((agent) => ({ id: agent.id, label: agent.name }))} onChange={setLeadAgentId} />
+            <AgentPicker agents={agents} value={leadAgentId} onChange={setLeadAgentId} spaceName={spaceName} />
             <button type="button" onClick={onOpenAddSpace}
               className="flex items-center gap-1 rounded-ds-sm px-2 py-1 text-body-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)]">
               <Plus size={14} />Add repository
             </button>
-          </>}
-          model={lead && <span className="flex items-center gap-1 px-2 text-body-sm text-[var(--ink-2)]">
-            <Code2 size={14} className="text-[var(--accent)]" aria-hidden />{ENGINES[lead.engine].name}
-          </span>} />
+          </>} />
         <footer className="mt-2 flex flex-wrap items-center justify-between gap-2 text-label text-[var(--muted)]">
-          <span>{prompt.trim() ? 'First message sets the session title' : 'Start empty or send a first message'}</span>
+          <span>{lead && spaceName && !lead.spaces.includes(spaceName) ? `${lead.name} will be added to ${spaceName}.`
+            : prompt.trim() ? 'First message sets the session title' : 'Start empty or send a first message'}</span>
           {!prompt.trim() && <button type="button" onClick={() => start('')}
             className="rounded-ds-sm px-2 py-1 text-body-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)]">Start empty session</button>}
         </footer>

@@ -96,9 +96,9 @@
   ],
   "lastChange": {
     "by": "Saifullah Panca",
-    "at": "2026-12-22T12:00:00Z",
+    "at": "2026-12-22T15:00:00Z",
     "via": "Claude Code",
-    "note": "Tag component for imported sessions; Session history grouped per space"
+    "note": "Composer: AgentPicker, EffortPicker and WorkContext replace the engine picker"
   },
   "layout": "files",
   "libraries": [

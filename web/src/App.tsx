@@ -12,7 +12,7 @@ import { NewSessionView } from './components/NewSessionView';
 import { Onboarding } from './components/Onboarding';
 import { ChatThread, PermissionCard } from './components/ChatThread';
 import { AccessPicker } from './components/AccessPicker';
-import { EngineModelPicker } from './components/EngineModelPicker';
+import { ChatAgentPicker, ChatEffortPicker } from './components/ChatAgentPicker';
 import { BudgetEditor, usd, workspaceBudget, type BudgetTarget } from './components/BudgetEditor';
 import { HistoryPanel, HomeDashboard, type HistoryTarget } from './components/HomeDashboard';
 import { SessionHistoryPanel } from './components/SessionHistoryPanel';
@@ -999,49 +999,10 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
     : conversation?.id;
   const lead = agents.find((agent) => agent.id === activeAgentId);
   const engine = engines.find((engine) => engine.id === lead?.engine_id);
-  const selectChatEngine = async (engineId: string) => {
-    if (!conversation) return;
-    const { data: ensured } = await api.request<Schema['Agent']>(
-      `/engines/${engineId}/agent`,
-      'POST',
-      activeSpaceId ? { space_id: activeSpaceId } : {},
-    );
-    if (conversation.kind === 'agent') {
-      await loadWorkspace();
-      open(agentTab(ensured));
-      return;
-    }
-    if (conversation.kind === 'session') {
-      await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: ensured.id });
-    }
-    await loadWorkspace();
-  };
   const selectChatAgent = async (agentId: string) => {
     if (!conversation) return;
-    if (conversation.kind === 'agent') {
-      const target = agents.find((item) => item.id === agentId);
-      if (target) open(agentTab(target));
-      return;
-    }
-    if (conversation.kind === 'session') {
-      await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
-    }
+    await api.request(`/sessions/${conversation.id}`, 'PATCH', { lead_agent_id: agentId });
     await loadWorkspace();
-  };
-  const offerHandoff = async (input: { engine_id: string; model_id?: string | null; title: string; brief: string }) => {
-    if (!conversation) return;
-    const { data } = await api.request<Schema['Handoff']>('/handoffs', 'POST', {
-      chat_kind: conversation.kind,
-      chat_id: conversation.id,
-      space_id: activeSpaceId || null,
-      engine_id: input.engine_id,
-      model_id: input.model_id || null,
-      title: input.title,
-      brief: input.brief,
-    });
-    setHandoffs((items) => items.some((item) => item.id === data.id)
-      ? items.map((item) => item.id === data.id ? data : item)
-      : [...items, data]);
   };
   const acceptHandoff = async (id: string) => {
     const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/accept`, 'POST');
@@ -1204,12 +1165,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}
-                  engineControl={<EngineModelPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api}
-                    modelPath={conversation.kind === 'agent'
-                      ? `/agents/${conversation.id}/chat/model`
-                      : `/sessions/${conversation.id}/model`}
-                    engines={engines} agents={agents} activeEngine={engine} activeAgent={lead} busy={busy}
-                    onSelectEngine={selectChatEngine} onSelectAgent={selectChatAgent} onOfferHandoff={offerHandoff} />}
+                  agentControl={conversation.kind === 'session' && <ChatAgentPicker key={conversation.key}
+                    agents={agents} engines={engines} value={activeAgentId || ''} busy={busy}
+                    disabled={inspectedAgent?.archived} onChange={selectChatAgent} />}
+                  effortControl={<ChatEffortPicker key={`${conversation.key}:${activeAgentId || ''}`} api={api} disabled={busy || inspectedAgent?.archived}
+                    modelPath={conversation.kind === 'agent' ? `/agents/${conversation.id}/chat/model` : `/sessions/${conversation.id}/model`} />}
                   onStop={() => void api.request(`/sessions/${conversation.id}/stop`, 'POST').catch((error) => setError(errorText(error)))} />;
   const profileNeeds = inspectedAgent ? [
     ...needs.filter(item => item.agent_id === inspectedAgent.id).map(item =>
@@ -1423,7 +1383,6 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
               openNewSession({ spaceId: activeSpaceId, sourceId: checkout?.sourceId, branch: checkout?.worktree.branch });
             }}
             onTerminal={terminalAvailable && preferredTerminal ? () => { if (!fullTerminal) toggleTerminal(); } : undefined}
-            branchLabel={activeCheckout && [activeCheckout.repo, activeCheckout.branch].filter(Boolean).join(' / ')}
             agents={chatAgents} engines={engines} tabs={visibleTabs} active={active} sidebarOpen={left} inspectorOpen={right}
             needsSessions={needsSessions} sidebarWidth={width} inspectorWidth={inspectorWidth}
             canBack={back.some((key) => tabs.some((item) => item.key === key))}

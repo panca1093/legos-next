@@ -224,3 +224,5 @@ body,
     animation: none;
   }
 }
+
+@keyframes effort-in { from { opacity: 0; transform: translateX(var(--space-4)); clip-path: inset(0 0 0 60%); } }

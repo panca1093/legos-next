@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, MessageCircleQuestion, Paperclip, Quote as QuoteIcon, Square, X } from 'lucide-react';
-import { Button, ChatCorner, Icon, IconButton, Kbd, QuickReplies } from 'virtual:legos-design-system';
+import { Button, ChatCorner, Icon, IconButton, Kbd, QuickReplies, WorkContext } from 'virtual:legos-design-system';
 import { AgentIcon, agentMarkProps } from './AgentIcon';
 import { AttachmentList, AttachmentPicker, encodeAttachments, type Attachment, type FileSelection } from './ComposerAttachments';
 import { ComposerEditor, type ComposerHandle } from './ComposerEditor';
@@ -183,7 +183,8 @@ type Props = {
   handoffs: Schema['Handoff'][];
   busy: boolean;
   accessControl?: React.ReactNode;
-  engineControl?: React.ReactNode;
+  agentControl?: React.ReactNode;
+  effortControl?: React.ReactNode;
   changes?: React.ReactNode;
   home?: HomeContext;
   onSend: (text: string, key: string, files: Attachment[], options?: SendOptions) => Promise<boolean>;
@@ -198,7 +199,7 @@ type Props = {
   onDeclineHandoff: (id: string) => Promise<void>;
 };
 
-export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, engineControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
+export function ChatThread({ archived, label, kind, lead, spaceName, repo, branch, messages, agents, permissions, goals, handoffs, busy, accessControl, agentControl, effortControl, changes, home, onSend, onCancelQueued, onSideQuestion, onStop, onOpenMemory, onAnswer, onGoal, onDiff, onAcceptHandoff, onDeclineHandoff }: Props) {
   const [draft, setDraft] = useState('');
   const [prefs, setPrefs] = useState(loadChatPrefs);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -657,19 +658,12 @@ export function ChatThread({ archived, label, kind, lead, spaceName, repo, branc
           </div>
           <div className="composer-meta composer-meta-chat">
             <div className="composer-scope">
-              {lead && <span className="composer-agent" title={lead.name}>
-                <AgentIcon agent={lead} size="sm" showTooltip={false} /><span>{lead.name}</span>
-              </span>}
-              {lead && <Icon name="chevronRight" size={12} />}
-              <span className="composer-path" title={kind === 'agent' ? 'Direct chat' : [spaceName, repo || 'No worktree', branch].filter(Boolean).join(' · ')}>
-                {kind === 'agent' ? <><Icon name="chat" size={14} />Direct chat</> : <>
-                  {spaceName && <><Icon name="spaces" size={13} /><span>{spaceName}</span><Icon name="chevronRight" size={12} /></>}
-                  <Icon name={repo ? 'repo' : 'folder'} size={14} /><span>{repo || 'No worktree'}</span>
-                  {branch && <><Icon name="branch" size={14} /><span className="composer-branch">{branch}</span></>}
-                </>}
-              </span>
+              {agentControl}
+              {kind !== 'agent' && <WorkContext icon={repo ? 'branch' : 'folder'} title={[spaceName, repo, branch].filter(Boolean).join(' · ')}>
+                {repo ? [repo, branch].filter(Boolean).join(' / ') : [spaceName, 'no worktree'].filter(Boolean).join(' · ')}
+              </WorkContext>}
             </div>
-            <div className="composer-pickers">{engineControl}{accessControl}</div>
+            <div className="composer-pickers">{effortControl}{accessControl}</div>
           </div>
         </form>
       </div>

@@ -1006,7 +1006,7 @@ paths:
                 from_branch: {type: string, description: Local base branch in branch mode. Defaults to the source base branch.}
                 worktree_id: {type: string, description: Existing worktree in the selected repository. Required in reuse mode.}
                 title: {type: string, description: Optional title. Studio derives a title from the first message when omitted.}
-                lead_agent_id: {type: string}
+                lead_agent_id: {type: string, description: "Any agent that can lead; one outside the space is added to it. Defaults to the space lead."}
       responses:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
         "422": {$ref: "#/components/responses/Problem"}
@@ -2305,7 +2305,7 @@ components:
       required: true
       content:
         application/json:
-          schema: {type: object, required: [model_id], properties: {model_id: {type: string}, effort_id: {type: string}}}
+          schema: {type: object, description: "model_id, effort_id or both. An effort alone does not pin the chat to a model; choosing a model clears it.", anyOf: [{required: [model_id]}, {required: [effort_id]}], properties: {model_id: {type: string}, effort_id: {type: string}}}
   schemas:
     EngineLoginKind: {type: string, enum: [browser_code, device_code, browser_only]}
     EngineLogin:

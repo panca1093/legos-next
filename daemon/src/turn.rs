@@ -257,6 +257,44 @@ struct IdlePeer {
     read_only: bool,
     cumulative_cost: Option<i64>,
     preamble_hash: Option<String>,
+    model: Value,
+}
+
+/// The chat's own choice (a handoff or job sets one), else the model in the agent's settings.
+async fn wanted_model(chat: &Chat, agent: &str, engine: &str) -> anyhow::Result<Value> {
+    let fits = |model: &Value| model["engine_id"] == engine && model["agent_id"] == agent;
+    let mut model = if fits(&chat.data["model"]) {
+        chat.data["model"].clone()
+    } else {
+        let mut db = store::connection().await?;
+        let home = crate::chat::lookup(&mut db, crate::chat::Kind::Agent, agent).await?;
+        home.map(|data| data["model"].clone())
+            .filter(fits)
+            .unwrap_or(Value::Null)
+    };
+    // A handoff or job asked for this model: running another one instead would be a silent swap.
+    if chat.kind == Kind::Issue && fits(&chat.data["model"]) {
+        model["required"] = json!(true);
+    }
+    if fits(&chat.data["effort"]) {
+        model["effort_id"] = chat.data["effort"]["id"].clone();
+    }
+    Ok(model)
+}
+
+async fn apply_model(peer: &mut acp::Peer, model: &Value) -> anyhow::Result<()> {
+    // Outside a job, a saved model or effort the engine no longer offers is skipped.
+    if let Some(id) = model["id"].as_str()
+        && (model["required"] == true || peer.models.items.iter().any(|v| v["id"] == id))
+    {
+        crate::model::select(peer, id).await?;
+    }
+    if let Some(effort) = model["effort_id"].as_str()
+        && peer.models.efforts.iter().any(|v| v["id"] == effort)
+    {
+        crate::model::select_effort(peer, effort).await?;
+    }
+    Ok(())
 }
 
 pub fn strict_read_only(chat: &Chat, engine: &acp::Engine, plan: bool) -> bool {
@@ -648,6 +686,7 @@ async fn acquire(
         .await?
         .revision
     };
+    let model = wanted_model(chat, &reservation.agent, &engine.id()).await?;
     let cached = daemon.peers.0.lock().unwrap().remove(&reservation.key);
     if let Some(mut cached) = cached
         && cached.config_rev == config_rev
@@ -657,6 +696,10 @@ async fn acquire(
         && cached.cwd == cwd
         && cached.peer.alive()
     {
+        if cached.model != model {
+            apply_model(&mut cached.peer, &model).await?;
+            cached.model = model;
+        }
         return Ok((cached, true));
     }
     let engine_auth = daemon
@@ -748,16 +791,7 @@ async fn acquire(
         }
         return Err(err);
     }
-    let requested = &chat.data["model"];
-    if requested["engine_id"] == engine.id()
-        && requested["agent_id"] == reservation.agent
-        && let Some(id) = requested["id"].as_str()
-    {
-        crate::model::select(&mut peer, id).await?;
-        if let Some(effort) = requested["effort_id"].as_str() {
-            crate::model::select_effort(&mut peer, effort).await?;
-        }
-    }
+    apply_model(&mut peer, &model).await?;
     let resumed = native == Some(&peer.native_id);
     let cumulative_cost = saved.filter(|_| resumed).and_then(|(_, cost)| cost);
     let mut db = store::connection().await?;
@@ -780,6 +814,7 @@ async fn acquire(
             read_only,
             cumulative_cost,
             preamble_hash: None,
+            model,
         },
         resumed,
     ))
@@ -799,9 +834,9 @@ pub async fn configure_model(
         .map_err(|error| Error::engine(error.to_string()))?;
     if let Some(wanted) = wanted {
         crate::model::select(&mut live.peer, wanted).await?;
-        if let Some(effort) = effort {
-            crate::model::select_effort(&mut live.peer, effort).await?;
-        }
+    }
+    if let Some(effort) = effort {
+        crate::model::select_effort(&mut live.peer, effort).await?;
     }
     let models = live.peer.models.response();
     keep_peer(&daemon, reservation, live);

@@ -10,14 +10,12 @@ import {
   GitBranch,
   GitMerge,
   Loader2,
-  MessageSquare,
   Plus,
   ShieldCheck,
-  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { AgentIcon } from './AgentIcon';
-import { Composer, ComposerChip, QuickReplies } from './Composer';
+import { Composer, ComposerChip, QuickReplies, AgentPicker, EffortPicker, WorkContext } from './Composer';
 import { ChatCorner, chatSurfaceStyle } from './ChatSettings';
 import type { ChatPrefs } from './ChatSettings';
 import { ALL_SKILLS, ENGINES } from '../data/initialData';
@@ -71,6 +69,7 @@ interface ChatThreadProps {
   // Custom & slow session handlers
   onSendCustomMessage: (sessionId: string, text: string) => void;
   onAcceptSlowGoal: (sessionId: string) => void;
+  onChangeLead: (agentId: string) => void;
 }
 
 const SLASH_COMMANDS = [
@@ -253,6 +252,7 @@ export function ChatThread({
   onResetHealthz,
   onSendCustomMessage,
   onAcceptSlowGoal,
+  onChangeLead,
 }: ChatThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1328,6 +1328,7 @@ export function ChatThread({
           ) : null}
 
           <Composer
+            model={<EffortPicker engine={agentById(session.leadAgentId).engine} />}
             studio
             autoGrow
             value={draft}
@@ -1338,21 +1339,10 @@ export function ChatThread({
             placeholder={`Message ${agentById(session.leadAgentId).name}…`}
             context={
               <>
-                <span className="flex min-w-0 items-center gap-1 px-1 text-body-sm font-medium">
-                  <AgentIcon agent={agentById(session.leadAgentId)} size="sm" showTooltip={false} />
-                  {agentById(session.leadAgentId).name}
-                </span>
-                <ChevronRight size={12} aria-hidden />
-                {isDirectChat ? (
-                  <ComposerChip icon={MessageSquare} label="Direct chat" chevron={false} />
-                ) : session.repoName ? (
-                  <>
-                    <ComposerChip icon={FolderGit2} label={session.repoName} chevron={false} />
-                    <ComposerChip icon={GitBranch} label={session.branch || 'main'} chevron={false} />
-                  </>
-                ) : (
-                  <ComposerChip icon={FolderGit2} label="Research space · no worktree" chevron={false} />
-                )}
+                {isDirectChat ? null : <AgentPicker agents={agents} value={session.leadAgentId} onChange={onChangeLead} />}
+                {isDirectChat ? null : session.repoName
+                  ? <WorkContext icon={GitBranch}>{session.repoName} / {session.branch || 'main'}</WorkContext>
+                  : <WorkContext icon={FolderGit2}>Research space · no worktree</WorkContext>}
               </>
             }
             attach={
@@ -1468,14 +1458,6 @@ export function ChatThread({
                   </div>
                 ) : null}
               </div>
-            }
-            model={
-              <ComposerChip
-                icon={Sparkles}
-                label={ENGINES[agentById(session.leadAgentId).engine].name}
-                chevron={false}
-                title={`${agentById(session.leadAgentId).name} · ${ENGINES[agentById(session.leadAgentId).engine].name}`}
-              />
             }
             access={
               <div className="relative min-w-0">

@@ -79,6 +79,17 @@ const codexAgent = await api('/engines/eng_codex/agent', 'POST', { space_id: spa
 await api('/engines/eng_codex/test', 'POST', { agent_id: codexAgent.id, space_id: space });
 const agyAgent = await api('/engines/eng_antigravity/agent', 'POST', { space_id: space });
 await api('/engines/eng_antigravity/test', 'POST', { agent_id: agyAgent.id, space_id: space });
+// Engine agents are hidden from the picker; a character makes each one pickable.
+const showAgent = async (id) => {
+  const current = await fetch(`${origin}/api/v1/agents/${id}`, { headers: { authorization: `Bearer ${token}` } });
+  const response = await fetch(`${origin}/api/v1/agents/${id}`, {
+    method: 'PATCH', body: JSON.stringify({ character: 'maker' }),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'if-match': current.headers.get('etag') },
+  });
+  assert(response.ok, `PATCH /agents/${id}: ${response.status} ${await response.text()}`);
+};
+await showAgent(codexAgent.id);
+await showAgent(agyAgent.id);
 await setDefault('accept-edits');
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -195,10 +206,8 @@ try {
   step('setting another session to Plan leaves the direct chat at its own Full access');
 
   // 5. Plan is disabled when the engine cannot enforce read-only mode.
-  await page.locator('.engine-picker-trigger').first().click();
-  await page.getByRole('dialog', { name: 'Engine and model' }).getByRole('option', { name: /Antigravity/ }).click();
-  await page.locator('.engine-picker-trigger', { hasText: 'Antigravity' }).waitFor({ timeout: 15000 });
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Antigravity\s*lead/ }).click();
+  await page.getByRole('tab', { name: /Antigravity/ }).waitFor({ timeout: 15000 });
   await trigger.click();
   await menu.waitFor();
   await menu.getByText('This engine cannot enforce read-only mode').first().waitFor({ timeout: 15000 });
