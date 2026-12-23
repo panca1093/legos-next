@@ -62,13 +62,15 @@ async fn resolve_space_id(
     if let Some(space) = explicit {
         return Ok(space.to_owned());
     }
-    Ok(match store::get(db, "agent", agent_id).await {
-        Ok((agent, _)) => agent["space_ids"][0]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-        Err(_) => String::new(),
-    })
+    if let Ok((agent, _)) = store::get(db, "agent", agent_id).await {
+        for id in agent["space_ids"].as_array().into_iter().flatten() {
+            let id = id.as_str().unwrap_or_default();
+            if workspace::get_space(db, id).await.is_ok() {
+                return Ok(id.to_owned());
+            }
+        }
+    }
+    Ok(String::new())
 }
 
 struct Offer {

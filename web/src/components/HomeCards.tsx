@@ -215,7 +215,7 @@ export function DraftCard({ draft, goals, agents, ctx, approvals, onGoal, onDiff
   const plan = planProgress(draft, goals);
   const steps = Array.isArray(draft.payload.goals) ? draft.payload.goals.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
   return <div className="grid gap-3" data-testid="draft-card" data-state={draft.state}>
-    <div className={`lx-card${proposed ? ' lx-card-needs' : ''}`}>
+    <div className="lx-card">
       <div className="lx-card-head">
         {proposed ? <Status state="needs">Proposed</Status> : statusOf(draft)}
         <span className="lx-card-title">{draft.title}</span>

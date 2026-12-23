@@ -659,6 +659,27 @@ async fn a_handoff_does_not_swap_a_model_the_engine_lacks() {
     assert!(!json!(messages).to_string().contains("ran anyway"));
     env.call(Method::GET, &format!("/sessions/{id}/model"), None, 200)
         .await;
+    let agent = json!({"id": session["lead_agent_id"]});
+    assert_eq!(handoff(&env, &pending).await["status"], "failed");
+    unsafe {
+        std::env::set_var(
+            "LEGOS_FAKE_MODELS_FAKEENGINE",
+            r#"[{"id":"small","name":"Small"}]"#,
+        );
+    }
+    env.daemon.invalidate_peers();
+    env.call(
+        Method::POST,
+        &format!("/sessions/{id}/model"),
+        Some(json!({"model_id": "small"})),
+        200,
+    )
+    .await;
+    say(&env, &session, &agent, "use this one").await;
+    unsafe { std::env::remove_var("LEGOS_FAKE_MODELS_FAKEENGINE") };
+    env.daemon.invalidate_peers();
+    let done = handoff(&env, &pending).await;
+    assert_eq!(done["status"], "done", "{done}");
 }
 
 #[tokio::test]
@@ -812,6 +833,39 @@ async fn a_reply_without_text_is_done_without_a_result() {
 }
 
 #[tokio::test]
+async fn stopping_the_turn_fails_the_handoff() {
+    let env = server().await;
+    let turns = json!([[{"text": "Working"}, {"sleep_ms": 20000}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Stop", turns).await;
+    let path = format!("/handoffs/{}/accept", pending["id"].as_str().unwrap());
+    let accepted = env.call(Method::POST, &path, None, 202).await;
+    let path = format!(
+        "/sessions/{}/stop",
+        accepted["session_id"].as_str().unwrap()
+    );
+    let (status, body, _) = env.call_raw(Method::POST, &path, None, &[]).await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    idle(&env, target["id"].as_str().unwrap()).await;
+    let stopped = handoff(&env, &pending).await;
+    assert_eq!(stopped["status"], "failed", "{stopped}");
+    assert!(reports(&env, &pending, &target).await.is_empty());
+}
+
+#[tokio::test]
+async fn accept_checks_the_target_again() {
+    let env = server().await;
+    let (_script, pending, target) = scripted(&env, "Handoff Recheck", json!([])).await;
+    let path = format!("/agents/{}/archive", target["id"].as_str().unwrap());
+    env.call(Method::POST, &path, None, 200).await;
+    let path = format!("/handoffs/{}/accept", pending["id"].as_str().unwrap());
+    let (status, body, _) = env.call_raw(Method::POST, &path, None, &[]).await;
+    assert!((400..500).contains(&status), "{status} {body}");
+    let after = handoff(&env, &pending).await;
+    assert_eq!(after["state"], "pending", "{after}");
+    assert!(after["session_id"].is_null());
+}
+
+#[tokio::test]
 async fn failed_then_done() {
     let env = server().await;
     let turns = json!([[{"stop": "refusal"}], [{"text": "recovered"}]]);
@@ -869,8 +923,9 @@ async fn restart_fails_running_handoff() {
     let env = server().await;
     let row = |session: &str| {
         json!({"id": store::id("hof"), "target": {}, "state": "accepted", "status": "working",
-            "session_id": session, "error": null})
+            "session_id": session, "agent": {"id": "agt_target"}, "error": null})
     };
+    // Another agent's question in `quiet` does not keep that handoff alive.
     let (quiet, asking) = (store::id("ses"), store::id("ses"));
     let (lost, waiting) = (row(&quiet), row(&asking));
     env.app
@@ -881,11 +936,13 @@ async fn restart_fails_running_handoff() {
                     .await
                     .unwrap();
             }
-            let question = json!({"id": store::id("qst"), "session_id": asking, "state": "pending",
-                "created_at": store::now()});
-            store::add(&mut db, "question", &asking, &question)
-                .await
-                .unwrap();
+            for (session, agent) in [(&quiet, "agt_other"), (&asking, "agt_target")] {
+                let question = json!({"id": store::id("qst"), "session_id": session,
+                    "agent_id": agent, "state": "pending", "created_at": store::now()});
+                store::add(&mut db, "question", session, &question)
+                    .await
+                    .unwrap();
+            }
             crate::goal::recover().await.unwrap();
             let id = |row: &Value| row["id"].as_str().unwrap().to_owned();
             let (lost, _) = store::get(&mut db, "handoff", &id(&lost)).await.unwrap();
@@ -894,7 +951,8 @@ async fn restart_fails_running_handoff() {
             let (waiting, _) = store::get(&mut db, "handoff", &id(&waiting)).await.unwrap();
             assert_eq!(waiting["status"], "working", "{waiting}");
             // Leave no pending card behind for other tests' needs list.
-            sqlx::query("DELETE FROM entities WHERE kind='question' AND parent=?")
+            sqlx::query("DELETE FROM entities WHERE kind='question' AND parent IN (?, ?)")
+                .bind(&quiet)
                 .bind(&asking)
                 .execute(&mut *db)
                 .await

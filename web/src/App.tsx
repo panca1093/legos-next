@@ -1027,11 +1027,11 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
   };
   const acceptHandoff = async (id: string) => {
     const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/accept`, 'POST');
-    setHandoffs((items) => items.map((item) => item.id === data.id ? data : item));
+    setHandoffs((items) => items.map((item) => item.id === data.id && item.state === 'pending' ? data : item));
   };
   const declineHandoff = async (id: string) => {
     const { data } = await api.request<Schema['Handoff']>(`/handoffs/${id}/decline`, 'POST');
-    setHandoffs((items) => items.map((item) => item.id === data.id ? data : item));
+    setHandoffs((items) => items.map((item) => item.id === data.id && item.state === 'pending' ? data : item));
   };
   const activeCheckout = conversation?.kind === 'session'
     ? worktrees.find(({ sessions }) => sessions?.some(({ id }) => id === conversation.id))?.worktree : undefined;

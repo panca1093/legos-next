@@ -938,7 +938,9 @@ async fn compose_prompt(
     if let Some(directive) = crate::home::directive(&mut db, chat).await? {
         static_preamble.push_str(&directive);
     }
-    if chat.kind == Kind::Session && agent["can_lead"] == true {
+    // The user already approved a handed-off brief, so its session does the work itself.
+    if chat.kind == Kind::Session && agent["can_lead"] == true && chat.data["handoff_id"].is_null()
+    {
         static_preamble.push_str(
             "Answer quick read-only requests (listing PRs, a status check, a lookup) directly with your tools. For multi-step work that changes files, work that ends in a PR, or a deep review, call `goal_propose` first and wait for the user to accept the proposal card before executing. A review goal is one issue of kind `review` with no extra `review` check. Propose only what the user asked: never add a write action or state change (marking a PR ready, pushing, merging, commenting) they did not request. Every issue and every `review` check runs a full agent session, so use the fewest issues. Handle small, single-step work directly. Group one objective with multiple steps into a single goal with issues (use `blocked_by` for ordering). For independent work, propose separate goals by calling `goal_propose` again without `goal_id`. To revise an existing proposed goal, call `goal_propose` with its `goal_id`.\n",
         );
@@ -1082,6 +1084,22 @@ pub(crate) async fn compose(
     Ok((prompt, hash))
 }
 
+/// The reply's closing words: what it wrote after its last tool call, else before it.
+fn final_text(parts: &Value) -> String {
+    parts
+        .as_array()
+        .into_iter()
+        .flat_map(|parts| parts.rsplit(|part| part["type"] == "tool"))
+        .map(|run| {
+            run.iter()
+                .filter(|part| part["type"] == "text")
+                .map(|part| field(part, "text"))
+                .collect::<String>()
+        })
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or_default()
+}
+
 async fn run_turn(
     daemon: &Arc<Daemon>,
     chat: &Chat,
@@ -1180,17 +1198,14 @@ async fn run_turn(
         }
     }
     chat::save_message(&mut tx, &msg).await?;
-    let answer = msg["parts"]
-        .as_array()
-        .and_then(|parts| parts.iter().rfind(|part| part["type"] == "text"))
-        .map_or("", |part| field(part, "text"));
+    let answer = final_text(&msg["parts"]);
     crate::goal::handoff::on_turn(
         &mut tx,
         chat,
         &reservation.agent,
         stop,
         msg["error"].as_str(),
-        answer,
+        &answer,
     )
     .await?;
     sqlx::query("DELETE FROM events WHERE type='message.delta' AND at < unixepoch()-3600")
@@ -1707,6 +1722,25 @@ pub(crate) async fn file_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_text_is_what_follows_the_last_tool() {
+        let text = |text: &str| json!({"type":"text","text":text});
+        let (tool, thought) = (
+            json!({"type":"tool"}),
+            json!({"type":"thought","text":"hm"}),
+        );
+        let parts = json!([
+            text("Looking."),
+            tool,
+            text("Two bugs: A"),
+            thought,
+            text(" and B")
+        ]);
+        assert_eq!(final_text(&parts), "Two bugs: A and B");
+        assert_eq!(final_text(&json!([text("Fixed it."), tool])), "Fixed it.");
+        assert_eq!(final_text(&json!([tool])), "");
+    }
 
     #[test]
     fn titleless_codex_mcp_approval_takes_the_title_from_the_tool_part() {
