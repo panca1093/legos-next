@@ -61,9 +61,25 @@ The expected outcomes below are checks to run and record. See [Agent manager](ag
 
 These fixtures establish Studio behavior. They cannot establish that a real engine loaded a native source.
 
+## G13 B+C · Access evidence and source comparison
+
+- **Access report, checks 4–7** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::capability_report -- --test-threads=1`. An excluded agent with zero tools keeps its verified original. A same-name source stays possible, an edited or absent install reports drift or missing, and a broken config reads unavailable while a readable empty one is a complete scan. No credential appears in the report.
+- **Comparison, checks 3 and 9** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::comparison -- --test-threads=1`. Both sides are classified for a server and a skill, across restart. Repeated copies and failed moves keep the first baseline. Legacy imports stay unknown.
+- **Scan cost** — run `cargo test --locked --manifest-path daemon/Cargo.toml harness::tests::discovery_scan_cost -- --test-threads=1 --nocapture`. It prints first and repeated scan times for 0, 15 and 500 sources.
+- **Browser** — the G12 journey compares the agent view, inspector and Studio, then edits the original, the Studio copy and both, deletes the source, breaks the config and recovers. The F12 journey checks a 10 second idle window, manual retry and reconnect in both views.
+- Run journeys one at a time per checkout. Vite refuses a second server for the same project. Separate worktrees can run side by side.
+
+### Combined run · 2026-12-23
+
+- One candidate, `ca8f81c`, plus a test-only wait added to `f2-ui.mjs`. Browser: G12 34, F12 26, F2 12, G11 UI 10, F6 10, F8 8, G11 memory 4. Python: identity 8, promotion 2. Rust: 324 daemon and 2 doctor tests. Web: 22 unit tests. Lint, typecheck, builds, API lint, clippy and format passed.
+- F2 first failed at pairing approval on this branch and on the Phase A head. The journey read the request before Approve finished. It now waits for that response and passed six runs in a row.
+- Debug build, warm file cache, one run: 15 sources scanned in 3.6 ms at first and 3.8 ms repeated with 4 comparisons. 500 sources took 88 ms at first and 211 ms repeated with 40 comparisons.
+- Idle for 10 seconds: zero discovery requests in both views. Manual retry took 49–63 ms. Reconnect took about 1.3 s after the node was healthy.
+- Skipped: live providers, real engine loading of native sources, real Keychain access and cold disk timing. Watchers stay deferred.
+
 ## Phase B access evidence handoff
 
-Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
+This is the Phase A handoff. The B+C run above records what was closed. Record results against design checks 1–8 before release. Use isolated agents, fake engines, local MCP servers and disposable skill files. Store redacted metadata and result summaries. Keep daemon contracts unchanged in A. Source comparisons and monitoring belong to C.
 
 | Agent, harness and chat kind | Available evidence and Phase A display | Missing evidence and fixture for B |
 | --- | --- | --- |
