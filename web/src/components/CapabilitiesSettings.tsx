@@ -425,7 +425,7 @@ export function SourceComparison({ resource, name, provenance, scan, onRefresh }
   }
 
   return (
-    <section aria-labelledby={titleId} className="space-y-3 border-y border-[var(--border-subtle)] px-1 py-4 text-body-sm">
+    <section aria-labelledby={titleId} className="space-y-3 border-t border-[var(--border-subtle)] px-1 pt-4 text-body-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={titleId} ref={title} tabIndex={-1} className="text-body font-semibold">Changes since import</h4>
         <Button variant="quiet" size="sm" onClick={onRefresh}>{scan?.status === 'error' ? 'Retry scan' : 'Refresh scan'}</Button>

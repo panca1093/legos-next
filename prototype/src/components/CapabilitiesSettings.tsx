@@ -63,7 +63,7 @@ export function SourceComparison({ name, resourceId, location, outcomes }: {
     requestAnimationFrame(() => trigger.current?.focus());
   };
   return (
-    <section aria-labelledby={titleId} className="space-y-3 border-y border-[var(--border-subtle)] px-1 py-4 text-body-sm">
+    <section aria-labelledby={titleId} className="space-y-3 border-t border-[var(--border-subtle)] px-1 pt-4 text-body-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={titleId} className="text-body font-semibold">Changes since import</h4>
         <button type="button" className={BTN.quietSm} onClick={() => setObservedAt(Date.now())}>Refresh scan</button>
