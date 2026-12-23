@@ -1072,6 +1072,13 @@ fn directory_children(root: &Path, coverage: &mut ScanCoverage) -> Vec<PathBuf> 
             match entry {
                 Ok(entry) => match entry.file_type() {
                     Ok(kind) if kind.is_dir() => dirs.push(entry.path()),
+                    Ok(kind) if kind.is_symlink() => match fs::metadata(entry.path()) {
+                        Ok(target) if target.is_dir() => dirs.push(entry.path()),
+                        Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                            coverage.unreadable.insert(entry.path());
+                        }
+                        _ => {}
+                    },
                     Ok(_) => {}
                     Err(_) => {
                         coverage.unreadable.insert(entry.path());
@@ -1134,6 +1141,7 @@ fn discover_skills(
         let Some(Some(text)) = coverage.record(&path, parsed) else {
             continue;
         };
+        let inherited = inherited || path.is_symlink();
         let mut item = discovered_item(harness, &path, key, DiscoveryKind::Skill, inherited);
         if let Some(name) = frontmatter_field(&text, "name").filter(|name| !name.is_empty()) {
             item.name = name.to_owned();
@@ -1563,7 +1571,10 @@ async fn studio_matches(item: &DiscoveredItem) -> HttpResult<Vec<Value>> {
 
 fn source_hash(item: &DiscoveredItem) -> Result<String> {
     match item.source.kind {
-        DiscoveryKind::Skill => Ok(owned_tree_hash(&source_tree(&item.source.path)?, None)),
+        DiscoveryKind::Skill => {
+            let folder = fs::canonicalize(&item.source.path)?;
+            Ok(owned_tree_hash(&source_tree(&folder)?, None))
+        }
         _ => Ok(entry_hash(
             item.entry
                 .as_ref()
@@ -1595,29 +1606,28 @@ fn server_hash(data: &Path, server: &Value) -> Result<String> {
     ])))
 }
 
-/// `replace` only when the import stored new content; a repeated confirmation keeps the first baseline.
+/// Keeps the first baseline, unless the skill version just verified is the one Studio now holds.
 async fn record_baseline(
     db: &mut Db,
     kind: &str,
     id: &str,
-    item: &DiscoveredItem,
+    source: &DiscoverySource,
+    source_hash: &str,
     studio_hash: &str,
-    replace: bool,
 ) -> HttpResult<()> {
-    let source_hash = source_hash(item).map_err(|_| HttpError::internal())?;
     laravel::db::sqlx::query(
         "INSERT INTO import_baselines(kind,id,source_id,harness,path,key,source_hash,studio_hash) VALUES(?,?,?,?,?,?,?,?)
-         ON CONFLICT(kind,id,source_id) DO UPDATE SET source_hash=excluded.source_hash, studio_hash=excluded.studio_hash WHERE ?",
+         ON CONFLICT(kind,id,source_id) DO UPDATE SET source_hash=excluded.source_hash, studio_hash=excluded.studio_hash
+         WHERE excluded.kind='skill' AND excluded.studio_hash=(SELECT hash FROM skill_versions WHERE slug=excluded.id ORDER BY seq DESC LIMIT 1)",
     )
     .bind(kind)
     .bind(id)
-    .bind(source_id(&item.source))
-    .bind(item.source.harness)
-    .bind(item.source.path.to_string_lossy())
-    .bind(&item.source.key)
+    .bind(source_id(source))
+    .bind(source.harness)
+    .bind(source.path.to_string_lossy())
+    .bind(&source.key)
     .bind(source_hash)
     .bind(studio_hash)
-    .bind(replace)
     .execute(db)
     .await?;
     Ok(())
@@ -1848,7 +1858,7 @@ pub(crate) async fn import_verified(
     if item.source.kind == DiscoveryKind::Skill {
         let source =
             source_tree(&item.source.path).map_err(|e| HttpError::invalid(e.to_string()))?;
-        let (view, created) = skills::save_skill(
+        let (view, _) = skills::save_skill(
             daemon,
             &item.source.path,
             json!({"kind": "folder", "path": item.source.path.to_string_lossy()}),
@@ -1871,7 +1881,8 @@ pub(crate) async fn import_verified(
         let slug = store::field(&view, "slug");
         let mut db = store::connection().await?;
         let hash = store::field(&view, "hash");
-        record_baseline(&mut db, "skill", slug, &item, hash, created).await?;
+        let original = owned_tree_hash(&source, None);
+        record_baseline(&mut db, "skill", slug, &item.source, &original, hash).await?;
         return Ok(Imported {
             kind: "skill",
             id: slug.to_owned(),
@@ -1918,7 +1929,8 @@ pub(crate) async fn import_verified(
         let mut db = store::connection().await?;
         let (server, _) = store::get(&mut db, "mcp_server", &id).await?;
         let hash = server_hash(&daemon.config.data, &server).map_err(|_| HttpError::internal())?;
-        record_baseline(&mut db, "server", &id, &item, &hash, false).await?;
+        let original = source_hash(&item).map_err(|_| HttpError::internal())?;
+        record_baseline(&mut db, "server", &id, &item.source, &original, &hash).await?;
     }
     Ok(Imported { kind: "server", id })
 }
@@ -3882,6 +3894,111 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn comparison_keeps_the_first_baseline_when_a_copy_is_repeated() {
+        let (home, data) = move_fixture();
+        let skill = home.path().join(".claude/skills/review/refs/a.md");
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let copy = async |key: &str| {
+                let (source, _) = pick(home.path(), "claude", key);
+                import_verified(&daemon, home.path(), &source, "copy")
+                    .await
+                    .unwrap()
+                    .id
+            };
+            let id = copy("same").await;
+            let slower =
+                String::from_utf8_lossy(SAME).replacen("\"args\"", "\"timeout\":5,\"args\"", 1);
+            fs::write(home.path().join(".claude.json"), slower).unwrap();
+            assert_eq!(copy("same").await, id);
+            assert_eq!(
+                compared(data.path(), home.path(), &id).await,
+                state("changed", "unchanged")
+            );
+
+            copy("review").await;
+            fs::write(&skill, "v2").unwrap();
+            copy("review").await;
+            fs::write(&skill, "a").unwrap();
+            copy("review").await;
+            assert_eq!(
+                compared(data.path(), home.path(), "review").await,
+                state("changed", "unchanged")
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn comparison_recovers_when_a_skill_import_stopped_before_its_baseline() {
+        let (home, data) = move_fixture();
+        let review = home.path().join(".claude/skills/review");
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (source, _) = pick(home.path(), "claude", "review");
+            import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            fs::write(review.join("refs/a.md"), "v2").unwrap();
+            let policy = skills::SkillPolicy::default();
+            skills::save_skill(&daemon, &review, json!({"kind":"folder"}), policy)
+                .await
+                .unwrap();
+            import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            assert_eq!(
+                compared(data.path(), home.path(), "review").await,
+                state("unchanged", "unchanged")
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn symlinked_skill_folders_are_read_only_sources_and_never_missing() {
+        let (home, data) = move_fixture();
+        let review = home.path().join(".claude/skills/review");
+        let shared = home.path().join("shared/review");
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let (source, _) = pick(home.path(), "claude", "review");
+            import_verified(&daemon, home.path(), &source, "copy")
+                .await
+                .unwrap();
+            fs::create_dir_all(shared.parent().unwrap()).unwrap();
+            fs::rename(&review, &shared).unwrap();
+            std::os::unix::fs::symlink(&shared, &review).unwrap();
+            let look = async || compared(data.path(), home.path(), "review").await;
+            assert_eq!(look().await, state("unchanged", "unchanged"));
+
+            let view = discovery(data.path(), home.path()).await.unwrap();
+            assert_eq!(view["observation"]["status"], "complete");
+            let row = view["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|item| item["sources"].as_array().unwrap())
+                .find(|row| row["source_id"] == source.as_str())
+                .unwrap()
+                .clone();
+            assert_eq!(row["access"], "inherited");
+            assert!(row.get("confirmation").is_none());
+            let err = import_verified(&daemon, home.path(), &source, "move")
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(err.0, StatusCode::FORBIDDEN);
+
+            fs::write(shared.join("refs/a.md"), "edited").unwrap();
+            assert_eq!(look().await, state("changed", "unchanged"));
+            fs::remove_dir_all(&shared).unwrap();
+            assert_eq!(look().await, state("missing", "unchanged"));
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn comparison_needs_a_verified_baseline_and_survives_a_retried_move() {
         let (home, data) = move_fixture();
         let (app, daemon) = test_app(data.path());
@@ -3985,8 +4102,27 @@ mod tests {
             let twin = json!({"name": "keep", "transport": "stdio", "endpoint": "/bin/other"});
             mcp::save_server(&daemon, &twin, None, None).await.unwrap();
 
+            write_fixture(
+                home.path(),
+                ".codex/skills/neighbor/SKILL.md",
+                b"---\nname: Neighbor\ndescription: n\n---\n",
+            );
+            let private = skills::SkillPolicy {
+                private_agent_id: Some("agt_b".into()),
+                ..Default::default()
+            };
+            let theirs = home.path().join(".claude/skills/neighbor");
+            skills::save_skill(&daemon, &theirs, json!({"kind":"folder"}), private)
+                .await
+                .unwrap();
+
             let view = report().await;
             let row = named(&view, "managed", "same");
+            assert_eq!(
+                named(&view, "native", "Neighbor")["source_observation"]["confidence"],
+                "unmatched"
+            );
+            assert!(!view.to_string().contains("agt_b"));
             assert_eq!(row["delivery"], "omitted");
             assert_eq!(row["reason"], "Not allowed for this agent or harness");
             assert_eq!(row["tool_policy"], json!([]));
@@ -4018,6 +4154,7 @@ mod tests {
                 "unavailable"
             );
             fs::write(&codex, "").unwrap();
+            fs::remove_dir_all(home.path().join(".codex/skills/neighbor")).unwrap();
             let view = report().await;
             assert_eq!(view["native_observation"]["status"], "complete");
             assert_eq!(
