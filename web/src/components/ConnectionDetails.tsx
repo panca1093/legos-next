@@ -7,7 +7,7 @@ import { HARNESS_NAMES, ScopeEditor, type AgentLink } from './CapabilitiesSettin
 import { HarnessAssignments } from './HarnessAssignments';
 
 const sections = ['Connection', 'Agent access', 'Harness sync'] as const;
-type Review = 'Confirm command' | 'Save changes' | 'Confirm sign out' | 'Confirm change' | 'Confirm removal';
+type Review = 'Confirm command' | 'Save changes' | 'Confirm sign out' | 'Confirm removal' | { server: Server; enabled: boolean };
 type Server = Schema['McpServer'];
 
 export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, agents, states, nativeSource, onChange, onBack, syncHarness }: AgentLink & {
@@ -56,8 +56,8 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
       } else if (action === 'Save changes' && draft) {
         await patchMcpServer(api, id, { name: draft.name.trim(), endpoint: draft.endpoint.trim() }, server);
         setDraft(undefined);
-      } else if (action === 'Confirm change') {
-        await patchMcpServer(api, id, { enabled: !server.enabled }, server);
+      } else if (typeof action === 'object') {
+        await patchMcpServer(api, id, { enabled: action.enabled }, action.server);
       }
       setReview(undefined);
       onChange();
@@ -85,7 +85,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
     {notice && <p role="status" className="text-body-sm">{notice}</p>}
     {section === 'Connection' && <section aria-label="Connection" className="space-y-4 rounded-ds-md border border-[var(--border-subtle)] p-4 text-body-sm">
       {review ? <>
-        <h4 className="text-body font-semibold">{review === 'Confirm change' ? server.enabled ? 'Pause connection' : 'Resume connection' : review === 'Confirm command' ? 'Review local command' : review === 'Save changes' ? 'Review connection changes' : review === 'Confirm removal' ? 'Remove connection' : 'Sign out'}</h4>
+        <h4 className="text-body font-semibold">{typeof review === 'object' ? review.enabled ? 'Resume connection' : 'Pause connection' : review === 'Confirm command' ? 'Review local command' : review === 'Save changes' ? 'Review connection changes' : review === 'Confirm removal' ? 'Remove connection' : 'Sign out'}</h4>
         {review === 'Save changes' && <p className="break-all">{draft?.name} · {draft?.endpoint}</p>}
         {review === 'Save changes' && draft?.endpoint.trim() !== endpoint && <p>Changing the endpoint clears saved credentials and test results. Local commands require confirmation again.</p>}
         {review === 'Confirm command' && <pre className="whitespace-pre-wrap break-all text-mono">{endpoint}</pre>}
@@ -93,7 +93,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
         <p>Harness installations and drift · {installed ? installed.join(', ') || 'None' : 'Unknown'}</p>
         <div className="flex flex-wrap gap-2">
           <Button variant="quiet" disabled={busy} onClick={() => setReview(undefined)}>Cancel</Button>
-          <Button variant="accent" disabled={busy} onClick={() => void run(review)}>{review}</Button>
+          <Button variant="accent" disabled={busy} onClick={() => void run(review)}>{typeof review === 'object' ? 'Confirm change' : review}</Button>
         </div>
       </> : draft ? <>
         <Field label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -118,7 +118,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
           <Button variant="quiet" disabled={busy || unconfirmed || !server.enabled || Boolean(auth && auth !== 'signed_in')} onClick={() => void run('Test')}>Test connection</Button>
           {auth === 'signed_in' && <Button variant="quiet" onClick={() => setReview('Confirm sign out')}>Sign out</Button>}
           <Button variant="quiet" onClick={() => setDraft({ name: name || '', endpoint: endpoint || '' })}>Edit connection</Button>
-          <Button variant="quiet" onClick={() => setReview('Confirm change')}>{server.enabled ? 'Pause' : 'Resume'}</Button>
+          <Button variant="quiet" onClick={() => setReview({ server, enabled: !server.enabled })}>{server.enabled ? 'Pause' : 'Resume'}</Button>
           <Button variant="quiet" onClick={() => setReview('Confirm removal')}>Remove connection</Button>
         </div>
       </>}

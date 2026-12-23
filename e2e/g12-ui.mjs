@@ -377,6 +377,36 @@ try {
   await button('Confirm change', detail).click();
   await button('Resume', detail).waitFor();
   assert(await button('Test connection', detail).isDisabled());
+
+  const path = '/mcp-servers/' + manual.id;
+  async function concurrentUpdate(changes) {
+    const url = origin + '/api/v1' + path;
+    const headers = { authorization: 'Bearer ' + token };
+    const etag = (await fetch(url, { headers })).headers.get('etag');
+    assert(etag);
+    const response = await fetch(url, {
+      method: 'PATCH', body: JSON.stringify(changes),
+      headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': etag },
+    });
+    assert(response.ok);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByRole('heading', { name: changes.name, exact: true }).waitFor();
+  }
+
+  const beforeConflict = mutations;
+  for (const action of ['Resume', 'Pause']) {
+    const enabled = action === 'Resume';
+    await button(action, detail).click();
+    await concurrentUpdate({ name: 'Remote ' + action, enabled });
+    await detail.getByRole('heading', { name: action + ' connection' }).waitFor();
+    await button('Confirm change', detail).click();
+    await page.getByRole('alert').filter({ hasText: /saved enabled changed/ }).waitFor();
+    assert.equal((await api(path)).enabled, enabled);
+    assert.equal(mutations, beforeConflict);
+    await button('Cancel', detail).click();
+  }
+  pass('G13 stale Resume and Pause confirmations never reverse another device’s change');
+
   await button('Remove connection', detail).click();
   await button('Confirm removal', detail).click();
   await detail.waitFor({ state: 'detached' });
