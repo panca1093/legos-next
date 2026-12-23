@@ -224,7 +224,9 @@ try {
     await button(label, sections).click();
     assert.equal(await button(label, sections).getAttribute('aria-current'), 'page');
     if (label === 'General') {
-      await page.getByText(/USD spent: Unknown · Unpriced tokens used: Unknown · Resets: Unknown/).waitFor();
+      for (const text of ['Spend unknown', 'Usage unknown, on engines that report no cost', 'Reset date unknown']) {
+        await page.getByText(text, { exact: true }).waitFor();
+      }
       await page.unroute(usage, withoutSpend);
       pass('G13 missing usage and reset information stays unknown');
     }
@@ -699,7 +701,7 @@ try {
   await page.reload();
   await button('Account menu').click();
   await button('Settings, MCP & skills').click();
-  await button('View organization').click();
+  await button('Open organization').click();
   await page.getByRole('tab', { name: /^Agent roster/ }).click();
   await button('Open Rhea').click();
   const panel = page.getByLabel('Rhea inspector', { exact: true });

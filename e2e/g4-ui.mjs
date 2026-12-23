@@ -432,7 +432,7 @@ try {
 
   assert.equal(await page.getByRole('button', { name: 'Agent', exact: true }).count(), 0);
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'View organization' }).click();
+  await page.getByRole('button', { name: 'Open organization' }).click();
   await page.getByText('Mira', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   const drawer = page.getByLabel('Edit Mira');
@@ -518,7 +518,7 @@ try {
   }, { origin: `http://127.0.0.1:${daemonPort}`, tok: active.token, devId: active.deviceId });
   await desktopApi.goto(`http://127.0.0.1:${webPort}/`);
   await desktopApi.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Settings', exact: true }).click();
-  await desktopApi.getByRole('button', { name: 'View organization' }).click();
+  await desktopApi.getByRole('button', { name: 'Open organization' }).click();
   await desktopApi.getByRole('button', { name: 'Hire agent', exact: true }).click();
   const deskHire = desktopApi.getByRole('dialog', { name: 'Hire agent' });
   const deskSetup = (name) => deskHire.getByLabel(`${name} setup`);

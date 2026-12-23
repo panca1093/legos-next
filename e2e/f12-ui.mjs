@@ -602,7 +602,7 @@ try {
 
   for (const target of [page, proto]) {
     await selectSection(target, 'General');
-    await target.getByRole('button', { name: /^Switch to dark$/i }).click();
+    await target.getByRole('group', { name: 'Appearance' }).getByRole('button', { name: 'Dark', exact: true }).click();
     await selectSection(target, 'Skills');
   }
   await compare(comparison, proto, page, 'skills', 'dark');
