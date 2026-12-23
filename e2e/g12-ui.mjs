@@ -313,6 +313,66 @@ try {
   await button('Test connection', detail).click();
   await detail.getByText('Test failed', { exact: true }).waitFor();
   await shot('g13-probe-failed');
+
+  const managedRoute = serverRoute + '/' + manual.id;
+  let managedSignIn = 'sign_in_again';
+  let started = 0;
+  const managedList = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const item = data.items.find(s => s.id === manual.id);
+    if (item) item.sign_in = managedSignIn;
+    await route.fulfill({ response, json: data });
+  };
+  await page.route(serverRoute, managedList);
+  await page.route(managedRoute, route => route.fulfill({ json: { ...manual, sign_in: managedSignIn } }));
+  await page.route(managedRoute + '/sign-in', route => {
+    assert.equal(route.request().method(), 'POST');
+    managedSignIn = 'waiting';
+    const expires = ++started === 1 ? 1 : Date.now() + 60_000;
+    return route.fulfill({ json: { authorization_url: 'about:blank', expires_at: new Date(expires).toISOString() } });
+  });
+  const redirect = 'http://127.0.0.1/oauth/callback?state=fixture&code=fixture';
+  await page.route(managedRoute + '/sign-in/finish', route => {
+    assert.equal(route.request().method(), 'POST');
+    assert.deepEqual(route.request().postDataJSON(), { callback_url: redirect });
+    if (started === 2) {
+      managedSignIn = 'sign_in_again';
+      return route.fulfill({ status: 400, json: { detail: 'The sign-in was declined' } });
+    }
+    managedSignIn = 'signed_in';
+    return route.fulfill({ json: { ...manual, sign_in: managedSignIn } });
+  });
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await button('Sign in again', detail).click();
+  const managedCallback = detail.getByLabel('Callback address');
+  assert.equal(await managedCallback.getAttribute('type'), 'password');
+  assert.equal(await page.getByText('error sending request for url', { exact: false }).count(), 0);
+  await managedCallback.fill(redirect);
+  await detail.getByRole('alert').filter({ hasText: 'Sign-in expired. Start sign-in again.' }).waitFor();
+  assert.equal(await managedCallback.count(), 0);
+  await button('Sign in again', detail).click();
+  assert.equal(await managedCallback.inputValue(), '');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await detail.getByText('Waiting for sign-in', { exact: true }).waitFor();
+  await shot('g13-managed-sign-in');
+  await managedCallback.fill(' ' + redirect + ' ');
+  await button('Finish sign-in', detail).click();
+  await detail.getByText('The sign-in was declined', { exact: false }).waitFor();
+  assert.equal(await managedCallback.inputValue(), '');
+  assert(await button('Sign in again', detail).isEnabled(), 'allow a new attempt after the callback was consumed');
+  await button('Sign in again', detail).click();
+  await managedCallback.fill(redirect);
+  await button('Finish sign-in', detail).click();
+  await detail.getByText('Signed in', { exact: true }).waitFor();
+  assert.equal(await managedCallback.count(), 0);
+
+  await page.unroute(managedRoute + '/sign-in/finish');
+  await page.unroute(managedRoute + '/sign-in');
+  await page.unroute(managedRoute);
+  await page.unroute(serverRoute, managedList);
+  pass('G13 managed OAuth expiry clears the callback and remote retry completes sign-in');
   await button('Pause', detail).click();
   await button('Confirm change', detail).click();
   await button('Resume', detail).waitFor();

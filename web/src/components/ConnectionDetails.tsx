@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
-import { connectionHealth, errorText, openAuthorization, patchMcpServer, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
-import { AppTile } from './ConnectorSteps';
+import { connectionHealth, errorText, patchMcpServer, scopeGrantsAgent, type Client, type Schema } from '../lib/client';
+import { AppTile, McpOAuthSignIn } from './ConnectorSteps';
 import { HARNESS_NAMES, ScopeEditor, type AgentLink } from './CapabilitiesSettings';
 import { HarnessAssignments } from './HarnessAssignments';
 
@@ -35,7 +35,7 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
   const installed = states?.filter((state) => state.enabled || state.status === 'drift').map((state) => state.harness);
   const health = connectionHealth(server);
 
-  async function run(action: Review | 'Test' | 'Sign in') {
+  async function run(action: Review | 'Test') {
     if (!id || busy) return;
     setBusy(true);
     setError('');
@@ -44,10 +44,6 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
       if (action === 'Test') {
         const { data } = await api.request<{ ok: boolean; error?: string }>(resource + '/test', 'POST');
         if (!data.ok) setError(data.error || 'The server did not respond.');
-      } else if (action === 'Sign in') {
-        const { data } = await api.request<Schema['McpSignInStart']>(resource + '/sign-in', 'POST');
-        openAuthorization(data.authorization_url);
-        setNotice('Finish signing in in your browser, then return here.');
       } else if (action === 'Confirm sign out') {
         await api.request(resource + '/sign-in', 'DELETE');
       } else if (action === 'Confirm removal') {
@@ -113,11 +109,14 @@ export function ConnectionDetails({ initialAgentId, onViewAgent, api, server, ag
         <p role="status" className="font-medium">{health}</p>
         <p className="break-words">{server.tools?.length ? <>Tools · {server.tools.map((tool) => <span key={tool} className="mr-2 text-mono-sm">{tool}</span>)}</> : server.status === 'connected' && server.latency_ms != null ? 'No tools returned' : 'Tool inventory unavailable'}</p>
         {unconfirmed && <p className="text-[var(--warn)]">Confirmation required before starting local command</p>}
+        {id && (auth === 'needs_sign_in' || auth === 'sign_in_again' || auth === 'waiting') &&
+          <McpOAuthSignIn api={api} name={name || id} label={auth === 'needs_sign_in' ? 'Sign in' : 'Sign in again'}
+            ensureServer={async () => id} busy={busy} setBusy={setBusy}
+            onStart={() => { setError(''); setNotice(''); }} onSignedIn={onChange} />}
         <div className="flex flex-wrap gap-2">
           {unconfirmed && <Button variant="accent" onClick={() => setReview('Confirm command')}>Review command</Button>}
           <Button variant="quiet" disabled={busy || unconfirmed || !server.enabled || Boolean(auth && auth !== 'signed_in')} onClick={() => void run('Test')}>Test connection</Button>
           {auth === 'signed_in' && <Button variant="quiet" onClick={() => setReview('Confirm sign out')}>Sign out</Button>}
-          {(auth === 'needs_sign_in' || auth === 'sign_in_again') && <Button variant="accent" disabled={busy} onClick={() => void run('Sign in')}>{auth === 'sign_in_again' ? 'Sign in again' : 'Sign in'}</Button>}
           <Button variant="quiet" onClick={() => setDraft({ name: name || '', endpoint: endpoint || '' })}>Edit connection</Button>
           <Button variant="quiet" onClick={() => setReview('Confirm change')}>{server.enabled ? 'Pause' : 'Resume'}</Button>
           <Button variant="quiet" onClick={() => setReview('Confirm removal')}>Remove connection</Button>

@@ -51,6 +51,112 @@ export function AppTile({ name }: { name: string }) {
   );
 }
 
+export function McpOAuthSignIn({ api, name, label, ensureServer, busy, setBusy, disabled, onStart, onSignedIn }: {
+  api: Client;
+  name: string;
+  label: string;
+  ensureServer: () => Promise<string>;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  disabled?: boolean;
+  onStart: () => void;
+  onSignedIn: (server: Schema['McpServer']) => void;
+}) {
+  const [pending, setPending] = useState<{ id: string; expires?: number }>();
+  const [retry, setRetry] = useState(false);
+  const [callback, setCallback] = useState('');
+  const [error, setError] = useState('');
+  const notifySignedIn = useEffectEvent(onSignedIn);
+
+  useEffect(() => {
+    if (!pending || busy) return;
+    let timer: number;
+    let active = true;
+    const poll = async () => {
+      if (pending.expires && Date.now() >= pending.expires) {
+        setPending(undefined);
+        setRetry(true);
+        setCallback('');
+        setError('Sign-in expired. Start sign-in again.');
+        return;
+      }
+      try {
+        const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${pending.id}`);
+        if (!active) return;
+        if (data.sign_in === 'signed_in') {
+          setPending(undefined);
+          setCallback('');
+          setError('');
+          notifySignedIn(data);
+          return;
+        }
+        if (data.sign_in === 'needs_sign_in' || data.sign_in === 'sign_in_again') setRetry(true);
+      } catch (reason) {
+        if (active) setError(errorText(reason));
+      }
+      if (active) timer = window.setTimeout(() => void poll(), 2000);
+    };
+    timer = window.setTimeout(() => void poll(), 2000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [api, pending, busy]);
+
+  async function start() {
+    setBusy(true);
+    setError('');
+    setCallback('');
+    onStart();
+    try {
+      const id = await ensureServer();
+      const { data } = await api.request<Schema['McpSignInStart']>(`/mcp-servers/${id}/sign-in`, 'POST');
+      openAuthorization(data.authorization_url);
+      setRetry(false);
+      setPending({ id, expires: data.expires_at ? Date.parse(data.expires_at) : undefined });
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finish() {
+    if (!pending) return;
+    const address = callback.trim();
+    setCallback('');
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${pending.id}/sign-in/finish`, 'POST', { callback_url: address });
+      setPending(undefined);
+      onSignedIn(data);
+    } catch (reason) {
+      setRetry(true);
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="space-y-3">
+    {pending && (
+      <div role="status" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 text-label text-[var(--ink-secondary)]">
+        <p>Waiting for {name} in your browser… On a remote machine, paste the address you land on.</p>
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1 space-y-1">
+            <span className="text-label font-medium text-[var(--ink-secondary)]">Callback address</span>
+            <input data-ds-raw="secret" type="password" autoComplete="off" value={callback} onChange={(event) => setCallback(event.currentTarget.value)}
+              disabled={busy} className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-mono" />
+          </label>
+          <Button variant="quiet" size="sm" disabled={!callback.trim() || busy} onClick={() => void finish()}>Finish sign-in</Button>
+        </div>
+      </div>
+    )}
+    {error && <p role="alert" className="break-words text-label text-[var(--danger)]">{error}</p>}
+    <Button variant="accent" disabled={busy || (Boolean(pending) && !retry) || disabled} onClick={() => void start()}>
+      <ExternalLink className="h-4 w-4" aria-hidden /> {retry ? 'Sign in again' : label}
+    </Button>
+  </div>;
+}
+
 /** The one steps component for Settings and the agent drawer. `agent` is set from the drawer: that agent is preselected and the step reads "Allow this agent". */
 export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, onDone }: {
   api: Client;
@@ -64,21 +170,15 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
   const [serverId, setServerId] = useState(entry.server_id ?? undefined);
   const needsSignIn = entry.sign_in !== 'none' && entry.state !== 'connected';
   const [step, setStep] = useState<Step>(needsSignIn ? 'sign-in' : 'agents');
-  const [waiting, setWaiting] = useState(false);
-  const [signInExpires, setSignInExpires] = useState<number>();
-  const [expired, setExpired] = useState(entry.state === 'sign_in_again');
+  const [waitingForComposio, setWaitingForComposio] = useState(false);
   const [variable, setVariable] = useState(entry.url_variable?.default ?? '');
   const [key, setKey] = useState('');
-  const [pasted, setPasted] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [server, setServer] = useState<Schema['McpServer']>();
   const [serverRetry, setServerRetry] = useState(0);
   const [picked, setPicked] = useState<string[]>(agent?.id ? [agent.id] : []);
   const [tools, setTools] = useState<string[]>();
-  const signingIn = entry.route === 'composio' ? false : waiting && serverId;
-
-  const notifyChanged = useEffectEvent(onChanged);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, [step]);
 
@@ -90,39 +190,6 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
     }).catch((reason) => { if (!stale) setError(errorText(reason)); });
     return () => { stale = true; };
   }, [api, serverId, serverRetry]);
-
-  useEffect(() => {
-    if (!signingIn) return;
-    let timer: number;
-    let active = true;
-    const poll = async () => {
-      if (signInExpires && Date.now() >= signInExpires) {
-        setWaiting(false);
-        setExpired(true);
-        setPasted('');
-        setError('Sign-in expired. Start sign-in again.');
-        return;
-      }
-      try {
-        const { data } = await api.request<Schema['McpServer']>(`/mcp-servers/${signingIn}`);
-        if (!active) return;
-        if (data.sign_in === 'signed_in') {
-          setServer(data);
-          setWaiting(false);
-          setPasted('');
-          setError('');
-          setStep('agents');
-          notifyChanged();
-          return;
-        }
-      } catch (reason) {
-        if (active) setError(errorText(reason));
-      }
-      if (active) timer = window.setTimeout(() => void poll(), 2000);
-    };
-    timer = window.setTimeout(() => void poll(), 2000);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [api, signingIn, signInExpires]);
 
   async function ensureServer() {
     if (serverId) return serverId;
@@ -143,28 +210,10 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
     try { await action(); } catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
   }
 
-  const startSignIn = () => run(async () => {
-    if (entry.route === 'composio') {
-      const { data } = await api.request<{ url: string }>(`/composio/apps/${encodeURIComponent(entry.id.replace(/^composio:/, ''))}/connect`, 'POST');
-      openAuthorization(data.url);
-      setWaiting(true);
-      return;
-    }
-    const id = await ensureServer();
-    const { data } = await api.request<Schema['McpSignInStart']>(`/mcp-servers/${id}/sign-in`, 'POST');
-    openAuthorization(data.authorization_url);
-    setSignInExpires(data.expires_at ? Date.parse(data.expires_at) : undefined);
-    setPasted('');
-    setWaiting(true);
-  });
-
-  const finishPasted = () => run(async () => {
-    await api.request(`/mcp-servers/${serverId}/sign-in/finish`, 'POST', { callback_url: pasted.trim() });
-    setPasted('');
-    setWaiting(false);
-    setStep('agents');
-    setServerRetry((value) => value + 1);
-    onChanged();
+  const connectComposio = () => run(async () => {
+    const { data } = await api.request<{ url: string }>(`/composio/apps/${encodeURIComponent(entry.id.replace(/^composio:/, ''))}/connect`, 'POST');
+    openAuthorization(data.url);
+    setWaitingForComposio(true);
   });
 
   const saveKey = () => run(async () => {
@@ -244,26 +293,21 @@ export function ConnectorSteps({ api, entry, agents, agent, onBack, onChanged, o
           {entry.sign_in === 'oauth' ? (
             <>
               <p className="text-body text-[var(--ink)]">Sign in to {entry.name} once for Studio. Your browser opens {entry.name}'s page and returns here. Agents never see the token.</p>
-              {waiting ? (
-                <div role="status" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 text-label text-[var(--ink-secondary)]">
-                  <p>Waiting for {entry.name} in your browser… {entry.route !== 'composio' ? 'On a remote machine, paste the address you land on.' : 'Return after completing sign-in.'}</p>
-                  {entry.route === 'composio' ? (
-                    <Button variant="quiet" size="sm" onClick={() => { setWaiting(false); setStep('agents'); onChanged(); }}>I have signed in</Button>
-                  ) : (
-                    <div className="flex items-end gap-2">
-                      <label className="min-w-0 flex-1 space-y-1">
-                        <span className="text-label font-medium text-[var(--ink-secondary)]">Callback address</span>
-                        <input data-ds-raw="secret" type="password" autoComplete="off" value={pasted} onChange={(event) => setPasted(event.currentTarget.value)}
-                          className="w-full rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface)] px-3 py-2 text-mono" />
-                      </label>
-                      <Button variant="quiet" size="sm" disabled={!pasted.trim() || busy} onClick={() => void finishPasted()}>Finish sign-in</Button>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-              <Button variant="accent" disabled={busy || waiting || (!!entry.url_variable && !serverId && !variable.trim())} onClick={() => void startSignIn()}>
-                <ExternalLink className="h-4 w-4" aria-hidden /> {expired ? 'Sign in again' : `Sign in with ${entry.name}`}
-              </Button>
+              {entry.route === 'composio' ? <>
+                {waitingForComposio && (
+                  <div role="status" className="space-y-2 rounded-ds-md border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 text-label text-[var(--ink-secondary)]">
+                    <p>Waiting for {entry.name} in your browser… Return after completing sign-in.</p>
+                    <Button variant="quiet" size="sm" onClick={() => { setWaitingForComposio(false); setStep('agents'); onChanged(); }}>I have signed in</Button>
+                  </div>
+                )}
+                <Button variant="accent" disabled={busy || waitingForComposio} onClick={() => void connectComposio()}>
+                  <ExternalLink className="h-4 w-4" aria-hidden /> {entry.state === 'sign_in_again' ? 'Sign in again' : `Sign in with ${entry.name}`}
+                </Button>
+              </> : (
+                <McpOAuthSignIn api={api} name={entry.name} label={entry.state === 'sign_in_again' ? 'Sign in again' : `Sign in with ${entry.name}`}
+                  ensureServer={ensureServer} busy={busy} setBusy={setBusy} disabled={Boolean(entry.url_variable && !serverId && !variable.trim())}
+                  onStart={() => setError('')} onSignedIn={(current) => { setServer(current); setStep('agents'); onChanged(); }} />
+              )}
             </>
           ) : (
             <>
