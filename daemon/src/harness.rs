@@ -4035,6 +4035,208 @@ mod tests {
         .await;
     }
 
+    /// Writes `servers` across the five managed harnesses and `skills` (three files each) across three.
+    fn scan_fixture(servers: usize, skill_count: usize) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        for (slot, harness) in HARNESSES.iter().enumerate().filter(|_| servers > 0) {
+            let keys = (0..servers).filter(|i| i % HARNESSES.len() == slot);
+            let body = if *harness == "codex" {
+                keys.map(|i| {
+                    format!("[mcp_servers.s{i}]\ncommand = '/usr/bin/s{i}'\n[mcp_servers.s{i}.env]\nTOKEN = 'fixture-{i}'\n")
+                })
+                .collect()
+            } else {
+                let entries: serde_json::Map<String, Value> = keys
+                    .map(|i| {
+                        let entry = json!({"command": format!("/usr/bin/s{i}"), "env": {"TOKEN": format!("fixture-{i}")}});
+                        (format!("s{i}"), entry)
+                    })
+                    .collect();
+                json!({ "mcpServers": entries }).to_string()
+            };
+            let path = server_path(home.path(), harness).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+        for i in 0..skill_count {
+            let root = skill_path(
+                home.path(),
+                ["claude", "codex", "pi"][i % 3],
+                &format!("k{i}"),
+            )
+            .unwrap();
+            let skill = format!("---\nname: Skill {i}\ndescription: Fixture {i}\n---\nbody\n");
+            write_fixture(&root, "SKILL.md", skill.as_bytes());
+            write_fixture(&root, "refs/a.md", "a\n".repeat(200).as_bytes());
+            write_fixture(&root, "refs/b.md", "b\n".repeat(200).as_bytes());
+        }
+        home
+    }
+
+    /// Times one scan and checks it: every source observed, every comparison unchanged.
+    async fn timed_scan(data: &Path, home: &Path, sources: usize, compared: usize) -> (f64, usize) {
+        let start = std::time::Instant::now();
+        let view = discovery(data, home).await.unwrap();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(view["observation"]["status"], "complete");
+        let found: Vec<&Value> = view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|item| item["sources"].as_array().unwrap())
+            .collect();
+        let rows = view["comparisons"].as_array().unwrap();
+        assert_eq!((found.len(), rows.len()), (sources, compared));
+        let failures = found
+            .iter()
+            .filter(|source| source["observation"]["status"] != "observed")
+            .count()
+            + rows
+                .iter()
+                .filter(|row| row["original"] != "unchanged" || row["studio"] != "unchanged")
+                .count();
+        assert_eq!(failures, 0);
+        (ms, failures)
+    }
+
+    async fn median_scan(data: &Path, home: &Path, sources: usize, compared: usize) -> f64 {
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            times.push(timed_scan(data, home, sources, compared).await.0);
+        }
+        times.sort_by(f64::total_cmp);
+        times[2]
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn discovery_scan_cost_over_empty_typical_and_large_homes() {
+        // "first" is the first scan in this process; the OS file cache is warm from writing the fixtures.
+        for (label, servers, skill_count, imports) in [
+            ("empty", 0, 0, 0),
+            ("typical", 5, 10, 2),
+            ("large", 200, 300, 20),
+        ] {
+            let home = scan_fixture(servers, skill_count);
+            let data = tempfile::tempdir().unwrap();
+            fs::write(data.path().join("secret.key"), [9_u8; 32]).unwrap();
+            let (app, daemon) = test_app(data.path());
+            app.scope(async || {
+                let (data, home) = (data.path(), home.path());
+                let sources = servers + skill_count;
+                let (first, failures) = timed_scan(data, home, sources, 0).await;
+                let plain = median_scan(data, home, sources, 0).await;
+                let found = discover(home);
+                for kind in [DiscoveryKind::Server, DiscoveryKind::Skill] {
+                    for item in found.iter().filter(|item| item.source.kind == kind).take(imports) {
+                        import_verified(&daemon, home, &source_id(&item.source), "copy")
+                            .await
+                            .unwrap();
+                    }
+                }
+                let compared = 2 * imports;
+                let with_rows = median_scan(data, home, sources, compared).await;
+                println!(
+                    "SCAN {label}: sources={sources} (servers={servers} skills={skill_count}) first={first:.1}ms repeat_median={plain:.1}ms comparisons={compared} repeat_median_compared={with_rows:.1}ms failures={failures}"
+                );
+            })
+            .await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scan_compare_and_restart_keep_foreign_and_drifted_files_byte_for_byte() {
+        let (home, data) = move_fixture();
+        let home = home.path();
+        write_fixture(home, "notes/unrelated.txt", b"keep me\n");
+        write_fixture(home, ".claude/settings.json", b"{ \"theme\": \"dark\" }\n");
+        write_fixture(
+            home,
+            ".pi/agent/mcp.json",
+            br#"{"mcpServers":{"studio-foreign":{"command":"/usr/bin/false"}}}"#,
+        );
+        write_fixture(home, ".pi/agent/skills/mine/SKILL.md", SKILL);
+        let (app, daemon) = test_app(data.path());
+        let (before, server) = app
+            .scope(async || {
+                let mut ids = Vec::new();
+                for key in ["same", "review"] {
+                    let (source, _) = pick(home, "claude", key);
+                    ids.push(
+                        import_verified(&daemon, home, &source, "copy")
+                            .await
+                            .unwrap()
+                            .id,
+                    );
+                }
+                let [server, slug] = [&ids[0], &ids[1]];
+                let port = daemon.config.port;
+                let mut db = store::connection().await.unwrap();
+                sync_server(home, "codex", server, port, data.path(), true, None).unwrap();
+                let owned = owned_server(home, "codex", server, port, data.path()).unwrap();
+                ledger_put(&mut db, "server", server, "codex", &owned)
+                    .await
+                    .unwrap();
+                let hash: String =
+                    laravel::db::sqlx::query_scalar("SELECT hash FROM skill_versions WHERE slug=?")
+                        .bind(slug)
+                        .fetch_one(&mut *db)
+                        .await
+                        .unwrap();
+                let stored = data.path().join("skills").join(slug).join(hash);
+                sync_skill(home, "pi", slug, Some(&stored), None).unwrap();
+                let owned = owned_skill(home, "pi", slug, &stored).unwrap();
+                ledger_put(&mut db, "skill", slug, "pi", &owned)
+                    .await
+                    .unwrap();
+
+                let codex = home.join(".codex/config.toml");
+                let text = fs::read_to_string(&codex).unwrap();
+                let edited = text.replace("mcp-proxy", "edited-by-hand");
+                assert_ne!(text, edited);
+                fs::write(&codex, edited).unwrap();
+                fs::write(
+                    home.join(".pi/agent/skills").join(slug).join("SKILL.md"),
+                    "edited\n",
+                )
+                .unwrap();
+                fs::write(
+                    home.join(".claude/skills/review/refs/a.md"),
+                    "changed by the owner",
+                )
+                .unwrap();
+
+                let before = snapshot_dir(home);
+                discovery(data.path(), home).await.unwrap();
+                assert_eq!(
+                    compared(data.path(), home, slug).await,
+                    state("changed", "unchanged")
+                );
+                assert_eq!(
+                    snapshot_dir(home),
+                    before,
+                    "scan and compare wrote to the home"
+                );
+                (before, ids.swap_remove(0))
+            })
+            .await;
+
+        let (app, daemon) = test_app(data.path());
+        app.scope(async || {
+            let report = reconcile(&daemon, home).await.unwrap();
+            let kept = report
+                .iter()
+                .filter(|line| line.ends_with("changed outside Studio, kept"))
+                .count();
+            assert_eq!(kept, 2, "{report:?}");
+            assert_eq!(
+                compared(data.path(), home, &server).await,
+                state("unchanged", "unchanged")
+            );
+            assert_eq!(snapshot_dir(home), before, "restart wrote to the home");
+        })
+        .await;
+    }
+
     fn claude_entry(home: &Path) -> Value {
         let config: Value =
             serde_json::from_slice(&fs::read(home.join(".claude.json")).unwrap()).unwrap();
