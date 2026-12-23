@@ -21,7 +21,11 @@ import stripe from 'simple-icons/icons/stripe.svg';
 import intercom from 'simple-icons/icons/intercom.svg';
 import hubspot from 'simple-icons/icons/hubspot.svg';
 import linear from 'simple-icons/icons/linear.svg';
-import { GranolaDark, GranolaLight, Slack } from '@ridemountainpig/svgl-react';
+import bitbucket from 'simple-icons/icons/bitbucket.svg';
+import confluence from 'simple-icons/icons/confluence.svg';
+import jira from 'simple-icons/icons/jira.svg';
+import newrelic from 'simple-icons/icons/newrelic.svg';
+import { GranolaDark, GranolaLight, Grafana, Playwright, PostgreSQL, Slack } from '@ridemountainpig/svgl-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button, Field } from 'virtual:legos-design-system';
@@ -34,18 +38,23 @@ const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x
 /** Provider icon when the icon set has one, else the initial. */
 const ICONS: Record<string, string> = {
   vercel, cloudflare, figma, notion, github, zapier, gmail: google, 'google calendar': google,
-  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear,
+  supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic,
 };
 
 // simple-icons and the lobehub mono marks are black; dark mode inverts them.
-const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear]);
+const MONO = new Set([vercel, notion, github, supabase, neon, netlify, gitlab, sentry, datadog, posthog, discord, atlassian, clickup, airtable, todoist, stripe, intercom, hubspot, linear, bitbucket, confluence, jira, newrelic]);
+
+const MARKS = { slack: Slack, postgres: PostgreSQL, grafana: Grafana, playwright: Playwright };
 
 export function AppTile({ name }: { name: string }) {
-  const icon = ICONS[name.toLowerCase()];
+  const whole = name.toLowerCase();
+  const words = whole.split(/[^a-z0-9]+/).reverse();
+  const icon = ICONS[whole] ?? words.map((word) => ICONS[word]).find(Boolean);
+  const Mark = icon ? undefined : words.map((word) => MARKS[word as keyof typeof MARKS]).find(Boolean);
   return (
     <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-md bg-[var(--surface-hover)] text-body font-semibold text-[var(--ink-secondary)]">
-      {name.toLowerCase() === 'slack' ? <Slack className="h-5 w-5" />
-        : name.toLowerCase() === 'granola' ? <><GranolaLight className="h-5 w-5 dark:hidden" /><GranolaDark className="hidden h-5 w-5 dark:block" /></>
+      {Mark ? <Mark className="h-5 w-5" />
+        : whole === 'granola' ? <><GranolaLight className="h-5 w-5 dark:hidden" /><GranolaDark className="hidden h-5 w-5 dark:block" /></>
         : icon ? <img src={icon} alt="" className={`h-5 w-5 ${MONO.has(icon) ? 'dark:invert' : ''}`} /> : name[0]}
     </span>
   );
