@@ -991,6 +991,37 @@ async fn a_turn_that_breaks_before_it_is_recorded_fails_the_handoff() {
 }
 
 #[tokio::test]
+async fn a_fork_does_not_settle_the_handoff() {
+    let env = server().await;
+    let turns = json!([[{"mcp": "ask_user", "args": {"question": "Which schema?"}}]]);
+    let (_script, pending, target) = scripted(&env, "Handoff Fork", turns).await;
+    let (_, session) = accept(&env, &pending).await;
+    let path = format!("/sessions/{}", session["id"].as_str().unwrap());
+    let messages = items(&env, &format!("{path}/messages")).await;
+    let fork = env
+        .call(
+            Method::POST,
+            &format!("{path}/fork"),
+            Some(json!({"message_id": messages[0]["id"]})),
+            201,
+        )
+        .await;
+    // A new session starts the fake script over, so the fork gets its own.
+    let name = target["name"].as_str().unwrap();
+    let _fork_script = set_fake_script(json!({name: [[{"text": "fork reply"}]]}));
+    env.daemon.invalidate_peers();
+    say(&env, &fork, &target, "try it another way").await;
+    let forked = items(
+        &env,
+        &format!("/sessions/{}/messages", fork["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(forked.last().unwrap()["parts"][0]["text"], "fork reply");
+    assert_eq!(handoff(&env, &pending).await["status"], "working");
+    assert!(reports(&env, &pending, &target).await.is_empty());
+}
+
+#[tokio::test]
 async fn mention_turn_does_not_report() {
     let env = server().await;
     let turns = json!([[{"stop": "refusal"}]]);
