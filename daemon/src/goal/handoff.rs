@@ -668,7 +668,7 @@ pub(crate) async fn roster(
     }
     text.push_str(&format!("Installed engines: {}\n", engines.join(", ")));
     text.push_str("Do small work yourself. Offer a handoff when another agent's role fits clearly better, the work can run separately, or an independent check is useful. Prefer an agent in the space, then an existing one, then a new one. Never say work was handed off before the user accepts. ");
-    text.push_str(if chat.kind == Kind::Session {
+    text.push_str(if chat.kind == Kind::Session && chat.data["handoff_id"].is_null() {
         "Splitting work among agents already in the space stays `goal_propose`; otherwise one handoff per piece.\n"
     } else {
         "Offer one handoff per piece.\n"

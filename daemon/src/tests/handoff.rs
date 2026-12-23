@@ -65,8 +65,7 @@ async fn idle(env: &Env, agent: &str) {
     panic!("agent {agent} stayed busy");
 }
 
-/// Accepts, waits for the launched turn, and returns the offer and its session.
-async fn accept(env: &Env, offer: &Value) -> (Value, Value) {
+async fn start(env: &Env, offer: &Value) -> Value {
     let path = format!("/handoffs/{}/accept", offer["id"].as_str().unwrap());
     // Turns left by earlier tests may still hold the engine's two slots.
     let mut reply = env.call_raw(Method::POST, &path, None, &[]).await;
@@ -81,6 +80,12 @@ async fn accept(env: &Env, offer: &Value) -> (Value, Value) {
     let accepted = reply.1;
     assert_eq!(accepted["state"], "accepted", "{accepted}");
     assert_eq!(accepted["status"], "working", "{accepted}");
+    accepted
+}
+
+/// Accepts, waits for the launched turn, and returns the offer and its session.
+async fn accept(env: &Env, offer: &Value) -> (Value, Value) {
+    let accepted = start(env, offer).await;
     idle(env, accepted["agent"]["id"].as_str().unwrap()).await;
     let session = env
         .call(
@@ -807,6 +812,14 @@ async fn handoff_done_reports_once() {
     let done = handoff(&env, &pending).await;
     assert_eq!(done["status"], "done", "{done}");
     assert_eq!(done["result"], "scripted reply");
+    // The user approved the brief, so the target is not sent to propose a goal for it.
+    let (id, lead) = (
+        session["id"].as_str().unwrap(),
+        target["id"].as_str().unwrap(),
+    );
+    let kind = crate::chat::Kind::Session;
+    let (prompt, _) = lead_prompt(&env, kind, id, lead, false, None).await;
+    assert!(!prompt.contains("goal_propose"), "{prompt}");
     let sent = reports(&env, &pending, &target).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Review the schema") && sent[0].contains("scripted reply"));
@@ -837,8 +850,7 @@ async fn stopping_the_turn_fails_the_handoff() {
     let env = server().await;
     let turns = json!([[{"text": "Working"}, {"sleep_ms": 20000}]]);
     let (_script, pending, target) = scripted(&env, "Handoff Stop", turns).await;
-    let path = format!("/handoffs/{}/accept", pending["id"].as_str().unwrap());
-    let accepted = env.call(Method::POST, &path, None, 202).await;
+    let accepted = start(&env, &pending).await;
     let path = format!(
         "/sessions/{}/stop",
         accepted["session_id"].as_str().unwrap()
@@ -855,11 +867,21 @@ async fn stopping_the_turn_fails_the_handoff() {
 async fn accept_checks_the_target_again() {
     let env = server().await;
     let (_script, pending, target) = scripted(&env, "Handoff Recheck", json!([])).await;
-    let path = format!("/agents/{}/archive", target["id"].as_str().unwrap());
-    env.call(Method::POST, &path, None, 200).await;
+    let path = format!("/agents/{}", target["id"].as_str().unwrap());
+    let (_, _, etag) = env.call_raw(Method::GET, &path, None, &[]).await;
+    let (status, body, _) = env
+        .call_raw(
+            Method::PATCH,
+            &path,
+            Some(json!({"can_receive": false})),
+            &[("If-Match", etag.as_deref().unwrap())],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
     let path = format!("/handoffs/{}/accept", pending["id"].as_str().unwrap());
     let (status, body, _) = env.call_raw(Method::POST, &path, None, &[]).await;
-    assert!((400..500).contains(&status), "{status} {body}");
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("cannot receive work"), "{body}");
     let after = handoff(&env, &pending).await;
     assert_eq!(after["state"], "pending", "{after}");
     assert!(after["session_id"].is_null());
