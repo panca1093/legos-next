@@ -80,9 +80,9 @@ try {
   await page.getByRole('textbox', { name: 'Message' }).fill('Hello');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('the F0 test space.').first().waitFor();
-  assert.match(await page.locator('time').first().innerText(), /^\d\d:\d\d$/);
+  assert.match(await page.locator('time').first().innerText(), /^(just now|\d+ minutes? ago)$/);
   await page.screenshot({ path: join(shots, 'f0-ui-chat-light.png') });
-  step('agent chat shows a streamed reply with a 24 h timestamp; read-only chats reject permissions');
+  step('agent chat shows a streamed reply with a relative timestamp; read-only chats reject permissions');
 
   await addTestRepo(page, repo);
   await page.reload();

@@ -6583,6 +6583,7 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
         .await;
     assert_eq!(cancelled["id"], json!(msg_id));
     assert_eq!(cancelled["state"], json!("cancelled"));
+    assert_eq!(cancelled["withdrawn"], json!(true));
 
     // Cancelling again returns 404.
     let (st, _, _) = env
@@ -6615,6 +6616,69 @@ async fn g1_6_cancel_queued_message_prevents_dispatch() {
         !msgs.to_string().contains("should not run"),
         "cancelled queued turn must not run: {msgs}"
     );
+
+    // A fork keeps the chat up to the chosen message and the access level, without withdrawn text or cards.
+    env.call(
+        Method::POST,
+        &format!("/sessions/{session_id}/access"),
+        Some(json!({"level": "full-access"})),
+        200,
+    )
+    .await;
+    env.app
+        .scope(async || {
+            let mut db = store::connection().await.unwrap();
+            sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES ('msg_card',?,?)")
+                .bind(&session_id)
+                .bind(json!({"id":"msg_card","session_id":session_id,"author":{"kind":"agent","agent_id":kai_id},"state":"completed",
+                    "parts":[{"type":"text","text":"see the plan"},{"type":"card","card":"goal_proposal","ref":"goal_x"}]}).to_string())
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        })
+        .await;
+    let fork = |message: &str| {
+        let path = format!("/sessions/{session_id}/fork");
+        let body = json!({"message_id": message});
+        let env = &env;
+        async move { env.call(Method::POST, &path, Some(body), 201).await }
+    };
+    let whole = fork("msg_card").await;
+    assert_ne!(whole["id"], json!(session_id));
+    assert_eq!(whole["access"], json!("full-access"));
+    assert_eq!(whole["lead_agent_id"], json!(kai_id));
+    assert!(whole["title"].as_str().unwrap().ends_with(" (fork)"));
+    let copied = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{}/messages", whole["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    let text = copied.to_string();
+    assert_eq!(copied["items"].as_array().unwrap().len(), 3, "{copied}");
+    assert!(text.contains("run first") && text.contains("see the plan"));
+    assert!(!text.contains("cancel me") && !text.contains("goal_proposal"));
+    assert!(msgs["items"][1]["completed_at"].is_string(), "{msgs}");
+    let first = msgs["items"][0]["id"].as_str().unwrap();
+    let start = fork(first).await;
+    let copied = env
+        .call(
+            Method::GET,
+            &format!("/sessions/{}/messages", start["id"].as_str().unwrap()),
+            None,
+            200,
+        )
+        .await;
+    assert_eq!(copied["items"].as_array().unwrap().len(), 1, "{copied}");
+    env.call(
+        Method::POST,
+        &format!("/sessions/{}/fork", start["id"].as_str().unwrap()),
+        Some(json!({"message_id": first})),
+        404,
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -787,12 +787,12 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
         if (home.state === 'entries' && home.mode === 'none') setHome({ ...home, mode: 'task' });
         void refreshHome().catch(() => undefined);
       }
-      return true;
+      return data.message.id;
     } catch (error) { setError(errorText(error)); return false; }
   }
 
   async function cancelQueued(messageId: string) {
-    if (!conversation) return;
+    if (!conversation) return false;
     const current = conversation.key;
     const queuePath = conversation.kind === 'agent'
       ? `/agents/${conversation.id}/chat/queue/${messageId}`
@@ -802,6 +802,16 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
       if (tabRef.current?.key === current) {
         setMessages((items) => mergeMessage(items, data));
       }
+      setError('');
+      return true;
+    } catch (error) { setError(errorText(error)); return false; }
+  }
+
+  async function forkSession(sessionId: string, messageId: string) {
+    try {
+      const { data } = await api.request<Schema['Session']>(`/sessions/${sessionId}/fork`, 'POST', { message_id: messageId });
+      await loadWorkspace();
+      open(sessionTab(data));
       setError('');
     } catch (error) { setError(errorText(error)); }
   }
@@ -1162,6 +1172,7 @@ function Workbench({ node, nodes, dark, update, toggleTheme, onSwitchNode, onAdd
                       : `/sessions/${conversation.id}/access`} />}
                   changes={activeCheckout && <Suspense fallback={null}><ChangesCard api={api} worktreeId={activeCheckout.id} busy={busy} turn={messages.at(-1)?.id} refresh={`${messages.at(-1)?.id}:${messages.at(-1)?.state}:${busy}`} /></Suspense>}
                   onSend={send} onCancelQueued={cancelQueued}
+                  onFork={conversation.kind === 'session' ? (messageId) => void forkSession(conversation.id, messageId) : undefined}
                   onSideQuestion={askSideQuestion}
                   onAnswer={answer} onGoal={goalAction} onDiff={openDiff}
                   onAcceptHandoff={acceptHandoff} onDeclineHandoff={declineHandoff}

@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
+/* @ds-bundle: {"format":4,"namespace":"Legos","components":[{"name":"Icon"},{"name":"Button"},{"name":"IconButton"},{"name":"Status"},{"name":"AgentMark"},{"name":"ChatCorner"},{"name":"Field"},{"name":"Segmented"},{"name":"Kbd"},{"name":"TypeTag"},{"name":"Tag"},{"name":"Meter"},{"name":"Checklist"},{"name":"ApprovalCard"},{"name":"GoalCard"},{"name":"Timeline"},{"name":"DiffView"},{"name":"Composer"},{"name":"SendButton"},{"name":"QueuedMessage"},{"name":"MessageActions"},{"name":"ComposerMenu"},{"name":"QuickReplies"},{"name":"NewThreadLanding"},{"name":"UpdateCard"},{"name":"TourHint"},{"name":"Stepper"},{"name":"PromptBar"},{"name":"UsageList"},{"name":"StatusBar"},{"name":"AppRow"}]} */
 (function () {
   var R = window.React, h = R.createElement;
   function cx() { return Array.prototype.filter.call(arguments, Boolean).join(" "); }
@@ -30,6 +30,9 @@
     shield: "M12 21s8-3.5 8-10V5l-8-3-8 3v6c0 6.5 8 10 8 10zM9 12l2 2 4-4",
     feather: "M20 4c-6 0-12 4-13 13l-3 3M16 8 4 20M7 17h7c3 0 6-3 6-7",
     hammer: "M14 12 5 21l-2-2 9-9M13 4l7 7-3 3-7-7zM13 4l2-2 3 3",
+    pencil: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+    fork: "M16 3h5v5M21 3l-7.6 7.6A4.7 4.7 0 0 1 10 12H3M16 21h5v-5M21 21l-6-6",
+    steer: "M15 10l5 5-5 5M4 4v7a4 4 0 0 0 4 4h12",
     arrowUp: "M12 19V5M6 11l6-6 6 6",
     arrowRight: "M5 12h14M13 6l6 6-6 6",
     arrowLeft: "M19 12H5M11 6l-6 6 6 6",
@@ -429,6 +432,43 @@
       p.icon && h(Icon, { name: p.icon, size: 14 }), h("span", null, p.children));
   }
 
+  function SendButton(p) {
+    var stop = !!p.onStop, label = stop ? "Stop turn" : p.label || "Send";
+    return h("button", { className: cx("lx-send", stop && "lx-send-stop"), type: stop ? "button" : p.type || "button", disabled: !stop && p.disabled,
+      // The second click of a double-click on Send lands here once the box is empty; it must not stop the turn.
+      onClick: stop ? function (e) { if (e.detail < 2) p.onStop(); } : p.onClick, "aria-label": label, title: stop ? label : p.title || label },
+      h(Icon, { name: "arrowUp", size: p.size || 17, stroke: 2.2 }), h("span", { className: "lx-send-square", "aria-hidden": true }));
+  }
+
+  function QueuedMessage(p) {
+    function act(icon, label, title, run) { return run && h("button", { type: "button", className: "lx-queued-act", title: title, onClick: run }, h(Icon, { name: icon, size: 12 }), h("span", { className: "lx-queued-label" }, h("span", null, label))); }
+    return h("div", { className: cx("lx-queued", p.className), role: "group", "aria-label": "Queued message", style: p.style },
+      h("div", { className: "lx-queued-main" },
+        h("span", { className: "lx-queued-state" }, h(Icon, { name: "clock", size: 12 }), "Queued"),
+        h("div", { className: "lx-queued-bubble" }, p.children)),
+      (p.onEdit || p.onSteer) && h("div", { className: "lx-queued-actions" },
+        act("pencil", "Edit", "Take it back into the message box", p.onEdit),
+        act("steer", p.steerLabel || "Steer", "Stop this turn and send now", p.onSteer)));
+  }
+
+  function MessageAction(p) {
+    var tip = R.useId();
+    return h("button", { type: "button", className: "lx-msg-act", "aria-label": p.label, "aria-describedby": tip, onClick: p.onClick },
+      h(Icon, { name: p.icon, size: 14 }),
+      h("span", { className: "lx-msg-tip", role: "tooltip", id: tip }, h("strong", null, p.label), p.hint && h("span", null, p.hint)));
+  }
+
+  function MessageActions(p) {
+    var st = R.useState(""), copied = st[0], setCopied = st[1];
+    R.useEffect(function () { if (!copied) return; var t = setTimeout(function () { setCopied(""); }, 1600); return function () { clearTimeout(t); }; }, [copied]);
+    function copy() { navigator.clipboard.writeText(p.copyText).then(function () { setCopied("Copied"); }, function () { setCopied("Copy failed"); }); }
+    return h("div", { className: cx("lx-msg-actions", p.align === "start" && "lx-msg-actions-start", p.className), style: p.style },
+      p.time && h("span", { className: "lx-msg-time" }, p.time),
+      p.onFork && h(MessageAction, { icon: "fork", label: "Fork", hint: "Starts a new session with the chat up to here, in the same worktree.", onClick: p.onFork }),
+      p.onEdit && h(MessageAction, { icon: "pencil", label: "Edit", hint: "Puts the text in the message box to send as a new message.", onClick: p.onEdit }),
+      p.copyText && h(MessageAction, { icon: copied === "Copied" ? "check" : "copy", label: copied || "Copy", onClick: copy }));
+  }
+
   function Composer(p) {
     var st = R.useState(p.defaultValue || ""), v = p.value != null ? p.value : st[0], area = R.useRef(null);
     R.useLayoutEffect(function () { var el = area.current; if ((p.autoGrow || p.studio) && el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }, [v, p.autoGrow, p.studio]);
@@ -441,7 +481,7 @@
       : h(ComposerChip, { icon: "shield", label: p.access, menu: true }) : p.access;
     var attach = p.onAttach !== null && (p.onAttach !== undefined || !p.studio)
       && h("button", { type: "button", className: cx("lx-chip lx-chip-icon", p.studio && "attachment-toggle"), onClick: p.onAttach, "aria-label": p.studio ? "Attachments" : "Attach context", title: "Attach context" }, h(Icon, { name: "plus", size: p.studio ? 18 : 15 }));
-    var submit = h("button", { className: "lx-send", type: "button", disabled: !v.trim() || p.disabled, onClick: send, "aria-label": p.sendLabel || "Send" }, h(Icon, { name: "arrowUp", size: p.studio ? 17 : 15, stroke: 2.2 }));
+    var submit = h(SendButton, { disabled: !v.trim() || p.disabled, onClick: send, onStop: v.trim() ? undefined : p.onStop, label: p.sendLabel, size: p.studio ? 17 : 15 });
     return h("div", { className: cx("lx-composer", (p.autoGrow || p.studio) && "lx-composer-grow", p.studio && "studio-composer") },
       !p.studio && ctx && h("div", { className: "lx-composer-ctx" }, ctx),
       h("div", { className: "lx-composer-card" },
@@ -498,5 +538,5 @@
       h("button", { type: "button", className: "lx-sb-term", "aria-pressed": !!p.terminalOpen, onClick: p.onTerminal }, h(Icon, { name: "terminal", size: 12 }), "Terminal"));
   }
 
-  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
+  window.Legos = Object.assign(window.Legos || {}, { Icon: Icon, Button: Button, IconButton: IconButton, Status: Status, AgentMark: AgentMark, AgentCharacter: AgentCharacter, ChatCorner: ChatCorner, Field: Field, Segmented: Segmented, Kbd: Kbd, TypeTag: TypeTag, Tag: Tag, Meter: Meter, Checklist: Checklist, ApprovalCard: ApprovalCard, GoalCard: GoalCard, Timeline: Timeline, DiffView: DiffView, Composer: Composer, SendButton: SendButton, QueuedMessage: QueuedMessage, MessageActions: MessageActions, ComposerChip: ComposerChip, ComposerMenu: ComposerMenu, AgentPicker: AgentPicker, EffortPicker: EffortPicker, WorkContext: WorkContext, QuickReplies: QuickReplies, NewThreadLanding: NewThreadLanding, UpdateCard: UpdateCard, TourHint: TourHint, Stepper: Stepper, PromptBar: PromptBar, UsageList: UsageList, StatusBar: StatusBar, AppRow: AppRow });
 })();

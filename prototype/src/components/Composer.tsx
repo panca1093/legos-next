@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Clock, Copy, CornerDownRight, Pencil, Split, Square } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useId, useState } from 'react';
 import type { ButtonHTMLAttributes, MutableRefObject, ReactNode, Ref } from 'react';
@@ -194,7 +194,75 @@ export function QuickReplies({ options }: { options: { label: string; onClick: (
   );
 }
 
-export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow, studio, sendLabel, onStartEmpty }: {
+/** A message waiting for the running turn, at the end of the chat. Steer stops the turn and sends everything waiting. */
+export function QueuedMessage({ text, onEdit, onSteer, steerLabel = 'Steer' }: { text: string; onEdit: () => void; onSteer?: () => void; steerLabel?: string }) {
+  const act = (Icon: LucideIcon, label: string, title: string, run: () => void) => (
+    <button type="button" onClick={run} title={title} className={`group inline-flex h-6 min-w-6 items-center justify-center rounded-ds-pill px-1 text-label font-medium text-[var(--muted)] transition duration-[160ms] ease-out hover:-translate-y-px hover:bg-[var(--surface)] hover:text-[var(--ink)] hover:shadow-[var(--shadow-frame)] active:translate-y-0 motion-reduce:transform-none motion-reduce:transition-none ${FOCUS}`}>
+      <Icon className="h-3 w-3" aria-hidden />
+      <span className="grid grid-cols-[0fr] opacity-0 transition-all duration-[160ms] ease-out group-hover:grid-cols-[1fr] group-hover:opacity-100 group-focus-visible:grid-cols-[1fr] group-focus-visible:opacity-100 motion-reduce:transition-none">
+        <span className="min-w-0 overflow-hidden whitespace-nowrap"><span className="px-1">{label}</span></span>
+      </span>
+    </button>
+  );
+  return (
+    <div className="group/msg relative grid justify-items-end gap-1" role="group" aria-label="Queued message">
+      <div className="flex max-w-[78%] min-w-0 items-center justify-end gap-2">
+        <span className="inline-flex shrink-0 items-center gap-1 text-label text-[var(--muted)]"><Clock className="h-3 w-3" aria-hidden />Queued</span>
+        <div className="min-w-0 text-body text-[var(--ink-2)]">{text}</div>
+      </div>
+      <div className={`right-0 flex ${ON_MESSAGE_HOVER}`}>
+        {act(Pencil, 'Edit', 'Take it back into the message box', onEdit)}
+        {onSteer ? act(CornerDownRight, steerLabel, 'Stop this turn and send now', onSteer) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Shown while the pointer or keyboard is on the message (`group/msg relative`), in the gap below it; always on touch. */
+const ON_MESSAGE_HOVER = '[@media(hover:hover)]:absolute [@media(hover:hover)]:top-full [@media(hover:hover)]:opacity-0 transition-opacity group-hover/msg:!opacity-100 group-has-[:focus-visible]/msg:!opacity-100';
+
+/** When an agent finished, under its message. */
+export function AgentMessageTime({ time }: { time: string }) {
+  return <div className={`left-0 flex h-6 items-center text-label text-[var(--muted)] ${ON_MESSAGE_HOVER}`}>{messageTime(time)}</div>;
+}
+
+/** "5 minutes ago" within the hour, the clock time after that. */
+export function messageTime(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  const now = new Date();
+  const passed = now.getHours() * 60 + now.getMinutes() - (hours * 60 + minutes);
+  if (!(passed >= 0 && passed < 60)) return time;
+  return passed < 1 ? 'just now' : `${passed} minute${passed === 1 ? '' : 's'} ago`;
+}
+
+/** A message the user sent, with when it was sent and Fork, Edit and Copy under it. */
+export function SentMessage({ text, time, onEdit, onFork }: { text: string; time?: string; onEdit: () => void; onFork: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const act = (Icon: LucideIcon, label: string, hint: string | null, run: () => void, turn = '') => (
+    <button type="button" onClick={run} aria-label={label} className={`group relative inline-flex h-6 w-6 items-center justify-center rounded-ds-sm hover:bg-[var(--surface-3)] hover:text-[var(--ink)] ${FOCUS}`}>
+      <Icon className={`h-3.5 w-3.5 ${turn}`} aria-hidden />
+      <span role="tooltip" className="pointer-events-none invisible absolute bottom-full right-0 z-30 mb-2 grid w-max max-w-[220px] gap-1 rounded-ds-sm bg-[var(--primary)] p-2 text-left text-label text-[var(--on-primary)] opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-hover:delay-[250ms] group-focus-visible:visible group-focus-visible:opacity-100">
+        <strong className="font-semibold">{label}</strong>
+        {hint ? <span className="font-normal">{hint}</span> : null}
+      </span>
+    </button>
+  );
+  return (
+    <div className="group/msg relative animate-msg-rise flex flex-col items-end gap-1">
+      <div className="max-w-[78%] rounded-ds-lg bg-[var(--surface-3)] px-4 py-2 text-body leading-6 text-[var(--ink)]">{text}</div>
+      <div className={`right-0 flex items-center text-[var(--muted)] ${ON_MESSAGE_HOVER}`}>
+        {time ? <span className="mr-1 text-label">{messageTime(time)}</span> : null}
+        {act(Split, 'Fork', 'Starts a new session with the chat up to here, in the same worktree.', onFork, 'rotate-90')}
+        {act(Pencil, 'Edit', 'Puts the text in the message box to send as a new message.', onEdit)}
+        {act(copied ? Check : Copy, copied ? 'Copied' : 'Copy', null, () => {
+          navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => {});
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function Composer({ value, onChange, onSend, label, placeholder, context, attach, model, access, textareaRef, autoGrow, studio, sendLabel, onStop, onStartEmpty }: {
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -208,6 +276,8 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
   autoGrow?: boolean;
   studio?: boolean;
   sendLabel?: string;
+  /** Pass only while an agent works: an empty box then shows Stop instead of Send. */
+  onStop?: () => void;
   onStartEmpty?: () => void;
 }) {
   const area = useRef<HTMLTextAreaElement | null>(null);
@@ -224,17 +294,19 @@ export function Composer({ value, onChange, onSend, label, placeholder, context,
       <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{model}{access}</div>
     </div>
   ) : null;
+  const stop = value.trim() ? undefined : onStop;
   const send = (
     <button
       type="button"
-      onClick={onSend}
-      disabled={!value.trim()}
-      aria-label={sendLabel || 'Send'}
+      onClick={stop ? (e) => { if (e.detail < 2) stop(); } : onSend}
+      disabled={!stop && !value.trim()}
+      aria-label={stop ? 'Stop turn' : sendLabel || 'Send'}
       className={studio
-        ? `flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-md bg-[var(--accent)] text-[var(--on-accent)] transition-opacity hover:opacity-90 disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`
-        : `ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill bg-[var(--primary)] text-[var(--on-primary)] transition-opacity disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
+        ? `relative flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-md ${stop ? 'bg-[var(--danger-tint)] text-[var(--danger)]' : 'bg-[var(--accent)] text-[var(--on-accent)]'} transition duration-[180ms] ease-out hover:opacity-90 disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`
+        : `relative ml-1 flex h-control-md w-control-md shrink-0 items-center justify-center rounded-ds-pill ${stop ? 'bg-[var(--danger-tint)] text-[var(--danger)]' : 'bg-[var(--primary)] text-[var(--on-primary)]'} transition duration-[180ms] ease-out disabled:bg-[var(--surface-3)] disabled:text-[var(--muted)] ${FOCUS}`}
     >
-      <ArrowUp className="h-4 w-4" />
+      <ArrowUp className={`h-4 w-4 transition duration-[180ms] ease-out ${stop ? '-translate-y-2 scale-60 opacity-0' : ''}`} />
+      <Square aria-hidden className={`absolute inset-0 m-auto h-3 w-3 fill-current transition duration-[180ms] ease-out ${stop ? '' : 'scale-x-20 scale-y-140 opacity-0'}`} />
     </button>
   );
   return (

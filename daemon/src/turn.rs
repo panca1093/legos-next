@@ -991,7 +991,7 @@ async fn compose_prompt(
     if !resumed {
         let history = chat::messages(&mut db, chat.id(), 0, 13, true).await?;
         for message in history {
-            if message["id"] == trigger {
+            if message["id"] == trigger || message["withdrawn"] == true {
                 continue;
             }
             for part in message["parts"]
@@ -1112,6 +1112,7 @@ async fn run_turn(
         Err(_) => ("failed", None, None, vec![]),
     };
     msg["state"] = json!(stop);
+    msg["completed_at"] = json!(store::now());
     let mut outcome = json!({"state": stop, "usage": usage.clone().unwrap_or(Value::Null), "delivered_skills": delivered_skills});
     let failure = match &result {
         Err(error) => Some(error.to_string()),

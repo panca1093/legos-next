@@ -617,6 +617,7 @@ async fn cancel_queued_in(
     let mut msg = store::parse(&raw)?;
     msg["seq"] = json!(seq);
     msg["state"] = json!("cancelled");
+    msg["withdrawn"] = json!(true);
     save_message(&mut tx, &msg).await?;
     hub::emit(&mut tx, &chat.topic(), "message.completed", &msg).await?;
     tx.commit().await?;

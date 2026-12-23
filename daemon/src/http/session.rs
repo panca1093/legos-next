@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
     route.post("/spaces/{id}/sessions", create);
     route.get("/sessions/{id}", get);
     route.patch("/sessions/{id}", update);
+    route.post("/sessions/{id}/fork", fork);
 }
 
 pub(super) async fn summary(
@@ -411,6 +412,85 @@ async fn persist_worktree(
     };
     store::add(db, "worktree", source_id, new).await?;
     Ok(new.clone())
+}
+
+async fn fork(
+    daemon: Inject<Daemon>,
+    Params(id): Params<String>,
+    req: Request,
+) -> Result<Response> {
+    auth(req.headers()).await?;
+    let input = body(&req)?;
+    let message_id = required(&input, "message_id", 64)?;
+    let _paths = daemon.terminal_paths.lock().await;
+    let mut db = store::connection().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (source, _) = store::get(&mut tx, "session", &id).await?;
+    let space_id = field(&source, "space_id").to_owned();
+    workspace::get_space(&mut tx, &space_id).await?;
+    if let Some(worktree_id) = source["worktree_id"].as_str() {
+        let (tree, _) = store::get(&mut tx, "worktree", worktree_id).await?;
+        if tree["state"] != "active" || !workspace::worktree_live(&tree) {
+            return Err(Error::conflict(
+                "This session's worktree is no longer available",
+            ));
+        }
+    }
+    let last: i64 = sqlx::query_scalar("SELECT seq FROM messages WHERE id=? AND chat_id=?")
+        .bind(message_id)
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(Error::not_found)?;
+    let fork_id = store::id("ses");
+    let mut session = source.clone();
+    session["id"] = json!(fork_id);
+    let title: String = field(&source, "title").chars().take(113).collect();
+    session["title"] = json!(format!("{title} (fork)"));
+    session["derived_title"] = json!(false);
+    session["goal_id"] = Value::Null;
+    session["in_history"] = json!(false);
+    session["updated_at"] = json!(store::now());
+    store::add(&mut tx, "session", &space_id, &session).await?;
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT data FROM messages WHERE chat_id=? AND seq<=? ORDER BY seq")
+            .bind(&id)
+            .bind(last)
+            .fetch_all(&mut *tx)
+            .await?;
+    for row in rows {
+        let mut message = store::parse(&row)?;
+        if message["withdrawn"] == true
+            || matches!(field(&message, "state"), "queued" | "streaming")
+        {
+            continue;
+        }
+        // A copied card would let the same proposal or permission be answered from two chats.
+        if let Some(parts) = message["parts"].as_array_mut() {
+            parts.retain(|part| part["type"] != "card");
+            if parts.is_empty() {
+                continue;
+            }
+        }
+        message["id"] = json!(store::id("msg"));
+        message["session_id"] = json!(fork_id);
+        sqlx::query("INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)")
+            .bind(field(&message, "id"))
+            .bind(&fork_id)
+            .bind(message.to_string())
+            .execute(&mut *tx)
+            .await?;
+    }
+    hub::emit(
+        &mut tx,
+        &format!("space:{space_id}"),
+        "session.created",
+        &session,
+    )
+    .await?;
+    tx.commit().await?;
+    hub::notify(&daemon);
+    Ok(json_response(StatusCode::CREATED, session))
 }
 
 async fn update(
